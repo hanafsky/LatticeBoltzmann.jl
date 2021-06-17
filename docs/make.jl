@@ -5,7 +5,7 @@ DocMeta.setdocmeta!(LatticeBoltzmann, :DocTestSetup, :(using LatticeBoltzmann); 
 
 makedocs(;
     modules=[LatticeBoltzmann],
-    authors="hanafsky <kei.hanafusa@gmail.com> and contributors",
+    authors="hanafsky <hanafsky@gmail.com> and contributors",
     repo="https://github.com/hanafsky/LatticeBoltzmann.jl/blob/{commit}{path}#{line}",
     sitename="LatticeBoltzmann.jl",
     format=Documenter.HTML(;

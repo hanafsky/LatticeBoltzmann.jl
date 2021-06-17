@@ -3,6 +3,9 @@ uuid = "e4dc6e6b-ca06-4d94-8280-fb291308231b"
 authors = ["hanafsky <kei.hanafusa@gmail.com> and contributors"]
 version = "0.1.0"
 
+[deps]
+FromFile = "ff7dd447-1dcb-4ce3-b8ac-22a812192de7"
+
 [compat]
 julia = "1"
 

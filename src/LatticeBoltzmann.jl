@@ -2,11 +2,13 @@ module LatticeBoltzmann
 
 # Write your package code here.
 
-using FromFile, Chain, Parameters
+using FromFile, Chain
 using Lazy:@forward
+import Base:@kwdef
 
 export Status1D, Status2D,Status3D, D1Q3,D2Q9,D3Q15,D3Q19
 export get_ρ, get_u, get_v, get_w, update!
+export equilibrium
 
 abstract type Status end
 struct Status1D<:Status
@@ -37,14 +39,24 @@ get_v(t::Status2D) = t.v
 @forward Status3D.s get_ρ,get_u,get_v
 get_w(t::Status3D) = t.w
 
+abstract type Collision end
 
+@kwdef struct SRT{T}<:Collision
+    τ::T = sqrt(3/16) + 0.5
+    ω::T = 1/τ
+    ν::T = (2τ-1)/6
+end
+
+function collision!(F,FEQ,C::SRT)
+    F[:] =  (1-C.ω)*F + C.ω*FEQ
+end
 
 abstract type Vset end
 abstract type Vset1D<:Vset end
 abstract type Vset2D<:Vset end
 abstract type Vset3D<:Vset end
 
-@with_kw struct D1Q3<:Vset1D
+@kwdef struct D1Q3<:Vset1D
     dimension = 2
     velocities_set= 3
     stream_direction = [1,-1,0]
@@ -53,7 +65,8 @@ abstract type Vset3D<:Vset end
     refrection_index = [2,1]
     weight=[1/6,1/6,2/3]
 end
-@with_kw struct D2Q9<:Vset2D 
+
+@kwdef struct D2Q9<:Vset2D 
     dimension = 2
     velocities_set = 9
     stream_direction =[(1,0),(0,1),(-1,0),(0,-1),(1,1),(-1,1),(-1,-1,),(1,-1),(0,0)]
@@ -65,7 +78,7 @@ end
     weight = [1/9,1/9,1/9,1/9,1/36,1/36,1/36,1/36,4/9]
 end
 
-@with_kw struct D3Q15<:Vset3D
+@kwdef struct D3Q15<:Vset3D
     dimension=3
     velocities_set=15
     stream_direction = [(1,0,0,),(-1,0,0),(0,1,0),(0,-1,0),(0,0,1),(0,0,-1),
@@ -83,7 +96,8 @@ end
             1/72,1/72,1/72,1/72,
             2/9]
 end
-@with_kw struct D3Q19<:Vset3D
+
+@kwdef struct D3Q19<:Vset3D
     dimension=3
     velocities_set=19
     stream_direction = [(1,0,0,),(-1,0,0),(0,1,0),(0,-1,0),(0,0,1),(0,0,-1),
@@ -104,14 +118,14 @@ end
             1/36,1/36,1/36,1/36,
             1/3]
 end
+
 """
     update!(S::Array{T},F,V::T) where {T<:Vset}
 """
-function update!(S::Array{Status1D,1},F,V::T) where {T<:Vset1D}
-    @unpack uplus, uminus=V
-    NX = size(S)[1]
+function update!(S::Array{Status1D,1},F,V::Vset1D)
+    (;uplus, uminus)=V
+    NX = length(S)
     for x in 1:NX
-        # println(x)
         ρ = sum(F[:,x])
         u = (sum(F[uplus,x])-sum(F[uminus,x]))/ρ
         S[x] = Status1D(ρ,u)
@@ -119,7 +133,7 @@ function update!(S::Array{Status1D,1},F,V::T) where {T<:Vset1D}
 end
 
 function update!(S::Array{Status2D,2},F,V::Vset2D)
-    @unpack uplus, vplus, uminus, vminus=V
+    (;uplus, vplus, uminus, vminus)=V
     NX,NY = size(S)
     for x in 1:NX, y in 1:NY
         ρ = sum(F[:,x,y])
@@ -130,7 +144,7 @@ function update!(S::Array{Status2D,2},F,V::Vset2D)
 end
 
 function update!(S::Array{Status3D,3},F,V::Vset3D)
-    @unpack uplus, vplus,uminus,vminus,wplus,wminus=V
+    (;uplus, vplus,uminus,vminus,wplus,wminus)=V
     NX,NY,NZ = size(S)
     for x in 1:NX, y in 1:NY, z in 1:NZ
         ρ = sum(F[:,x,y,z])
@@ -140,5 +154,66 @@ function update!(S::Array{Status3D,3},F,V::Vset3D)
         S[x,y,z] = Status3D(ρ,u,v,w)
     end
 end
+
+function equilibrium(S::Array{Status1D,1},V::Vset1D)
+    NX = length(S)
+    w = V.weight
+    k = V.velocities_set
+    c = V.stream_direction
+    FEQ = zeros(k,NX)
+    for x in 1:NX
+        ρ=get_ρ(S[x])
+        u=get_u(S[x])
+        v=get_v(S[x])
+        u2 = u*2
+        for i in 1:k
+            cx = c[k]
+            tmp = u*cx 
+            FEQ[i,x] = w[i]*ρ*(1.0 + 3.0*tmp + 4.5*tmp^2 -1.5*u2)
+        end
+    end
+    return FEQ
+end
+
+function equilibrium(S::Array{Status2D,2},V::Vset2D)
+    NX,NY = size(S)
+    w = V.weight
+    k = V.velocities_set
+    c = V.stream_direction
+    FEQ = zeros(k,NX,NY)
+    for x in 1:NX, y in 1:NY
+        ρ=get_ρ(S[x,y])
+        u=get_u(S[x,y])
+        v=get_v(S[x,y])
+        u2 = u*2 + v*2
+        for i in 1:k
+            cx,cy = c[k]
+            tmp = u*cx + v*cy
+            FEQ[i,x,y] = w[i]*ρ*(1.0 + 3.0*tmp + 4.5*tmp^2 -1.5*u2)
+        end
+    end
+    return FEQ
+end
+function equilibrium(S::Array{Status3D,3},V::Vset3D)
+    NX,NY,NZ = size(S)
+    w = V.weight
+    k = V.velocities_set
+    c = V.stream_direction
+    FEQ = zeros(k,NX,NY,NZ)
+    for x in 1:NX, y in 1:NY, z in 1:NZ
+        ρ=get_ρ(S[x,y,z])
+        u=get_u(S[x,y,z])
+        v=get_v(S[x,y,z])
+        u2 = u*2 + v*2
+        for i in 1:k
+            cx,cy,cz = c[k]
+            tmp = u*cx + v*cy + w*cz
+            FEQ[i,x,y] = w[i]*ρ*(1.0 + 3.0*tmp + 4.5*tmp^2 -u2)
+        end
+    end
+    return FEQ
+end
+
+
 
 end # module

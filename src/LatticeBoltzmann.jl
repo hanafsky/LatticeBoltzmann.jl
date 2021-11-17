@@ -6,9 +6,10 @@ using FromFile, Chain
 using Lazy:@forward
 import Base:@kwdef
 
-export Status1D, Status2D,Status3D, D1Q3,D2Q9,D3Q15,D3Q19
-export get_ρ, get_u, get_v, get_w, update!
-export equilibrium
+export Status1D, Status2D, Status3D, get_ρ, get_u, get_v, get_w
+export D1Q3, D2Q9, D3Q15, D3Q19
+export update!
+export equilibrium, equilibrium!
 
 abstract type Status end
 struct Status1D<:Status
@@ -213,7 +214,9 @@ function equilibrium(S::Array{Status3D,3},V::Vset3D)
     end
     return FEQ
 end
-
+function equilibrium!(F,S,V::Vset)
+    F[:] = equilibrium(S,V)
+end
 
 
 end # module

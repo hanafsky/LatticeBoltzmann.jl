@@ -9,6 +9,9 @@ FromFile = "ff7dd447-1dcb-4ce3-b8ac-22a812192de7"
 Lazy = "50d2b5c4-7a5e-59d5-8109-a42b560f39c0"
 
 [compat]
+Chain = "1"
+FromFile = "0.1"
+Lazy = "0.15"
 julia = "1"
 
 [extras]

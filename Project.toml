@@ -1,7 +1,7 @@
 name = "LatticeBoltzmann"
 uuid = "e4dc6e6b-ca06-4d94-8280-fb291308231b"
-authors = ["hanafsky <kei.hanafusa@gmail.com> and contributors"]
 version = "0.1.0"
+authors = ["hanafsky <kei.hanafusa@gmail.com> and contributors"]
 
 [deps]
 Chain = "8be319e6-bccf-4806-a6f7-6fae938471bc"
@@ -9,6 +9,7 @@ FromFile = "ff7dd447-1dcb-4ce3-b8ac-22a812192de7"
 Lazy = "50d2b5c4-7a5e-59d5-8109-a42b560f39c0"
 
 [compat]
+Chain = "1"
 julia = "1"
 
 [extras]

@@ -54,8 +54,10 @@ end
 使い(halfway bounce-back)、壁が動いていれば運動量の補正を加える。
 壁の速度は固体節点の `u` に入っている。
 """
-@inline function pull(f, flags, u, lat::AbstractLattice{D,Q}, I::CartesianIndex{D}) where {D,Q}
-    T = eltype(f)
+@inline function pull(f::AbstractArray{T}, flags, u, lat::AbstractLattice{D,Q},
+                      I::CartesianIndex{D}) where {T,D,Q}
+    # `T` は型パラメータから取る。`T = eltype(f)` をクロージャに取り込むと、Julia 1.10 では
+    # 具体型として伝わらず、カーネルがコンパイルできなくなる。
     c = velocities(lat)
     w = weights(lat, T)
     sz = size(flags)

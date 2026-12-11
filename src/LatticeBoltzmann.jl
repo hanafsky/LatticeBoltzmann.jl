@@ -1,9 +1,25 @@
 """
     LatticeBoltzmann
 
-格子ボルツマン法のソルバー。全面書き直し中で、旧実装はタグ `v0.1.0` にある。
-新しい設計の試作は `scripts/` にあり、固まったものから `src/` に移す。
+格子ボルツマン法のソルバー。同じカーネルが2次元・3次元、CPU・GPUで動く。
+全面書き直し中で、旧実装はタグ `v0.1.0` にある。
 """
 module LatticeBoltzmann
+
+using KernelAbstractions
+using KernelAbstractions: @kernel, @index, @Const
+using StaticArrays: SVector
+
+const KA = KernelAbstractions
+
+export D2Q9, D3Q19, velocities, weights, opposite, nq, spacedim
+export BGK, TRT, viscosity
+export Simulation, step!, macroscopic!, density, velocity, issolid
+export CPU
+
+include("lattices.jl")
+include("collision.jl")
+include("kernels.jl")
+include("simulation.jl")
 
 end

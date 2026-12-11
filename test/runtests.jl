@@ -1,7 +1,144 @@
 using LatticeBoltzmann
+using LatticeBoltzmann: equilibrium, moments, collide, with_precision
 using Test
 
-# 旧実装のテストはタグ v0.1.0 にある。新しいテストは src/ への移行に合わせて追加する。
+# 旧実装のテストはタグ v0.1.0 にある。
+
+const LATTICES = (D2Q9(), D3Q19())
+
+# 平行平板間の流れ。最後の軸の両端を固体にし、壁は固体節点と流体節点の中間にある。
+# 流路幅は H = n - 2、壁からの距離は y = j - 3/2。
+function channel(lattice, n; kwargs...)
+    D = spacedim(lattice)
+    dims = (ntuple(_ -> 4, D - 1)..., n)
+    wall = (I...) -> I[end] == 1 || I[end] == n
+    return Simulation(lattice, dims; solid = wall, kwargs...)
+end
+
+# 流路中央の列の、最初の軸方向の速度分布。
+function profile(sim)
+    u = velocity(sim)
+    D = ndims(u) - 1
+    n = size(u, D)
+    return [u[ntuple(_ -> 1, D - 1)..., j, 1] for j in 2:n-1]
+end
+
 @testset "LatticeBoltzmann.jl" begin
-    @test LatticeBoltzmann isa Module
+    @testset "格子 $(nameof(typeof(lat)))" for lat in LATTICES
+        D, Q = spacedim(lat), nq(lat)
+        c, w = velocities(lat), weights(lat, Float64)
+        @test length(c) == length(w) == Q
+        @test sum(w) ≈ 1
+        @test all(iszero, c[1])
+        @test all(c[opposite(q)] == -c[q] for q in 1:Q)
+        @test all(opposite(opposite(q)) == q for q in 1:Q)
+        @test allunique(c)
+        ## 2次までのモーメントの等方性(音速の2乗は1/3)
+        @test all(abs(sum(w[q] * c[q][a] for q in 1:Q)) < 1e-15 for a in 1:D)
+        @test all(sum(w[q] * c[q][a] * c[q][b] for q in 1:Q) ≈ (a == b) / 3 for a in 1:D, b in 1:D)
+        @test weights(lat, Float32) isa NTuple{Q,Float32}
+    end
+
+    @testset "平衡分布と衝突 $(nameof(typeof(lat))) $T" for lat in LATTICES, T in (Float32, Float64)
+        D, Q = spacedim(lat), nq(lat)
+        V = LatticeBoltzmann.SVector{D,T}
+        ρ = T(1.1)
+        u = V(ntuple(d -> T(0.02) * d, D))
+        zeroF = zero(V)
+        feq = equilibrium(ρ, u, lat)
+        @test feq isa NTuple{Q,T}
+        ρ2, u2 = moments(feq, lat, zeroF)
+        @test ρ2 ≈ ρ
+        @test u2 ≈ u
+
+        ## 平衡からずらした分布で、衝突が質量を保存し、運動量を外力の分だけ変えること
+        fl = ntuple(q -> feq[q] * (1 + T(0.01) * T(sin(q))), Q)
+        F = V(ntuple(d -> T(1e-3) / d, D))
+        c = velocities(lat)
+        for op in (BGK(τ = 0.8), TRT(τ = 0.8), TRT(ν = 0.05, Λ = 0.25))
+            opT = with_precision(T, op)
+            ρl, ul = moments(fl, lat, F)
+            fo = collide(opT, fl, ρl, ul, lat, F)
+            @test fo isa NTuple{Q,T}
+            @test sum(fo) ≈ sum(fl)
+            @test sum(fo[q] * c[q] for q in 1:Q) ≈ sum(fl[q] * c[q] for q in 1:Q) + F rtol = 100eps(T)
+        end
+    end
+
+    @testset "衝突演算子の指定" begin
+        @test viscosity(BGK(ν = 0.1)) ≈ 0.1
+        @test viscosity(BGK(τ = 0.8)) ≈ 0.1
+        @test viscosity(TRT(ν = 0.1)) ≈ 0.1
+        trt = TRT(τ = 0.8)
+        @test (1 / trt.ωp - 0.5) * (1 / trt.ωm - 0.5) ≈ 3 / 16
+        @test_throws ArgumentError BGK()
+        @test_throws ArgumentError BGK(ν = 0.1, τ = 0.8)
+    end
+
+    @testset "緩い型の入力から具体型へ" begin
+        sim = Simulation(D2Q9(), [8, 8]; collision = BGK(ν = 1 // 10), force = [1e-5, 0])
+        @test sim isa Simulation{2,9,Float32}
+        @test isconcretetype(typeof(sim))
+        @test sim.collision isa BGK{Float32}
+        @test size(sim) == (8, 8)
+        @test_throws ArgumentError Simulation(D2Q9(), (8, 8, 8); collision = BGK(ν = 0.1))
+        step!(sim, 3)
+        @test sim.nsteps == 3
+        @test sum(density(sim)) ≈ 64
+    end
+
+    @testset "Poiseuille $(nameof(typeof(lat))) $(nameof(typeof(op)))" for lat in LATTICES,
+        op in (BGK(τ = 0.5 + sqrt(3 / 16)), TRT(τ = 0.8))
+
+        ## Λ = 3/16 では放物線分布が丸め誤差まで再現される
+        n, umax = 18, 0.05
+        H = n - 2
+        ν = viscosity(op)
+        g = 8ν * umax / H^2
+        force = (g, ntuple(_ -> 0, spacedim(lat) - 1)...)
+        sim = channel(lat, n; collision = op, force, T = Float64)
+        step!(sim, 12_000)
+        y = (2:n-1) .- 1.5
+        exact = @. g / (2ν) * y * (H - y)
+        @test maximum(abs, profile(sim) .- exact) / umax < 1e-10
+        @test sum(density(sim)[.!issolid(sim)]) ≈ count(!, issolid(sim))
+    end
+
+    @testset "Poiseuille 2次収束" begin
+        ## Λ ≠ 3/16 では壁の位置がずれ、誤差は格子幅の2乗で減る
+        errs = map((10, 18, 34)) do n
+            H, umax, op = n - 2, 0.05, BGK(τ = 0.8)
+            ν = viscosity(op)
+            g = 8ν * umax / H^2
+            sim = channel(D2Q9(), n; collision = op, force = (g, 0), T = Float64)
+            step!(sim, 60 * H^2)
+            y = (2:n-1) .- 1.5
+            maximum(abs, profile(sim) .- @. g / (2ν) * y * (H - y)) / umax
+        end
+        @test 3.9 < errs[1] / errs[2] < 4.1
+        @test 3.9 < errs[2] / errs[3] < 4.1
+    end
+
+    @testset "Couette $(nameof(typeof(lat)))" for lat in LATTICES
+        ## 上の壁だけが動く。定常解は直線分布で、halfway bounce-backで厳密に再現される
+        n, U = 18, 0.05
+        H = n - 2
+        D = spacedim(lat)
+        lid = (I...) -> I[end] == n ? (U, ntuple(_ -> 0, D - 1)...) : ntuple(_ -> 0, D)
+        sim = channel(lat, n; collision = TRT(τ = 0.8), wall_velocity = lid, T = Float64)
+        step!(sim, 12_000)
+        y = (2:n-1) .- 1.5
+        @test maximum(abs, profile(sim) .- U .* y ./ H) / U < 1e-10
+    end
+
+    @testset "Float32" begin
+        n, umax, op = 18, 0.05, TRT(τ = 0.8)
+        H, ν = n - 2, viscosity(op)
+        g = 8ν * umax / H^2
+        sim = channel(D2Q9(), n; collision = op, force = (g, 0))
+        step!(sim, 12_000)
+        @test eltype(velocity(sim)) == Float32
+        y = (2:n-1) .- 1.5
+        @test maximum(abs, profile(sim) .- @. g / (2ν) * y * (H - y)) / umax < 1e-2
+    end
 end

@@ -1,0 +1,119 @@
+# 節点ごとの演算。すべて普通の `@inline` 関数で、バックエンドを知らない。
+# 浮動小数リテラルは使わず `T(...)` から作る(MetalはFloat64を扱えない)。
+
+"""
+    moments(fl, lattice, F)
+
+分布 `fl` から密度と速度を求める。Guo forcingに合わせて運動量に `F/2` を加える。
+"""
+@inline function moments(fl::NTuple{Q,T}, lat::AbstractLattice{D,Q}, F::SVector{D,T}) where {D,Q,T}
+    c = velocities(lat)
+    ρ = sum(fl)
+    j = sum(ntuple(q -> fl[q] * c[q], Val(Q))) + F / 2
+    return ρ, j / ρ
+end
+
+"""
+    equilibrium(ρ, u, lattice, q)
+
+方向 `q` の2次の平衡分布。
+"""
+@inline function equilibrium(ρ::T, u::SVector{D,T}, lat::AbstractLattice{D}, q) where {D,T}
+    c = velocities(lat)[q]
+    w = weights(lat, T)[q]
+    cu = sdot(c, u)
+    return w * ρ * (1 + 3 * cu + T(9) / 2 * cu * cu - T(3) / 2 * sdot(u, u))
+end
+
+@inline equilibrium(ρ::T, u::SVector{D,T}, lat::AbstractLattice{D,Q}) where {D,Q,T} =
+    ntuple(q -> equilibrium(ρ, u, lat, q), Val(Q))
+
+# Guoの外力項を、方向反転に対して対称な部分と反対称な部分に分けて返す。
+@inline function guo_source(u::SVector{D,T}, F::SVector{D,T}, lat::AbstractLattice{D}, q) where {D,T}
+    c = velocities(lat)[q]
+    w = weights(lat, T)[q]
+    cF = sdot(c, F)
+    Sp = w * (9 * sdot(c, u) * cF - 3 * sdot(u, F))
+    Sm = w * 3 * cF
+    return Sp, Sm
+end
+
+"""
+    AbstractCollision
+
+衝突演算子。カーネルに渡すのでisbitsでなければならない。
+"""
+abstract type AbstractCollision end
+
+_relaxation_time(ν, τ) =
+    if τ !== nothing && ν === nothing
+        float(τ)
+    elseif ν !== nothing && τ === nothing
+        3 * float(ν) + 0.5
+    else
+        throw(ArgumentError("動粘性係数 ν と緩和時間 τ のどちらか一方を指定してください"))
+    end
+
+"""
+    BGK(; ν) / BGK(; τ)
+
+単一緩和時間の衝突。格子単位の動粘性係数 `ν` か緩和時間 `τ = 3ν + 1/2` で指定する。
+"""
+struct BGK{T<:AbstractFloat} <: AbstractCollision
+    ω::T
+end
+BGK(; ν = nothing, τ = nothing) = BGK(1 / _relaxation_time(ν, τ))
+
+"""
+    TRT(; ν, Λ = 3/16) / TRT(; τ, Λ = 3/16)
+
+二緩和時間の衝突。対称成分の緩和が粘性を決め、反対称成分の緩和は
+magic parameter `Λ` から決まる。`Λ = 3/16` でhalfway bounce-backの壁が
+ちょうど半格子の位置になる。
+"""
+struct TRT{T<:AbstractFloat} <: AbstractCollision
+    ωp::T
+    ωm::T
+end
+function TRT(; ν = nothing, τ = nothing, Λ = 3 / 16)
+    τp = _relaxation_time(ν, τ)
+    τm = Λ / (τp - 0.5) + 0.5
+    return TRT(1 / τp, 1 / τm)
+end
+
+"""格子単位の動粘性係数。"""
+viscosity(op::BGK) = (1 / op.ω - 1 // 2) / 3
+viscosity(op::TRT) = (1 / op.ωp - 1 // 2) / 3
+
+# ユーザーが緩い型で作った演算子を、計算の精度に揃える。
+with_precision(::Type{T}, op::BGK) where {T} = BGK{T}(T(op.ω))
+with_precision(::Type{T}, op::TRT) where {T} = TRT{T}(T(op.ωp), T(op.ωm))
+
+"""
+    collide(op, fl, ρ, u, lattice, F)
+
+衝突後の分布を `NTuple{Q,T}` で返す。
+"""
+function collide end
+
+@inline function collide(op::BGK{T}, fl::NTuple{Q,T}, ρ::T, u::SVector{D,T},
+                         lat::AbstractLattice{D,Q}, F::SVector{D,T}) where {D,Q,T}
+    ω = op.ω
+    return ntuple(Val(Q)) do q
+        Sp, Sm = guo_source(u, F, lat, q)
+        fl[q] - ω * (fl[q] - equilibrium(ρ, u, lat, q)) + (1 - ω / 2) * (Sp + Sm)
+    end
+end
+
+@inline function collide(op::TRT{T}, fl::NTuple{Q,T}, ρ::T, u::SVector{D,T},
+                         lat::AbstractLattice{D,Q}, F::SVector{D,T}) where {D,Q,T}
+    ωp, ωm = op.ωp, op.ωm
+    return ntuple(Val(Q)) do q
+        qb = opposite(q)
+        feq, feqb = equilibrium(ρ, u, lat, q), equilibrium(ρ, u, lat, qb)
+        np = (fl[q] + fl[qb]) / 2 - (feq + feqb) / 2
+        nm = (fl[q] - fl[qb]) / 2 - (feq - feqb) / 2
+        Sp, Sm = guo_source(u, F, lat, q)
+        fl[q] - ωp * np - ωm * nm + (1 - ωp / 2) * Sp + (1 - ωm / 2) * Sm
+    end
+end

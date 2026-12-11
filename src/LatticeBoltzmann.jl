@@ -12,7 +12,7 @@ using StaticArrays: SVector
 
 const KA = KernelAbstractions
 
-export D2Q9, D3Q19, velocities, weights, opposite, nq, spacedim
+export D2Q9, D3Q19, D3Q27, velocities, weights, opposite, nq, spacedim
 export BGK, TRT, viscosity
 export Simulation, step!, macroscopic!, density, velocity, issolid
 export CPU

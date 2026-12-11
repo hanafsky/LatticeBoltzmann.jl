@@ -4,7 +4,7 @@ using Test
 
 # 旧実装のテストはタグ v0.1.0 にある。
 
-const LATTICES = (D2Q9(), D3Q19())
+const LATTICES = (D2Q9(), D3Q19(), D3Q27())
 
 # 平行平板間の流れ。最後の軸の両端を固体にし、壁は固体節点と流体節点の中間にある。
 # 流路幅は H = n - 2、壁からの距離は y = j - 3/2。
@@ -36,7 +36,21 @@ end
         ## 2次までのモーメントの等方性(音速の2乗は1/3)
         @test all(abs(sum(w[q] * c[q][a] for q in 1:Q)) < 1e-15 for a in 1:D)
         @test all(sum(w[q] * c[q][a] * c[q][b] for q in 1:Q) ≈ (a == b) / 3 for a in 1:D, b in 1:D)
+        ## 3次のモーメントは消える
+        @test all(abs(sum(w[q] * c[q][a] * c[q][b] * c[q][d] for q in 1:Q)) < 1e-15
+                  for a in 1:D, b in 1:D, d in 1:D)
+        ## 4次のモーメントは等方的: Σ w c_a c_b c_d c_e = (δab δde + δad δbe + δae δbd) / 9
+        δ(i, j) = i == j
+        @test all(sum(w[q] * c[q][a] * c[q][b] * c[q][d] * c[q][e] for q in 1:Q) ≈
+                  (δ(a, b) * δ(d, e) + δ(a, d) * δ(b, e) + δ(a, e) * δ(b, d)) / 9
+                  for a in 1:D, b in 1:D, d in 1:D, e in 1:D)
+        ## 奇数次のモーメントが厳密に消えるよう、重みは逆向きの対で等しい
+        @test all(w[opposite(q)] == w[q] for q in 1:Q)
+        ## 重みは有理数から作られ、精度を落としても和が1に保たれる
+        @test weights(lat, Rational{Int}) isa NTuple{Q,Rational{Int}}
+        @test sum(weights(lat, Rational{Int})) == 1
         @test weights(lat, Float32) isa NTuple{Q,Float32}
+        @test sum(weights(lat, Float32)) ≈ 1
     end
 
     @testset "平衡分布と衝突 $(nameof(typeof(lat))) $T" for lat in LATTICES, T in (Float32, Float64)
@@ -142,3 +156,5 @@ end
         @test maximum(abs, profile(sim) .- @. g / (2ν) * y * (H - y)) / umax < 1e-2
     end
 end
+
+include("validation.jl")

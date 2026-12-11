@@ -1,0 +1,57 @@
+name: CI
+on:
+  push:
+    branches:
+      - main
+      - rewrite
+  pull_request:
+  workflow_dispatch:
+concurrency:
+  # Cancel superseded runs of the same branch or pull request.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+permissions:
+  # actions: write lets julia-actions/cache delete the old caches it created.
+  actions: write
+  contents: read
+jobs:
+  test:
+    name: Julia ${{ matrix.version }} - ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        version:
+          - '1.10' # LTS, lower bound in Project.toml
+          - '1' # latest stable
+        os:
+          # Linux only: on a private repository macOS minutes count 10x
+          # against the free quota, and macOS is what the tests run on locally.
+          - ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.version }}
+      - uses: julia-actions/cache@v3
+      - uses: julia-actions/julia-buildpkg@v1
+      - uses: julia-actions/julia-runtest@v1
+        with:
+          coverage: false
+  qa:
+    name: QA (Aqua, JET)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1.12' # JET 0.13 needs Julia 1.12+
+      - uses: julia-actions/cache@v3
+      - name: Instantiate QA environment
+        # test/qa/Project.toml has no [sources] entry and Manifest.toml is not
+        # committed, so the package under test has to be dev'd in explicitly.
+        run: julia --project=test/qa -e 'using Pkg; Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate()'
+      - name: Run QA tests
+        run: julia --project=test/qa test/qa/runtests.jl

@@ -17,6 +17,12 @@ struct D2Q9 <: AbstractLattice{2,9} end
 """3次元19速度の格子。"""
 struct D3Q19 <: AbstractLattice{3,19} end
 
+"""
+3次元27速度の格子。静止、軸方向6、面対角12、立方体対角8からなる。
+D3Q19より演算量は多いが、等方性が高い。
+"""
+struct D3Q27 <: AbstractLattice{3,27} end
+
 """格子の空間次元。"""
 spacedim(::AbstractLattice{D}) where {D} = D
 
@@ -58,6 +64,24 @@ velocities(::D3Q19) = (
     SVector(0, 1, -1), SVector(0, -1, 1),
 )
 
+# 最初の19本はD3Q19と同じ並びで、その後ろに立方体対角の8本が続く。
+velocities(::D3Q27) = (
+    SVector(0, 0, 0),
+    SVector(1, 0, 0), SVector(-1, 0, 0),
+    SVector(0, 1, 0), SVector(0, -1, 0),
+    SVector(0, 0, 1), SVector(0, 0, -1),
+    SVector(1, 1, 0), SVector(-1, -1, 0),
+    SVector(1, -1, 0), SVector(-1, 1, 0),
+    SVector(1, 0, 1), SVector(-1, 0, -1),
+    SVector(1, 0, -1), SVector(-1, 0, 1),
+    SVector(0, 1, 1), SVector(0, -1, -1),
+    SVector(0, 1, -1), SVector(0, -1, 1),
+    SVector(1, 1, 1), SVector(-1, -1, -1),
+    SVector(1, 1, -1), SVector(-1, -1, 1),
+    SVector(1, -1, 1), SVector(-1, 1, -1),
+    SVector(-1, 1, 1), SVector(1, -1, -1),
+)
+
 """
     weights(lattice, T)
 
@@ -73,6 +97,11 @@ end
 function weights(::D3Q19, ::Type{T}) where {T}
     a, b, c = T(1) / 3, T(1) / 18, T(1) / 36
     return (a, b, b, b, b, b, b, c, c, c, c, c, c, c, c, c, c, c, c)
+end
+
+function weights(::D3Q27, ::Type{T}) where {T}
+    a, b, c, d = T(8) / 27, T(2) / 27, T(1) / 54, T(1) / 216
+    return (a, b, b, b, b, b, b, c, c, c, c, c, c, c, c, c, c, c, c, d, d, d, d, d, d, d, d)
 end
 
 # 静的ベクトルの内積。LinearAlgebraに依存しないよう自前で持つ。

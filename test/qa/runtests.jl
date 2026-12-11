@@ -3,14 +3,15 @@
 #     julia --project=test/qa test/qa/runtests.jl
 
 using LatticeBoltzmann
-using LatticeBoltzmann: pull, moments, collide, with_precision, SVector
+using LatticeBoltzmann: pull, moments, collide, with_precision, SVector, StaticWalls, MovingWalls
 using Test
 using JET
 using Aqua
 
 # カーネルの中身(節点1つ分の更新)。`@kernel` の殻を除いた普通の関数として調べる。
-function node_update(f, flags, u, lat, op, F, I)
-    fl = pull(f, flags, u, lat, I)
+# 壁が静止している場合と動く場合で pull の形が違うので、両方を調べる。
+function node_update(walls, f, flags, u, lat, op, F, I)
+    fl = pull(walls, f, flags, u, lat, I)
     ρ, v = moments(fl, lat, F)
     return collide(op, fl, ρ, v, lat, F)
 end
@@ -24,8 +25,9 @@ end
         JET.test_package(LatticeBoltzmann; target_modules = (LatticeBoltzmann,))
     end
 
-    @testset "JET: 節点更新 $(nameof(typeof(lat))) $(nameof(typeof(op))) $T" for
-        lat in (D2Q9(), D3Q19()), op in (BGK(τ = 0.8), TRT(τ = 0.8)), T in (Float32, Float64)
+    @testset "JET: 節点更新 $(nameof(typeof(lat))) $(nameof(typeof(op))) $T $(nameof(typeof(walls)))" for
+        lat in (D2Q9(), D3Q19(), D3Q27()), op in (BGK(τ = 0.8), TRT(τ = 0.8)),
+        T in (Float32, Float64), walls in (StaticWalls(), MovingWalls())
 
         D, Q = spacedim(lat), nq(lat)
         dims = ntuple(_ -> 4, D)
@@ -38,19 +40,23 @@ end
         I = CartesianIndex(ntuple(_ -> 2, D))
 
         ## 型が確定していて動的ディスパッチが無いこと
-        @test_opt node_update(f, flags, u, lat, opT, F, I)
-        @test_call node_update(f, flags, u, lat, opT, F, I)
+        @test_opt node_update(walls, f, flags, u, lat, opT, F, I)
+        @test_call node_update(walls, f, flags, u, lat, opT, F, I)
         ## 精度が保たれ、アロケーションが無いこと
-        @test node_update(f, flags, u, lat, opT, F, I) isa NTuple{Q,T}
-        node_update(f, flags, u, lat, opT, F, I)
-        @test (@allocated node_update(f, flags, u, lat, opT, F, I)) == 0
+        @test node_update(walls, f, flags, u, lat, opT, F, I) isa NTuple{Q,T}
+        node_update(walls, f, flags, u, lat, opT, F, I)
+        @test (@allocated node_update(walls, f, flags, u, lat, opT, F, I)) == 0
     end
 
     @testset "step! のアロケーション" begin
         ## 計測を関数に包み、同じ呼び出しで一度ウォームアップしてから測る
         allocated(sim, n) = (step!(sim, n); @allocated step!(sim, n))
-        for lat in (D2Q9(), D3Q19()), T in (Float32, Float64)
-            sim = Simulation(lat, ntuple(_ -> 8, spacedim(lat)); collision = TRT(ν = 0.1), T)
+        for lat in (D2Q9(), D3Q19(), D3Q27()), T in (Float32, Float64), U in (0, 0.05)
+            D = spacedim(lat)
+            sim = Simulation(lat, ntuple(_ -> 8, D); collision = TRT(ν = 0.1), T,
+                             solid = (I...) -> I[end] == 1,
+                             wall_velocity = (I...) -> (U, ntuple(_ -> 0, D - 1)...))
+            @test sim.moving_walls == (U != 0)
             allocated(sim, 10)
             @test allocated(sim, 10) == 0
         end

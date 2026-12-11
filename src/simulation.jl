@@ -16,6 +16,12 @@
 
 領域の端は周期的につながる。周期でない境界は固体節点で作る。壁の位置は
 固体節点と流体節点の中間になる。
+
+初期場は平衡分布で与える。内部では衝突後の分布として持つので、一様でない初期速度を
+与えた場合、構築直後の `velocity(sim)` は与えた場から1ステップ分ずれる。
+
+壁が動くかどうかは構築時の `wall_velocity` で決まる。構築後に `sim.u` を書き換えて
+壁を動かすことはできない。
 """
 mutable struct Simulation{D,Q,T<:AbstractFloat,L<:AbstractLattice{D,Q},C<:AbstractCollision,B,
                           AF<:AbstractArray{T},AG<:AbstractArray{UInt8,D},AR<:AbstractArray{T,D}}
@@ -28,6 +34,8 @@ mutable struct Simulation{D,Q,T<:AbstractFloat,L<:AbstractLattice{D,Q},C<:Abstra
     const flags::AG
     const ρ::AR
     const u::AF
+    ## 動く壁があるか。構築時の壁の速度から決まり、カーネルの形を選ぶ(kernels.jl)。
+    const moving_walls::Bool
     nsteps::Int
 end
 
@@ -48,6 +56,7 @@ function Simulation(lattice::AbstractLattice{D,Q}, dims; collision::AbstractColl
     ρ = Array{T}(undef, sz)
     u = zeros(T, sz..., D)
     f = Array{T}(undef, sz..., Q)
+    moving_walls = false
     for I in CartesianIndices(sz)
         issolid = solid !== nothing && _at(solid, I)
         ρ[I] = issolid ? one(T) : T(_at(density, I))
@@ -60,6 +69,7 @@ function Simulation(lattice::AbstractLattice{D,Q}, dims; collision::AbstractColl
         u[I, :] .= vI
         if issolid
             flags[I] = SOLID
+            moving_walls |= !iszero(vI)
             f[I, :] .= weights(lattice, T)
         else
             f[I, :] .= equilibrium(ρ[I], vI, lattice)
@@ -67,13 +77,13 @@ function Simulation(lattice::AbstractLattice{D,Q}, dims; collision::AbstractColl
     end
 
     return _simulation(lattice, with_precision(T, collision), SVector{D,T}(force), backend,
-                       f, flags, ρ, u)
+                       f, flags, ρ, u, moving_walls)
 end
 
 # 関数バリア: ここから先は型が確定している。
 function _simulation(lattice::L, collision::C, force::SVector{D,T}, backend::B,
                      fh::Array{T}, flagsh::Array{UInt8,D}, ρh::Array{T,D},
-                     uh::Array{T}) where {D,Q,T,L<:AbstractLattice{D,Q},C,B}
+                     uh::Array{T}, moving_walls::Bool) where {D,Q,T,L<:AbstractLattice{D,Q},C,B}
     f = KA.allocate(backend, T, size(fh))
     ftmp = KA.allocate(backend, T, size(fh))
     flags = KA.allocate(backend, UInt8, size(flagsh))
@@ -85,7 +95,7 @@ function _simulation(lattice::L, collision::C, force::SVector{D,T}, backend::B,
     copyto!(ρ, ρh)
     copyto!(u, uh)
     return Simulation{D,Q,T,L,C,B,typeof(f),typeof(flags),typeof(ρ)}(
-        lattice, collision, force, backend, f, ftmp, flags, ρ, u, 0)
+        lattice, collision, force, backend, f, ftmp, flags, ρ, u, moving_walls, 0)
 end
 
 Base.size(sim::Simulation) = size(sim.flags)
@@ -103,16 +113,22 @@ end
 `n` ステップ進める。
 """
 function step!(sim::Simulation, n::Integer = 1)
+    ## 壁の扱いは型で選ぶ。ここで分けておけば、その先は型が確定している。
+    sim.moving_walls ? _step!(sim, MovingWalls(), n) : _step!(sim, StaticWalls(), n)
+    return sim
+end
+
+function _step!(sim::Simulation, walls, n::Integer)
     kernel! = stream_collide_kernel!(sim.backend)
     nd = size(sim.flags)
     for _ in 1:n
-        kernel!(sim.ftmp, sim.f, sim.flags, sim.u, sim.lattice, sim.collision, sim.force;
+        kernel!(sim.ftmp, sim.f, sim.flags, sim.u, sim.lattice, sim.collision, sim.force, walls;
                 ndrange = nd)
         sim.f, sim.ftmp = sim.ftmp, sim.f
     end
     KA.synchronize(sim.backend)
     sim.nsteps += n
-    return sim
+    return nothing
 end
 
 """
@@ -121,10 +137,15 @@ end
 流体節点の密度と速度を計算して `sim.ρ` と `sim.u` に書き込む。
 """
 function macroscopic!(sim::Simulation)
-    macroscopic_kernel!(sim.backend)(sim.ρ, sim.u, sim.f, sim.flags, sim.lattice, sim.force;
+    sim.moving_walls ? _macroscopic!(sim, MovingWalls()) : _macroscopic!(sim, StaticWalls())
+    return sim
+end
+
+function _macroscopic!(sim::Simulation, walls)
+    macroscopic_kernel!(sim.backend)(sim.ρ, sim.u, sim.f, sim.flags, sim.lattice, sim.force, walls;
                                      ndrange = size(sim.flags))
     KA.synchronize(sim.backend)
-    return sim
+    return nothing
 end
 
 """

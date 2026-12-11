@@ -1,0 +1,89 @@
+# GPUバックエンドのテスト。GPUのあるマシンで手動で走らせる(CIでは走らない)。
+#
+# 物理的な正しさは本体のテスト(test/runtests.jl、CPU)が解析解と比べて確かめている。
+# ここでは同じ計算をGPUで走らせ、CPUのFloat32の結果と一致することを確かめる。
+#
+# バックエンドは環境変数 `LBM_TEST_BACKEND`(`Metal` か `CUDA`)で選ぶ。既定はmacOSでMetal、
+# それ以外でCUDA。そのパッケージと LatticeBoltzmann が入った環境から include する。
+
+using LatticeBoltzmann
+using Test
+
+const BACKEND_NAME = get(ENV, "LBM_TEST_BACKEND", Sys.isapple() ? "Metal" : "CUDA")
+@eval using $(Symbol(BACKEND_NAME))
+const GPU = getfield(@__MODULE__, Symbol(BACKEND_NAME, "Backend"))()
+
+# 演算の順序はCPUとGPUで同じだが、積和の融合(FMA)の有無まではそろえられないので、
+# 一致は丸め誤差の範囲で見る。速度の代表値に対する相対差で測る。
+const RTOL = 1.0f-5
+
+function both(lattice, dims; nsteps, kwargs...)
+    run(backend) = step!(Simulation(lattice, dims; T = Float32, backend, kwargs...), nsteps)
+    return run(CPU()), run(GPU)
+end
+
+function compare(cpu, gpu)
+    uc, ug = velocity(cpu), velocity(gpu)
+    ρc, ρg = density(cpu), density(gpu)
+    scale = maximum(abs, uc)
+    return maximum(abs, uc .- ug) / scale, maximum(abs, ρc .- ρg)
+end
+
+@testset "$BACKEND_NAME" begin
+    @testset "結果の配列はホストに戻る" begin
+        sim = Simulation(D2Q9(), (8, 8); collision = BGK(ν = 0.1), backend = GPU)
+        @test eltype(sim) == Float32
+        @test !(sim.f isa Array)
+        @test velocity(step!(sim, 2)) isa Array{Float32,3}
+        @test density(sim) isa Array{Float32,2}
+        @test issolid(sim) isa AbstractArray{Bool,2}
+    end
+
+    @testset "流路 $(nameof(typeof(lat))) $(nameof(typeof(op))) U = $U" for
+        lat in (D2Q9(), D3Q19(), D3Q27()), op in (BGK(τ = 0.9), TRT(τ = 0.8)), U in (0.0, 0.05)
+
+        ## 体積力で駆動し、上の壁を速度 U で動かす。U = 0 は静止壁用のカーネルを通る
+        D, n = spacedim(lat), 18
+        dims = (ntuple(_ -> 4, D - 1)..., n)
+        cpu, gpu = both(lat, dims; nsteps = 2000, collision = op,
+                        force = ntuple(d -> d == 1 ? 1e-5 : 0, D),
+                        solid = (I...) -> I[end] == 1 || I[end] == n,
+                        wall_velocity = (I...) -> ntuple(d -> d == 1 && I[end] == n ? U : 0.0, D))
+        @test cpu.moving_walls == gpu.moving_walls == (U != 0)
+        du, dρ = compare(cpu, gpu)
+        @test du < RTOL
+        @test dρ < RTOL
+    end
+
+    @testset "Taylor-Green $(nameof(typeof(op)))" for op in (BGK(ν = 0.05), TRT(ν = 0.05))
+        ## 壁のない周期領域で、一様でない初期場から
+        N, u0 = 64, 0.02
+        k = 2π / N
+        cpu, gpu = both(D2Q9(), (N, N); nsteps = 1000, collision = op,
+                        density = (i, j) -> 1 - 3 * u0^2 / 4 * (cos(2k * (i - 1)) + cos(2k * (j - 1))),
+                        velocity = (i, j) -> (-u0 * cos(k * (i - 1)) * sin(k * (j - 1)),
+                                              u0 * sin(k * (i - 1)) * cos(k * (j - 1))))
+        du, dρ = compare(cpu, gpu)
+        @test du < RTOL
+        @test dρ < RTOL
+    end
+
+    @testset "3Dの障害物まわりの流れ" begin
+        ## 壁が格子に沿わない形(球)と周期境界の組み合わせ
+        dims = (32, 24, 24)
+        sphere = (i, j, k) -> (i - 10)^2 + (j - 12.5)^2 + (k - 12.5)^2 < 5^2
+        cpu, gpu = both(D3Q19(), dims; nsteps = 500, collision = TRT(ν = 0.05),
+                        force = (1e-5, 0, 0), solid = sphere)
+        du, dρ = compare(cpu, gpu)
+        @test du < RTOL
+        @test dρ < RTOL
+        @test issolid(gpu) == issolid(cpu)
+    end
+
+    @testset "Float64 を扱えないバックエンドではエラーになる" begin
+        if BACKEND_NAME == "Metal"
+            @test_throws Exception step!(Simulation(D2Q9(), (8, 8); collision = BGK(ν = 0.1),
+                                                    T = Float64, backend = GPU))
+        end
+    end
+end

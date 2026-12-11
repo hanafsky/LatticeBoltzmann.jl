@@ -148,6 +148,22 @@ end
         @test maximum(abs, profile(sim) .- U .* y ./ H) / U < 1e-10
     end
 
+    @testset "構築直後の場は与えた初期場" begin
+        ## 外力があっても、非平衡部分を与えても、密度と速度は与えた値のまま
+        N, k = 16, 2π / 16
+        ρ0 = (i, j) -> 1 + 0.01 * cos(k * (i - 1))
+        u0 = (i, j) -> (0.02 * sin(k * (j - 1)), 0.01 * cos(k * (i - 1)))
+        for op in (BGK(ν = 0.1), TRT(ν = 0.1)), nonequilibrium in (true, false)
+            sim = Simulation(D2Q9(), (N, N); collision = op, T = Float64, force = (1e-3, -2e-3),
+                             density = ρ0, velocity = u0, nonequilibrium)
+            @test sim.nsteps == 0
+            @test density(sim) ≈ [ρ0(i, j) for i in 1:N, j in 1:N] rtol = 1e-13
+            u = velocity(sim)
+            @test u[:, :, 1] ≈ [u0(i, j)[1] for i in 1:N, j in 1:N] rtol = 1e-12
+            @test u[:, :, 2] ≈ [u0(i, j)[2] for i in 1:N, j in 1:N] rtol = 1e-12
+        end
+    end
+
     @testset "Float32" begin
         n, umax, op = 18, 0.05, TRT(τ = 0.8)
         H, ν = n - 2, viscosity(op)

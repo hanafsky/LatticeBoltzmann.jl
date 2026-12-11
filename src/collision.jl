@@ -90,6 +90,10 @@ end
 viscosity(op::BGK) = (1 / op.ω - 1 // 2) / 3
 viscosity(op::TRT) = (1 / op.ωp - 1 // 2) / 3
 
+# せん断応力(分布の非平衡部分のうち粘性を担う成分)の緩和率。
+shear_relaxation(op::BGK) = op.ω
+shear_relaxation(op::TRT) = op.ωp
+
 # ユーザーが緩い型で作った演算子を、計算の精度に揃える。
 with_precision(::Type{T}, op::BGK) where {T} = BGK{T}(T(op.ω))
 with_precision(::Type{T}, op::TRT) where {T} = TRT{T}(T(op.ωp), T(op.ωm))

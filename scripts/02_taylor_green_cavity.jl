@@ -10,7 +10,6 @@
 # 描画パッケージは入れていないので、結果は表で出す。
 
 using LatticeBoltzmann
-using LatticeBoltzmann: equilibrium, SVector
 
 # ## Taylor-Green減衰渦
 #
@@ -40,35 +39,10 @@ end
 
 # ### 初期化
 #
-# `Simulation` のコンストラクタは平衡分布で初期化する。これには2つのずれがある。
-#
-# - 非平衡部分が無い。Chapman-Enskog展開の1次の非平衡部分は
-#   ``f_q^{neq} = -3 \tau w_q \rho \, (c_q c_q : \nabla u) = -3 \tau w_q \rho \, a \, (c_{qx}^2 - c_{qy}^2)``
-# - `sim.f` が持つのは衝突後の分布で、`velocity(sim)` も次のステップも、それを1回流してから
-#   モーメントを取る。つまり入れた分布は「時刻 -1 の衝突後」として扱われ、
-#   時刻 0 の場を入れると1ステップ分だけ時刻がずれる
-#
-# そこで、時刻 t = -1 の解析解から作った衝突後の分布 ``f^{eq} + (1 - \omega) f^{neq}`` で
-# `sim.f` を上書きする関数を用意する。こうすると n ステップ後の `velocity(sim)` が時刻 n の場になる。
-
-function set_taylor_green!(sim, u0, ν)
-    lat = sim.lattice
-    N = size(sim)[1]
-    T = eltype(sim)
-    c, w = velocities(lat), weights(lat, T)
-    τ = 3ν + 1 / 2
-    f = Array(sim.f)
-    for j in 1:N, i in 1:N
-        s = taylor_green(N, u0, ν, i, j, -1)
-        feq = equilibrium(T(s.ρ - 1), SVector{2,T}(s.u, s.v), lat) # 重みを引いた形
-        for q in 1:nq(lat)
-            fneq = -3τ * w[q] * s.ρ * s.a * (c[q][1]^2 - c[q][2]^2)
-            f[i, j, q] = feq[q] + (1 - 1 / τ) * fneq
-        end
-    end
-    copyto!(sim.f, f)
-    return sim
-end
+# `Simulation` は初期の密度と速度から平衡分布を作り、既定ではさらに初期速度の勾配(中心差分)から
+# Chapman-Enskog展開の1次の非平衡部分
+# ``f_q^{neq} = -3 \tau w_q \rho \, (c_q c_q - I/3) : \nabla u``
+# を足す。`nonequilibrium = false` を渡すと平衡分布だけで始まる。両方を比べる。
 
 # 時刻 t = nsteps での速度の相対L2誤差。
 
@@ -76,8 +50,7 @@ function taylor_green_error(N; ν, u0, nsteps, collision, nonequilibrium = true)
     init = (i, j) -> taylor_green(N, u0, ν, i, j, 0)
     sim = Simulation(D2Q9(), (N, N); collision, T = Float64,
                      density = (i, j) -> init(i, j).ρ,
-                     velocity = (i, j) -> (init(i, j).u, init(i, j).v))
-    nonequilibrium && set_taylor_green!(sim, u0, ν)
+                     velocity = (i, j) -> (init(i, j).u, init(i, j).v), nonequilibrium)
     step!(sim, nsteps)
     u = velocity(sim)
     num = den = 0.0
@@ -111,24 +84,24 @@ function convergence_table(label; ν, u0N, collision, nonequilibrium, Ns = (16, 
     println()
 end
 
-# まずコンストラクタの平衡分布による初期化のまま。
+# まず平衡分布だけで初期化する。
 
 for (name, op) in (("BGK", BGK(ν = 0.05)), ("TRT Λ=3/16", TRT(ν = 0.05)))
     convergence_table("$name 平衡分布で初期化"; ν = 0.05, u0N = 0.16, collision = op,
                       nonequilibrium = false)
 end
 
-# 比はきれいに4になる。初期の非平衡部分の欠落も1ステップの時刻のずれも、拡散スケーリングでは
-# 格子幅の2乗の誤差なので、次数は壊れない。ただし誤差の係数は大きい。
+# 比はきれいに4になる。初期の非平衡部分の欠落は、拡散スケーリングでは格子幅の2乗の誤差
+# なので、次数は壊れない。ただし誤差の係数は大きい。
 #
-# 次に、非平衡部分を含めて初期化する。
+# 次に、非平衡部分を含めて初期化する(既定)。
 
 for (name, op) in (("BGK", BGK(ν = 0.05)), ("TRT Λ=3/16", TRT(ν = 0.05)))
     convergence_table("$name 非平衡部分を含めて初期化"; ν = 0.05, u0N = 0.16, collision = op,
                       nonequilibrium = true)
 end
 
-# 次数は2のまま、誤差がBGKで30倍以上、TRTで4倍ほど小さくなる。
+# 次数は2のまま、誤差がBGKで約20分の1、TRTで約半分になる。
 #
 # 誤差が小さくなると、残った音波の成分(初期の密度場に含まれる O(Ma²) の不整合が励起する)が
 # 見えてくる。音波は時間的に振動するので、Mach数が高いと比が4のまわりで揺れる。

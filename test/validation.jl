@@ -2,7 +2,6 @@
 # test/runtests.jl の末尾から読み込まれる。単独で `include` しても動く。
 
 using LatticeBoltzmann
-using LatticeBoltzmann: equilibrium, SVector
 using Test
 
 # ---------------------------------------------------------------------------------------
@@ -29,42 +28,14 @@ function taylor_green(N, u0, ν, i, j, t)
     return (; ρ, u, v, a)
 end
 
-# `Simulation` のコンストラクタは平衡分布でしか初期化できないので、非平衡部分を足した分布で
-# `sim.f` を上書きする。Chapman-Enskog展開の1次の非平衡部分は
-#
-#   f_q^neq = -3 τ w_q ρ (c_q c_q : ∇u) = -3 τ w_q ρ a (c_qx² - c_qy²)
-#
-# `sim.f` が持つのは衝突後の分布で、`velocity(sim)` や次のステップはそれを1回流してから
-# モーメントを取る。そこで時刻 t = -1 の衝突後の分布 f^eq + (1 - ω) f^neq を入れておくと、
-# n ステップ後の `velocity(sim)` が時刻 t = n の場になる。
-function set_taylor_green!(sim, u0, ν)
-    lat = sim.lattice
-    N = size(sim)[1]
-    T = eltype(sim)
-    c, w = velocities(lat), weights(lat, T)
-    τ = 3ν + 1 / 2
-    f = Array(sim.f)
-    for j in 1:N, i in 1:N
-        s = taylor_green(N, u0, ν, i, j, -1)
-        feq = equilibrium(T(s.ρ - 1), SVector{2,T}(s.u, s.v), lat) # 重みを引いた形
-        for q in 1:nq(lat)
-            fneq = -3τ * w[q] * s.ρ * s.a * (c[q][1]^2 - c[q][2]^2)
-            f[i, j, q] = feq[q] + (1 - 1 / τ) * fneq
-        end
-    end
-    copyto!(sim.f, f)
-    return sim
-end
-
-# 時刻 t = nsteps での速度の相対L2誤差。`nonequilibrium = false` ならコンストラクタの
-# 平衡分布による初期化のまま走らせる。
+# 時刻 t = nsteps での速度の相対L2誤差。`nonequilibrium = false` なら平衡分布だけで
+# 初期化して走らせる。
 function taylor_green_error(N; ν, u0, nsteps, collision = BGK(; ν), nonequilibrium = true,
                             T = Float64)
     init = (i, j) -> taylor_green(N, u0, ν, i, j, 0)
     sim = Simulation(D2Q9(), (N, N); collision, T,
                      density = (i, j) -> init(i, j).ρ,
-                     velocity = (i, j) -> (init(i, j).u, init(i, j).v))
-    nonequilibrium && set_taylor_green!(sim, u0, ν)
+                     velocity = (i, j) -> (init(i, j).u, init(i, j).v), nonequilibrium)
     step!(sim, nsteps)
     u = velocity(sim)
     num = den = 0.0
@@ -134,19 +105,19 @@ end
         ν = viscosity(op)
         tg(N; kwargs...) = taylor_green_error(N; ν, u0 = 0.16 / N, nsteps = N^2 ÷ 4, collision = op, kwargs...)
 
-        ## コンストラクタの平衡分布による初期化のまま。初期の非平衡部分の欠落と、最初の
-        ## streamingによる1ステップ分の時刻のずれが誤差に乗るが、どちらも格子幅の2乗で減る
+        ## 平衡分布だけで初期化。初期の非平衡部分の欠落が誤差に乗るが、格子幅の2乗で減る
         plain = map(N -> tg(N; nonequilibrium = false), (16, 32, 64))
         @test plain[1] < 5e-2
         @test 3.9 < plain[1] / plain[2] < 4.1
         @test 3.9 < plain[2] / plain[3] < 4.1
 
-        ## 非平衡部分を含めて初期化すると、次数は同じまま誤差が数分の1以下になる。
-        ## 残る誤差には音波の成分が混ざって係数が揺れるので、比の許容幅は広めに取る
+        ## 既定の初期化(速度の勾配から非平衡部分も与える)では、次数は同じまま誤差が小さくなる
+        ## (BGKで約1/18、TRTで約1/2)。残る誤差には音波の成分が混ざって係数が揺れるので、
+        ## 比の許容幅は広めに取る
         errs = map(tg, (32, 64, 128))
-        @test errs[1] < plain[2] / 3
-        @test errs[2] < plain[3] / 3
-        @test 3.8 < errs[1] / errs[2] < 4.3
+        @test errs[1] < plain[2] / 2
+        @test errs[2] < plain[3] / 2
+        @test 3.8 < errs[1] / errs[2] < 4.6
         @test 3.8 < errs[2] / errs[3] < 4.3
     end
 

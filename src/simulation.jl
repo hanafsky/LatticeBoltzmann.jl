@@ -13,12 +13,15 @@
 - `wall_velocity`: 固体節点の壁の速度。添字を受けて長さ `D` のタプルを返す関数
 - `density = 1`: 初期密度。数か、添字を受ける関数
 - `velocity`: 初期速度。添字を受けて長さ `D` のタプルを返す関数
+- `nonequilibrium = true`: 初期速度の勾配から分布の非平衡部分を与えるか
 
 領域の端は周期的につながる。周期でない境界は固体節点で作る。壁の位置は
 固体節点と流体節点の中間になる。
 
-初期場は平衡分布で与える。内部では衝突後の分布として持つので、一様でない初期速度を
-与えた場合、構築直後の `velocity(sim)` は与えた場から1ステップ分ずれる。
+構築直後の `density(sim)` と `velocity(sim)` は与えた初期場に一致し、`n` ステップ後には
+時刻 `n` の場を返す。`nonequilibrium = true`(既定)では、初期速度の勾配(中心差分)から
+分布の非平衡部分も与えるので、初期のせん断応力が初期速度場と整合する。`false` では
+平衡分布だけで始める。
 
 壁が動くかどうかは構築時の `wall_velocity` で決まる。構築後に `sim.u` を書き換えて
 壁を動かすことはできない。
@@ -46,7 +49,7 @@ _at(x, I) = x(Tuple(I)...)
 function Simulation(lattice::AbstractLattice{D,Q}, dims; collision::AbstractCollision,
                     T::Type{<:AbstractFloat} = Float32, backend = CPU(),
                     force = ntuple(_ -> 0, Val(D)), solid = nothing, wall_velocity = nothing,
-                    density = 1, velocity = nothing) where {D,Q}
+                    density = 1, velocity = nothing, nonequilibrium::Bool = true) where {D,Q}
     length(dims) == D || throw(ArgumentError("dims の長さは格子の次元 $D と一致させてください"))
     length(force) == D || throw(ArgumentError("force の長さは格子の次元 $D と一致させてください"))
     sz = ntuple(d -> Int(dims[d]), Val(D))
@@ -77,8 +80,48 @@ function Simulation(lattice::AbstractLattice{D,Q}, dims; collision::AbstractColl
         end
     end
 
-    return _simulation(lattice, with_precision(T, collision), SVector{D,T}(force), backend,
-                       f, flags, ρ, u, moving_walls)
+    op, F = with_precision(T, collision), SVector{D,T}(force)
+    _to_postcollision!(f, u, flags, lattice, op, F, nonequilibrium && velocity !== nothing)
+    return _simulation(lattice, op, F, backend, f, flags, ρ, u, moving_walls)
+end
+
+# 節点 `I` での速度の勾配 `g[a] = ∂u/∂x_a` を中心差分で求める。領域の端は周期で折り返す。
+# 差分が固体節点にかかる方向は(壁の位置が半格子ずれていて差分が合わないので)ゼロとする。
+function _velocity_gradient(u::Array{T}, flags::Array{UInt8,D}, I::CartesianIndex{D}) where {T,D}
+    sz = size(flags)
+    return ntuple(Val(D)) do a
+        e = SVector{D,Int}(ntuple(d -> Int(d == a), Val(D)))
+        Ip, Im = upstream(I, -e, sz), upstream(I, e, sz)
+        if flags[Ip] == FLUID && flags[Im] == FLUID
+            (node_velocity(u, Ip, T) - node_velocity(u, Im, T)) / 2
+        else
+            zero(SVector{D,T})
+        end
+    end
+end
+
+# 平衡分布で埋めた `f` を、内部で持つ形(時刻0の衝突後の分布)に直す。
+#
+# - 衝突は運動量を `F` だけ増やす。衝突後の運動量が `ρu + F/2` になるよう1次の項を足す。
+#   こうすると `velocity(sim)` が構築直後に与えた速度を返す(kernels.jl の `macroscopic!`)。
+# - `nonequilibrium` なら、Chapman-Enskog展開の1次の非平衡部分
+#   `f¹_q = -3 τ w_q ρ (c_q c_q - I/3) : ∇u` を衝突させたもの `(1 - ω) f¹_q` を足す。
+function _to_postcollision!(f::Array{T}, u::Array{T}, flags::Array{UInt8,D},
+                            lattice::AbstractLattice{D,Q}, op, F::SVector{D,T},
+                            nonequilibrium::Bool) where {T,D,Q}
+    c, w = velocities(lattice), weights(lattice, T)
+    ω = shear_relaxation(op)
+    for I in CartesianIndices(flags)
+        flags[I] == FLUID || continue
+        ρI = node_density(f, I, Val(Q))
+        g = nonequilibrium ? _velocity_gradient(u, flags, I) : ntuple(_ -> zero(SVector{D,T}), Val(D))
+        divu = sum(ntuple(a -> g[a][a], Val(D)))
+        for q in 1:Q
+            cgc = sum(ntuple(a -> c[q][a] * sdot(c[q], g[a]), Val(D)))
+            f[I, q] += w[q] * (3 * sdot(c[q], F) / 2 - (1 - ω) / ω * 3 * ρI * (cgc - divu / 3))
+        end
+    end
+    return f
 end
 
 # 関数バリア: ここから先は型が確定している。
@@ -138,15 +181,10 @@ end
 流体節点の密度と速度を計算して `sim.ρ` と `sim.u` に書き込む。
 """
 function macroscopic!(sim::Simulation)
-    sim.moving_walls ? _macroscopic!(sim, MovingWalls()) : _macroscopic!(sim, StaticWalls())
-    return sim
-end
-
-function _macroscopic!(sim::Simulation, walls)
-    macroscopic_kernel!(sim.backend)(sim.ρ, sim.u, sim.f, sim.flags, sim.lattice, sim.force, walls;
+    macroscopic_kernel!(sim.backend)(sim.ρ, sim.u, sim.f, sim.flags, sim.lattice, sim.force;
                                      ndrange = size(sim.flags))
     KA.synchronize(sim.backend)
-    return nothing
+    return sim
 end
 
 """

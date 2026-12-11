@@ -118,10 +118,14 @@ end
 end
 
 # 流体節点の密度と速度を書き出す。固体節点の `u`(壁の速度)には触れない。
-@inline function macroscopic!(ρ, u, f, flags, lat, F, walls, I)
+#
+# `f` が持つのは衝突後の分布。衝突は質量を変えず、運動量を `F` だけ増やす。Guo forcingの速度は
+# 衝突前の運動量に `F/2` を足したものなので、衝突後の運動量から `F/2` を引けば同じ値になる。
+# したがって隣を読まずにその節点だけで、同じ時刻の密度と速度が求まる。
+@inline function macroscopic!(ρ, u, f, flags, lat::AbstractLattice{D,Q}, F, I) where {D,Q}
     if @inbounds(flags[I]) == FLUID
-        fl = pull(walls, f, flags, u, lat, I)
-        δρ, v = moments(fl, lat, F)
+        fl = ntuple(q -> @inbounds(f[I, q]), Val(Q))
+        δρ, v = moments(fl, lat, -F)
         @inbounds ρ[I] = 1 + δρ
         store_velocity!(u, I, v)
     end
@@ -138,7 +142,7 @@ end
     stream_collide!(fnew, f, flags, u, lat, op, F, walls, I)
 end
 
-@kernel inbounds = true function macroscopic_kernel!(ρ, u, @Const(f), @Const(flags), lat, F, walls)
+@kernel inbounds = true function macroscopic_kernel!(ρ, u, @Const(f), @Const(flags), lat, F)
     I = @index(Global, Cartesian)
-    macroscopic!(ρ, u, f, flags, lat, F, walls, I)
+    macroscopic!(ρ, u, f, flags, lat, F, I)
 end

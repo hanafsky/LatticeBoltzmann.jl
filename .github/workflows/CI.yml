@@ -26,9 +26,10 @@ jobs:
           - '1.10' # LTS, lower bound in Project.toml
           - '1' # latest stable
         os:
-          # Linux only: on a private repository macOS minutes count 10x
-          # against the free quota, and macOS is what the tests run on locally.
           - ubuntu-latest
+        include:
+          - version: '1'
+            os: macos-latest # Apple Silicon
     steps:
       - uses: actions/checkout@v7
       - uses: julia-actions/setup-julia@v3

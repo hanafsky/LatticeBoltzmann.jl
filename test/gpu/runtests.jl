@@ -39,13 +39,15 @@ end
         @test issolid(sim) isa AbstractArray{Bool,2}
     end
 
-    @testset "流路 $(nameof(typeof(lat))) $(nameof(typeof(op))) U = $U" for
-        lat in (D2Q9(), D3Q19(), D3Q27()), op in (BGK(τ = 0.9), TRT(τ = 0.8)), U in (0.0, 0.05)
+    @testset "流路 $(nameof(typeof(lat))) $(nameof(typeof(op))) U = $U $(nameof(typeof(streaming)))" for
+        lat in (D2Q9(), D3Q19(), D3Q27()), op in (BGK(τ = 0.9), TRT(τ = 0.8)), U in (0.0, 0.05),
+        streaming in (TwoGrid(), EsotericPull())
 
         ## 体積力で駆動し、上の壁を速度 U で動かす。U = 0 は静止壁用のカーネルを通る
         D, n = spacedim(lat), 18
         dims = (ntuple(_ -> 4, D - 1)..., n)
-        cpu, gpu = both(lat, dims; nsteps = 2000, collision = op,
+        ## ステップ数を奇数にして、EsotericPull の偶数・奇数両方の配置から巨視量を取る
+        cpu, gpu = both(lat, dims; nsteps = 2001, collision = op, streaming,
                         force = ntuple(d -> d == 1 ? 1e-5 : 0, D),
                         solid = (I...) -> I[end] == 1 || I[end] == n,
                         wall_velocity = (I...) -> ntuple(d -> d == 1 && I[end] == n ? U : 0.0, D))
@@ -72,7 +74,7 @@ end
         ## 壁が格子に沿わない形(球)と周期境界の組み合わせ
         dims = (32, 24, 24)
         sphere = (i, j, k) -> (i - 10)^2 + (j - 12.5)^2 + (k - 12.5)^2 < 5^2
-        cpu, gpu = both(D3Q19(), dims; nsteps = 500, collision = TRT(ν = 0.05),
+        cpu, gpu = both(D3Q19(), dims; nsteps = 500, collision = TRT(ν = 0.05), streaming = EsotericPull(),
                         force = (1e-5, 0, 0), solid = sphere)
         du, dρ = compare(cpu, gpu)
         @test du < RTOL

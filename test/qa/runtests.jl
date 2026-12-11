@@ -4,6 +4,7 @@
 
 using LatticeBoltzmann
 using LatticeBoltzmann: pull, moments, collide, with_precision, SVector, StaticWalls, MovingWalls
+using LatticeBoltzmann: esoteric_step!
 using Test
 using JET
 using Aqua
@@ -46,19 +47,30 @@ end
         @test node_update(walls, f, flags, u, lat, opT, F, I) isa NTuple{Q,T}
         node_update(walls, f, flags, u, lat, opT, F, I)
         @test (@allocated node_update(walls, f, flags, u, lat, opT, F, I)) == 0
+
+        ## 配列をその場で書き換えるstreaming。偶数ステップと奇数ステップは別の関数になる
+        for par in (Val(false), Val(true))
+            @test_opt esoteric_step!(f, flags, u, lat, opT, F, walls, I, par)
+            @test_call esoteric_step!(f, flags, u, lat, opT, F, walls, I, par)
+            esoteric_step!(f, flags, u, lat, opT, F, walls, I, par)
+            @test (@allocated esoteric_step!(f, flags, u, lat, opT, F, walls, I, par)) == 0
+        end
     end
 
     @testset "step! のアロケーション" begin
         ## 計測を関数に包み、同じ呼び出しで一度ウォームアップしてから測る
         allocated(sim, n) = (step!(sim, n); @allocated step!(sim, n))
-        for lat in (D2Q9(), D3Q19(), D3Q27()), T in (Float32, Float64), U in (0, 0.05)
+        for lat in (D2Q9(), D3Q19(), D3Q27()), T in (Float32, Float64), U in (0, 0.05),
+            streaming in (TwoGrid(), EsotericPull())
+
             D = spacedim(lat)
-            sim = Simulation(lat, ntuple(_ -> 8, D); collision = TRT(ν = 0.1), T,
+            sim = Simulation(lat, ntuple(_ -> 8, D); collision = TRT(ν = 0.1), T, streaming,
                              solid = (I...) -> I[end] == 1,
                              wall_velocity = (I...) -> (U, ntuple(_ -> 0, D - 1)...))
             @test sim.moving_walls == (U != 0)
-            allocated(sim, 10)
-            @test allocated(sim, 10) == 0
+            ## 奇数回にして、偶数・奇数どちらのステップから始まる場合も通す
+            allocated(sim, 9)
+            @test allocated(sim, 9) == 0
         end
     end
 end

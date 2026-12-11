@@ -91,16 +91,20 @@ function run_mlups(; io = stdout, reps = 3, cases = default_cases(),
     mb === nothing || push!(backends, ("Metal", mb, (Float32,)))   # MetalにFloat64はない
 
     results = NamedTuple[]
-    @printf(io, "\n%-6s %-7s %-14s %-5s %-8s %10s\n", "backend", "lattice", "dims", "op", "T", "MLUPS")
-    for (name, backend, Ts) in backends, (lat, dims, steps) in cases, op in collisions, T in Ts
+    @printf(io, "\n%-6s %-7s %-14s %-5s %-8s %-13s %10s\n", "backend", "lattice", "dims", "op", "T",
+            "streaming", "MLUPS")
+    for (name, backend, Ts) in backends, (lat, dims, steps) in cases, op in collisions, T in Ts,
+        streaming in (TwoGrid(), EsotericPull())
+
         ## GPUは速いので、計測時間が短くなりすぎないようステップ数を増やす
         nsteps = backend isa CPU ? steps : 5 * steps
-        m = measure_mlups(lat, dims; collision = op, T, backend, steps = nsteps, reps)
+        m = measure_mlups(lat, dims; collision = op, T, backend, steps = nsteps, reps, streaming)
         r = (; backend = name, lattice = string(nameof(typeof(lat))), dims,
-             collision = string(nameof(typeof(op))), T, mlups = m)
+             collision = string(nameof(typeof(op))), T,
+             streaming = string(nameof(typeof(streaming))), mlups = m)
         push!(results, r)
-        @printf(io, "%-6s %-7s %-14s %-5s %-8s %10.1f\n", r.backend, r.lattice,
-                join(dims, "x"), r.collision, string(T), m)
+        @printf(io, "%-6s %-7s %-14s %-5s %-8s %-13s %10.1f\n", r.backend, r.lattice,
+                join(dims, "x"), r.collision, string(T), r.streaming, m)
     end
     return results
 end

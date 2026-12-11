@@ -48,30 +48,39 @@ struct MovingWalls end
 end
 
 """
-    pull(f, flags, u, lattice, I)
+    wall_correction(fl, f, flags, u, lattice, I)
 
-節点 `I` に入ってくる分布を上流から集める。上流が固体なら自分の逆方向の分布を
-使い(halfway bounce-back)、壁が動いていれば運動量の補正を加える。
-壁の速度は固体節点の `u` に入っている。
+動く壁の運動量の補正。`fl` は壁を静止とみなして集めた分布(halfway bounce-back済み)で、
+上流が固体の方向に `6 w_q ρ (c_q · u_w)` を加える。壁の速度は固体節点の `u` に入っている。
+
+密度 `ρ` には `fl` の和(補正前の、この節点に入ってくる分布の和)を使う。隣の節点を
+読まずに求まるので、配列をその場で書き換えるstreamingでも同じ値になる。
 """
-@inline function pull(f::AbstractArray{T}, flags, u, lat::AbstractLattice{D,Q},
-                      I::CartesianIndex{D}) where {T,D,Q}
+@inline function wall_correction(fl::NTuple{Q,T}, flags, u::AbstractArray{T},
+                                 lat::AbstractLattice{D,Q}, I::CartesianIndex{D}) where {T,D,Q}
     # `T` は型パラメータから取る。`T = eltype(f)` をクロージャに取り込むと、Julia 1.10 では
     # 具体型として伝わらず、カーネルがコンパイルできなくなる。
     c = velocities(lat)
     w = weights(lat, T)
     sz = size(flags)
+    ρ = 1 + sum(fl)
     return ntuple(Val(Q)) do q
         J = upstream(I, c[q], sz)
         @inbounds if flags[J] == FLUID
-            f[J, q]
+            fl[q]
         else
-            fb = f[I, opposite(q)]
             cu = sdot(c[q], node_velocity(u, J, T))
-            cu == 0 ? fb : fb + 6 * w[q] * node_density(f, I, Val(Q)) * cu
+            cu == 0 ? fl[q] : fl[q] + 6 * w[q] * ρ * cu
         end
     end
 end
+
+"""
+    pull(f, flags, u, lattice, I)
+
+節点 `I` に入ってくる分布を上流から集める。壁が動いている場合の形。
+"""
+@inline pull(f, flags, u, lat, I) = wall_correction(pull(f, flags, lat, I), flags, u, lat, I)
 
 @inline pull(::StaticWalls, f, flags, u, lat, I) = pull(f, flags, lat, I)
 @inline pull(::MovingWalls, f, flags, u, lat, I) = pull(f, flags, u, lat, I)

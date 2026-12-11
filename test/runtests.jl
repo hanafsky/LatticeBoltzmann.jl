@@ -164,6 +164,29 @@ end
         end
     end
 
+    @testset "EsotericPull は TwoGrid と一致 $(nameof(typeof(lat))) $(nameof(typeof(op))) U = $U" for
+        lat in LATTICES, op in (BGK(τ = 0.9), TRT(τ = 0.8)), U in (0.0, 0.05)
+
+        ## 格子に沿わない障害物のある流路。体積力で駆動し、上の壁を速度 U で動かす。
+        ## 一様でない初期場から始め、偶数・奇数どちらのステップ数でも比べる
+        D, n = spacedim(lat), 12
+        dims = (ntuple(d -> 6 + d, D - 1)..., n)
+        solid = (I...) -> I[end] == 1 || I[end] == n || sum(abs2, I .- 5) < 5
+        make(streaming) = Simulation(lat, dims; collision = op, T = Float64, streaming, solid,
+            force = ntuple(d -> d == 1 ? 1e-4 : -2e-5, D),
+            wall_velocity = (I...) -> ntuple(d -> d == 1 && I[end] == n ? U : 0.0, D),
+            density = (I...) -> 1 + 0.01 * sin(I[1]),
+            velocity = (I...) -> ntuple(d -> 0.01 * cos(I[1] + d), D))
+        a, b = make(TwoGrid()), make(EsotericPull())
+        @test length(b.ftmp) == 0
+        for nsteps in (0, 1, 2, 7, 40)
+            step!(a, nsteps - a.nsteps)
+            step!(b, nsteps - b.nsteps)
+            @test velocity(b) ≈ velocity(a) rtol = 1e-12
+            @test density(b) ≈ density(a) rtol = 1e-13
+        end
+    end
+
     @testset "Float32" begin
         n, umax, op = 18, 0.05, TRT(τ = 0.8)
         H, ν = n - 2, viscosity(op)

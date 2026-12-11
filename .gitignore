@@ -1,2 +1,8 @@
 Manifest.toml
 /docs/build/
+
+# エージェント用のスキルと設定(npx skills add が作る)
+.agents/
+.claude/
+skills/
+skills-lock.json

@@ -46,15 +46,19 @@ end
         ## 体積力で駆動し、上の壁を速度 U で動かす。U = 0 は静止壁用のカーネルを通る
         D, n = spacedim(lat), 18
         dims = (ntuple(_ -> 4, D - 1)..., n)
-        ## ステップ数を奇数にして、EsotericPull の偶数・奇数両方の配置から巨視量を取る
-        cpu, gpu = both(lat, dims; nsteps = 2001, collision = op, streaming,
+        cpu, gpu = both(lat, dims; nsteps = 2000, collision = op, streaming,
                         force = ntuple(d -> d == 1 ? 1e-5 : 0, D),
                         solid = (I...) -> I[end] == 1 || I[end] == n,
                         wall_velocity = (I...) -> ntuple(d -> d == 1 && I[end] == n ? U : 0.0, D))
         @test cpu.moving_walls == gpu.moving_walls == (U != 0)
-        du, dρ = compare(cpu, gpu)
-        @test du < RTOL
-        @test dρ < RTOL
+        ## EsotericPull は偶数ステップ後と奇数ステップ後で配置が違うので、両方から巨視量を取る
+        for _ in 1:2
+            du, dρ = compare(cpu, gpu)
+            @test du < RTOL
+            @test dρ < RTOL
+            step!(cpu)
+            step!(gpu)
+        end
     end
 
     @testset "Taylor-Green $(nameof(typeof(op)))" for op in (BGK(ν = 0.05), TRT(ν = 0.05))

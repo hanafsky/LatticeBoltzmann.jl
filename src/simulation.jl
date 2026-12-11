@@ -16,7 +16,8 @@ struct TwoGrid <: AbstractStreaming end
     EsotericPull()
 
 分布の配列1本をその場で書き換える。分布に使うメモリが `TwoGrid` の半分になる。
-結果は `TwoGrid` と丸め誤差の範囲で一致する。
+結果は `TwoGrid` と丸め誤差の範囲で一致する。速度は単精度では `TwoGrid` と同程度、
+CPUの倍精度では遅くなる(benchmark/mlups.jl)。
 """
 struct EsotericPull <: AbstractStreaming end
 
@@ -185,8 +186,9 @@ end
 `n` ステップ進める。
 """
 function step!(sim::Simulation, n::Integer = 1)
+    n >= 0 || throw(ArgumentError("ステップ数は0以上にしてください: $n"))
     ## 壁の扱いは型で選ぶ。ここで分けておけば、その先は型が確定している。
-    sim.moving_walls ? _step!(sim, MovingWalls(), n) : _step!(sim, StaticWalls(), n)
+    sim.moving_walls ? _step!(sim, MovingWalls(), Int(n)) : _step!(sim, StaticWalls(), Int(n))
     return sim
 end
 
@@ -196,7 +198,7 @@ _layout(::EsotericPull, fh, lattice) = esoteric_layout(fh, lattice)
 _scratch_size(::TwoGrid, sz) = sz
 _scratch_size(::EsotericPull, sz) = map(_ -> 0, sz)
 
-function _step!(sim::Simulation{D,Q,T,L,C,EsotericPull}, walls, n::Integer) where {D,Q,T,L,C}
+function _step!(sim::Simulation{D,Q,T,L,C,EsotericPull}, walls, n::Int) where {D,Q,T,L,C}
     kernel! = esoteric_step_kernel!(sim.backend)
     nd = size(sim.flags)
     for k in 0:n-1
@@ -214,7 +216,7 @@ function _step!(sim::Simulation{D,Q,T,L,C,EsotericPull}, walls, n::Integer) wher
     return nothing
 end
 
-function _step!(sim::Simulation{D,Q,T,L,C,TwoGrid}, walls, n::Integer) where {D,Q,T,L,C}
+function _step!(sim::Simulation{D,Q,T,L,C,TwoGrid}, walls, n::Int) where {D,Q,T,L,C}
     kernel! = stream_collide_kernel!(sim.backend)
     nd = size(sim.flags)
     for _ in 1:n

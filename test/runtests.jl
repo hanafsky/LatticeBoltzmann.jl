@@ -1,5 +1,6 @@
 using LatticeBoltzmann
 using LatticeBoltzmann: equilibrium, moments, collide, with_precision
+using LatticeBoltzmann: esoteric_step!, StaticWalls, MovingWalls, SVector
 using Test
 
 # 旧実装のテストはタグ v0.1.0 にある。
@@ -14,6 +15,18 @@ function channel(lattice, n; kwargs...)
     wall = (I...) -> I[end] == 1 || I[end] == n
     return Simulation(lattice, dims; solid = wall, kwargs...)
 end
+
+# 読み書きした添字を記録する配列。その場で書き換えるstreamingで、節点どうしの読み書きが
+# 重ならないことを確かめるのに使う。
+struct Recording{T,N} <: AbstractArray{T,N}
+    data::Array{T,N}
+    reads::Vector{NTuple{N,Int}}
+    writes::Vector{NTuple{N,Int}}
+end
+Recording(data::Array{T,N}) where {T,N} = Recording(data, NTuple{N,Int}[], NTuple{N,Int}[])
+Base.size(A::Recording) = size(A.data)
+Base.getindex(A::Recording{T,N}, I::Vararg{Int,N}) where {T,N} = (push!(A.reads, I); A.data[I...])
+Base.setindex!(A::Recording{T,N}, v, I::Vararg{Int,N}) where {T,N} = (push!(A.writes, I); A.data[I...] = v)
 
 # 流路中央の列の、最初の軸方向の速度分布。
 function profile(sim)
@@ -185,6 +198,54 @@ end
             @test velocity(b) ≈ velocity(a) rtol = 1e-12
             @test density(b) ≈ density(a) rtol = 1e-13
         end
+    end
+
+    @testset "EsotericPull の読み書きは節点間で重ならない $(nameof(typeof(lat))) $(nameof(typeof(walls))) P = $P" for
+        lat in LATTICES, walls in (StaticWalls(), MovingWalls()), P in (false, true)
+
+        ## 節点を1つずつ処理し、分布の配列のどこを読み書きしたかを記録する。並列に実行しても
+        ## 安全であるためには、ある節点が書く場所を、別の節点が読んでも書いてもいけない
+        D, Q = spacedim(lat), nq(lat)
+        dims = ntuple(d -> 4 + d, D)
+        flags = zeros(UInt8, dims)
+        for I in CartesianIndices(dims)
+            ## 壁、孤立した固体節点、周期境界をまたぐ流体をすべて含む配置
+            (I[D] == 1 || sum(abs2, Tuple(I) .- 3) <= 1) && (flags[I] = 0x01)
+        end
+        u = zeros(dims..., D)
+        u[flags .== 0x01, 1] .= 0.05
+        f = Recording(0.01 .* rand(dims..., Q))
+        op, F = with_precision(Float64, TRT(τ = 0.8)), zero(SVector{D,Float64})
+        readers, writers = Dict{NTuple{D + 1,Int},Vector{Int}}(), Dict{NTuple{D + 1,Int},Vector{Int}}()
+        for (node, I) in enumerate(CartesianIndices(dims))
+            empty!(f.reads)
+            empty!(f.writes)
+            esoteric_step!(f, flags, u, lat, op, F, walls, I, Val(P))
+            if flags[I] == 0x01
+                ## 固体節点は、書くとしても自分の静止方向のスロットだけ
+                @test all(==((Tuple(I)..., 1)), f.writes)
+                walls isa MovingWalls && @test isempty(f.reads) && isempty(f.writes)
+            else
+                @test length(f.reads) == Q && allunique(f.reads)
+                @test length(f.writes) == Q && allunique(f.writes)
+            end
+            foreach(loc -> push!(get!(readers, loc, Int[]), node), f.reads)
+            foreach(loc -> push!(get!(writers, loc, Int[]), node), f.writes)
+        end
+        @test all(allequal, values(writers))
+        @test all(loc -> all(==(writers[loc][1]), get(readers, loc, Int[])), keys(writers))
+    end
+
+    @testset "ステップ数の検査 $(nameof(typeof(streaming)))" for streaming in (TwoGrid(), EsotericPull())
+        sim = Simulation(D2Q9(), (4, 4); collision = BGK(ν = 0.1), streaming,
+                         velocity = (i, j) -> (0.01 * i, 0.0))
+        u0 = velocity(sim)
+        @test step!(sim, 0) === sim
+        @test step!(sim, UInt(0)).nsteps == 0
+        @test_throws ArgumentError step!(sim, -1)
+        @test sim.nsteps == 0
+        @test velocity(sim) == u0
+        @test step!(sim, UInt(3)).nsteps == 3
     end
 
     @testset "Float32" begin

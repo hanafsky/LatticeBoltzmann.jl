@@ -34,12 +34,13 @@
             @inbounds f[I, 1]
         else
             ## 偶数の q は自分の節点から、奇数の q は正の隣(q の上流)から読む。
-            ## どちらも上流 `J` が固体ならスロットを入れ替える。両方読んでから選ぶ(分岐を作らない)
+            ## どちらも上流 `J` が固体ならスロットを入れ替える。読むのは選んだ1か所だけにする:
+            ## 上流が流体なら、もう一方のスロットはこのステップで隣の節点が書く場所なので触らない
             J = upstream(I, c[q], sz)
             K = iseven(q) ? I : J
             r = iseven(q) ? q + 1 : q - 1
             swap = P ⊻ (@inbounds(flags[J]) != FLUID)
-            @inbounds ifelse(swap, f[K, r], f[K, q])
+            @inbounds f[K, ifelse(swap, r, q)]
         end
     end
 end
@@ -69,18 +70,26 @@ end
     end
 end
 
-# 衝突後の分布 `fo` を、読んだのと同じ場所に書き戻す。
+# 衝突後の分布 `fo` を書く。上流が流体の方向では読んだのと同じ場所になる。上流が固体の方向では
+# 読んだ場所(自分が1ステップ前に書いた、入れ替えた側のスロット)の対のスロットになるが、
+# どちらも固体節点との間のスロットで、固体節点は書かないので、他の節点とは重ならない。
+#
+# `active` が偽(固体節点)なら、書き込み先をすべてその節点の静止方向のスロット `(I, 1)` に
+# 向ける。そこは他のどの節点も読み書きしない場所なので、分岐を作らずに「書かない」のと
+# 同じ効果になる。
 @inline function esoteric_store!(f, flags, lat::AbstractLattice{D,Q}, I::CartesianIndex{D},
-                                 fo::NTuple{Q}, ::Val{P}) where {D,Q,P}
+                                 fo::NTuple{Q}, ::Val{P}, active::Bool) where {D,Q,P}
     c = velocities(lat)
     sz = size(flags)
     ntuple(Val(Q)) do q
         if q == 1
             @inbounds f[I, 1] = fo[1]
         elseif iseven(q)
-            @inbounds f[I, P ? q + 1 : q] = fo[q+1]
+            @inbounds f[I, ifelse(active, P ? q + 1 : q, 1)] = fo[q+1]
         else
-            @inbounds f[upstream(I, c[q], sz), P ? q - 1 : q] = fo[q-1]
+            J = upstream(I, c[q], sz)
+            K = CartesianIndex(ntuple(d -> ifelse(active, J[d], I[d]), Val(D)))
+            @inbounds f[K, ifelse(active, P ? q - 1 : q, 1)] = fo[q-1]
         end
         nothing
     end
@@ -92,17 +101,17 @@ end
 
 節点 `I` の1ステップ。`f` をその場で書き換える。
 
-`StaticWalls` では全節点で無条件に計算して書き込む(kernels.jl と同じ理由)。固体節点は
-読んだ値をそのまま同じ場所に書き戻す。固体節点が読み書きする場所のうち流体節点も使うものは、
-流体節点がこのステップでは読むだけの場所なので、同じ値の書き戻しは結果を変えない。
+固体節点のスロットは、隣の流体節点がbounce-backの置き場に使う。固体節点はそこに
+書いてはならない。`StaticWalls` では全節点で無条件に計算し(kernels.jl と同じ理由)、
+固体節点の書き込みだけを自分専用のスロットに逃がす。固体節点が読む場所は、このステップで
+他の節点が書かない場所に限られる(test/runtests.jl が全節点の読み書きを記録して確かめている)。
 """
 @inline function esoteric_step!(f, flags, u, lat::AbstractLattice{D,Q}, op, F,
                                 walls::StaticWalls, I::CartesianIndex{D}, par::Val) where {D,Q}
     fl = esoteric_pull(walls, f, flags, u, lat, I, par)
     δρ, v = moments(fl, lat, F)
     fo = collide(op, fl, δρ, v, lat, F)
-    fluid = @inbounds(flags[I]) == FLUID
-    esoteric_store!(f, flags, lat, I, ntuple(q -> ifelse(fluid, fo[q], fl[opposite(q)]), Val(Q)), par)
+    esoteric_store!(f, flags, lat, I, fo, par, @inbounds(flags[I]) == FLUID)
     return nothing
 end
 
@@ -111,7 +120,7 @@ end
     if @inbounds(flags[I]) == FLUID
         fl = esoteric_pull(walls, f, flags, u, lat, I, par)
         δρ, v = moments(fl, lat, F)
-        esoteric_store!(f, flags, lat, I, collide(op, fl, δρ, v, lat, F), par)
+        esoteric_store!(f, flags, lat, I, collide(op, fl, δρ, v, lat, F), par, true)
     end
     return nothing
 end

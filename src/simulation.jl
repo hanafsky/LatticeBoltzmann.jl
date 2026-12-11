@@ -70,9 +70,10 @@ function Simulation(lattice::AbstractLattice{D,Q}, dims; collision::AbstractColl
         if issolid
             flags[I] = SOLID
             moving_walls |= !iszero(vI)
-            f[I, :] .= weights(lattice, T)
+            f[I, :] .= zero(T)
         else
-            f[I, :] .= equilibrium(ρ[I], vI, lattice)
+            ## 分布は重みを引いた形で持つ(collision.jl)。偏差は与えられた型のまま引いてから丸める。
+            f[I, :] .= equilibrium(T(_at(density, I) - 1), vI, lattice)
         end
     end
 

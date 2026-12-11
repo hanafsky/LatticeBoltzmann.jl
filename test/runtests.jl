@@ -59,11 +59,14 @@ end
         ρ = T(1.1)
         u = V(ntuple(d -> T(0.02) * d, D))
         zeroF = zero(V)
-        feq = equilibrium(ρ, u, lat)
+        ## 分布は重みを引いた形、密度は偏差 δρ = ρ - 1 で扱う
+        feq = equilibrium(ρ - 1, u, lat)
         @test feq isa NTuple{Q,T}
-        ρ2, u2 = moments(feq, lat, zeroF)
-        @test ρ2 ≈ ρ
+        δρ2, u2 = moments(feq, lat, zeroF)
+        @test 1 + δρ2 ≈ ρ
         @test u2 ≈ u
+        ## 静止状態は厳密にゼロ
+        @test all(iszero, equilibrium(zero(T), zero(V), lat))
 
         ## 平衡からずらした分布で、衝突が質量を保存し、運動量を外力の分だけ変えること
         fl = ntuple(q -> feq[q] * (1 + T(0.01) * T(sin(q))), Q)
@@ -71,8 +74,8 @@ end
         c = velocities(lat)
         for op in (BGK(τ = 0.8), TRT(τ = 0.8), TRT(ν = 0.05, Λ = 0.25))
             opT = with_precision(T, op)
-            ρl, ul = moments(fl, lat, F)
-            fo = collide(opT, fl, ρl, ul, lat, F)
+            δρl, ul = moments(fl, lat, F)
+            fo = collide(opT, fl, δρl, ul, lat, F)
             @test fo isa NTuple{Q,T}
             @test sum(fo) ≈ sum(fl)
             @test sum(fo[q] * c[q] for q in 1:Q) ≈ sum(fl[q] * c[q] for q in 1:Q) + F rtol = 100eps(T)
@@ -153,7 +156,18 @@ end
         step!(sim, 12_000)
         @test eltype(velocity(sim)) == Float32
         y = (2:n-1) .- 1.5
-        @test maximum(abs, profile(sim) .- @. g / (2ν) * y * (H - y)) / umax < 1e-2
+        ## 分布を重みを引いた形で持つので、単精度でも丸め誤差は 1e-4 を下回る
+        @test maximum(abs, profile(sim) .- @. g / (2ν) * y * (H - y)) / umax < 1e-4
+
+        ## 流速が小さくても丸め誤差が増えないこと: 同じ計算の倍精度との差で測る
+        N, k = 32, 2π / 32
+        tg(T, u0) = Float64.(velocity(step!(Simulation(D2Q9(), (N, N); collision = BGK(ν = 0.05), T,
+            velocity = (i, j) -> (-u0 * cos(k * (i - 1)) * sin(k * (j - 1)),
+                                  u0 * sin(k * (i - 1)) * cos(k * (j - 1)))), N^2 ÷ 4)))
+        for u0 in (1e-2, 1e-4)
+            u32, u64 = tg(Float32, u0), tg(Float64, u0)
+            @test sqrt(sum(abs2, u32 .- u64) / sum(abs2, u64)) < 1e-4
+        end
     end
 end
 

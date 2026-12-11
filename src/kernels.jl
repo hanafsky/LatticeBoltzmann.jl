@@ -18,7 +18,7 @@ end
     SVector{D,T}(ntuple(d -> @inbounds(u[I, d]), Val(D)))
 
 @inline function node_density(f, I, ::Val{Q}) where {Q}
-    return sum(ntuple(q -> @inbounds(f[I, q]), Val(Q)))
+    return 1 + sum(ntuple(q -> @inbounds(f[I, q]), Val(Q)))
 end
 
 # 壁の扱い。カーネルの形を型で選ぶ。
@@ -94,18 +94,16 @@ end
 節点 `I` の1ステップ(pullと衝突)。カーネルの中身で、バックエンドを知らない。
 
 `StaticWalls` では全節点で無条件に計算して書き込む。固体節点には初期化と同じ値
-(重み)を書くので、固体節点の中身は書き込まない場合と変わらない。固体節点の分布は
+(重みを引いた形ではゼロ)を書くので、固体節点の中身は書き込まない場合と変わらない。固体節点の分布は
 どこからも読まれない。
 """
 @inline function stream_collide!(fnew, f, flags, u, lat::AbstractLattice{D,Q}, op, F,
                                  ::StaticWalls, I::CartesianIndex{D}) where {D,Q}
-    T = eltype(f)
     fl = pull(f, flags, lat, I)
-    ρ, v = moments(fl, lat, F)
-    fo = collide(op, fl, ρ, v, lat, F)
-    w = weights(lat, T)
+    δρ, v = moments(fl, lat, F)
+    fo = collide(op, fl, δρ, v, lat, F)
     fluid = @inbounds(flags[I]) == FLUID
-    store!(fnew, I, ntuple(q -> ifelse(fluid, fo[q], w[q]), Val(Q)))
+    store!(fnew, I, ntuple(q -> ifelse(fluid, fo[q], zero(fo[q])), Val(Q)))
     return nothing
 end
 
@@ -113,8 +111,8 @@ end
                                  ::MovingWalls, I::CartesianIndex{D}) where {D,Q}
     if @inbounds(flags[I]) == FLUID
         fl = pull(f, flags, u, lat, I)
-        ρ, v = moments(fl, lat, F)
-        store!(fnew, I, collide(op, fl, ρ, v, lat, F))
+        δρ, v = moments(fl, lat, F)
+        store!(fnew, I, collide(op, fl, δρ, v, lat, F))
     end
     return nothing
 end
@@ -123,8 +121,8 @@ end
 @inline function macroscopic!(ρ, u, f, flags, lat, F, walls, I)
     if @inbounds(flags[I]) == FLUID
         fl = pull(walls, f, flags, u, lat, I)
-        ρI, v = moments(fl, lat, F)
-        @inbounds ρ[I] = ρI
+        δρ, v = moments(fl, lat, F)
+        @inbounds ρ[I] = 1 + δρ
         store_velocity!(u, I, v)
     end
     return nothing

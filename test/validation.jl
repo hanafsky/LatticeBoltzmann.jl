@@ -46,7 +46,7 @@ function set_taylor_green!(sim, u0, ν)
     f = Array(sim.f)
     for j in 1:N, i in 1:N
         s = taylor_green(N, u0, ν, i, j, -1)
-        feq = equilibrium(T(s.ρ), SVector{2,T}(s.u, s.v), lat)
+        feq = equilibrium(T(s.ρ - 1), SVector{2,T}(s.u, s.v), lat) # 重みを引いた形
         for q in 1:nq(lat)
             fneq = -3τ * w[q] * s.ρ * s.a * (c[q][1]^2 - c[q][2]^2)
             f[i, j, q] = feq[q] + (1 - 1 / τ) * fneq

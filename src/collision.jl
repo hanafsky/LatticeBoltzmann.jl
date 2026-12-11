@@ -1,32 +1,37 @@
 # 節点ごとの演算。すべて普通の `@inline` 関数で、バックエンドを知らない。
 # 浮動小数リテラルは使わず `T(...)` から作る(MetalはFloat64を扱えない)。
+#
+# 分布は重みを引いた形 `h_q = f_q - w_q` で持つ(DDF shifting)。静止状態で `h = 0` になり、
+# 密度も `δρ = ρ - 1` で扱うので、`1 + 小さな数` の和で下の桁が落ちることがない。
+# Float32での精度がこれで決まる。衝突は `f - feq` の形なので、`h - heq` でも式は変わらない。
 
 """
-    moments(fl, lattice, F)
+    moments(hl, lattice, F)
 
-分布 `fl` から密度と速度を求める。Guo forcingに合わせて運動量に `F/2` を加える。
+重みを引いた分布 `hl` から密度の偏差 `δρ = ρ - 1` と速度を求める。
+Guo forcingに合わせて運動量に `F/2` を加える。
 """
 @inline function moments(fl::NTuple{Q,T}, lat::AbstractLattice{D,Q}, F::SVector{D,T}) where {D,Q,T}
     c = velocities(lat)
-    ρ = sum(fl)
+    δρ = sum(fl)
     j = sum(ntuple(q -> fl[q] * c[q], Val(Q))) + F / 2
-    return ρ, j / ρ
+    return δρ, j / (1 + δρ)
 end
 
 """
-    equilibrium(ρ, u, lattice, q)
+    equilibrium(δρ, u, lattice, q)
 
-方向 `q` の2次の平衡分布。
+方向 `q` の2次の平衡分布から重み `w_q` を引いたもの。密度は偏差 `δρ = ρ - 1` で渡す。
 """
-@inline function equilibrium(ρ::T, u::SVector{D,T}, lat::AbstractLattice{D}, q) where {D,T}
+@inline function equilibrium(δρ::T, u::SVector{D,T}, lat::AbstractLattice{D}, q) where {D,T}
     c = velocities(lat)[q]
     w = weights(lat, T)[q]
     cu = sdot(c, u)
-    return w * ρ * (1 + 3 * cu + T(9) / 2 * cu * cu - T(3) / 2 * sdot(u, u))
+    return w * (δρ + (1 + δρ) * (3 * cu + T(9) / 2 * cu * cu - T(3) / 2 * sdot(u, u)))
 end
 
-@inline equilibrium(ρ::T, u::SVector{D,T}, lat::AbstractLattice{D,Q}) where {D,Q,T} =
-    ntuple(q -> equilibrium(ρ, u, lat, q), Val(Q))
+@inline equilibrium(δρ::T, u::SVector{D,T}, lat::AbstractLattice{D,Q}) where {D,Q,T} =
+    ntuple(q -> equilibrium(δρ, u, lat, q), Val(Q))
 
 # Guoの外力項を、方向反転に対して対称な部分と反対称な部分に分けて返す。
 @inline function guo_source(u::SVector{D,T}, F::SVector{D,T}, lat::AbstractLattice{D}, q) where {D,T}
@@ -90,27 +95,27 @@ with_precision(::Type{T}, op::BGK) where {T} = BGK{T}(T(op.ω))
 with_precision(::Type{T}, op::TRT) where {T} = TRT{T}(T(op.ωp), T(op.ωm))
 
 """
-    collide(op, fl, ρ, u, lattice, F)
+    collide(op, hl, δρ, u, lattice, F)
 
-衝突後の分布を `NTuple{Q,T}` で返す。
+衝突後の分布を `NTuple{Q,T}` で返す。入力も出力も重みを引いた分布で、密度は偏差 `δρ` で渡す。
 """
 function collide end
 
-@inline function collide(op::BGK{T}, fl::NTuple{Q,T}, ρ::T, u::SVector{D,T},
+@inline function collide(op::BGK{T}, fl::NTuple{Q,T}, δρ::T, u::SVector{D,T},
                          lat::AbstractLattice{D,Q}, F::SVector{D,T}) where {D,Q,T}
     ω = op.ω
     return ntuple(Val(Q)) do q
         Sp, Sm = guo_source(u, F, lat, q)
-        fl[q] - ω * (fl[q] - equilibrium(ρ, u, lat, q)) + (1 - ω / 2) * (Sp + Sm)
+        fl[q] - ω * (fl[q] - equilibrium(δρ, u, lat, q)) + (1 - ω / 2) * (Sp + Sm)
     end
 end
 
-@inline function collide(op::TRT{T}, fl::NTuple{Q,T}, ρ::T, u::SVector{D,T},
+@inline function collide(op::TRT{T}, fl::NTuple{Q,T}, δρ::T, u::SVector{D,T},
                          lat::AbstractLattice{D,Q}, F::SVector{D,T}) where {D,Q,T}
     ωp, ωm = op.ωp, op.ωm
     return ntuple(Val(Q)) do q
         qb = opposite(q)
-        feq, feqb = equilibrium(ρ, u, lat, q), equilibrium(ρ, u, lat, qb)
+        feq, feqb = equilibrium(δρ, u, lat, q), equilibrium(δρ, u, lat, qb)
         np = (fl[q] + fl[qb]) / 2 - (feq + feqb) / 2
         nm = (fl[q] - fl[qb]) / 2 - (feq - feqb) / 2
         Sp, Sm = guo_source(u, F, lat, q)

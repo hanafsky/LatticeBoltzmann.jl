@@ -12,8 +12,8 @@ using Aqua
 # 壁が静止している場合と動く場合で pull の形が違うので、両方を調べる。
 function node_update(walls, f, flags, u, lat, op, F, I)
     fl = pull(walls, f, flags, u, lat, I)
-    ρ, v = moments(fl, lat, F)
-    return collide(op, fl, ρ, v, lat, F)
+    δρ, v = moments(fl, lat, F)
+    return collide(op, fl, δρ, v, lat, F)
 end
 
 @testset "QA" begin

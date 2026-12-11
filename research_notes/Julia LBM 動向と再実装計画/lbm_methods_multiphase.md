@@ -254,7 +254,7 @@ The canonical ladder (Poiseuille/Couette → Taylor-Green → lid-driven cavity 
 - The Taylor-Green vortex (Re = 1600, comparison against spectral reference spectra) and turbulent channel flow on D3Q19 are cited there as the standard tests in prior LBM turbulence studies. — [Spinelli et al. 2023 PDF](https://elib.dlr.de/194583/2/1-s2.0-S0045793023000580-main.pdf); [DLR eLib manuscript](https://elib.dlr.de/193925/1/C_F_Paper_NoMarkup.pdf)
 - Coreixas et al. (2020) assess accuracy via the transport of vortical structures over long distances (convected vortex) alongside linear stability analysis. — [arXiv:2002.05265](https://arxiv.org/abs/2002.05265)
 - Turbulent pipe flow at Re_tau = 180 is used to expose D3Q19 vs D3Q27 differences. — [NSF PAR](https://par.nsf.gov/servlets/purl/10064622)
-- The existing repository already contains a Poiseuille example (commit "add poiseille example"). — local git log of /Users/hanafusakei/dev/julia/LatticeBoltzmann.jl
+- The existing repository already contains a Poiseuille example (commit "add poiseille example"). — local git log of the repository
 
 ### Inferences
 - Suggested test suite, in order, with what each one checks (**[BK]** for reference data):

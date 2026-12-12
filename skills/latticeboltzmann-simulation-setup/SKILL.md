@@ -1,6 +1,6 @@
 ---
 name: latticeboltzmann-simulation-setup
-description: LatticeBoltzmann.jl で計算を組むときの選択と制約。格子(D2Q9 / D3Q19 / D3Q27 / D2Q5 / D3Q7)、衝突演算子(BGK / TRT / Regularized / Cumulant など、Smagorinsky / WALE)、streaming、壁と形状(shape、STL、build123d の read_geometry)、開境界(velocity_bc / density_bc、sponge_layer)、wall_force、ScalarField、PhaseField、随伴(adjoint_gradient / steady_adjoint)、Brinkman 多孔度(brinkman)とトポロジー最適化(TopologyDesign / topology_optimize!)、併用できない組み合わせ。Use when choosing lattice, collision operator, boundaries or coupled fields for a LatticeBoltzmann.jl Simulation.
+description: LatticeBoltzmann.jl で計算を組むときの選択と制約。格子(D2Q9 / D3Q19 / D3Q27 / D2Q5 / D3Q7)、衝突演算子(BGK / TRT / Regularized / Cumulant など、Smagorinsky / WALE)、streaming、壁と形状(shape、STL、build123d の read_geometry)、開境界(velocity_bc / density_bc、sponge_layer)、wall_force、ScalarField、PhaseField、気液二相流(TwoPhase、表面張力、密度比、two-phase flow)、随伴(adjoint_gradient / steady_adjoint)、Brinkman 多孔度(brinkman)とトポロジー最適化(TopologyDesign / topology_optimize!)、形状最適化(FourierShape / ShapeDesign / wall_distance_gradient)、MPI での分割実行(DistributedSimulation、mpiexec、LocalExchange)、併用できない組み合わせ。Use when choosing lattice, collision operator, boundaries or coupled fields for a LatticeBoltzmann.jl Simulation, or splitting it across MPI ranks.
 metadata:
   compat: "LatticeBoltzmann 0.1"
 ---
@@ -20,8 +20,13 @@ metadata:
 3. **境界**を決める。壁・動く壁・曲がった壁・CAD 形状・開境界・スポンジ層・力の評価は
    [references/boundaries.md](references/boundaries.md)。
 4. 温度・濃度・界面を運ぶなら [references/coupled-fields.md](references/coupled-fields.md)。
+   表面張力や密度差が流体に効く気液二相流は `TwoPhase`(実験的。`Simulation` とは別の型)。
+   限界が多いので、先に [references/two-phase.md](references/two-phase.md) を読む。
    勾配(最適化・感度解析)が要るなら [references/adjoint.md](references/adjoint.md)。
    多孔質(`brinkman`)やトポロジー最適化は [references/topology.md](references/topology.md)。
+   少数のパラメータで決まる物体の形状最適化(`FourierShape`、`ShapeDesign`)は
+   [references/shape-optimization.md](references/shape-optimization.md)。
+   複数のプロセス(MPI)で分けて進めるなら [references/distributed.md](references/distributed.md)。
 5. 下の**併用の制約**の表と突き合わせる。表の「不可」は構築時か呼び出し時に `ArgumentError` になる。
 6. 小さな寸法・倍精度(`T = Float64`)で解析解か記録のある値と比べてから、本番の寸法にする。
    `scripts/` の例がその形になっている。
@@ -85,6 +90,10 @@ metadata:
 | 随伴 + 開境界 + 外力(`force` を差し替えた評価) | 不可 |
 | `steady_adjoint` + 速度境界にしかつながらない流体領域 | 不可 |
 | 随伴 + `AnalyticVJP()` + BGK・TRT 以外 | 不可(`EnzymeVJP()` と `using Enzyme` を使う) |
+| `TwoPhase` + 開境界・`shape`(補間 bounce-back)・動く壁・`EsotericPull`・`sponge`・`D2Q5()` / `D3Q7()` | 不可 |
+| `TwoPhase` と固体節点の壁(`solid`)、`gravity`、`force`、GPU | 可。壁は halfway、接触角 90°(references/two-phase.md) |
+| `DistributedSimulation` + 開境界・`shape` / `grid` / `interpolated`・`WALE`・`brinkman`・(MPI で)CPU 以外のバックエンド | 不可。`wall_force` も無い |
+| `DistributedSimulation` + `EsotericPull`・動く壁・`sponge`・`force`・`Smagorinsky` | 可。単一領域とビット一致 |
 
 ## 初期化
 
@@ -100,9 +109,12 @@ metadata:
 - `scripts/poiseuille_channel.jl`: 体積力・周期・固体節点の壁。解析解と比較
 - `scripts/cylinder_open_boundary.jl`: 開境界、`Sphere` の補間 bounce-back、`wall_force` の抗力係数
 - `scripts/scalar_and_phase.jl`: `ScalarField` の拡散、流体と組んだ `ScalarField`・`PhaseField`
+- `scripts/two_phase_droplet.jl`: `TwoPhase` の静止した液滴(密度比 10)。Laplace 則の圧力差
 - `scripts/adjoint_gradient.jl`: `adjoint_gradient`・`steady_adjoint` と `gradient_check`
-- 形状最適化(SDF → 多孔度、SDF → 壁までの距離 → 補間 bounce-back の随伴): リポジトリの
-  `scripts/22_shape_optimization.jl`(`FourierShape`、`ShapeDesign`、`wall_distance_gradient`)
+- `scripts/shape_gradient.jl`: 形状のパラメータについての抗力の勾配を、多孔度の経路(`BrinkmanForce`)と
+  補間 bounce-back の随伴の経路(`wall_distance_gradient`)で求め、差分で確かめる
 - `scripts/topology_pipe_bend.jl`: `brinkman`、開境界の定常随伴、`TopologyDesign`、`topology_optimize!`
+- `scripts/distributed_local_exchange.jl`: `DistributedSimulation` を `LocalExchange()` で分割し、単一領域と
+  ビット単位で比べる(MPI なしで走る)
 
 新しい計算はこれらを写して寸法と引数を変えるところから始める。

@@ -7,6 +7,7 @@ using LatticeBoltzmann: pull, moments, collide, with_precision, SVector, StaticW
 using LatticeBoltzmann: esoteric_step!, OpenBoundaries, open_flag
 using LatticeBoltzmann: scalar_stream_collide!, scalar_macroscopic!
 using LatticeBoltzmann: phase_stream_collide!, phase_pull_sum!
+using LatticeBoltzmann: twophase_stream_collide!
 using LatticeBoltzmann: adjoint_collide!, adjoint_stream!, stream_collide!, Brinkman, VELOCITY_BC, DENSITY_BC
 using LatticeBoltzmann: InterpolatedAdjoint, adjoint_stream_interpolated!, adjoint_wall_distance!
 using Test
@@ -310,6 +311,47 @@ const NODE_UPDATE_CASES = [
         end
     end
 
+    @testset "JET: 二相流の節点更新 $(nameof(typeof(lat))) $T $collision $interpolation $dg 固体 = $(walls isa Val{true})" for
+        lat in (D2Q9(), D3Q19(), D3Q27()), T in (Float32, Float64),
+        (collision, interpolation, dg) in ((:trt, :dynamic, :log), (:bgk, :harmonic, :linear),
+                                           (:regularized, :kinematic, :log), (:trt, :kinematic_harmonic, :log)),
+        walls in (Val(true), Val(false))
+
+        D, Q = spacedim(lat), nq(lat)
+        dims = ntuple(_ -> 4, D)
+        tp = TwoPhase(lat, dims; density = (1000, 1), viscosity = (0.05, 0.1), surface_tension = 1e-3,
+                      width = 3, mobility = 0.05, T, collision, interpolation, density_gradient = dg,
+                      gravity = ntuple(d -> 1e-6 * d, D), force = ntuple(d -> 1e-6, D),
+                      velocity = ntuple(_ -> 0.02, D), solid = (I...) -> I[end] == 1,
+                      phase = (I...) -> interface_profile(1 - abs(I[1] - 2.5), 3))
+        prm, st = tp.parameters, tp.phase.stencil
+        @test isbits(prm)
+        g, gnew, p, ρlast, u, φ, flags = tp.g, tp.gtmp, tp.p, tp.ρ, tp.phase.u, tp.phase.φ, tp.phase.flags
+        ## 壁に面した節点(勾配の差分が折り返しの分岐を通る)
+        I = CartesianIndex(ntuple(_ -> 2, D))
+        @test_opt twophase_stream_collide!(gnew, p, ρlast, u, g, φ, flags, lat, st, walls, prm, I)
+        @test_call twophase_stream_collide!(gnew, p, ρlast, u, g, φ, flags, lat, st, walls, prm, I)
+        twophase_stream_collide!(gnew, p, ρlast, u, g, φ, flags, lat, st, walls, prm, I)
+        @test (@allocated twophase_stream_collide!(gnew, p, ρlast, u, g, φ, flags, lat, st, walls, prm, I)) == 0
+        @test all(isfinite, gnew[I, :]) && isfinite(p[I])
+    end
+
+    @testset "TwoPhase の step! のアロケーション" begin
+        allocated(args...) = (step!(args...); @allocated step!(args...))
+        for lat in (D2Q9(), D3Q19(), D3Q27()), T in (Float32, Float64),
+            collision in (:bgk, :trt, :regularized), solid in (nothing, (I...) -> I[end] == 1)
+
+            D = spacedim(lat)
+            tp = TwoPhase(lat, ntuple(_ -> 8, D); density = (100, 1), viscosity = (0.05, 0.1),
+                          surface_tension = 1e-3, width = 3, mobility = 0.05, T, collision, solid,
+                          gravity = ntuple(d -> d == D ? -1e-6 : 0, D),
+                          phase = (I...) -> interface_profile(2 - abs(I[1] - 4.5), 3))
+            @test tp.phase.walls === Val(solid !== nothing)
+            allocated(tp, 9)
+            @test allocated(tp, 9) == 0
+        end
+    end
+
     @testset "スポンジ層 $(nameof(typeof(lat))) $(nameof(typeof(op))) $T" for lat in (D2Q9(), D3Q19()),
         op in (BGK(τ = 0.8), TRT(τ = 0.8), Regularized(τ = 0.8), RecursiveRegularized(τ = 0.8)),
         T in (Float32, Float64)
@@ -427,6 +469,21 @@ const NODE_UPDATE_CASES = [
                              density_bc = (J...) -> J[1] == 8 && !wall(J...) ? 1.0 : nothing)
             allocated(sim, 9)
             @test allocated(sim, 9) == 0
+        end
+    end
+
+    @testset "領域分割した計算(1プロセスでの交換)" begin
+        allocated(dsim, n) = (step!(dsim, n); @allocated step!(dsim, n))
+        for lat in (D2Q9(), D3Q19()), T in (Float32, Float64), streaming in (TwoGrid(), EsotericPull())
+            D = spacedim(lat)
+            dsim = DistributedSimulation(lat, ntuple(_ -> 6, D); comm = LocalExchange(), halo = :all,
+                                         collision = TRT(ν = 0.1), T, streaming, solid = (I...) -> I[end] == 1)
+            ## カーネルの起動(KernelAbstractions の内側)は調べない
+            @test_opt target_modules = (LatticeBoltzmann,) LatticeBoltzmann.exchange_halos!(dsim)
+            @test_call target_modules = (LatticeBoltzmann,) LatticeBoltzmann.exchange_halos!(dsim)
+            @test_opt target_modules = (LatticeBoltzmann,) step!(dsim, 3)
+            allocated(dsim, 3)
+            @test allocated(dsim, 3) == 0
         end
     end
 

@@ -103,7 +103,7 @@ end
 
 # スキルの文章に出てくる、LatticeBoltzmann 以外の名前(ほかのパッケージ、記号、変数)
 const KNOWN_NAMES = Set(Symbol.([
-    "MetalBackend", "CUDABackend", "Metal", "CUDA", "Enzyme", "Revise", "Pkg", "JSON",
+    "MetalBackend", "CUDABackend", "Metal", "CUDA", "Enzyme", "MPI", "Revise", "Pkg", "JSON",
     "T", "D", "Q", "N", "H", "L", "U", "F", "I", "Re", "Pe", "W", "M", "C", "C_D", "Fx", "Fy",
     "Λ", "ν", "τ", "κ", "φ", "ρ", "ū", "ω", "ωb", "ωh", "Π",
 ]))
@@ -362,6 +362,44 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                 sim = adjoint_sim(; solid = wall,
                                   velocity_bc = (i, j) -> something(inflow(i, j), outflow_velocity(i, j), Some(nothing)))
                 @test_throws r"速度を与える境界.*にしかつながらない" steady_adjoint(sim, KineticEnergy())
+            end,
+            "`TwoPhase` + 開境界" => function ()
+                two(; lattice = D2Q9(), kw...) = TwoPhase(lattice, (16, 8); density = (10, 1), viscosity = (0.1, 0.1),
+                                                          surface_tension = 1e-3, width = 4, mobility = 0.02, kw...)
+                @test_throws r"開境界" two(; velocity_bc = inflow)
+                @test_throws r"開境界" two(; density_bc = outflow)
+                @test_throws r"補間bounce-back" two(; shape = circle)
+                @test_throws r"補間bounce-back" two(; interpolated = true)
+                @test_throws r"動く壁" two(; solid = wall, wall_velocity = moving_wall)
+                @test_throws r"TwoGrid\(\) でだけ" two(; streaming = EsotericPull())
+                @test_throws r"スポンジ層" two(; sponge = sponge_layer(16, 4, 3))
+                @test_throws r"D2Q9、D3Q19、D3Q27" two(; lattice = D2Q5())
+                @test_throws r"D2Q9、D3Q19、D3Q27" TwoPhase(D3Q7(), (4, 4, 4); density = (10, 1), viscosity = (0.1, 0.1),
+                                                           surface_tension = 1e-3, width = 4, mobility = 0.02)
+                ## 表の「可」の行: 固体節点の壁、重力、一様な体積力
+                tp = two(; solid = wall, gravity = (0, -1e-6), force = (1e-6, 0), T = Float64,
+                         phase = (i, j) -> wall(i, j) ? 0.0 : interface_profile(4.5 - j, 4))
+                @test all(isfinite, velocity(step!(tp, 5)))
+            end,
+            "`DistributedSimulation` + 開境界" => function ()
+                ## MPI なしで確かめられるよう、1プロセスの中で交換する LocalExchange を使う
+                dist(; collision = TRT(ν = 0.1), kw...) =
+                    DistributedSimulation(D2Q9(), (16, 8); comm = LocalExchange(), halo = :all, collision, kw...)
+                @test_throws r"開境界.*対応していません" dist(; open...)
+                @test_throws r"形状と補間bounce-back" dist(; shape = circle)
+                @test_throws r"形状と補間bounce-back" dist(; grid = Grid((16, 8)))
+                @test_throws r"形状と補間bounce-back" dist(; interpolated = true)
+                @test_throws r"WALE" dist(; collision = WALE(TRT(ν = 0.1)), solid = wall)
+                @test_throws r"brinkman" dist(; solid = wall, brinkman = 0.1)
+                ## MPI で CPU 以外のバックエンドの行は CI では確かめられない
+                ## 表の「可」の行: EsotericPull・動く壁・sponge・force・Smagorinsky
+                for kw in ((; streaming = EsotericPull(), solid = wall, force = (1e-6, 0)),
+                           (; solid = wall, wall_velocity = moving_wall, collision = Smagorinsky(TRT(ν = 0.1))),
+                           (; solid = wall, sponge = sponge_layer(16, 4, 3)))
+                    dsim = step!(dist(; kw...), 3)
+                    @test isequal(gather(velocity, dsim),
+                                  velocity(step!(flow(; kw...), 3)))
+                end
             end,
             "`AnalyticVJP()`" => function ()
                 sim = adjoint_sim(; collision = Regularized(ν = 0.1), solid = wall)

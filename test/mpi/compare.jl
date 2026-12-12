@@ -1,0 +1,90 @@
+# 複数ランクで分割した計算を、ランク 0 で全体を1つの `Simulation` で進めた計算と比べる(issue #46)。
+#
+#     mpiexec -n 4 julia --project=<環境> test/mpi/compare.jl
+#
+# test/mpi.jl がこのスクリプトを `mpiexec` で起動する。一致しない組があれば終了コード 1 で終わる。
+# 分割数は既定(`MPI.Dims_create`)のほか、1つの軸だけを分ける形も試す(1ランクあたり1〜2節点
+# しかない極端な分割になる)。
+
+using MPI
+using LatticeBoltzmann
+
+MPI.Init()
+const comm = MPI.COMM_WORLD
+const rank = MPI.Comm_rank(comm)
+const nranks = MPI.Comm_size(comm)
+
+include(joinpath(@__DIR__, "cases.jl"))
+
+# LBM_MPI_FULL=1 ですべての組、それ以外は少ない組(CI 用)
+const FULL = get(ENV, "LBM_MPI_FULL", "1") == "1"
+
+# 試す分割数。寸法を超える分割数は除く
+function procs_choices(lat)
+    D = spacedim(lat)
+    dims = distributed_dims(lat)
+    choices = [Tuple(MPI.Dims_create(nranks, zeros(Int, D)))]
+    for d in 1:D
+        push!(choices, ntuple(e -> e == d ? nranks : 1, D))
+    end
+    choices = unique(filter(p -> all(p .<= dims), choices))
+    return FULL ? choices : choices[1:min(2, end)]
+end
+
+function compare(lat, streaming, case, collision, T, procs)
+    dims = distributed_dims(lat)
+    kw = (; collision, streaming, T, case.kw...)
+    dsim = DistributedSimulation(lat, dims; procs, kw...)
+    ref = rank == 0 ? Simulation(lat, dims; kw...) : nothing
+    ok = true
+    ## 偶数・奇数のステップの後で比べる
+    for n in (2, 5)
+        step!(dsim, n)
+        u, ρ, s, f = gather(velocity, dsim), gather(density, dsim), gather(issolid, dsim),
+                     gather(post_collision, dsim)
+        rank == 0 || continue
+        step!(ref, n)
+        uref, ρref, solid = velocity(ref), density(ref), issolid(ref)
+        same = s == solid && bit_equal(u, uref) && bit_equal(ρ, ρref) &&
+               bit_equal_fluid(f, post_collision(ref), solid)
+        if !same
+            println("不一致: ", nameof(typeof(lat)), " ", nameof(typeof(streaming)), " ", case.name, " ",
+                    nameof(typeof(collision)), " ", T, " procs = ", procs, " ステップ ", ref.nsteps,
+                    " 速度の差の最大 ", maximum(abs, u - uref), " 密度の差の最大 ", maximum(abs, ρ - ρref))
+        end
+        ok &= same
+    end
+    return ok
+end
+
+let total = 0, failed = 0
+    t0 = time()
+    for lat in (D2Q9(), D3Q19(), D3Q27()), streaming in (TwoGrid(), EsotericPull()),
+        (k, case) in enumerate(distributed_cases(lat))
+
+        collisions = !FULL ? (TRT(ν = 0.05),) :
+                     k == 1 ? distributed_collisions(lat) : distributed_collisions(lat)[1:2]
+        types = FULL && k == 1 ? (Float64, Float32) : (Float64,)
+        for procs in procs_choices(lat), collision in collisions, T in types
+            ok = compare(lat, streaming, case, collision, T, procs)
+            total += 1
+            failed += !ok
+        end
+    end
+    ## MPI を通した step! のアロケーション(MPI.jl の呼び出し由来の分を測る。合否には使わない)
+    for streaming in (TwoGrid(), EsotericPull())
+        dsim = DistributedSimulation(D3Q19(), (8, 6, 5); collision = TRT(ν = 0.05), streaming,
+                                     solid = (I...) -> I[end] == 1)
+        step!(dsim, 3)
+        bytes = MPI.Allreduce(@allocated(step!(dsim, 3)), max, comm)
+        rank == 0 && println("step! のアロケーション(", nameof(typeof(streaming)), "、3 ステップ、",
+                             "ランクの最大): ", bytes, " バイト")
+    end
+    failed = MPI.Bcast(failed, 0, comm)
+    if rank == 0
+        println("ランク数 ", nranks, ": ", total, " 組のうち ", total - failed, " 組がビット一致 (",
+                round(time() - t0; digits = 1), " 秒)")
+    end
+    MPI.Barrier(comm)
+    exit(failed == 0 ? 0 : 1)
+end

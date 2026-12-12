@@ -1,6 +1,6 @@
 ---
 name: latticeboltzmann-troubleshooting
-description: LatticeBoltzmann.jl の計算がおかしいときの切り分け。発散(NaN)、結果が解析解や参照値と合わない、遅い(MLUPS)、GPU(Metal / CUDA)のコンパイルエラー、ArgumentError、Enzyme の拡張が読み込まれない、Revise の反映遅れ。Use when a LatticeBoltzmann.jl / LBM simulation diverges, gives wrong results, runs slowly or fails to compile on GPU.
+description: LatticeBoltzmann.jl の計算がおかしいときの切り分け。発散(NaN)、結果が解析解や参照値と合わない、遅い(MLUPS)、GPU(Metal / CUDA)のコンパイルエラー、ArgumentError、Enzyme の拡張が読み込まれない。Use when a LatticeBoltzmann.jl / LBM simulation diverges, gives wrong results, runs slowly or fails to compile on GPU.
 metadata:
   compat: "LatticeBoltzmann 0.1"
 ---
@@ -49,7 +49,7 @@ metadata:
   (格子幅の2乗で減る)。`τ` によらないのは TRT(Λ = 3/16)。
 - **曲がった壁**: 固体節点の階段では円の抗力が大きく出る。`shape`(補間 bounce-back)を使う。
   Schäfer-Turek 2D-1(直径 10 格子)で C_D は halfway 5.88、補間 5.68、参照値 5.5795(notebooks/07)。
-- **圧縮性の誤差**: 流速の2乗に比例する。流入速度を半分にすると差が約4分の1になるか確かめる
+- **圧縮性の誤差**: 流速の2乗に比例する。流入速度を半分にするごとに結果の変化がほぼ4分の1に減るか確かめる
   (notebooks/07)。
 - **初期の過渡**: 定常に達したかを、間隔をあけた2回の値の差で確かめる。
 - **力の評価**: `wall_force` の `body` に壁や開境界に近い節点が入っていないか。
@@ -78,7 +78,8 @@ metadata:
   自前の関数(`solid`、`velocity` など)はホストで評価されるので問題ないが、自前のカーネルや
   衝突演算子を書くなら浮動小数のリテラルを `T(…)` で作る(notebooks/01)。
 - **CUDA で遅い**: `ntuple` の do ブロックが別関数として残り D3Q19 が CPU の約 1/10 になる問題への
-  対策は #70 でマージ済み。現在の main では CUDA で測り直していない。
+  対策は #70 で入ったが、それ以後の CUDA での速度の記録はリポジトリに無い。CUDA で遅ければ
+  `benchmark/mlups.jl` で MLUPS を測り、GitHub の issue #23 にある記録(古いコミットでの値)と比べる。
 - 結果の配列(`velocity` など)はホストの `Array` で返る。`sim.u` などのフィールドはデバイスの配列。
 
 ## ArgumentError
@@ -86,8 +87,8 @@ metadata:
 メッセージに理由が書いてある(日本語)。多いもの:
 
 - 開境界と `force` の併用、開境界の法線が決まらない(軸方向の隣の流体節点がちょうど1つでない)。
-- `shape` と動く壁・`EsotericPull` の併用、`CentralMoment` / `Cumulant` と `D3Q19()`。
-- 随伴の対象外(開境界、`shape`、動く壁、`sponge`、乱流モデル、GPU、`EsotericPull`)。
+- 補間 bounce-back(`shape` の既定)と動く壁・`EsotericPull` の併用、`CentralMoment` / `Cumulant` と `D3Q19()`。
+- 随伴の対象外(開境界、補間 bounce-back、動く壁、`sponge`、乱流モデル、GPU、`EsotericPull`)。
 
 併用の制約の全体は `latticeboltzmann-simulation-setup` の表。
 
@@ -97,6 +98,6 @@ metadata:
   `Base.get_extension(LatticeBoltzmann, :LatticeBoltzmannEnzymeExt) === nothing` なら、環境の
   Manifest が古い。利用者に `] resolve`(または `] instantiate`)を頼む。パッケージ拡張は Enzyme だけ
   (MPI などの拡張は無い)。
-- **パッケージのソースを編集したのに反映されない(Revise)**: 編集直後は反映が遅れることがある。
+- **LatticeBoltzmann 自体を開発していて、ソースの編集が反映されない(Revise)**: 編集直後は反映が遅れることがある。
   テストの前に `Revise.revise()` を呼ぶ。ファイルを新しく `include` に足したときや構造体の定義を
   変えたときは Julia を再起動する。

@@ -51,20 +51,22 @@ metadata:
 ## streaming
 
 - `TwoGrid()`(既定): 配列2本。すべての機能が使える。
-- `EsotericPull()`: 配列1本(分布のメモリが半分)。補間 bounce-back(`shape`)、`wall_force`、
+- `EsotericPull()`: 配列1本(分布のメモリが半分)。補間 bounce-back、`wall_force`、
   随伴とは併用できない。CPU の Float64 では `TwoGrid` より遅い(benchmark/README.md)。
 
 ## 併用の制約
 
-「不可」はすべて `ArgumentError`(test/skills.jl で確かめている)。
+「不可」はすべて `ArgumentError`(GPU の行を除き test/skills.jl で確かめている)。「補間 bounce-back」は
+`shape` を渡したときの既定(`interpolated = true`)。`shape` に `interpolated = false` を付けると固体節点を
+形状から決めるだけの halfway の壁になり、この行の制約はかからない。
 
 | 組み合わせ | 可否 |
 |---|---|
 | 開境界(`velocity_bc` / `density_bc`)+ `force` | 不可 |
 | 開境界に接する壁が動く(構築時、`set_wall_velocity!`) | 不可 |
 | 1つの節点に `velocity_bc` と `density_bc` の両方 | 不可 |
-| `shape`(補間 bounce-back)+ 動く壁 | 不可。`set_wall_velocity!` も不可 |
-| `shape` + `EsotericPull()` | 不可 |
+| 補間 bounce-back + 動く壁 | 不可。`set_wall_velocity!` も不可 |
+| 補間 bounce-back + `EsotericPull()` | 不可 |
 | `interpolated = true` か `grid` を `shape` なしで | 不可 |
 | メッシュの `shape`(`TriangleMesh`、`read_geometry`)を2次元の格子で | 不可 |
 | `CentralMoment` / `Cumulant` + `D3Q19()` | 不可 |
@@ -74,7 +76,7 @@ metadata:
 | `sponge` + 6つの演算子・乱流モデル | 可 |
 | `Smagorinsky` / `WALE` + `EsotericPull`・開境界・`shape`・`sponge`・`force` | 可 |
 | `ScalarField` / `PhaseField` + 開境界・`shape`・動く壁 | 可。ただしスカラー側は周期のまま、壁は halfway、壁の速度は無視(references/coupled-fields.md) |
-| 随伴 + `EsotericPull`・`shape`・開境界・動く壁・`sponge`・乱流モデル・GPU | 不可 |
+| 随伴 + `EsotericPull`・補間 bounce-back・開境界・動く壁・`sponge`・乱流モデル・GPU | 不可 |
 | 随伴 + `AnalyticVJP()` + BGK・TRT 以外 | 不可(`EnzymeVJP()` と `using Enzyme` を使う) |
 
 ## 初期化

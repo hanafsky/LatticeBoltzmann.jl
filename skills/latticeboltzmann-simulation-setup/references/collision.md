@@ -5,7 +5,7 @@
 
 ## 判断の順序
 
-1. 層流、壁のある流れ、`τ ≥ 0.55` 程度: `TRT(ν = …)`(既定の `Λ = 3/16`)。halfway の壁が
+1. 層流、壁のある流れ(`τ` が 1/2 に近くない計算): `TRT(ν = …)`(既定の `Λ = 3/16`)。halfway の壁が
    緩和時間によらず半格子の位置に来るのは TRT だけ(notebooks/11)。
 2. `τ` が 1/2 に近い周期領域・乱流(低粘性): D2Q9 / D3Q27 なら `Cumulant`、D3Q19 なら
    `RecursiveRegularized`。下の「安定性の記録」の条件で走り切っている。
@@ -54,7 +54,7 @@ double shear layer(周期、Re = 30000、U = 0.04 と 0.1、N = 64・128・256 �
 |---|---|---|
 | 渦粘性の求め方 | 節点の非平衡応力(隣を読まない) | 隣の節点の速度の差分 |
 | 層流のせん断流 | 渦粘性がゼロにならず、放物線からずれる | 渦粘性はゼロ(丸め誤差) |
-| コスト(benchmark/README.md、notebooks/19) | モデルなしより CPU で1〜4割、Metal の D2Q9・D3Q19 で2割以内遅い | モデルなしの 0.3〜0.7 倍 |
+| コスト | モデルなしより CPU で1〜4割、Metal の D2Q9・D3Q19 で2割以内遅い(notebooks/19)。Metal の D3Q27 の `CentralMoment`・`Cumulant` では2〜5割遅い(benchmark/README.md) | モデルなしの 0.3〜0.7 倍 |
 | 併用 | どの streaming・バックエンドでも。sponge・force・開境界・shape と併用可 | `TwoGrid`・`EsotericPull`、CPU・GPU。sponge・force・開境界・shape・動く壁と併用可 |
 
 記録(notebooks/19):

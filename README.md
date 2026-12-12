@@ -88,7 +88,7 @@ build123d で作った形状から計算する手順は `scripts/09_build123d_to
 
 ## エージェント向けスキル
 
-AI エージェント(Claude Code、Codex など)向けの Agent Skills を `skills/` に同梱しています。パッケージと同じバージョンで配布され、スキルの例はテストで実行しているので、API とずれると CI が落ちます。
+AI エージェント(Claude Code、Codex など)向けの Agent Skills を `skills/` に同梱しています。パッケージと同じバージョンで配布されます。スキルの `scripts/` の例はテストで実行し、文章中のコード例は構文と、呼んでいる関数・キーワード引数が実在するかを検査しているので、API とずれると CI が落ちます。
 
 - `latticeboltzmann-quickstart`: 最小の計算の組み方、`Simulation` の主な引数、格子単位、CPU / GPU の切り替え
 - `latticeboltzmann-simulation-setup`: 格子・衝突演算子・境界・形状・スカラー場・phase field・随伴の選び方と、併用できない組み合わせ。実行できる例(`scripts/`)つき
@@ -102,6 +102,7 @@ LatticeBoltzmann.install_skills()                                      # ./.clau
 LatticeBoltzmann.install_skills(joinpath(pwd(), ".agents", "skills"))  # Codex など
 ```
 
+- 既定のコピー先はカレントディレクトリの `.claude/skills` です。ホームディレクトリで実行すると、全プロジェクト共通の `~/.claude/skills` に入ります。
 - 同名のスキルが既にあれば飛ばします。パッケージを更新したら `force = true` で入れ直してください(そのフォルダは置き換わります)。
 - シンボリックリンクではなくコピーです。各スキルのフォルダの `.installed-from` に、入れたときのバージョンを記録します。
 - コピーするのは `latticeboltzmann-` で始まるフォルダだけで、スキルの中のスクリプトは実行しません。

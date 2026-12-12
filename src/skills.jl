@@ -46,7 +46,9 @@ LatticeBoltzmann.install_skills(joinpath(pwd(), ".agents", "skills"))  # Codex �
   展開先は読み取り専用なので、コピーしたファイルとフォルダは利用者が書き込めるようにする。
 - 名前が `latticeboltzmann-` で始まらないフォルダは対象にしない。
 - 各スキルのフォルダに、どのバージョンから入れたかを1行で書いた `.installed-from` を置く。
-  パッケージを更新したら `force = true` で入れ直す。
+  飛ばしたスキルの記録が今のバージョンと違えば、警告でそれを知らせる。パッケージを更新したら
+  `force = true` で入れ直す(バージョン番号が同じままの開発版どうしは見分けられない)。
+- 入れ直しは一時フォルダに組み立ててから置き換えるので、コピーに失敗しても既存のスキルは残る。
 - 入れたもの・飛ばしたものはログに出す。
 
 export していないので、`LatticeBoltzmann.install_skills()` と修飾して呼ぶ。
@@ -56,10 +58,11 @@ function install_skills(dest::AbstractString = joinpath(pwd(), ".claude", "skill
 end
 
 function _install_skills(src::AbstractString, dest::AbstractString; force::Bool = false)
-    isdir(src) || return String[]
-    srcparts, destparts = _canonical_parts(src), _canonical_parts(dest)
-    (_isprefix(srcparts, destparts) || _isprefix(destparts, srcparts)) &&
-        throw(ArgumentError("インストール先 $dest が同梱スキルのフォルダ $src と重なっています"))
+    if !isdir(src)
+        @warn "同梱スキルのフォルダが見つかりません" src
+        return String[]
+    end
+    _check_overlap(src, dest)
     origin = "LatticeBoltzmann $(_package_version())"
     installed = String[]
     for name in readdir(src)
@@ -70,22 +73,53 @@ function _install_skills(src::AbstractString, dest::AbstractString; force::Bool 
         end
         isfile(joinpath(src, name, "SKILL.md")) || continue
         target = joinpath(dest, name)
-        if ispath(target) || islink(target)
-            if !force
+        exists = ispath(target) || islink(target)
+        if exists && !force
+            previous = _installed_origin(target)
+            if previous !== nothing && previous != origin
+                @warn "既にあるのでスキップしました。別のバージョンから入れたものです(入れ直すには force = true)" name target previous current = origin
+            else
                 @warn "既にあるのでスキップしました(入れ直すには force = true)" name target
-                continue
             end
-            _make_writable(target)
-            rm(target; recursive = true, force = true)
+            continue
         end
         mkpath(dest)
-        cp(joinpath(src, name), target)
-        _make_writable(target)
-        write(joinpath(target, SKILL_ORIGIN_FILE), origin, "\n")
+        ## 作ったフォルダがリンクを通してソースに重なっていないか、実体のパスでもう一度確かめる
+        _check_overlap(src, realpath(dest))
+        ## 一時フォルダに組み立ててから置き換える(コピーに失敗しても既存のスキルを消さない)
+        staging = mktempdir(dest; prefix = ".install-", cleanup = false)
+        try
+            staged = joinpath(staging, name)
+            cp(joinpath(src, name), staged)
+            _make_writable(staged)
+            write(joinpath(staged, SKILL_ORIGIN_FILE), origin, "\n")
+            if exists
+                ## リンクなら、リンク先ではなくリンクそのものを消す
+                islink(target) || _make_writable(target)
+                rm(target; recursive = true, force = true)
+            end
+            mv(staged, target)
+        finally
+            rm(staging; recursive = true, force = true)
+        end
         @info "スキルを入れました" name target origin
         push!(installed, name)
     end
     return installed
+end
+
+function _check_overlap(src::AbstractString, dest::AbstractString)
+    srcparts, destparts = _canonical_parts(src), _canonical_parts(dest)
+    (_isprefix(srcparts, destparts) || _isprefix(destparts, srcparts)) &&
+        throw(ArgumentError("インストール先 $dest が同梱スキルのフォルダ $src と重なっています"))
+    return nothing
+end
+
+# インストール先に記録された出自(無ければ `nothing`)
+function _installed_origin(target::AbstractString)
+    path = joinpath(target, SKILL_ORIGIN_FILE)
+    isfile(path) || return nothing
+    return strip(read(path, String))
 end
 
 # 比較用に、絶対パスを要素に分けたもの。存在する部分はシンボリックリンクを解決する

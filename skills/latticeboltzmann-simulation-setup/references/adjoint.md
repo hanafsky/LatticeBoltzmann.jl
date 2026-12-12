@@ -30,7 +30,7 @@ CPU の `Array`、`streaming = TwoGrid()`、静止壁と周期境界、`sponge` 
 
 戻り値(NamedTuple)の主なフィールド: `value`、`force`(一様な外力)、`viscosity`(`ν`。TRT は `Λ` 固定)、
 `relaxation`(`relaxation_rates(op)` の並び)、`force_field`・`relaxation_field`(節点ごと)、
-`initial`(`adjoint_gradient` だけ)。`steady_adjoint` はさらに `converged`、`iterations`、
+`initial`(`adjoint_gradient` だけ)。`steady_adjoint` はさらに `adjoint`(随伴変数 λ)、`converged`、`iterations`、
 `residual`、`forward_residual`(定常からのずれ。勾配の誤差の目安)。
 
 ## 手順

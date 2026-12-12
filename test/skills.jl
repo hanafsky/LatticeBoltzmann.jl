@@ -87,6 +87,9 @@ function walk!(calls, kws, defined, ex)
     end
 end
 
+# 構文エラーの印が式のどこかに入っていないか
+has_parse_error(ex) = ex isa Expr && (ex.head in (:error, :incomplete) || any(has_parse_error, ex.args))
+
 # 関数 `f` のメソッドが受け付けるキーワード引数の名前。`kwargs...` だけのメソッドは数えない
 function accepted_keywords(f)
     names = Set{Symbol}()
@@ -157,6 +160,16 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                 ok || @info "参照先が見つからない" p path
                 @test ok
             end
+            ## リポジトリの記録(notebooks/16 のような番号だけの書き方も含む)、benchmark/、docs/、python/
+            for m in eachmatch(r"\b((?:notebooks|benchmark|docs|python)/[A-Za-z0-9_.-]*[A-Za-z0-9_])", text)
+                p = m[1]
+                dir, base = dirname(p), basename(p)
+                full = joinpath(@__DIR__, "..", dir)
+                ok = isfile(joinpath(full, base)) ||
+                     (occursin(r"^\d+$", base) && any(f -> startswith(f, base * "_"), readdir(full)))
+                ok || @info "リポジトリの参照先が見つからない" p path
+                @test ok
+            end
         end
     end
 
@@ -167,7 +180,7 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
         for block in julia_blocks(text)
             ex = Meta.parseall(block)
             ## 構文エラーが無い
-            @test !any(a -> a isa Expr && a.head in (:error, :incomplete), ex.args)
+            @test !has_parse_error(ex)
             walk!(calls, kws, defined, ex)
         end
         ## 呼んでいる関数は、LatticeBoltzmann か Base にあるか、同じファイルの中で定義されている
@@ -181,6 +194,39 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
             ok || @info "受け付けないキーワード引数" f k path
             @test ok
         end
+    end
+
+    @testset "インラインの呼び出しのキーワード引数: $name" for name in SKILL_NAMES
+        for path in skill_docs(name)
+            for code in inline_codes(read(path, String))
+                occursin(r"^[A-Za-z_][A-Za-z0-9_!]*\(.*\)$", code) || continue
+                ## `TRT(ν = …, Λ = 3/16)` の … は値の省略
+                ex = Meta.parse(replace(code, "…" => "1"); raise = false)
+                calls, kws, defined = Set{Symbol}(), Set{Tuple{Symbol,Symbol}}(), Set{Symbol}()
+                walk!(calls, kws, defined, ex)
+                for (f, k) in kws
+                    isdefined(LatticeBoltzmann, f) && parentmodule(getfield(LatticeBoltzmann, f)) === LatticeBoltzmann ||
+                        continue
+                    ok = k in accepted_keywords(getfield(LatticeBoltzmann, f))
+                    ok || @info "受け付けないキーワード引数" code path
+                    @test ok
+                end
+            end
+        end
+    end
+
+    @testset "quickstart の Simulation の表" begin
+        ## 1列目に並べたキーワードは Simulation が受け付ける
+        text = read(joinpath(SKILLS_DIR, "latticeboltzmann-quickstart", "SKILL.md"), String)
+        accepted = accepted_keywords(Simulation)
+        n = 0
+        for m in eachmatch(r"^\| ((?:`[a-z_]+`(?:, )?)+) \|"m, text)
+            for k in eachmatch(r"`([a-z_]+)`", m[1])
+                n += 1
+                @test Symbol(k[1]) in accepted
+            end
+        end
+        @test n >= 10
     end
 
     @testset "インラインの識別子: $name" for name in SKILL_NAMES
@@ -216,41 +262,98 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
         outflow(i, j) = i == 16 && !wall(i, j) ? 1.0 : nothing
         open = (; solid = wall, velocity_bc = inflow, density_bc = outflow)
         circle = Sphere((8.0, 4.5), 1.5)
-        A = ArgumentError
-
-        @test_throws A Simulation(D2Q9(), (16, 8); collision = TRT(ν = 0.1), open..., force = (1e-5, 0))
-        @test_throws A Simulation(D2Q9(), (16, 8); collision = TRT(ν = 0.1), open...,
-                                  wall_velocity = (i, j) -> (0.01, 0.0))
-        sim = Simulation(D2Q9(), (16, 8); collision = TRT(ν = 0.1), open...)
-        @test_throws A set_wall_velocity!(sim, (i, j) -> (0.01, 0.0))
-        @test_throws A Simulation(D2Q9(), (16, 8); collision = TRT(ν = 0.1), solid = wall,
-                                  velocity_bc = inflow, density_bc = (i, j) -> i == 1 ? 1.0 : nothing)
-        @test_throws A Simulation(D2Q9(), (16, 8); collision = TRT(ν = 0.1), shape = circle,
-                                  solid = wall, wall_velocity = (i, j) -> j == 8 ? (0.01, 0) : nothing)
-        sim = Simulation(D2Q9(), (16, 8); collision = TRT(ν = 0.1), shape = circle)
-        @test_throws A set_wall_velocity!(sim, (i, j) -> (0.01, 0.0))
-        @test_throws A Simulation(D2Q9(), (16, 8); collision = TRT(ν = 0.1), shape = circle,
-                                  streaming = EsotericPull())
-        @test_throws A Simulation(D2Q9(), (16, 8); collision = TRT(ν = 0.1), interpolated = true)
-        @test_throws A Simulation(D2Q9(), (16, 8); collision = TRT(ν = 0.1), grid = Grid((16, 8)))
         tri = (LatticeBoltzmann.SVector(0.0, 0, 0), LatticeBoltzmann.SVector(1.0, 0, 0),
                LatticeBoltzmann.SVector(0.0, 1, 0))
-        @test_throws A Simulation(D2Q9(), (16, 8); collision = TRT(ν = 0.1), shape = TriangleMesh([tri]))
-        for op in (CentralMoment(ν = 0.1), Cumulant(ν = 0.1))
-            @test_throws A Simulation(D3Q19(), (4, 4, 4); collision = op)
-            @test Simulation(D3Q27(), (4, 4, 4); collision = op) isa Simulation
+        moving_wall = (i, j) -> j == 8 ? (0.01, 0) : nothing
+        flow(; kw...) = Simulation(D2Q9(), (16, 8); collision = TRT(ν = 0.1), kw...)
+        adjoint_sim(; collision = TRT(ν = 0.1), kw...) = Simulation(D2Q9(), (16, 8); collision, T = Float64, kw...)
+
+        ## 表の「不可」の行ごとの検査。キーは行に含まれる文字列。表に行を足すと、どのキーにも
+        ## 当たらない行として落ちるので、ここにも検査を足す。メッセージも照合して、組み立ての
+        ## 誤りで出た別の ArgumentError で通らないようにする
+        prohibited = Pair{String,Function}[
+            "+ `force`" => function ()
+                @test_throws r"force は併用できません" flow(; open..., force = (1e-5, 0))
+            end,
+            "開境界に接する壁が動く" => function ()
+                @test_throws r"動く壁" flow(; open..., wall_velocity = (i, j) -> (0.01, 0.0))
+                @test_throws r"動く壁" set_wall_velocity!(flow(; open...), (i, j) -> (0.01, 0.0))
+            end,
+            "の両方" => function ()
+                @test_throws r"両方が指定" flow(; solid = wall, velocity_bc = inflow,
+                                                density_bc = (i, j) -> i == 1 ? 1.0 : nothing)
+            end,
+            "補間 bounce-back + 動く壁" => function ()
+                @test_throws r"動く壁は併用できません" flow(; shape = circle, solid = wall, wall_velocity = moving_wall)
+                @test_throws r"壁は動かせません" set_wall_velocity!(flow(; shape = circle), (i, j) -> (0.01, 0.0))
+                ## interpolated = false なら halfway の壁で、制約はかからない
+                @test flow(; shape = circle, interpolated = false, solid = wall,
+                           wall_velocity = moving_wall) isa Simulation
+            end,
+            "補間 bounce-back + `EsotericPull()`" => function ()
+                @test_throws r"TwoGrid\(\) でだけ" flow(; shape = circle, streaming = EsotericPull())
+                @test flow(; shape = circle, interpolated = false, streaming = EsotericPull()) isa Simulation
+            end,
+            "`shape` なしで" => function ()
+                @test_throws r"shape が必要" flow(; interpolated = true)
+                @test_throws r"grid は shape と一緒" flow(; grid = Grid((16, 8)))
+            end,
+            "2次元の格子で" => function ()
+                @test_throws r"3次元の格子でだけ" flow(; shape = TriangleMesh([tri]))
+            end,
+            "+ `D3Q19()`" => function ()
+                for op in (CentralMoment(ν = 0.1), Cumulant(ν = 0.1))
+                    @test_throws r"D2Q9 と D3Q27 でだけ" Simulation(D3Q19(), (4, 4, 4); collision = op)
+                    @test Simulation(D3Q27(), (4, 4, 4); collision = op) isa Simulation
+                end
+            end,
+            "で `Simulation`" => function ()
+                @test_throws r"流体の計算には使えません" Simulation(D2Q5(), (8, 8); collision = BGK(ν = 0.1))
+                @test_throws r"流体の計算には使えません" Simulation(D3Q7(), (4, 4, 4); collision = BGK(ν = 0.1))
+            end,
+            "乱流モデルを重ねる" => function ()
+                @test_throws r"重ねられません" Smagorinsky(WALE(TRT(ν = 0.1)))
+                @test_throws r"重ねられません" WALE(Smagorinsky(TRT(ν = 0.1)))
+            end,
+            "`wall_force` +" => function ()
+                body = (i, j) -> wall(i, j)
+                @test_throws r"TwoGrid\(\) の計算でだけ" wall_force(flow(; solid = wall, streaming = EsotericPull()), body)
+                @test_throws r"静止している計算でだけ" wall_force(flow(; solid = wall, wall_velocity = moving_wall), body)
+            end,
+            "随伴 + `EsotericPull`" => function ()
+                obj = KineticEnergy()
+                for (pattern, kw) in ((r"TwoGrid", (; streaming = EsotericPull(), solid = wall)),
+                                      (r"補間bounce-back", (; shape = circle)),
+                                      (r"開境界", open),
+                                      (r"動く壁", (; solid = wall, wall_velocity = moving_wall)),
+                                      (r"スポンジ層", (; solid = wall, sponge = sponge_layer(16, 4, 3))))
+                    @test_throws pattern adjoint_gradient(adjoint_sim(; kw...), obj, 1)
+                end
+                for model in (Smagorinsky(TRT(ν = 0.1)), WALE(TRT(ν = 0.1)))
+                    @test_throws r"乱流モデル" adjoint_gradient(adjoint_sim(; collision = model, solid = wall), obj, 1)
+                end
+                ## GPU の行は CI では確かめられない
+            end,
+            "`AnalyticVJP()`" => function ()
+                sim = adjoint_sim(; collision = Regularized(ν = 0.1), solid = wall)
+                @test_throws r"AnalyticVJP は BGK と TRT" adjoint_gradient(sim, KineticEnergy(), 1; vjp = AnalyticVJP())
+            end,
+        ]
+        rows = filter(l -> occursin(r"^\|.*\| 不可", l),
+                      readlines(joinpath(SKILLS_DIR, "latticeboltzmann-simulation-setup", "SKILL.md")))
+        used = Set{String}()
+        for row in rows
+            keys = [k for (k, _) in prohibited if occursin(k, row)]
+            length(keys) == 1 || @info "表の行とテストの対応が1対1ではありません" row keys
+            @test length(keys) == 1
+            length(keys) == 1 || continue
+            push!(used, keys[1])
+            @testset "$(keys[1])" begin
+                Dict(prohibited)[keys[1]]()
+            end
         end
-        @test_throws A Simulation(D2Q5(), (8, 8); collision = BGK(ν = 0.1))
-        @test_throws A Simulation(D3Q7(), (4, 4, 4); collision = BGK(ν = 0.1))
-        @test_throws A Smagorinsky(WALE(TRT(ν = 0.1)))
-        @test_throws A WALE(Smagorinsky(TRT(ν = 0.1)))
-        body = (i, j) -> wall(i, j)
-        esoteric = Simulation(D2Q9(), (16, 8); collision = TRT(ν = 0.1), solid = wall,
-                              streaming = EsotericPull())
-        @test_throws A wall_force(esoteric, body)
-        moving = Simulation(D2Q9(), (16, 8); collision = TRT(ν = 0.1), solid = wall,
-                            wall_velocity = (i, j) -> j == 8 ? (0.01, 0) : nothing)
-        @test_throws A wall_force(moving, body)
+        ## 表から消えた行の検査が残っていない
+        @test used == Set(first.(prohibited))
 
         ## sponge は6つの演算子と乱流モデルのどれでも使える
         ops = (BGK(ν = 0.1), TRT(ν = 0.1), Regularized(ν = 0.1), RecursiveRegularized(ν = 0.1),
@@ -275,21 +378,6 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
             @test all(isfinite, scalar(step!(field, sim)))
             @test all(isfinite, scalar(step!(phase, sim)))
         end
-
-        ## 随伴の対象外
-        obj = KineticEnergy()
-        for kw in ((; streaming = EsotericPull(), solid = wall), (; shape = circle), open,
-                   (; solid = wall, wall_velocity = (i, j) -> j == 8 ? (0.01, 0) : nothing),
-                   (; solid = wall, sponge = sponge_layer(16, 4, 3)))
-            sim = Simulation(D2Q9(), (16, 8); collision = TRT(ν = 0.1), T = Float64, kw...)
-            @test_throws A adjoint_gradient(sim, obj, 1)
-        end
-        for model in (Smagorinsky(TRT(ν = 0.1)), WALE(TRT(ν = 0.1)))
-            sim = Simulation(D2Q9(), (16, 8); collision = model, T = Float64, solid = wall)
-            @test_throws A adjoint_gradient(sim, obj, 1)
-        end
-        sim = Simulation(D2Q9(), (16, 8); collision = Regularized(ν = 0.1), T = Float64, solid = wall)
-        @test_throws A adjoint_gradient(sim, obj, 1; vjp = AnalyticVJP())
     end
 
     @testset "install_skills" begin
@@ -335,7 +423,8 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                 @test quiet(() -> _install_skills(src, dest; force = true)) == ["latticeboltzmann-a"]
                 @test startswith(read(joinpath(target, "SKILL.md"), String), "---")
                 @test !isfile(joinpath(target, "references", "new.md"))
-                ## もう一度 force = true(読み取り専用の名残があっても消せる)
+                ## 読み取り専用になっていても force = true で入れ直せる
+                chmod(target, 0o555; recursive = true)
                 @test quiet(() -> _install_skills(src, dest; force = true)) == ["latticeboltzmann-a"]
                 ## ソースは変わらない
                 @test snapshot() == before
@@ -344,9 +433,15 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                 @test_throws ArgumentError _install_skills(src, joinpath(src, "latticeboltzmann-a"))
                 @test_throws ArgumentError _install_skills(src, tmp)
                 ## ソースが無ければ何もしない
-                @test _install_skills(joinpath(tmp, "missing"), dest) == String[]
+                @test (@test_logs (:warn, r"見つかりません") _install_skills(joinpath(tmp, "missing"), dest)) == String[]
+                ## 飛ばしたスキルの記録が今のバージョンと違えば、そのことを警告する
+                write(joinpath(target, ".installed-from"), "LatticeBoltzmann 0.0.1\n")
+                @test (@test_logs (:warn, r"別のバージョン") match_mode = :any _install_skills(src, dest)) == String[]
+                ## 一時フォルダは残らない
+                @test sort(readdir(dest)) == ["latticeboltzmann-a"]
             finally
                 chmod(src, 0o755; recursive = true)
+                ispath(joinpath(tmp, "project")) && chmod(joinpath(tmp, "project"), 0o755; recursive = true)
             end
         end
 

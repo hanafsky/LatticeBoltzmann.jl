@@ -36,7 +36,8 @@ end
 - SDF の形状: `Sphere(center, radius)`(2次元では円)、`Box(lo, hi)`、`HalfSpace(point, normal)`、
   `Cylinder(center, radius; axis = 3)`(3次元、無限に長い)。`∪`、`∩`、`\`、`!` で合成する。
 - `solid` と `shape` の両方を渡すと和を取る。`solid` で与えた壁は halfway のまま。
-- 制約: 動く壁・`EsotericPull()` と併用できない。`shape` なしの `interpolated = true` や `grid` は不可。
+- 制約: 補間 bounce-back は動く壁・`EsotericPull()`・随伴と併用できない。`shape` に `interpolated = false` を
+  付ければ halfway の壁になり、これらの制約はかからない。`shape` なしの `interpolated = true` や `grid` は不可。
 
 ```julia
 nx, ny = 200, 82
@@ -112,8 +113,8 @@ sim = Simulation(D2Q9(), (nx, ny); collision = BGK(ν = ν), solid = wall,
                  sponge = sponge_layer(nx, 20, 5))   # 流出の手前20節点で粘性を最大5倍
 ```
 
-- この例は層なしでは構築時に警告が出て 20000 ステップまでに発散し、層ありでは走る(スキルを書いたときに確かめた)。
-- 倍率は、境界での `U/(ν × 倍率)` が限界より十分小さくなるように取る(notebooks/14 は 3 を目安にした)。
+- この例は層なしでは構築時に警告が出る(BGK の流出の限界 7 に対して `U/ν = 12.5`)。
+- 倍率は、境界での `U/(ν × 倍率)` が限界より十分小さくなるように取る(notebooks/14 は境界での `U/(ν × 倍率)` が 3 になる倍率を取った)。
 - TRT(Λ = 3/16)で流入側の限界も超えるときは、流入側にも層を置く。`sponge` には倍率の配列や
   自前の関数(添字を受けて倍率を返す)も渡せる。
 - 層の中は粘性が違うので、測りたい物体や断面は層の外に置く。層は 5〜10% 遅くなる(notebooks/14)。

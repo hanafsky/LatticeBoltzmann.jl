@@ -520,8 +520,8 @@ function _check_adjoint(sim::Simulation)
     return nothing
 end
 
-# 乱流モデルは、緩和率が分布(Smagorinsky)や隣の節点の速度(WALE)に依存する。随伴の衝突は
-# 緩和率を節点ごとの定数として扱うので、対応していない
+# 乱流モデルでは、緩和率が分布(Smagorinsky)や隣の節点の速度(WALE)に依存する。WALE は節点の中で
+# 閉じた VJP では表せず、Smagorinsky も随伴では検証していないので、どちらも受け付けない
 _check_adjoint_collision(::AbstractCollision) = nothing
 _check_adjoint_collision(::AbstractTurbulenceModel) =
     throw(ArgumentError("随伴は乱流モデル(Smagorinsky、WALE)に対応していません"))

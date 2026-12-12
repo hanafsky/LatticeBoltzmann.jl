@@ -93,9 +93,11 @@ Metal:
   15% 以内の低下。CPU では 1〜3割遅い。Metal の D3Q27 の `CentralMoment`・`Cumulant` では 2〜5割遅い。
 - `WALE` は毎ステップ速度を計算するカーネルを1回余分に走らせ、節点更新で隣の速度を読むので、
   同じ演算子のモデルなしの 0.3〜0.7 倍。
-- CPU の D3Q27 `CentralMoment` で Smagorinsky の方が速い(1.33)のは測定のぶれとみている
-  (測り直していない)。Metal の3次元の WALE で演算子によって 0.35 と 0.53 に分かれている理由も
-  調べていない。
+- CPU の D3Q27 `CentralMoment` で Smagorinsky の方が速い(1.33)のは測定のぶれとみている。
+  Metal の3次元の WALE が演算子によって 0.35 と 0.53 に分かれているのも、ほかの計算が同じ GPU を
+  使っていたためのぶれとみている: 別の時刻の測定(`notebooks/19_turbulence_models.md`)では
+  D3Q19 の BGK・TRT・`Regularized` の WALE が 0.42〜0.51 にそろった一方、D3Q27 のモデルなしが
+  BGK 137、TRT 310 とぶれた。D3Q27 の値は空いたマシンで測り直す必要がある。
 
 ## 分かっていること
 

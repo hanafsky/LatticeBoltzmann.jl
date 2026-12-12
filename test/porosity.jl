@@ -436,6 +436,11 @@ end
         @test_throws ArgumentError forward_objective(sim, obj, 2; collision = Brinkman(op, fill(2.5, size(α)) .* fluid))
     end
 
+    @testset "乱流モデルとは併用できない" begin
+        @test_throws ArgumentError Simulation(D2Q9(), (8, 8); collision = Smagorinsky(TRT(ν = 0.01)), brinkman = 0.1)
+        @test_throws ArgumentError Simulation(D2Q9(), (8, 8); collision = WALE(TRT(ν = 0.01)), brinkman = 0.1)
+    end
+
     @testset "定常随伴: 速度を与える境界だけの領域は扱えない" begin
         wall(i, j) = j == 1 || j == 8
         closed = Simulation(D2Q9(), (8, 8); collision = BGK(ν = 0.1), T = Float64, solid = wall,

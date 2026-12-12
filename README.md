@@ -13,6 +13,7 @@
 
 - 格子: D2Q9、D3Q19、D3Q27
 - 衝突演算子: BGK、TRT、regularized BGK、recursive regularized BGK、central-moment(cascaded)、cumulant。central-moment と cumulant は D2Q9 と D3Q27 で使え、BGK が発散する低粘性の条件でも走る(`scripts/15_cumulant_collision.jl`)
+- 乱流モデル: 衝突演算子を包む渦粘性モデル `Smagorinsky(op)`(非平衡応力から求める局所の形)と `WALE(op)`。6つの演算子のどれとも組み合わせられる(`scripts/19_turbulence_models.jl`)
 - 外力: Guoの方法による一様な体積力
 - 多孔度: 節点ごとの逆透過率 `α` による Brinkman の抵抗力 `-α ρ u`(`Simulation` の `brinkman`)
 - 境界:

@@ -239,6 +239,56 @@ end
         @test dρ < RTOL
     end
 
+    @testset "乱流モデル $(Model) $(nameof(typeof(lat))) $(nameof(typeof(op))) $(nameof(typeof(streaming)))" for
+        Model in (Smagorinsky, WALE),
+        (lat, op) in ((D2Q9(), BGK(ν = 0.002)), (D2Q9(), Cumulant(ν = 0.002)), (D3Q19(), TRT(ν = 0.002)),
+                      (D3Q19(), RecursiveRegularized(ν = 0.002)), (D3Q27(), CentralMoment(ν = 0.002))),
+        streaming in (TwoGrid(), EsotericPull())
+
+        ## 壁と外力のある領域の渦。渦粘性が効く条件(C を大きめにする)
+        D, N = spacedim(lat), 16
+        dims = ntuple(_ -> N, D)
+        k = 2.0f0 * Float32(π) / N
+        vel(I...) = ntuple(d -> d == 1 ? 0.05f0 * sin(k * I[1]) * cos(k * I[2]) :
+                                d == 2 ? -0.05f0 * cos(k * I[1]) * sin(k * I[2]) : 0.0f0, D)
+        cpu, gpu = both(lat, dims; nsteps = 101, collision = Model(op; C = 0.4), streaming, velocity = vel,
+                        solid = (I...) -> I[end] == 1, force = ntuple(d -> d == 1 ? 1e-5 : 0, D))
+        ## WALE が持つ速度の配列はGPUに載っている(計算の配列そのもの)
+        Model === WALE && @test gpu.collision.u === gpu.u && !(gpu.collision.u isa Array)
+        for _ in 1:2
+            du, dρ = compare(cpu, gpu)
+            @test du < RTOL
+            @test dρ < RTOL
+            νc, νg = eddy_viscosity(cpu), eddy_viscosity(gpu)
+            @test νg isa Array{Float32,D}
+            @test maximum(νc) > 1.0f-4
+            @test maximum(abs, νc .- νg) / maximum(νc) < 1.0f-3
+            step!(cpu)
+            step!(gpu)
+        end
+    end
+
+    @testset "乱流モデル: 開境界・補間bounce-back・スポンジ層 $(Model) $(nameof(typeof(op)))" for
+        Model in (Smagorinsky, WALE), op in (TRT(ν = 0.004, Λ = 1 / 100), Cumulant(ν = 0.004))
+
+        nx, ny, U = 48, 26, 0.04f0
+        wall(i, j) = j == 1 || j == ny
+        cpu, gpu = both(D2Q9(), (nx, ny); nsteps = 801, collision = Model(op; C = 0.3), solid = wall,
+                        shape = LatticeBoltzmann.Sphere((12.3, 13.2), 3.2),
+                        velocity = (i, j) -> (U, 0.0f0), sponge = sponge_layer(nx, 12, 10),
+                        velocity_bc = (i, j) -> i == 1 && !wall(i, j) ? (U, 0.0f0) : nothing,
+                        density_bc = (i, j) -> i == nx && !wall(i, j) ? 1.0f0 : nothing)
+        @test gpu.collision isa LatticeBoltzmann.LocalViscosity{<:Model}
+        @test !isempty(gpu.qw)
+        @test all(isfinite, velocity(gpu))
+        du, dρ = compare(cpu, gpu)
+        @test du < RTOL
+        @test dρ < RTOL
+        νc, νg = eddy_viscosity(cpu), eddy_viscosity(gpu)
+        @test maximum(νc) > 1.0f-5
+        @test maximum(abs, νc .- νg) / maximum(νc) < 1.0f-3
+    end
+
     @testset "補間bounce-backと力 $(nameof(typeof(lat)))" for lat in (D2Q9(), D3Q19())
         ## 格子に沿わない位置に置いた円柱・球。壁距離の配列がGPUに載る
         D = spacedim(lat)

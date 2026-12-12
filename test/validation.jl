@@ -1,4 +1,4 @@
-# 検証問題: 2次元Taylor-Green減衰渦と、Re = 100 のlid-driven cavity。
+# 検証問題: 2次元Taylor-Green減衰渦、Re = 100 のlid-driven cavity、3次元のABC流れ。
 # test/runtests.jl の末尾から読み込まれる。単独で `include` しても動く。
 
 using LatticeBoltzmann
@@ -97,6 +97,39 @@ function cavity_centerlines(sim, U)
     return (; u = y -> interpolate_profile(u, 0.0, 1.0, y), v = x -> interpolate_profile(v, 0.0, 0.0, x))
 end
 
+# ---------------------------------------------------------------------------------------
+# Arnold-Beltrami-Childress (ABC) 流れ
+#
+# 周期 N の立方領域、波数 k = 2π/N で
+#
+#   u = u0 exp(-νk²t) (sin kz + cos ky, sin kx + cos kz, sin ky + cos kx),   p = -|u|²/2
+#
+# は渦度が速度に比例するBeltrami流れで、非圧縮Navier-Stokes方程式の厳密解。3次元の
+# Taylor-Green渦と違って閉じた形の解があるので、3次元の収束次数を参照データなしで確かめられる。
+# ---------------------------------------------------------------------------------------
+
+function abc(N, u0, ν, I, t)
+    k = 2π / N
+    x, y, z = (I .- 1) .* k
+    d = u0 * exp(-ν * k^2 * t)
+    return (d * (sin(z) + cos(y)), d * (sin(x) + cos(z)), d * (sin(y) + cos(x)))
+end
+
+function abc_error(lattice, N; ν, u0, nsteps, kwargs...)
+    sim = Simulation(lattice, (N, N, N); T = Float64,
+                     density = (I...) -> 1 - 3 * sum(abs2, abc(N, u0, ν, I, 0)) / 2,
+                     velocity = (I...) -> abc(N, u0, ν, I, 0), kwargs...)
+    step!(sim, nsteps)
+    u = velocity(sim)
+    num = den = 0.0
+    for I in CartesianIndices((N, N, N))
+        e = abc(N, u0, ν, Tuple(I), nsteps)
+        num += sum(abs2, ntuple(d -> u[I, d] - e[d], 3))
+        den += sum(abs2, e)
+    end
+    return sqrt(num / den)
+end
+
 @testset "検証問題" begin
     @testset "Taylor-Green減衰渦 2次収束 $(nameof(typeof(op)))" for op in (BGK(ν = 0.05), TRT(ν = 0.05))
         ## 拡散スケーリング: ν を固定して u0 ∝ 1/N、ステップ数 ∝ N²。Mach数も格子幅に比例して
@@ -132,5 +165,18 @@ end
         ## 壁は質量を通さない
         fluid = .!issolid(sim)
         @test sum(density(sim)[fluid]) ≈ count(fluid) rtol = 1e-10
+    end
+    @testset "ABC流れ 2次収束 $(nameof(typeof(lat))) $(nameof(typeof(op)))" for
+        lat in (D3Q19(), D3Q27()), op in (BGK(ν = 0.05), TRT(ν = 0.05))
+
+        ## 拡散スケーリング。N = 64 まで取ると比は 4.06(BGK)、3.91(TRT)になるが
+        ## (scripts/05_abc_flow.jl)、時間がかかるのでここでは N = 16, 32 だけを見る
+        ν = viscosity(op)
+        err(N; kwargs...) = abc_error(lat, N; ν, u0 = 0.08 / N, nsteps = N^2 ÷ 4, collision = op, kwargs...)
+        e16, e32 = err(16), err(32)
+        @test e32 < 2e-3
+        @test 3.4 < e16 / e32 < 4.4
+        ## その場で書き換えるstreamingでも同じ誤差になる
+        @test err(16; streaming = EsotericPull()) ≈ e16 rtol = 1e-8
     end
 end

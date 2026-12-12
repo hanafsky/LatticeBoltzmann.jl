@@ -19,22 +19,27 @@
 using LatticeBoltzmann
 using KernelAbstractions
 using Printf
+using BenchmarkTools
 
 const KA_ = KernelAbstractions
 
-# Metalは今の環境に入っているときだけ読み込む。
+# GPUのパッケージは今の環境に入っているときだけ読み込む。
 const HAS_METAL = Base.find_package("Metal") !== nothing
-if HAS_METAL
-    @eval using Metal
-end
+const HAS_CUDA = Base.find_package("CUDA") !== nothing
+HAS_METAL && @eval using Metal
+HAS_CUDA && @eval using CUDA
 
 metal_backend() =
     HAS_METAL && Base.invokelatest(Metal.functional) ? Base.invokelatest(Metal.MetalBackend) : nothing
+cuda_backend() =
+    HAS_CUDA && Base.invokelatest(CUDA.functional) ? Base.invokelatest(CUDA.CUDABackend) : nothing
 
 """
     measure_mlups(lattice, dims; collision, T, backend, warmup, steps, reps)
 
-1ケースのMLUPSを測って返す。`reps` 回の最良値。
+1ケースのMLUPSを測って返す。`steps` ステップの実行を `reps` 回計った最良値。
+計測の前に、明示的なウォームアップ `warmup` ステップに加えて、BenchmarkTools が
+`steps` ステップを1回余分に実行する。計算の状態は計測をまたいで進み続ける。
 """
 function measure_mlups(lattice, dims; collision, T = Float32, backend = CPU(),
                        warmup = 10, steps = 50, reps = 3, kwargs...)
@@ -42,13 +47,9 @@ function measure_mlups(lattice, dims; collision, T = Float32, backend = CPU(),
     sim = Simulation(lattice, dims; collision, T, backend, kwargs...)
     step!(sim, warmup)                                       # ウォームアップ
     KA_.synchronize(backend)
-    best = Inf
-    for _ in 1:reps
-        t0 = time_ns()
-        step!(sim, steps)
-        KA_.synchronize(backend)                             # 同期してから時計を止める
-        best = min(best, (time_ns() - t0) / 1e9)
-    end
+    ## `step!` はデバイスを同期してから戻るので、そのまま計れる。時間の上限を大きく取って、
+    ## 遅いケースでも必ず `reps` 回計る
+    best = @belapsed step!($sim, $steps) samples = reps evals = 1 seconds = 3600
     ## 発散していたら数字に意味がないので確かめる(計測の外)
     isfinite(sum(density(sim))) || error("計算が発散した: $sim")
     return prod(dims) * steps / best / 1e6
@@ -75,7 +76,8 @@ function print_environment(io = stdout)
     println(io, "CPUバックエンド: ", nameof(typeof(CPU())), ", 使うスレッド数 = ",
             KA_.KernelInterface.multiprocessor_count(CPU()))
     println(io, "KernelAbstractions ", pkgversion(KernelAbstractions),
-            ", Metal: ", metal_backend() === nothing ? "なし" : "あり")
+            ", Metal: ", metal_backend() === nothing ? "なし" : "あり",
+            ", CUDA: ", cuda_backend() === nothing ? "なし" : "あり")
 end
 
 """
@@ -89,6 +91,8 @@ function run_mlups(; io = stdout, reps = 3, cases = default_cases(),
     backends = Any[("CPU", CPU(), (Float32, Float64))]
     mb = metal_backend()
     mb === nothing || push!(backends, ("Metal", mb, (Float32,)))   # MetalにFloat64はない
+    cb = cuda_backend()
+    cb === nothing || push!(backends, ("CUDA", cb, (Float32, Float64)))
 
     results = NamedTuple[]
     @printf(io, "\n%-6s %-7s %-14s %-5s %-8s %-13s %10s\n", "backend", "lattice", "dims", "op", "T",

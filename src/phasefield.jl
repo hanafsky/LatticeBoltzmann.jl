@@ -279,6 +279,7 @@ issolid(field::PhaseField) = Array(field.flags) .== SOLID
 # 変化が壁の法線方向の勾配として現れる)。軸方向では `I` 自身になる。
 @inline function mirror_node(I::CartesianIndex{D}, cq::SVector{D,Int}, flags, sz::NTuple{D,Int}) where {D}
     cm = SVector{D,Int}(ntuple(Val(D)) do a
+        @inline
         Ja = upstream(I, SVector{D,Int}(ntuple(d -> ifelse(d == a, -cq[a], 0), Val(D))), sz)
         ifelse(@inbounds(flags[Ja]) != SOLID, cq[a], 0)
     end)
@@ -304,6 +305,7 @@ end
     sz = size(flags)
     φI = @inbounds φ[I]
     terms = ntuple(Val(Q)) do q
+        @inline
         J = upstream(I, -c[q], sz)
         ## 折り返しは壁に面した節点でしか要らないので、分岐にする(無条件に読むと、斜めの方向の
         ## 多い格子で2倍以上遅くなる)
@@ -315,7 +317,7 @@ end
         end
         (w[q] * (φn - φI)) * SVector{D,T}(c[q])
     end
-    return inv_cs2(st, T) * sum(terms)
+    return inv_cs2(st, T) * tuplesum(terms)
 end
 
 @inline function phase_gradient(φ::AbstractArray{T}, flags, st::AbstractLattice{D,Q},
@@ -325,9 +327,10 @@ end
     sz = size(flags)
     φI = @inbounds φ[I]
     terms = ntuple(Val(Q)) do q
+        @inline
         (w[q] * (@inbounds(φ[upstream(I, -c[q], sz)]) - φI)) * SVector{D,T}(c[q])
     end
-    return inv_cs2(st, T) * sum(terms)
+    return inv_cs2(st, T) * tuplesum(terms)
 end
 
 """
@@ -382,6 +385,7 @@ phase field の分布の衝突。`scalar_collide` と同じく対称成分と反
     j = φ * u + s
     uu = sdot(u, u)
     out = ntuple(Val(Q)) do q
+        @inline
         qb = opposite(q)
         ns = (gl[q] + gl[qb]) / 2 - w[q] * (φ * (1 + phase_quadratic(lat, q, sdot(c[q], u), uu, k)))
         na = (gl[q] - gl[qb]) / 2 - w[q] * (k * sdot(c[q], j))
@@ -391,13 +395,13 @@ phase field の分布の衝突。`scalar_collide` と同じく対称成分と反
     ## ちょうど 1 にならず、`φ ≈ 1` の節点で毎ステップ同じ向きの丸め誤差が出て、単精度の長い計算で
     ## 総量がずれていく。こうすると誤差は和の丸め1回分になり、向きがそろわない
     rest = Base.tail(out)
-    return (φ - sum(rest), rest...)
+    return (φ - tuplesum(rest), rest...)
 end
 
 # 上流から集めた分布の和(新しい時刻の `φ`)を書く。固体節点にはゼロを書く。
 @inline function phase_pull_sum!(φ, g::AbstractArray{T}, flags, lat::AbstractLattice{D,Q},
                                  I::CartesianIndex{D}) where {D,Q,T}
-    s = sum(pull(g, flags, lat, I))
+    s = tuplesum(pull(g, flags, lat, I))
     @inbounds φ[I] = ifelse(flags[I] != SOLID, s, zero(T))
     return nothing
 end
@@ -408,7 +412,7 @@ end
                                        lat::AbstractLattice{D,Q}, st::AbstractLattice{D}, walls,
                                        ωs::T, ωa::T, a::T, I::CartesianIndex{D}) where {D,Q,T}
     gl = pull(g, flags, lat, I)
-    φI = sum(gl)
+    φI = tuplesum(gl)
     s = phase_sharpening_flux(φI, phase_gradient(φ, flags, st, I, walls), a)
     go = phase_collide(gl, φI, node_velocity(u, I, T), s, lat, ωs, ωa)
     fluid = @inbounds(flags[I]) != SOLID

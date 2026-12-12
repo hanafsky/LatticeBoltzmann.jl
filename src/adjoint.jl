@@ -197,15 +197,18 @@ _enzyme_loaded() = Base.get_extension(@__MODULE__, :LatticeBoltzmannEnzymeExt) !
     uu = sdot(u, u)
     ## 方向ごとの (δρ、u、F) への寄与
     δρ̄q = ntuple(Val(Q)) do q
+        @inline
         cu = sdot(c[q], u)
         ēq[q] * w[q] * (1 + 3 * cu + T(9) / 2 * cu * cu - T(3) / 2 * uu)
     end
     ūq = ntuple(Val(Q)) do q
+        @inline
         cq = SVector{D,T}(c[q])
         cu, cF = sdot(cq, u), sdot(cq, F)
         (ēq[q] * w[q] * ρ) * (3 * cq + 9 * cu * cq - 3 * u) + (s̄p[q] * w[q]) * (9 * cF * cq - 3 * F)
     end
     F̄q = ntuple(Val(Q)) do q
+        @inline
         cq = SVector{D,T}(c[q])
         (s̄p[q] * w[q]) * (9 * sdot(cq, u) * cq - 3 * u) + (3 * s̄m[q] * w[q]) * cq
     end
@@ -226,6 +229,7 @@ end
     add, F̄ = _macroscopic_pullback(fl, lat, F, map(l -> ω * l, λ), s̄, s̄)
     λin = ntuple(q -> (1 - ω) * λ[q] + add[q], Val(Q))
     ω̄ = sum(ntuple(Val(Q)) do q
+        @inline
         Sp, Sm = guo_source(u, F, lat, q)
         -λ[q] * ((fl[q] - equilibrium(δρ, u, lat, q)) + (Sp + Sm) / 2)
     end)
@@ -240,6 +244,7 @@ end
     δρ, u = moments(fl, lat, F)
     ## ωp λ⁺_q + ωm λ⁻_q
     mix = ntuple(Val(Q)) do q
+        @inline
         qb = opposite(q)
         ωp * (λ[q] + λ[qb]) / 2 + ωm * (λ[q] - λ[qb]) / 2
     end
@@ -247,6 +252,7 @@ end
                                     map(l -> (1 - ωm / 2) * l, λ))
     λin = ntuple(q -> λ[q] - mix[q] + add[q], Val(Q))
     ω̄ = ntuple(Val(Q)) do q
+        @inline
         qb = opposite(q)
         feq, feqb = equilibrium(δρ, u, lat, q), equilibrium(δρ, u, lat, qb)
         np = (fl[q] + fl[qb]) / 2 - (feq + feqb) / 2
@@ -303,6 +309,7 @@ streaming(pullとhalfway bounce-back)の転置 `λ = Pᵀ μ` の、節点 `I` �
     sz = size(flags)
     open_here = @inbounds(flags[I]) != SOLID
     store!(λ, I, ntuple(Val(Q)) do q
+        @inline
         N = upstream(I, -c[q], sz)
         @inbounds begin
             a = μ[N, q]

@@ -15,6 +15,7 @@ const DENSITY_BC = 0x03    # 密度(圧力)を与える。値は `ρ` に入っ�
 # 上流の節点。領域の端は周期的につなぐ(周期でない境界は固体節点で作る)。
 @inline function upstream(I::CartesianIndex{D}, c::SVector{D,Int}, sz::NTuple{D,Int}) where {D}
     return CartesianIndex(ntuple(Val(D)) do d
+        @inline
         s = I[d] - c[d]
         ifelse(s < 1, sz[d], ifelse(s > sz[d], 1, s))
     end)
@@ -24,7 +25,7 @@ end
     SVector{D,T}(ntuple(d -> @inbounds(u[I, d]), Val(D)))
 
 @inline function node_density(f, I, ::Val{Q}) where {Q}
-    return 1 + sum(ntuple(q -> @inbounds(f[I, q]), Val(Q)))
+    return 1 + tuplesum(ntuple(q -> @inbounds(f[I, q]), Val(Q)))
 end
 
 # 壁の扱い。カーネルの形を型で選ぶ。
@@ -52,6 +53,7 @@ struct InterpolatedWalls end
     c = velocities(lat)
     sz = size(flags)
     return ntuple(Val(Q)) do q
+        @inline
         J = upstream(I, c[q], sz)
         @inbounds ifelse(flags[J] != SOLID, f[J, q], f[I, opposite(q)])
     end
@@ -73,8 +75,9 @@ end
     c = velocities(lat)
     w = weights(lat, T)
     sz = size(flags)
-    ρ = 1 + sum(fl)
+    ρ = 1 + tuplesum(fl)
     return ntuple(Val(Q)) do q
+        @inline
         J = upstream(I, c[q], sz)
         @inbounds if flags[J] != SOLID
             fl[q]
@@ -128,6 +131,7 @@ halfway bounce-backにする。重みの和が1なので、重みを引いた分
     c = velocities(lat)
     sz = size(flags)
     return ntuple(Val(Q)) do q
+        @inline
         J = upstream(I, c[q], sz)
         @inbounds if flags[J] != SOLID
             f[J, q]
@@ -168,7 +172,7 @@ Latt & Chopard, Phys. Rev. E 77, 056703 (2008))。
     c = velocities(lat)
     n = SVector{D,T}(@inbounds c[node_normal(t)])
     cn = normal_components(c, node_normal(t))
-    S = sum(ntuple(q -> ifelse(cn[q] == 0, fl[q], ifelse(cn[q] < 0, 2 * fl[q], zero(T))), Val(Q)))
+    S = tuplesum(ntuple(q -> ifelse(cn[q] == 0, fl[q], ifelse(cn[q] < 0, 2 * fl[q], zero(T))), Val(Q)))
     isvelocity = node_kind(t) == VELOCITY_BC
     δρ = isvelocity ? (S + sdot(n, ub)) / (1 - sdot(n, ub)) : δρb
     ## 1 に近い数どうしの引き算を避けた形(単精度での桁落ちを防ぐ)
@@ -176,7 +180,7 @@ Latt & Chopard, Phys. Rev. E 77, 056703 (2008))。
     feq = equilibrium(δρ, v, lat)
     fneq = ntuple(q -> ifelse(cn[q] > 0, fl[opposite(q)] - feq[opposite(q)], fl[q] - feq[q]), Val(Q))
     ## 応力の各行 Π[a, :]
-    Π = ntuple(a -> sum(ntuple(q -> (fneq[q] * c[q][a]) * SVector{D,T}(c[q]), Val(Q))), Val(D))
+    Π = ntuple(a -> tuplesum(ntuple(q -> (fneq[q] * c[q][a]) * SVector{D,T}(c[q]), Val(Q))), Val(D))
     freg = ntuple(q -> feq[q] + stress_projection(Π, lat, q), Val(Q))
     return freg, δρ, v
 end

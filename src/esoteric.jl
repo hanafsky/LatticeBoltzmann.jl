@@ -30,6 +30,7 @@
     c = velocities(lat)
     sz = size(flags)
     return ntuple(Val(Q)) do q
+        @inline
         if q == 1
             @inbounds f[I, 1]
         else
@@ -59,6 +60,7 @@ end
     c = velocities(lat)
     sz = size(flags)
     return ntuple(Val(Q)) do q
+        @inline
         if q == 1
             @inbounds f[I, 1]
         elseif iseven(q)
@@ -82,6 +84,7 @@ end
     c = velocities(lat)
     sz = size(flags)
     ntuple(Val(Q)) do q
+        @inline
         if q == 1
             @inbounds f[I, 1] = fo[1]
         elseif iseven(q)

@@ -88,8 +88,8 @@ metadata:
 `(nsteps + 1) × 格子点数 × Q × 8` バイト(倍精度)要る(2D 256² × 1000 ステップで 4.7 GB、3D 128³ × 100 ステップで
 32 GB)。足りないとスワップで極端に遅くなるか、`OutOfMemoryError` で止まる。
 
-- `checkpoints = :auto` を渡す。状態はおよそ `2√nsteps` 個になり、時間は 1 割前後増える。結果は全保存と
-  ビット単位で同じ。
+- `checkpoints = :auto` を渡す。状態はおよそ `2√nsteps` 個になる。順方向をほぼ2回やるが、随伴の大半は逆向きなので
+  時間はほとんど増えない(notebooks/26 の計測では全保存より速かった)。結果は全保存とビット単位で同じ。
 - それでも足りなければ `checkpoints = BinomialCheckpoints(s)`。状態は `s + 2` 個以下で、展開の長さによらない。
   `s` を小さくするほど順方向の計算し直しが増える。
 - 戻り値の `checkpointing.stored_states` と `checkpointing.stored_bytes` で、実際に持った量を確かめられる。

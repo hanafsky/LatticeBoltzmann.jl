@@ -1,6 +1,8 @@
 # Brinkman 多孔度モデルとトポロジー最適化
 
 数値と結果は notebooks/20_topology_optimization.md(Apple M2、倍精度、D2Q9、TRT)にあるもの。
+少数のパラメータで決まる物体の形(SDF から多孔度、または補間 bounce-back)の最適化は
+references/shape-optimization.md。
 
 ## Brinkman 多孔度モデル(`brinkman`)
 

@@ -6,7 +6,11 @@
 ## 使える条件
 
 CPU の `Array`、`streaming = TwoGrid()`、静止壁、周期境界、開境界(`velocity_bc` / `density_bc`)、
-`brinkman`。`sponge` と乱流モデルは不可。補間 bounce-back・動く壁・`EsotericPull`・GPU もすべて `ArgumentError`。
+`brinkman`、補間 bounce-back(`shape`)。`sponge` と乱流モデルは不可。動く壁・`EsotericPull`・GPU もすべて
+`ArgumentError`。補間 bounce-back では、リンクごとの壁までの距離 `qw` についての感度 `wall_distance_field` も
+返す(物体の力は `wall_force_objective` が `InterpolatedWallForce` を返す。形状のパラメータへの連鎖は
+references/shape-optimization.md)。補間 bounce-back の `steady_adjoint` は、
+密度を与える境界につながらない流体があると `ArgumentError`(補間は質量を厳密には保存しない)。
 
 開境界のある計算の注意:
 

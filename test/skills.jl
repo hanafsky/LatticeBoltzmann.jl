@@ -323,11 +323,12 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
             "随伴 + `EsotericPull`" => function ()
                 obj = KineticEnergy()
                 for (pattern, kw) in ((r"TwoGrid", (; streaming = EsotericPull(), solid = wall)),
-                                      (r"補間bounce-back", (; shape = circle)),
                                       (r"動く壁", (; solid = wall, wall_velocity = moving_wall)),
                                       (r"スポンジ層", (; solid = wall, sponge = sponge_layer(16, 4, 3))))
                     @test_throws pattern adjoint_gradient(adjoint_sim(; kw...), obj, 1)
                 end
+                ## 補間bounce-back(shape)は扱える(表の「可」の行)
+                @test isfinite(adjoint_gradient(adjoint_sim(; shape = circle), obj, 2).value)
                 for model in (Smagorinsky(TRT(ν = 0.1)), WALE(TRT(ν = 0.1)))
                     @test_throws r"乱流モデル" adjoint_gradient(adjoint_sim(; collision = model, solid = wall), obj, 1)
                 end

@@ -1,6 +1,6 @@
 ---
 name: latticeboltzmann-troubleshooting
-description: LatticeBoltzmann.jl の計算がおかしいときの切り分け。発散(NaN)、結果が解析解や参照値と合わない、遅い(MLUPS)、GPU(Metal / CUDA)のコンパイルエラー、ArgumentError、Enzyme の拡張が読み込まれない。Use when a LatticeBoltzmann.jl / LBM simulation diverges, gives wrong results, runs slowly or fails to compile on GPU.
+description: LatticeBoltzmann.jl の計算がおかしいときの切り分け。発散(NaN)、結果が解析解や参照値と合わない、気液二相流(TwoPhase、two-phase)の発散と圧力の基準、遅い(MLUPS)、GPU(Metal / CUDA)のコンパイルエラー、ArgumentError、Enzyme の拡張が読み込まれない。Use when a LatticeBoltzmann.jl / LBM simulation diverges, gives wrong results, runs slowly or fails to compile on GPU.
 metadata:
   compat: "LatticeBoltzmann 0.1"
 ---
@@ -36,6 +36,11 @@ metadata:
 5. 解像できない高 Re を承知で走らせるなら `Smagorinsky(op)` / `WALE(op)`。ただし `WALE(TRT)` は
    double shear layer の発散を止められなかった(notebooks/19)。
 
+6. **気液二相流(`TwoPhase`)**: 密度比 1000 の上昇気泡で発散した設定は、`collision = :bgk`、
+   移動度 0.002、界面幅 3、液体の動粘性係数 0.0005 以下(notebooks/18)。既定の `:regularized` と
+   `:dynamic`、界面幅 4〜5、移動度 0.02〜0.1、動粘性係数 0.002 以上に戻す。重力があるなら初期の
+   `pressure` に静水圧を入れ、軽い相の圧力が界面の近くでゼロに近くなるように基準を選ぶ。
+
 発散を止めることと解が正しいことは別。走り切ったら、渦度の最大値や総エネルギーを
 別の演算子・細かい格子と比べる。
 
@@ -55,6 +60,11 @@ metadata:
 - **力の評価**: `wall_force` の `body` に壁や開境界に近い節点が入っていないか。
 - **乱流モデル**: Smagorinsky は層流のせん断流でも渦粘性を出して放物線からずらす。層流で使わない
   (要るなら WALE)。
+- **気液二相流(`TwoPhase`)**: 密度比が大きいと、結果が圧力の基準(初期の `pressure` に足す定数)に
+  依存する(issue #76、未解決)。密度比 1000 の上昇気泡で、基準を領域の幅ぶんの静水圧だけ動かすと
+  重心の高さが約3%変わった(notebooks/18)。Laplace 則の圧力差は界面幅 4 で 1〜7% 小さい。層状の
+  せん断流れは `interpolation = :harmonic` にする。詳細は
+  latticeboltzmann-simulation-setup/references/two-phase.md。
 
 ## 遅い
 
@@ -91,6 +101,7 @@ metadata:
 - 随伴の対象外(補間 bounce-back、動く壁、`sponge`、乱流モデル、GPU、`EsotericPull`)。開境界は扱えるが、
   外力との併用と、速度境界にしかつながらない流体領域の `steady_adjoint` は不可。
 - `brinkman` の範囲(`0 ≤ α < 2`、開境界の節点で 0)、`brinkman` と乱流モデルの併用。
+- `TwoPhase` に開境界・`shape`・動く壁・`EsotericPull`・`sponge` を渡した(どれも未対応)。
 
 併用の制約の全体は `latticeboltzmann-simulation-setup` の表。
 

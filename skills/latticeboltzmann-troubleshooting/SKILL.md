@@ -1,0 +1,105 @@
+---
+name: latticeboltzmann-troubleshooting
+description: LatticeBoltzmann.jl の計算がおかしいときの切り分け。発散(NaN)、結果が解析解や参照値と合わない、遅い(MLUPS)、GPU(Metal / CUDA)のコンパイルエラー、ArgumentError、Enzyme の拡張が読み込まれない。Use when a LatticeBoltzmann.jl / LBM simulation diverges, gives wrong results, runs slowly or fails to compile on GPU.
+metadata:
+  compat: "LatticeBoltzmann 0.1"
+---
+
+# LatticeBoltzmann.jl: トラブルの切り分け
+
+症状ごとに、上から順に確かめる。数値の出どころはリポジトリの `notebooks/`。
+選択肢の詳細(衝突演算子、開境界の限界、併用の制約)は `latticeboltzmann-simulation-setup`。
+`notebooks/`、`benchmark/`、`docs/`、番号つきの `scripts/NN_…` はパッケージのリポジトリにある
+(インストール済みなら `pkgdir(LatticeBoltzmann)` の下、または GitHub の hanafsky/LatticeBoltzmann.jl)。
+
+## 最初に
+
+1. 再現を小さくする: 寸法を縮め、`T = Float64`、CPU で同じ症状が出るか。
+2. 設定を数値で書き出す: `ν`(と `τ = 3ν + 1/2`)、代表流速 `U`(`maximum(abs, velocity(sim))`)、
+   開境界での `U/ν`。`viscosity(sim.collision)` で分子粘性を確かめられる。
+3. 構築時の `@warn`(開境界の格子 Reynolds 数)を読み飛ばしていないか。
+
+## 発散する(NaN、速度が増え続ける)
+
+判断の順序:
+
+1. **流速が大きい**: `|u|` が 0.1 を大きく超えていないか。流入速度か体積力を下げ、`ν` を合わせて
+   Reynolds 数を保つ。
+2. **開境界**: 発散が流出(密度境界)や流入(速度境界)の近くから始まるなら、境界での `U/ν` を
+   限界(BGK の流出で 7〜8、TRT(Λ = 3/16)の流入で 10〜14 など。notebooks/14)と比べる。
+   対策は `sponge = sponge_layer(nx, width, factor)` で境界の手前の粘性を上げること。衝突演算子を
+   替えても直らなかった記録がある(notebooks/11)。
+3. **`τ` が 1/2 に近い**(`ν` が小さい): 周期領域・乱流なら `Cumulant`(D2Q9 / D3Q27)か
+   `RecursiveRegularized`。BGK と TRT は double shear layer や Re = 1600 の Taylor-Green 渦で発散した
+   (notebooks/11、15)。
+4. **格子が粗い**: 代表長さの格子数を増やす(同じ Re なら `ν` が増えて `τ` が 1/2 から離れる)。
+5. 解像できない高 Re を承知で走らせるなら `Smagorinsky(op)` / `WALE(op)`。ただし `WALE(TRT)` は
+   double shear layer の発散を止められなかった(notebooks/19)。
+
+発散を止めることと解が正しいことは別。走り切ったら、渦度の最大値や総エネルギーを
+別の演算子・細かい格子と比べる。
+
+## 結果が合わない
+
+- **精度**: 既定は `T = Float32`。まず `T = Float64` で同じ計算をして差を見る。Poiseuille(n = 34)の
+  誤差は Float64 で 3.5e-15、Float32 で 2.1e-5(notebooks/03)。分布は重みを引いた形で持つので、
+  Float32 の丸め誤差は流速の大きさにはよらない。
+- **壁の位置**: halfway の壁は固体節点と流体節点の中間。`j == 1` と `j == ny` が固体なら流路幅は
+  `ny - 2`、壁からの距離は `j - 3/2`。BGK・Regularized 系・Cumulant では壁の位置が `τ` で少しずれる
+  (格子幅の2乗で減る)。`τ` によらないのは TRT(Λ = 3/16)。
+- **曲がった壁**: 固体節点の階段では円の抗力が大きく出る。`shape`(補間 bounce-back)を使う。
+  Schäfer-Turek 2D-1(直径 10 格子)で C_D は halfway 5.88、補間 5.68、参照値 5.5795(notebooks/07)。
+- **圧縮性の誤差**: 流速の2乗に比例する。流入速度を半分にするごとに結果の変化がほぼ4分の1に減るか確かめる
+  (notebooks/07)。
+- **初期の過渡**: 定常に達したかを、間隔をあけた2回の値の差で確かめる。
+- **力の評価**: `wall_force` の `body` に壁や開境界に近い節点が入っていないか。
+- **乱流モデル**: Smagorinsky は層流のせん断流でも渦粘性を出して放物線からずらす。層流で使わない
+  (要るなら WALE)。
+
+## 遅い
+
+- **CPU のスレッド数**: KernelAbstractions の CPU バックエンドは Julia のスレッドで並列化する。
+  `julia -t auto` で起動し、`Threads.nthreads()` を確かめる。
+- **寸法**: 方向ごとの読み書きの流れがキャッシュの同じセットに重なる寸法(2の冪、96³ など)は遅い。
+  CPU では配列に自動で余白を付けて避けている(Apple M2 に合わせた定数。ほかの CPU では未測定。
+  benchmark/README.md)。
+- **動く壁**: CPU では分岐が入ってベクトル化されず、静止壁より遅い。
+- **`EsotericPull` と Float64**: CPU の Float64 では `TwoGrid` より遅い(benchmark/README.md)。
+- **GPU で Float64**: GPU は Float32 で使う(Metal は Float64 を扱えない)。
+- **ホストへの写し**: `velocity`、`density`、`wall_force`、`eddy_viscosity`、`write_vti` は毎回
+  ホストに写す。毎ステップ呼ばず、`step!(sim, n)` でまとめて進める。
+- **WALE**: 速度のカーネルが1つ増え、モデルなしの 0.3〜0.7 倍の速さ(benchmark/README.md)。
+- MLUPS の記録(Apple M2、同じマシンで他の計算が走っていた状態): CPU の D2Q9 1000² Float32 で約 300、
+  Metal で約 1200(benchmark/README.md)。比較するなら `benchmark/mlups.jl` で同じ条件を測る。
+
+## GPU のエラー
+
+- **コンパイルエラー(Float64)**: Metal は Float64 を扱えない。`T = Float32`(既定)にする。
+  自前の関数(`solid`、`velocity` など)はホストで評価されるので問題ないが、自前のカーネルや
+  衝突演算子を書くなら浮動小数のリテラルを `T(…)` で作る(notebooks/01)。
+- **CUDA で遅い**: `ntuple` の do ブロックが別関数として残り D3Q19 が CPU の約 1/10 になる問題への
+  対策は #70 で入ったが、それ以後の CUDA での速度の記録はリポジトリに無い。CUDA で遅ければ
+  `benchmark/mlups.jl` で MLUPS を測り、GitHub の issue #23 にある記録(古いコミットでの値)と比べる。
+- 結果の配列(`velocity` など)はホストの `Array` で返る。`sim.u` などのフィールドはデバイスの配列。
+
+## ArgumentError
+
+メッセージに理由が書いてある(日本語)。多いもの:
+
+- 開境界と `force` の併用、開境界の法線が決まらない(軸方向の隣の流体節点がちょうど1つでない)。
+- 補間 bounce-back(`shape` の既定)と動く壁・`EsotericPull` の併用、`CentralMoment` / `Cumulant` と `D3Q19()`。
+- 随伴の対象外(補間 bounce-back、動く壁、`sponge`、乱流モデル、GPU、`EsotericPull`)。開境界は扱えるが、
+  外力との併用と、速度境界にしかつながらない流体領域の `steady_adjoint` は不可。
+- `brinkman` の範囲(`0 ≤ α < 2`、開境界の節点で 0)、`brinkman` と乱流モデルの併用。
+
+併用の制約の全体は `latticeboltzmann-simulation-setup` の表。
+
+## 環境
+
+- **`EnzymeVJP を使うには Enzyme を読み込んでください`**: `using Enzyme` を先に。読み込んでも
+  `Base.get_extension(LatticeBoltzmann, :LatticeBoltzmannEnzymeExt) === nothing` なら、環境の
+  Manifest が古い。利用者に `] resolve`(または `] instantiate`)を頼む。パッケージ拡張は Enzyme だけ
+  (MPI などの拡張は無い)。
+- **LatticeBoltzmann 自体を開発していて、ソースの編集が反映されない(Revise)**: 編集直後は反映が遅れることがある。
+  テストの前に `Revise.revise()` を呼ぶ。ファイルを新しく `include` に足したときや構造体の定義を
+  変えたときは Julia を再起動する。

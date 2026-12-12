@@ -56,5 +56,6 @@ include("geometry/cad.jl")
 include("geometry/links.jl")
 include("shape.jl")
 include("vtk.jl")
+include("skills.jl")
 
 end

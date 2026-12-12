@@ -61,7 +61,7 @@ function Base.show(io::IO, ::MIME"text/plain", c::GradientCheck)
 end
 
 """
-    gradient_check(J, θ, g; direction = 乱数, steps = 10.0 .^ (-2:-1:-8))
+    gradient_check(J, θ, g; direction = 擬似乱数, steps = 10.0 .^ (-2:-1:-8))
 
 スカラーの目的関数 `J(θ)` の勾配 `g`(随伴などで求めたもの)を、中心差分と比べる。
 
@@ -70,7 +70,7 @@ end
 `h²` で減り、丸め誤差は `1/h` で増えるので、正しい勾配なら誤差は途中で底を打つ。
 `h` を小さくしても誤差が減らなければ、勾配が間違っている。
 
-`θ` は実数の配列か実数。`direction` は `θ` と同じ形で、省略すると正規乱数の単位ベクトル。
+`θ` は実数の配列か実数。`direction` は `θ` と同じ形で、省略すると擬似乱数の単位ベクトル(呼ぶたびに同じ方向)。
 `J` は `θ` と同じ形の配列(`θ` が実数なら実数)を受けてスカラーを返す関数。
 結果は [`GradientCheck`](@ref)。
 """
@@ -91,8 +91,17 @@ end
 gradient_check(J, θ::Real, g::Real; steps = 10.0 .^ (-2:-1:-8)) =
     gradient_check(x -> J(x[1]), [float(θ)], [float(g)]; direction = [1.0], steps)
 
+# 既定の方向。呼ぶたびに同じ方向を返す(乱数の状態に依存すると、方向によっては有向微分が
+# 小さく相対誤差の検査がたまに落ちるため)。成分は [-1, 1) の擬似乱数(xorshift64*)。
 function _random_direction(θ::AbstractArray{<:Real})
-    d = randn(Float64, size(θ))
+    d = Array{Float64}(undef, size(θ))
+    x = 0x9e3779b97f4a7c15
+    for k in eachindex(d)
+        x ⊻= x >> 12
+        x ⊻= x << 25
+        x ⊻= x >> 27
+        d[k] = 2 * ((x * 0x2545f4914f6cdd1d) >> 11) / 2.0^53 - 1
+    end
     return d ./ sqrt(sum(abs2, d))
 end
 

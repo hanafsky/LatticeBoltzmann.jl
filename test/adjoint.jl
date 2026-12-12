@@ -269,7 +269,7 @@ end
         sim, block = unsteady_case(op)
         lat, flags, F = sim.lattice, sim.flags, sim.force
         obj = wall_force_objective(sim, block, 1)
-        value(f) = LatticeBoltzmann._objective(obj, f, flags, lat, F)
+        value(f) = LatticeBoltzmann._objective(obj, f, flags, lat, F, op)
         N = 12
         f0 = LatticeBoltzmann._state(sim)
         r = adjoint_gradient(sim, obj, N)
@@ -430,11 +430,13 @@ end
             Simulation(D2Q9(), (8, 8); streaming = EsotericPull(), kwargs...), obj, 2)
         @test_throws ArgumentError adjoint_gradient(
             Simulation(D2Q9(), (8, 8); wall_velocity = (i, j) -> (0.01, 0.0), kwargs...), obj, 2)
-        @test_throws ArgumentError steady_adjoint(
-            Simulation(D2Q9(), (8, 8); collision = TRT(ν = 0.1), T = Float64,
-                       solid = (i, j) -> j == 1 || j == 8 || i == 1,
-                       velocity_bc = (i, j) -> i == 2 ? (0.01, 0.0) : nothing,
-                       density_bc = (i, j) -> i == 8 ? 1.0 : nothing), obj)
+        ## 開境界は扱える(test/porosity.jl)。外力とは併用できない
+        open = Simulation(D2Q9(), (8, 8); collision = TRT(ν = 0.1), T = Float64,
+                          solid = (i, j) -> j == 1 || j == 8 || i == 1,
+                          velocity_bc = (i, j) -> i == 2 ? (0.01, 0.0) : nothing,
+                          density_bc = (i, j) -> i == 8 ? 1.0 : nothing)
+        @test adjoint_gradient(open, obj, 2).value isa Float64
+        @test_throws ArgumentError adjoint_gradient(open, obj, 2; force = (1e-5, 0.0))
         @test_throws ArgumentError adjoint_gradient(
             Simulation(D2Q9(), (8, 8); collision = TRT(ν = 0.1), T = Float64,
                        shape = HalfSpace((0.0, 1.3), (0.0, 1.0))), obj, 2)

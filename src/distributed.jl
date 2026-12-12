@@ -30,6 +30,17 @@
 #   内部の置き場所にも意味のない値を書くが、どの置き場所も1ステップに1つの節点しか触らない
 #   ので、その節点の正しい値を受け取って上書きすれば済む。出した節点が固体なら、その置き場所は
 #   受け手の流体節点が bounce-back に使っている(自分で書いた値が入っている)ので、上書きしない。
+#
+# 開境界(issue #78): 開境界の節点の更新(regularized 境界条件)は節点の中で閉じていて、隣の節点の
+# 種別は「固体かどうか」しか読まない。内部の節点の法線と配置の検査は、隣が窓の中にあるので全体で
+# 組んだ場合と同じになる。halo の節点では隣が窓の反対側に折り返すので、法線が決まらなくても例外に
+# せず(その節点を内部に持つランクが検査する)、軸方向の向きのどれかを入れておく。開境界の節点が
+# 窓に無いランクでも、カーネルの形を全体で揃える(`open_boundaries`)。
+#
+# 形状(`shape`)と補間 bounce-back: 窓の節点の座標を、全体の格子 `Grid` での座標
+# `position(grid, global_index(dec, I))` で与える(`WindowGrid`)。原点をずらした `Grid` では、
+# 原点と間隔が2進で割り切れないと座標の丸めが全体と変わり、また全体の端をまたぐ halo の節点が
+# 領域の外の座標になる。壁までの距離は内部の節点では全体と同じ値になる(halo の節点の値は使われない)。
 
 """
     Decomposition
@@ -102,6 +113,31 @@ end
 _localize(::Nothing, dec) = nothing
 _localize(x::Number, dec) = x
 _localize(x, dec) = GlobalIndexed(x, dec)
+
+"""
+    WindowGrid(grid, dec)
+
+局所の窓の節点に、全体の格子 `grid` での座標を与える(形状 `shape` の固体の判定と壁までの距離に使う)。
+節点 `I` の座標は `position(grid, global_index(dec, I))` で、全体で組んだ計算と同じ式・同じ丸めになる。
+"""
+struct WindowGrid{D,T}
+    grid::Grid{D,T}
+    dec::Decomposition{D}
+end
+Base.size(w::WindowGrid) = window_size(w.dec)
+@inline position(w::WindowGrid{D}, I::CartesianIndex{D}) where {D} = position(w.grid, global_index(w.dec, Tuple(I)))
+_isgrid(::WindowGrid{D}, ::Val{D}) where {D} = true
+
+# SDF の形状だけ(メッシュのボクセル化は列に沿って交点を数えるので、窓ごとには組めない)
+function _shape_mask(shape::AbstractShape{D}, w::WindowGrid{D}) where {D}
+    mask = Array{Bool,D}(undef, size(w))
+    for I in CartesianIndices(mask)
+        mask[I] = sdf(shape, position(w, I)) < 0
+    end
+    return mask
+end
+_link_caster(shape::AbstractShape, w::WindowGrid, solid) =
+    (I, x, c) -> wall_distance(shape, x, c, w.grid.spacing)
 
 # 全体ではスポンジ層があるのに、このランクの窓では倍率がすべて 1 の場合にも、`LocalViscosity` を
 # 使わせる印(倍率 1 の `scale_viscosity` は丸めで元の緩和率と一致しないことがあり、全体で組んだ
@@ -280,6 +316,8 @@ end
 
 # 全ランクでの論理和(構築時だけ使う)
 global_any(::LocalExchange, x::Bool) = x
+# 全ランクでの和(`wall_force`)。すべてのランクが同じ値を受け取る
+global_sum(::LocalExchange, x::SVector) = x
 
 # 通信の方式がバックエンドに対応しているか
 check_backend(comm, backend) = nothing
@@ -317,18 +355,20 @@ mpiexec -n 4 julia --project script.jl
 - `halo = :split`: halo を付ける軸。`:split` は分割する軸だけ、`:all` はすべての軸
   (分割数 1 の軸では自分自身と交換する。確認用)
 - その他は `Simulation` と同じ: `collision`、`T`、`backend`、`streaming`、`force`、`solid`、
-  `wall_velocity`、`density`、`velocity`、`nonequilibrium`、`sponge`
+  `wall_velocity`、`density`、`velocity`、`nonequilibrium`、`sponge`、`velocity_bc`、`density_bc`、
+  `brinkman`、`shape`、`grid`、`interpolated`
 
-`solid`、`velocity`、`density`、`wall_velocity`、`sponge` の関数は**全体の添字**で呼ばれる。配列で
-与える場合は全体の寸法の配列を各ランクに渡す。
+`solid`、`velocity`、`density`、`wall_velocity`、`sponge`、`velocity_bc`、`density_bc`、`brinkman` の
+関数は**全体の添字**で呼ばれる。配列で与える場合は全体の寸法の配列を各ランクに渡す。`grid` は全体の
+格子(既定は `Grid(dims)`)で、`shape` の座標は全体の座標のまま与える。
 
-対応していないもの(`ArgumentError` になる): 開境界(`velocity_bc`、`density_bc`)、形状と補間
-bounce-back(`shape`、`grid`、`interpolated`)、乱流モデル `WALE`(隣の節点の速度を読むので、速度の
-halo の交換が要る)、多孔度(`brinkman`)、上に挙げていない引数。CPU 以外のバックエンドと MPI の
-組み合わせ(issue #45)。
+対応していないもの(`ArgumentError` になる): 乱流モデル `WALE`(隣の節点の速度を読むので、速度の
+halo の交換が要る)、メッシュと CAD の形状(`TriangleMesh`、`read_geometry`。`shape` は SDF の形状
+だけ)、上に挙げていない引数。CPU 以外のバックエンドと MPI の組み合わせ(issue #45)。
 
 `TwoGrid` と `EsotericPull` のどちらでも、全体を1つの `Simulation` で進めた計算とビット単位で
-一致する(同じ節点では同じ値から同じ順に計算するため)。
+一致する(同じ節点では同じ値から同じ順に計算するため)。物体にかかる力は `wall_force(dsim, body)`
+(ランクごとの和を足し合わせるので、和の順が変わり、丸め誤差の範囲で全体の計算と違う)。
 """
 mutable struct DistributedSimulation{D,S<:Simulation,X,H<:HaloBuffers}
     const sim::S
@@ -352,7 +392,8 @@ function DistributedSimulation(lattice::AbstractLattice{D,Q}, dims; comm = nothi
                                halo::Symbol = :split, collision::AbstractCollision,
                                solid = nothing, velocity = nothing, density = 1, wall_velocity = nothing,
                                sponge = nothing, velocity_bc = nothing, density_bc = nothing,
-                               shape = nothing, grid = nothing, interpolated::Bool = false,
+                               brinkman = nothing, shape = nothing, grid = nothing,
+                               interpolated::Bool = shape !== nothing,
                                T::Type{<:AbstractFloat} = Float32, backend = CPU(),
                                streaming::AbstractStreaming = TwoGrid(), force = ntuple(_ -> 0, Val(D)),
                                nonequilibrium::Bool = true, kwargs...) where {D,Q}
@@ -362,14 +403,15 @@ function DistributedSimulation(lattice::AbstractLattice{D,Q}, dims; comm = nothi
     isempty(kwargs) || throw(ArgumentError(
         "DistributedSimulation は引数 $(join(keys(kwargs), "、")) にまだ対応していません"))
     gdims = ntuple(d -> Int(dims[d]), Val(D))
-    velocity_bc === nothing && density_bc === nothing || throw(ArgumentError(
-        "DistributedSimulation は開境界(velocity_bc、density_bc)にまだ対応していません"))
-    shape === nothing && grid === nothing && !interpolated || throw(ArgumentError(
-        "DistributedSimulation は形状と補間bounce-back(shape、grid、interpolated)にまだ対応していません"))
+    shape === nothing || shape isa AbstractShape || throw(ArgumentError(
+        "DistributedSimulation の shape は SDF の形状(Sphere、Box などとその合成)だけに対応しています。" *
+        "メッシュと CAD の形状(TriangleMesh、read_geometry)にはまだ対応していません"))
+    grid === nothing || grid isa Grid{D} && size(grid) == gdims || throw(ArgumentError(
+        "grid は全体の格子(節点数 $gdims の Grid)にしてください"))
     turbulence_model(collision) isa WALE && throw(ArgumentError(
         "DistributedSimulation は WALE にまだ対応していません(隣の節点の速度の交換が要ります)。" *
         "Smagorinsky は使えます"))
-    for (name, x) in (("solid", solid), ("density", density), ("sponge", sponge))
+    for (name, x) in (("solid", solid), ("density", density), ("sponge", sponge), ("brinkman", brinkman))
         x isa AbstractArray && size(x) != gdims &&
             throw(ArgumentError("$name の大きさ $(size(x)) が dims $gdims と一致しません"))
     end
@@ -383,7 +425,11 @@ function DistributedSimulation(lattice::AbstractLattice{D,Q}, dims; comm = nothi
     end
     xcomm, P, coords = distributed_comm(comm, Val(D), procs)
     dec = Decomposition(gdims, P, coords; halo)
+    ## 形状がなければ grid はそのまま渡す(Simulation が「shape と一緒に」の例外を出す)
+    wgrid = grid === nothing ? (shape === nothing ? nothing : WindowGrid(Grid(gdims), dec)) :
+            WindowGrid(grid, dec)
     return _distributed(lattice, dec, xcomm; collision, solid, velocity, density, wall_velocity, sponge,
+                        velocity_bc, density_bc, brinkman, shape, grid = wgrid, interpolated,
                         T, backend, streaming, force, nonequilibrium)
 end
 
@@ -403,7 +449,7 @@ function collectively(f, xcomm)
 end
 
 function _distributed(lattice::AbstractLattice{D}, dec::Decomposition{D}, xcomm; collision, solid, velocity,
-                      density, wall_velocity, sponge, kwargs...) where {D}
+                      density, wall_velocity, sponge, velocity_bc, density_bc, brinkman, kwargs...) where {D}
     check_backend(xcomm, get(kwargs, :backend, CPU()))
     T = get(kwargs, :T, Float32)
     ## スポンジ層は、全体のどこかで倍率が 1 でなければ、すべてのランクで LocalViscosity にする。
@@ -418,17 +464,24 @@ function _distributed(lattice::AbstractLattice{D}, dec::Decomposition{D}, xcomm;
         global_any(xcomm, local_has::Bool) ? KeepUnitScale(g) : nothing
     end
     sim = collectively(xcomm) do
-        Simulation(lattice, window_size(dec); collision, solid = _localize(solid, dec),
-                   velocity = _localize(velocity, dec), density = _localize(density, dec),
-                   wall_velocity = _localize(wall_velocity, dec), sponge = lsponge, kwargs...)
+        ## 開境界の配置は内部の節点だけ検査する(halo の節点はその節点を内部に持つランクが検査する)
+        build_simulation(lattice, window_size(dec), interior(dec); collision, solid = _localize(solid, dec),
+                         velocity = _localize(velocity, dec), density = _localize(density, dec),
+                         wall_velocity = _localize(wall_velocity, dec), sponge = lsponge,
+                         velocity_bc = _localize(velocity_bc, dec), density_bc = _localize(density_bc, dec),
+                         brinkman = _localize(brinkman, dec), kwargs...)
     end
     return _distributed(sim::Simulation, dec, xcomm)
 end
 
 # 関数バリア: ここから先は型が確定している
 function _distributed(sim::Simulation{D}, dec::Decomposition{D}, xcomm) where {D}
-    ## 動く壁があるかは全体で揃える(カーネルの形が揃い、全体で組んだ計算と同じになる)
+    ## 動く壁と開境界があるかは全体で揃える(カーネルの形が揃い、全体で組んだ計算と同じになる)
     sim.moving_walls = global_any(xcomm, sim.moving_walls)
+    if global_any(xcomm, sim.open_boundaries) && !sim.open_boundaries
+        sim = typeof(sim)(sim.lattice, sim.collision, sim.streaming, sim.force, sim.backend, sim.f, sim.ftmp,
+                          sim.flags, sim.ρ, sim.u, sim.qw, sim.moving_walls, true, sim.nsteps)
+    end
     hb = HaloBuffers(sim.backend, eltype(sim), sim.lattice, dec)
     return DistributedSimulation{D,typeof(sim),typeof(xcomm),typeof(hb)}(sim, dec, xcomm, hb)
 end
@@ -504,19 +557,71 @@ end
 固体節点の壁の速度を入れ直す。`wall_velocity` は全体の添字で呼ばれる。すべてのランクで呼ぶこと。
 """
 function set_wall_velocity!(dsim::DistributedSimulation, wall_velocity)
-    sim = dsim.sim
-    g = _localize(wall_velocity, dsim.decomposition)
+    sim, dec = dsim.sim, dsim.decomposition
+    g = _localize(wall_velocity, dec)
     ## 先にすべてのランクで値を検査してから書き込む(一部のランクだけが更新されないように)
-    collectively(dsim.comm) do
+    u, moving = collectively(dsim.comm) do
+        isempty(sim.qw) || throw(ArgumentError("補間bounce-back(shape)の壁は動かせません"))
         flags = Array(sim.flags)
         for I in CartesianIndices(flags)
             flags[I] == SOLID || continue
             v = g(Tuple(I)...)
             v === nothing || all(isfinite, v) ||
-                throw(ArgumentError("壁の速度が有限ではありません: 全体の節点 $(global_index(dsim.decomposition, Tuple(I)))"))
+                throw(ArgumentError("壁の速度が有限ではありません: 全体の節点 $(global_index(dec, Tuple(I)))"))
         end
+        ## 開境界に接する壁の検査は内部の節点だけ(halo の節点の隣は窓の反対側に折り返している)
+        _wall_velocity_field(sim, g, interior(dec))
     end
-    set_wall_velocity!(sim, g)
-    sim.moving_walls = global_any(dsim.comm, sim.moving_walls)
+    copyto!(sim.u, u)
+    sim.moving_walls = global_any(dsim.comm, moving)
+    return dsim
+end
+
+"""
+    wall_force(dsim::DistributedSimulation, body)
+
+流体が物体に及ぼす力(`wall_force(sim, body)` と同じ momentum exchange 法)。`body` は物体の固体節点を
+選ぶ、全体の寸法の `Bool` 配列か、全体の添字を受ける関数。各ランクが自分の内部の流体節点について
+和を取り、全ランクで足し合わせる。すべてのランクで呼ぶこと。どのランクも同じ値を返す。
+
+壁から戻ってくる分布に halo の分布を使うので、先に halo を交換する(次の `step!` の結果は変わらない)。
+和の順が全体の計算と違うので、結果は丸め誤差の範囲で `wall_force(sim, body)` と違う。
+単一領域と同じく、`streaming = TwoGrid()` で壁が静止している計算でだけ使える。
+"""
+function wall_force(dsim::DistributedSimulation{D}, body) where {D}
+    sim, dec = dsim.sim, dsim.decomposition
+    ## 一部のランクだけが抜けて halo の交換で止まらないよう、検査も全ランクで揃える
+    collectively(dsim.comm) do
+        sim.streaming isa TwoGrid ||
+            throw(ArgumentError("wall_force は streaming = TwoGrid() の計算でだけ使えます"))
+        sim.moving_walls && throw(ArgumentError("wall_force は壁が静止している計算でだけ使えます"))
+        body isa AbstractArray && size(body) != dec.dims &&
+            throw(ArgumentError("body の大きさ $(size(body)) が計算領域 $(dec.dims) と一致しません"))
+    end
+    exchange_halos!(dsim)
+    F = collectively(dsim.comm) do
+        _wall_force(Array(sim.f), Array(sim.flags), Array(sim.qw), sim.lattice, _localize(body, dec),
+                    interior(dec))
+    end
+    return global_sum(dsim.comm, F::SVector{D,Float64})
+end
+
+"""
+    set_inverse_permeability!(dsim::DistributedSimulation, α)
+
+逆透過率を入れ直す。`α` は数、全体の寸法の配列、全体の添字を受ける関数のどれか。すべてのランクで呼ぶこと。
+"""
+function set_inverse_permeability!(dsim::DistributedSimulation, brinkman)
+    sim, dims = dsim.sim, dsim.decomposition.dims
+    ## すべてのランクで値を組んで検査してから書き込む(一部のランクだけが更新されないように)
+    α = collectively(dsim.comm) do
+        sim.collision isa Brinkman || throw(ArgumentError(
+            "set_inverse_permeability! は brinkman を指定して作った DistributedSimulation でだけ使えます"))
+        brinkman === nothing && throw(ArgumentError("逆透過率 α を指定してください"))
+        brinkman isa AbstractArray && size(brinkman) != dims && throw(ArgumentError(
+            "brinkman の大きさ $(size(brinkman)) が dims $dims と一致しません"))
+        _brinkman_field(eltype(sim), _localize(brinkman, dsim.decomposition), Array(sim.flags))
+    end
+    copyto!(sim.collision.α, α)
     return dsim
 end

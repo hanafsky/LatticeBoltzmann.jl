@@ -93,8 +93,8 @@ metadata:
 | 随伴 + `AnalyticVJP()` + BGK・TRT 以外 | 不可(`EnzymeVJP()` と `using Enzyme` を使う) |
 | `TwoPhase` + 開境界・`shape`(補間 bounce-back)・動く壁・`EsotericPull`・`sponge`・`D2Q5()` / `D3Q7()` | 不可 |
 | `TwoPhase` と固体節点の壁(`solid`)、`gravity`、`force`、GPU | 可。壁は halfway、接触角 90°(references/two-phase.md) |
-| `DistributedSimulation` + 開境界・`shape` / `grid` / `interpolated`・`WALE`・`brinkman`・(MPI で)CPU 以外のバックエンド | 不可。`wall_force` も無い |
-| `DistributedSimulation` + `EsotericPull`・動く壁・`sponge`・`force`・`Smagorinsky` | 可。単一領域とビット一致 |
+| `DistributedSimulation` + `WALE`・メッシュと CAD の形状(`TriangleMesh`、`read_geometry`)・(MPI で)CPU 以外のバックエンド | 不可 |
+| `DistributedSimulation` + `EsotericPull`・動く壁・`sponge`・`force`・`Smagorinsky`・開境界・`brinkman`・SDF の `shape`(補間 bounce-back) | 可。場は単一領域とビット一致。`wall_force(dsim, body)` は和の順だけ違う(references/distributed.md) |
 
 ## 初期化
 

@@ -29,6 +29,7 @@
 - 単精度: 分布を重みを引いた形で持ち、Float32でも丸め誤差が流速の大きさに依らない
 - スカラーの移流拡散: 流体とは別の分布(D2Q5、D3Q7)で温度や濃度を運ぶ `ScalarField`。流体から速度を受け取る一方向の連成
 - phase field: conservative Allen-Cahn 方程式で界面を運ぶ `PhaseField`(界面の輸送だけ。表面張力など流体への反作用は未実装)
+- MPI(`using MPI` でパッケージ拡張が有効になる): `DistributedSimulation` で全体の格子を直交するブロックに分け、面を横切る分布だけを隣のランクと交換する。CPU の `TwoGrid()` と `EsotericPull()`、静止壁・動く壁、外力、スポンジ層、Smagorinsky。全体を1つの `Simulation` で進めた計算とビット単位で一致する(`scripts/21_mpi_halo_exchange.jl`)。開境界、補間bounce-back、WALE、GPU はまだ
 - 離散随伴(最適化の土台): 目的関数(運動エネルギー、流量、物体にかかる力)の、初期状態・外力・粘性についての勾配。非定常は `adjoint_gradient`、定常は `steady_adjoint`、差分との照合は `gradient_check`。CPUの `TwoGrid()`、静止壁と周期境界だけ。BGKとTRTは本体だけで動き、ほかの衝突演算子は `using Enzyme`(パッケージ拡張)で動く
 
 検証の計算は `scripts/` にあり、実行結果つきの出力を `notebooks/` に置いています。
@@ -52,6 +53,24 @@ step!(sim, 10_000)
 
 u = velocity(sim)   # 大きさ (nx, ny, 2) の Array
 ρ = density(sim)    # 大きさ (nx, ny) の Array
+```
+
+複数のプロセスで分けて進めるには、同じ引数を `DistributedSimulation` に渡し、`mpiexec` で起動します(`mpiexec` は MPI.jl が同梱するもの、`MPI.mpiexec()` が返すコマンドを使います)。関数は全体の添字で呼ばれます。
+
+```julia
+# poiseuille_mpi.jl
+using MPI, LatticeBoltzmann
+MPI.Init()
+
+nx, ny = 64, 18
+sim = DistributedSimulation(D2Q9(), (nx, ny); collision = TRT(ν = 0.1), force = (1e-5, 0),
+                            solid = (i, j) -> j == 1 || j == ny)
+step!(sim, 10_000)
+u = gather(velocity, sim)   # ランク 0 では全体の配列、他のランクでは nothing
+```
+
+```
+mpiexec -n 4 julia -t 1 --project poiseuille_mpi.jl
 ```
 
 精度は `T = Float64`(既定は `Float32`)、バックエンドは `backend = MetalBackend()`(Metal.jl を別途読み込む)のようにキーワード引数で指定します。`streaming = EsotericPull()` を渡すと、分布に使うメモリが半分になります。動く壁は `wall_velocity` に、添字を受けて速度のタプルを返す関数を渡します。

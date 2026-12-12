@@ -18,7 +18,8 @@ jobs:
   test:
     name: Julia ${{ matrix.version }} - ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # The MPI tests (test/mpi.jl) start mpiexec with 2 and 4 ranks, which adds several minutes.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:

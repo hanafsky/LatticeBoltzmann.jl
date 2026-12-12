@@ -238,10 +238,11 @@ D3Q19 の 2 ランクが1ランクより遅いのは、負荷の高い状態で�
 外力、スポンジ層、節点の中で閉じる衝突演算子(BGK、TRT、Regularized、RecursiveRegularized、
 CentralMoment、Cumulant)、Smagorinsky、CPU。
 
-まだ(`ArgumentError`): 開境界(法線を決める検査が窓の端で周期に折り返してしまう)、形状と補間
-bounce-back(形状の座標を窓にずらす `Grid` が要る)、WALE(隣の節点の速度の halo が要る)、多孔度
-`brinkman`(逆透過率の関数を全体の添字で呼ぶ仕組みと、全体で揃える判定が要る)、GPU と
-MPI の組み合わせ(issue #45)。`wall_force` も分割した計算には無い(ランクごとの和の集約が要る)。
+追記(issue #78): 開境界、SDF の形状と補間 bounce-back、`brinkman`、`wall_force` にも対応した
+(scripts/23_distributed_cylinder.jl、notebooks/23)。
+
+まだ(`ArgumentError`): WALE(隣の節点の速度の halo が要る)、メッシュと CAD の形状、GPU と
+MPI の組み合わせ(issue #45)。
 
 ---
 

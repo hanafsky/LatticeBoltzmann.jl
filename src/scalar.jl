@@ -245,7 +245,8 @@ issolid(field::ScalarField) = Array(field.flags) .== SOLID
 
 # D2Q5 と D3Q7 は流体には使えない(せん断応力を表せず、D3Q7 は音速も違う)。黙って誤った
 # 計算が進まないよう、流体の計算の組み立てを断る。
-Simulation(lattice::Union{D2Q5,D3Q7}, dims; kwargs...) = throw(ArgumentError(
+Simulation(lattice::Union{D2Q5,D3Q7}, dims; kwargs...) = build_simulation(lattice, dims, nothing; kwargs...)
+build_simulation(lattice::Union{D2Q5,D3Q7}, dims, owned; kwargs...) = throw(ArgumentError(
     "$(nameof(typeof(lattice))) はスカラーの移流拡散(ScalarField)用の格子で、流体の計算には使えません"))
 
 # ---- 節点ごとの演算 ----

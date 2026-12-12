@@ -12,7 +12,8 @@ module LatticeBoltzmannMPIExt
 
 using LatticeBoltzmann
 using LatticeBoltzmann: DistributedSimulation, HaloBuffers, Decomposition, local_field
-import LatticeBoltzmann: distributed_comm, exchange!, global_any, gather, check_backend
+import LatticeBoltzmann: distributed_comm, exchange!, global_any, global_sum, gather, check_backend
+using LatticeBoltzmann: SVector
 using MPI
 
 """
@@ -52,6 +53,8 @@ function exchange!(x::MPIExchange, hb::HaloBuffers, d::Int)
 end
 
 global_any(x::MPIExchange, b::Bool) = MPI.Allreduce(b, |, x.comm)
+# 力の和(`wall_force`)。どのランクも同じ値を受け取る
+global_sum(x::MPIExchange, v::SVector{D,T}) where {D,T} = SVector{D,T}(MPI.Allreduce(Vector(v), +, x.comm))
 
 # バッファをそのまま MPI に渡すので、今はホストのメモリで走るバックエンドだけ(GPU は issue #45)
 check_backend(::MPIExchange, backend) = backend isa LatticeBoltzmann.CPU || throw(ArgumentError(

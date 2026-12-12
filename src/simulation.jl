@@ -28,7 +28,8 @@ struct EsotericPull <: AbstractStreaming end
 内部ではすべて精度 `T` の具体型に揃える。
 
 # キーワード引数
-- `collision`: 衝突演算子。`BGK(ν = 0.1)` や `TRT(ν = 0.1)` など(必須)
+- `collision`: 衝突演算子(必須)。`BGK(ν = 0.1)`、`TRT(ν = 0.1)`、`Regularized(ν = 0.1)`、
+  `RecursiveRegularized(ν = 0.1)`
 - `T = Float32`: 計算の精度
 - `backend = CPU()`: KernelAbstractionsのバックエンド。`MetalBackend()` や `CUDABackend()` も渡せる
 - `streaming = TwoGrid()`: streamingの方式。`EsotericPull()` でメモリを節約できる
@@ -279,6 +280,9 @@ end
 #   こうすると `velocity(sim)` が構築直後に与えた速度を返す(kernels.jl の `macroscopic!`)。
 # - `nonequilibrium` なら、Chapman-Enskog展開の1次の非平衡部分
 #   `f¹_q = -3 τ w_q ρ (c_q c_q - I/3) : ∇u` を衝突させたもの `(1 - ω) f¹_q` を足す。
+#   応力で書けば `(1 - ω) Π¹`、`Π¹ = -(τ ρ / 3) (∇u + ∇uᵀ)` の射影。
+# - 衝突演算子が3次以上の成分を持つなら(`RecursiveRegularized`)、それも足す(`initial_higher`)。
+#   一様な流れが衝突で変わらない分布になる。
 function _to_postcollision!(f::Array{T}, u::Array{T}, flags::Array{UInt8,D},
                             lattice::AbstractLattice{D,Q}, op, F::SVector{D,T},
                             nonequilibrium::Bool) where {T,D,Q}
@@ -289,9 +293,13 @@ function _to_postcollision!(f::Array{T}, u::Array{T}, flags::Array{UInt8,D},
         ρI = node_density(f, I, Val(Q))
         g = nonequilibrium ? _velocity_gradient(u, flags, I) : ntuple(_ -> zero(SVector{D,T}), Val(D))
         divu = sum(ntuple(a -> g[a][a], Val(D)))
+        ## 衝突後の応力(行の組)。`g[a][b] = ∂u_b/∂x_a`
+        Πo = ntuple(a -> SVector{D,T}(ntuple(b -> -(1 - ω) / ω * ρI / 3 * (g[a][b] + g[b][a]), Val(D))),
+                    Val(D))
+        high = initial_higher(op, lattice, ρI, Πo, node_velocity(u, I, T))
         for q in 1:Q
             cgc = sum(ntuple(a -> c[q][a] * sdot(c[q], g[a]), Val(D)))
-            f[I, q] += w[q] * (3 * sdot(c[q], F) / 2 - (1 - ω) / ω * 3 * ρI * (cgc - divu / 3))
+            f[I, q] += w[q] * (3 * sdot(c[q], F) / 2 - (1 - ω) / ω * 3 * ρI * (cgc - divu / 3)) + high[q]
         end
     end
     return f

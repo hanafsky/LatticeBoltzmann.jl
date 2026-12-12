@@ -12,7 +12,7 @@
 ## 現状(Phase 3)
 
 - 格子: D2Q9、D3Q19、D3Q27
-- 衝突演算子: BGK、TRT
+- 衝突演算子: BGK、TRT、regularized BGK、recursive regularized BGK
 - 外力: Guoの方法による一様な体積力
 - 境界:
   - 領域の端は周期境界

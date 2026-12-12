@@ -137,12 +137,17 @@ shedding_report (generic function with 1 method)
   3.274 → 3.253 に下がるので、定常の 2D-1 と同じく圧縮性の誤差が含まれるとみている。
 - 揚力の最大と最小の大きさが違うのは、円柱が流路の中心からずれているため。
 - N = 10(円柱の直径が10格子)は、BGKでもTRT(Λ = 1/12、3/16、1/4)でも発散した。
-  緩和時間が τ ≈ 0.512 と 1/2 に近く、解像度が足りない。高Reで粗い格子を使うには、
-  より安定な衝突モデル(Phase 4)が要る。
+  緩和時間は τ ≈ 0.512 と 1/2 に近い。`11_regularized_collision.jl` で調べると、
+  `Regularized` と `RecursiveRegularized` でも発散する。円柱を取り除いた開境界だけの流路も
+  同じ緩和時間で発散し、開境界をやめて流れ方向に周期的にすると円柱があっても発散しない。
+  この緩和時間では開境界のある流路そのものが不安定で、衝突演算子を替えても直らない。
 - 流出は密度固定で、ベンチマークのdo-nothing条件とは厳密には違う。
 
+他のスクリプトからここの関数だけを使うときは、`include` の前に `SHEDDING_REPORT = false` を
+定義しておくと、下の集計(数分かかる)を省ける。
+
 ````julia
-shedding_results = shedding_report()
+(@isdefined(SHEDDING_REPORT) && !SHEDDING_REPORT) || (shedding_results = shedding_report())
 nothing   # 表示は上の出力だけにする
 ````
 

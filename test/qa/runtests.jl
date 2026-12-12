@@ -26,7 +26,8 @@ end
     end
 
     @testset "JET: 節点更新 $(nameof(typeof(lat))) $(nameof(typeof(op))) $T $(nameof(typeof(walls)))" for
-        lat in (D2Q9(), D3Q19(), D3Q27()), op in (BGK(τ = 0.8), TRT(τ = 0.8)),
+        lat in (D2Q9(), D3Q19(), D3Q27()),
+        op in (BGK(τ = 0.8), TRT(τ = 0.8), Regularized(τ = 0.8), RecursiveRegularized(τ = 0.8)),
         T in (Float32, Float64), walls in (StaticWalls(), MovingWalls(), OpenBoundaries())
 
         D, Q = spacedim(lat), nq(lat)
@@ -63,10 +64,11 @@ end
         ## 計測を関数に包み、同じ呼び出しで一度ウォームアップしてから測る
         allocated(sim, n) = (step!(sim, n); @allocated step!(sim, n))
         for lat in (D2Q9(), D3Q19(), D3Q27()), T in (Float32, Float64), U in (0, 0.05),
-            streaming in (TwoGrid(), EsotericPull())
+            streaming in (TwoGrid(), EsotericPull()),
+            collision in (TRT(ν = 0.1), Regularized(ν = 0.1), RecursiveRegularized(ν = 0.1))
 
             D = spacedim(lat)
-            sim = Simulation(lat, ntuple(_ -> 8, D); collision = TRT(ν = 0.1), T, streaming,
+            sim = Simulation(lat, ntuple(_ -> 8, D); collision, T, streaming,
                              solid = (I...) -> I[end] == 1,
                              wall_velocity = (I...) -> (U, ntuple(_ -> 0, D - 1)...))
             @test sim.moving_walls == (U != 0)

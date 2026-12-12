@@ -386,7 +386,8 @@ FlowRate(direction::Integer; region = nothing) = FlowRate(Int(direction), region
 """
     LinearObjective(weights)
 
-分布の1次式 `Σ weights[I, q] h[I, q]`。`weights` は `(格子寸法..., Q)` の配列。
+分布の1次式 `Σ weights[I, q] h[I, q]`(流体節点についての和)。`weights` は `(格子寸法..., Q)` の配列。
+固体節点の重みは使わない(固体節点の分布は計算に現れない)。
 """
 struct LinearObjective{A<:AbstractArray} <: AbstractObjective
     weights::A
@@ -470,6 +471,7 @@ function _objective(obj::LinearObjective, f::Array{T}, flags::Array{UInt8,D},
                     lat::AbstractLattice{D,Q}, F::SVector{D,T}) where {T,D,Q}
     J = 0.0
     for q in 1:Q, I in CartesianIndices(flags)
+        flags[I] == FLUID || continue
         J += Float64(obj.weights[I, q]) * Float64(f[I, q])
     end
     return J
@@ -496,6 +498,7 @@ function _add_objective_gradient!(g::Array{T}, obj::LinearObjective, f::Array{T}
                                   flags::Array{UInt8,D}, lat::AbstractLattice{D,Q}, F::SVector{D,T},
                                   a::Real) where {T,D,Q}
     for q in 1:Q, I in CartesianIndices(flags)
+        flags[I] == FLUID || continue
         g[I, q] += T(a) * T(obj.weights[I, q])
     end
     return zero(SVector{D,Float64})
@@ -550,8 +553,13 @@ function _initial_state(sim::Simulation{D,Q,T}, initial) where {D,Q,T}
     return Array{T}(initial)
 end
 
-_parameters(sim::Simulation{D,Q,T}, collision, force) where {D,Q,T} =
-    with_precision(T, collision), SVector{D,T}(force)
+function _parameters(sim::Simulation{D,Q,T}, collision, force) where {D,Q,T}
+    collision isa LocalViscosity && throw(ArgumentError("随伴はスポンジ層(sponge)に対応していません"))
+    ## 差し替えた衝突演算子も、構築時と同じく格子に合うかを調べる
+    check_collision(collision, sim.lattice)
+    length(force) == D || throw(ArgumentError("force の長さは格子の次元 $D と一致させてください"))
+    return with_precision(T, collision), SVector{D,T}(force)
+end
 
 function _forward_step!(fnew::Array{T}, f::Array{T}, sim::Simulation, op, F) where {T}
     stream_collide_kernel!(sim.backend)(fnew, f, sim.flags, sim.ρ, sim.u, sim.lattice, op, F,
@@ -620,8 +628,8 @@ end
 # ---------------------------------------------------------------------------------------
 
 """
-    AdjointWorkspace(sim; vjp = default_vjp(sim.collision), collision = sim.collision,
-                     force = sim.force)
+    AdjointWorkspace(sim; collision = sim.collision, force = sim.force,
+                     vjp = default_vjp(collision))
 
 随伴sweepの作業配列。
 
@@ -648,8 +656,8 @@ mutable struct AdjointWorkspace{T,D,L<:AbstractLattice{D},C<:AbstractCollision,V
     const force_field::A
 end
 
-function AdjointWorkspace(sim::Simulation{D,Q,T}; vjp::AbstractVJP = default_vjp(sim.collision),
-                          collision::AbstractCollision = sim.collision, force = sim.force) where {D,Q,T}
+function AdjointWorkspace(sim::Simulation{D,Q,T}; collision::AbstractCollision = sim.collision,
+                          force = sim.force, vjp::AbstractVJP = default_vjp(collision)) where {D,Q,T}
     _check_adjoint(sim)
     op, F = _parameters(sim, collision, force)
     _check_vjp(vjp, op)
@@ -764,19 +772,46 @@ function _adjoint_gradient(ws::AdjointWorkspace{T,D}, sim::Simulation, obj, N::I
     return (; value = J, initial = ws.λ, _sensitivities(ws, dF)...)
 end
 
-# 流体節点の成分の平均を引く。
-function _remove_mean!(λ::Array{T}, flags::Array{UInt8,D}) where {T,D}
-    Q = size(λ, D + 1)
-    s, n = 0.0, 0
-    for q in 1:Q, I in CartesianIndices(flags)
-        flags[I] == FLUID || continue
-        s += Float64(λ[I, q])
-        n += 1
+# 流体節点の連結成分。格子速度のリンクでつながる流体節点(領域の端は周期)に同じ番号を付ける。
+# 固体節点は 0。分布はリンクに沿ってしか動かず、固体節点では跳ね返るので、質量は成分ごとに保存する。
+function _fluid_components(flags::Array{UInt8,D}, lat::AbstractLattice{D,Q}) where {D,Q}
+    c = velocities(lat)
+    sz = size(flags)
+    labels = zeros(Int, sz)
+    ncomponents = 0
+    stack = CartesianIndex{D}[]
+    for I0 in CartesianIndices(flags)
+        (flags[I0] == FLUID && labels[I0] == 0) || continue
+        ncomponents += 1
+        labels[I0] = ncomponents
+        push!(stack, I0)
+        while !isempty(stack)
+            I = pop!(stack)
+            for q in 2:Q
+                J = upstream(I, c[q], sz)
+                if flags[J] == FLUID && labels[J] == 0
+                    labels[J] = ncomponents
+                    push!(stack, J)
+                end
+            end
+        end
     end
-    n == 0 && return λ
-    m = T(s / n)
-    for q in 1:Q, I in CartesianIndices(flags)
-        flags[I] == FLUID && (λ[I, q] -= m)
+    return labels, ncomponents
+end
+
+# 流体節点の連結成分ごとに、成分の平均を引く。
+function _remove_mean!(λ::Array{T}, labels::Array{Int,D}, ncomponents::Int) where {T,D}
+    Q = size(λ, D + 1)
+    s, n = zeros(ncomponents), zeros(Int, ncomponents)
+    for q in 1:Q, I in CartesianIndices(labels)
+        k = labels[I]
+        k == 0 && continue
+        s[k] += Float64(λ[I, q])
+        n[k] += 1
+    end
+    for q in 1:Q, I in CartesianIndices(labels)
+        k = labels[I]
+        k == 0 || (λ[I, q] -= T(s[k] / n[k]))
     end
     return λ
 end
@@ -801,7 +836,8 @@ _maxdiff(A, B) = mapreduce((a, b) -> abs(a - b), max, A, B; init = zero(eltype(A
 - 固有値 1: 質量が保存するので、定常状態は全質量を固定してはじめて一意に決まる。固有ベクトルは
   流体節点で一様な `λ`。毎回 `λ` から流体節点での平均を引いてこの成分を除く。一様な `λ` は
   パラメータの感度に寄与しない(質量はパラメータによらず保存する)ので結果は変わらず、得られる
-  勾配は「全質量を固定したときの定常状態」の勾配になる。
+  勾配は「全質量を固定したときの定常状態」の勾配になる。流体が壁で分かれていれば、質量は
+  連結成分ごとに保存するので、平均も連結成分ごとに引く。
 - 固有値 -1: 節点の偶奇で符号を変えた運動量 `Σ (-1)^{i+n} ρu_x` は、streaming と halfway
   bounce-back で保存する(格子ボルツマン法の staggered invariant)。この成分は反復で符号を
   変えるだけで減衰しないので、`check` 回ごとに続けた2回の反復の平均を取って落とす
@@ -817,7 +853,8 @@ _maxdiff(A, B) = mapreduce((a, b) -> abs(a - b), max, A, B; init = zero(eltype(A
 `viscosity`、`value` に加えて
 
 - `adjoint`: 随伴変数 `λ`
-- `iterations`、`converged`、`residual`: 反復回数、収束したか、最後の相対変化
+- `iterations`、`converged`、`residual`: 反復回数、収束したか、最後の反復での相対変化
+  (`maxiter` で打ち切ったときも、最後の反復で測り直す)
 - `forward_residual`: `max|Φ(f*) - f*|`。定常状態からのずれで、勾配の誤差の目安になる
 """
 function steady_adjoint(sim::Simulation{D,Q,T}, obj::AbstractObjective; tol::Real = 1e-10,
@@ -835,16 +872,18 @@ function _steady_adjoint(ws::AdjointWorkspace{T,D}, sim::Simulation, obj, tol::F
     forward_residual = Float64(_maxdiff(_forward_step!(similar(f), f, sim, op, F), f))
     g = zeros(T, size(f))
     dF = _add_objective_gradient!(g, obj, f, flags, lat, F, 1.0)
+    labels, ncomponents = _fluid_components(flags, lat)
     ws.λ .= g
-    _remove_mean!(ws.λ, flags)
+    _remove_mean!(ws.λ, labels, ncomponents)
     previous = copy(ws.λ)
     iterations, converged, residual = 0, false, Inf
     while iterations < maxiter && !converged
-        checking = (iterations + 1) % check == 0
+        ## 打ち切る直前の反復でも判定して、返す残差を最後の反復のものにする
+        checking = (iterations + 1) % check == 0 || iterations + 1 == maxiter
         checking && copyto!(previous, ws.λ)
         adjoint_step!(ws, f)
         ws.λ .+= g
-        _remove_mean!(ws.λ, flags)
+        _remove_mean!(ws.λ, labels, ncomponents)
         iterations += 1
         if checking
             ## 1回分の変化で判定する(2回周期の成分を見落とさない)

@@ -234,6 +234,7 @@ function poiseuille_table(io = stdout; ny = 10, F = 1e-5)
                          solid = (i, j) -> j == 1 || j == ny)
         to_steady!(sim)
         r = steady_adjoint(sim, FlowRate(1); tol = 1e-13)
+        r.converged || error("随伴の反復が収束しませんでした(ν = $ν)")
         Q = 4 * sum(F / 2ν * (j - 1.5) * (ny - 0.5 - j) for j in 2:ny-1)
         @printf(io, "%-6g  %.9e  %.9e  %.9e  %8.1e   %8.1e          %d\n", ν, Q, r.viscosity, -Q / ν,
                 abs(r.viscosity + Q / ν) / (Q / ν), abs(r.force[1] - Q / F) / (Q / F), r.iterations)
@@ -242,7 +243,8 @@ end
 
 # 障害物まわりの流れ。外力と粘性を変えて定常状態まで計算し直した差分と比べる。
 function steady_table(io = stdout; nx = 16, ny = 12, F = (5e-4, 0.0), ν = 0.1)
-    println(io, "演算子       目的関数        J             dJ/dFx        dJ/dν         外力の誤差  粘性の誤差  反復")
+    ## 外力は方向 d = (0.8, 0.6) の方向微分 dJ/dF·d を比べる
+    println(io, "演算子       目的関数        J             dJ/dF·d       dJ/dν         dJ/dF·d の誤差  dJ/dν の誤差  反復")
     ops = ENZYME_EXT ? (BGK(; ν), TRT(; ν), Regularized(; ν)) : (BGK(; ν), TRT(; ν))
     for op in ops
         steady(collision, force) = to_steady!(obstacle_channel(; nx, ny, collision, force)[1])
@@ -251,12 +253,13 @@ function steady_table(io = stdout; nx = 16, ny = 12, F = (5e-4, 0.0), ν = 0.1)
         for (name, obj) in (("抗力", wall_force_objective(sim, block, 1)), ("流量", FlowRate(1)),
                             ("運動エネルギー", KineticEnergy()))
             r = steady_adjoint(sim, obj; tol = 1e-13)
+            r.converged || error("随伴の反復が収束しませんでした($(nameof(typeof(op)))、$name)")
             cF = gradient_check(x -> objective_value(steady(op, x), obj), collect(F), collect(r.force);
                                 direction = [0.8, 0.6], steps = [1e-5, 1e-6, 1e-7])
             cν = gradient_check(x -> objective_value(steady(with_viscosity(op, x), F), obj), ν, r.viscosity;
                                 steps = [1e-4, 1e-5, 1e-6])
-            @printf(io, "%-11s  %-12s  %12.5e  %12.5e  %12.5e  %8.1e    %8.1e    %d\n", nameof(typeof(op)),
-                    name, r.value, r.force[1], r.viscosity, minimum(cF.relative_error),
+            @printf(io, "%-11s  %-12s  %12.5e  %12.5e  %12.5e  %8.1e        %8.1e      %d\n", nameof(typeof(op)),
+                    name, r.value, cF.adjoint, r.viscosity, minimum(cF.relative_error),
                     minimum(cν.relative_error), r.iterations)
         end
     end

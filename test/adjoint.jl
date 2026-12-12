@@ -233,6 +233,73 @@ end
         @test size(r.force_field) == (size(sim)..., 2) && size(r.initial) == (size(sim)..., 9)
     end
 
+    @testset "時間平均の添字" begin
+        ## step! と objective_value で時刻 1…N を独立に集計する(随伴と同じ重みの関数を通さない)
+        N = 7
+        for obj in (FlowRate(1), KineticEnergy())
+            sim, _ = unsteady_case(TRT(ν = 0.05))
+            r = adjoint_gradient(sim, obj, N; time = :mean)
+            final = adjoint_gradient(sim, obj, N; time = :final)
+            values = Float64[]
+            for _ in 1:N
+                step!(sim)
+                push!(values, objective_value(sim, obj))
+            end
+            @test r.value ≈ sum(values) / N rtol = 1e-12
+            @test final.value ≈ values[end] rtol = 1e-12
+            ## 過渡の途中なので、ずれた窓(0…N-1)の平均とは区別がつく
+            @test abs(r.value - sum(values[1:end-1]) / (N - 1)) > 1e-6 * abs(r.value)
+        end
+    end
+
+    @testset "節点ごとの感度 $(nameof(typeof(op)))" for op in (BGK(ν = 0.05), TRT(ν = 0.05))
+        ## 節点ごとに緩和率と外力を変えられる順方向の計算を、節点の関数だけで組み直して差分を取る
+        function reference(f0, flags, lat, opat, Fat, n)
+            f = copy(f0)
+            for _ in 1:n
+                fnew = zero(f)
+                for I in CartesianIndices(flags)
+                    flags[I] == 0x00 || continue
+                    fnew[I, :] .= node_collide(opat(I), pull(f, flags, lat, I), lat, Fat(I))
+                end
+                f = fnew
+            end
+            return f
+        end
+        sim, block = unsteady_case(op)
+        lat, flags, F = sim.lattice, sim.flags, sim.force
+        obj = wall_force_objective(sim, block, 1)
+        value(f) = LatticeBoltzmann._objective(obj, f, flags, lat, F)
+        N = 12
+        f0 = LatticeBoltzmann._state(sim)
+        r = adjoint_gradient(sim, obj, N)
+        @test value(reference(f0, flags, lat, I -> op, I -> F, N)) ≈ r.value rtol = 1e-12
+        rates = relaxation_rates(op)
+        bump(x, k, s) = Base.setindex(x, x[k] + s, k)
+        h = 1e-6
+        nodes = (CartesianIndex(5, 6), CartesianIndex(9, 4), CartesianIndex(12, 9), CartesianIndex(3, 2))
+        for J in nodes
+            ## 緩和率は成分ごと(TRT の ωp と ωm を区別する)
+            for k in eachindex(rates)
+                opat(s) = I -> I == J ? with_rates(op, bump(rates, k, s)) : op
+                fd = (value(reference(f0, flags, lat, opat(h), I -> F, N)) -
+                      value(reference(f0, flags, lat, opat(-h), I -> F, N))) / 2h
+                @test abs(fd - r.relaxation_field[J, k]) <= 1e-6 * maximum(abs, r.relaxation_field)
+            end
+            for d in 1:2
+                Fat(s) = I -> I == J ? SVector{2}(bump(Tuple(F), d, s)) : F
+                fd = (value(reference(f0, flags, lat, I -> op, Fat(h), N)) -
+                      value(reference(f0, flags, lat, I -> op, Fat(-h), N))) / 2h
+                @test abs(fd - r.force_field[J, d]) <= 1e-6 * maximum(abs, r.force_field)
+            end
+        end
+        ## 調べた節点の感度はゼロでない(比較が空振りしていない)
+        @test all(J -> abs(r.force_field[J, 1]) > 1e-3 * maximum(abs, r.force_field), nodes[1:2])
+        if op isa TRT
+            @test !isapprox(r.relaxation_field[nodes[1], 1], r.relaxation_field[nodes[1], 2]; rtol = 1e-3)
+        end
+    end
+
     @testset "目的関数" begin
         sim, block = unsteady_case(TRT(ν = 0.05))
         step!(sim, 20)
@@ -276,6 +343,63 @@ end
             @test r.force[1] ≈ Q / F rtol = 1e-7
             @test abs(r.force[2]) < 1e-7 * Q / F
         end
+    end
+
+    @testset "定常随伴: つながっていない流体領域" begin
+        ## 壁で分かれた2本の流路。質量は流路ごとに保存するので、固有値1のモードも流路ごとにある
+        ν, F = 0.1, 1e-5
+        sim = Simulation(D2Q9(), (8, 13); collision = TRT(; ν), T = Float64, force = (F, 0.0),
+                         solid = (i, j) -> j == 1 || j == 7 || j == 13)
+        to_steady!(sim)
+        Q = 8 * sum(F / 2ν * (j - 1.5) * (6.5 - j) for j in 2:6)
+        ## 片方の流路だけを目的関数にする
+        r = steady_adjoint(sim, FlowRate(1; region = (i, j) -> j < 7); tol = 1e-13, maxiter = 20_000)
+        @test r.converged
+        @test r.value ≈ Q rtol = 1e-9
+        @test r.viscosity ≈ -Q / ν rtol = 1e-7
+        @test r.force[1] ≈ Q / F rtol = 1e-7
+        ## もう片方の流路には随伴が伝わらない
+        @test all(iszero, r.force_field[:, 8:12, :])
+        both = steady_adjoint(sim, FlowRate(1); tol = 1e-13, maxiter = 20_000)
+        @test both.converged
+        @test both.viscosity ≈ -2Q / ν rtol = 1e-7
+        ## 流量は質量によらないので、質量のモードが残っていても影響が出ない。運動エネルギーは
+        ## 質量に依存するので、連結成分ごとに平均を引かないと反復が収束しない
+        half = steady_adjoint(sim, KineticEnergy(region = (i, j) -> j < 7); tol = 1e-13, maxiter = 20_000)
+        whole = steady_adjoint(sim, KineticEnergy(); tol = 1e-13, maxiter = 20_000)
+        @test half.converged && whole.converged
+        @test half.viscosity ≈ whole.viscosity / 2 rtol = 1e-8
+        @test half.force[1] ≈ whole.force[1] / 2 rtol = 1e-8
+        @test all(iszero, half.adjoint[:, 8:12, :])
+        @test LatticeBoltzmann._fluid_components(sim.flags, sim.lattice)[2] == 2
+        @test LatticeBoltzmann._fluid_components(obstacle_channel(; collision = BGK(ν = 0.1))[1].flags, D2Q9())[2] == 1
+    end
+
+    @testset "定常随伴: 固体節点の重みと残差" begin
+        sim, block = obstacle_channel(; collision = TRT(ν = 0.1), force = (5e-4, 0.0))
+        to_steady!(sim)
+        obj = wall_force_objective(sim, block, 1)
+        r = steady_adjoint(sim, obj; tol = 1e-12)
+        ## 固体節点の重みは目的関数に効かない。大きくしても結果も収束判定も変わらない
+        weights = copy(obj.weights)
+        weights[issolid(sim), :] .= 1e16
+        heavy = LinearObjective(weights)
+        @test objective_value(sim, heavy) == objective_value(sim, obj)
+        rh = steady_adjoint(sim, heavy; tol = 1e-12)
+        @test rh.converged && rh.iterations == r.iterations
+        @test rh.force ≈ r.force rtol = 1e-12
+        @test rh.viscosity ≈ r.viscosity rtol = 1e-10
+        @test all(iszero, rh.adjoint[issolid(sim), :])
+        u = adjoint_gradient(sim, obj, 10)
+        uh = adjoint_gradient(sim, heavy, 10)
+        @test uh.initial == u.initial && uh.force == u.force
+        ## 打ち切ったときも、残差は最後の反復のもの
+        short = steady_adjoint(sim, obj; tol = 1e-12, maxiter = 7, check = 10)
+        @test !short.converged && short.iterations == 7 && isfinite(short.residual)
+        odd = steady_adjoint(sim, obj; tol = 1e-12, maxiter = 25, check = 10)
+        @test !odd.converged && odd.iterations == 25
+        ## 20回目の判定の値のままではない
+        @test odd.residual != steady_adjoint(sim, obj; tol = 1e-12, maxiter = 20, check = 10).residual
     end
 
     @testset "定常随伴: 障害物まわりの流れ $(nameof(typeof(op)))" for op in (BGK(ν = 0.1), TRT(ν = 0.1))
@@ -324,6 +448,16 @@ end
         @test_throws ArgumentError adjoint_gradient(sim, LinearObjective(zeros(8, 8, 5)), 2)
         @test_throws ArgumentError adjoint_gradient(sim, obj, 2; initial = zeros(8, 8, 5))
         @test_throws ArgumentError wall_force_objective(sim, trues(4, 4), 1)
+        ## 差し替えた衝突演算子も、格子に合うかを調べる
+        sim3 = Simulation(D3Q19(), (4, 4, 6); collision = TRT(ν = 0.1), T = Float64,
+                          solid = (i, j, k) -> k == 1 || k == 6)
+        @test_throws ArgumentError adjoint_gradient(sim3, obj, 2; collision = Cumulant(ν = 0.1))
+        @test_throws ArgumentError forward_objective(sim3, obj, 2; collision = CentralMoment(ν = 0.1))
+        @test_throws ArgumentError AdjointWorkspace(sim3; collision = Cumulant(ν = 0.1))
+        ## 既定のVJPは差し替えたあとの演算子で決まる
+        @test AdjointWorkspace(Simulation(D2Q9(), (8, 8); collision = Regularized(ν = 0.1), T = Float64, solid);
+                               collision = BGK(ν = 0.1)).vjp === AnalyticVJP()
+        HAS_ENZYME && @test AdjointWorkspace(sim; collision = Regularized(ν = 0.1)).vjp === EnzymeVJP()
         ## 手書きのVJPは BGK と TRT だけ
         reg = Simulation(D2Q9(), (8, 8); collision = Regularized(ν = 0.1), T = Float64, solid)
         @test_throws ArgumentError adjoint_gradient(reg, obj, 2; vjp = AnalyticVJP())

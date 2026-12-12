@@ -287,6 +287,7 @@ function poiseuille_table(io = stdout; ny = 10, F = 1e-5)
                          solid = (i, j) -> j == 1 || j == ny)
         to_steady!(sim)
         r = steady_adjoint(sim, FlowRate(1); tol = 1e-13)
+        r.converged || error("随伴の反復が収束しませんでした(ν = $ν)")
         Q = 4 * sum(F / 2ν * (j - 1.5) * (ny - 0.5 - j) for j in 2:ny-1)
         @printf(io, "%-6g  %.9e  %.9e  %.9e  %8.1e   %8.1e          %d\n", ν, Q, r.viscosity, -Q / ν,
                 abs(r.viscosity + Q / ν) / (Q / ν), abs(r.force[1] - Q / F) / (Q / F), r.iterations)
@@ -302,7 +303,8 @@ poiseuille_table (generic function with 2 methods)
 
 ````julia
 function steady_table(io = stdout; nx = 16, ny = 12, F = (5e-4, 0.0), ν = 0.1)
-    println(io, "演算子       目的関数        J             dJ/dFx        dJ/dν         外力の誤差  粘性の誤差  反復")
+    # 外力は方向 d = (0.8, 0.6) の方向微分 dJ/dF·d を比べる
+    println(io, "演算子       目的関数        J             dJ/dF·d       dJ/dν         dJ/dF·d の誤差  dJ/dν の誤差  反復")
     ops = ENZYME_EXT ? (BGK(; ν), TRT(; ν), Regularized(; ν)) : (BGK(; ν), TRT(; ν))
     for op in ops
         steady(collision, force) = to_steady!(obstacle_channel(; nx, ny, collision, force)[1])
@@ -311,12 +313,13 @@ function steady_table(io = stdout; nx = 16, ny = 12, F = (5e-4, 0.0), ν = 0.1)
         for (name, obj) in (("抗力", wall_force_objective(sim, block, 1)), ("流量", FlowRate(1)),
                             ("運動エネルギー", KineticEnergy()))
             r = steady_adjoint(sim, obj; tol = 1e-13)
+            r.converged || error("随伴の反復が収束しませんでした($(nameof(typeof(op)))、$name)")
             cF = gradient_check(x -> objective_value(steady(op, x), obj), collect(F), collect(r.force);
                                 direction = [0.8, 0.6], steps = [1e-5, 1e-6, 1e-7])
             cν = gradient_check(x -> objective_value(steady(with_viscosity(op, x), F), obj), ν, r.viscosity;
                                 steps = [1e-4, 1e-5, 1e-6])
-            @printf(io, "%-11s  %-12s  %12.5e  %12.5e  %12.5e  %8.1e    %8.1e    %d\n", nameof(typeof(op)),
-                    name, r.value, r.force[1], r.viscosity, minimum(cF.relative_error),
+            @printf(io, "%-11s  %-12s  %12.5e  %12.5e  %12.5e  %8.1e        %8.1e      %d\n", nameof(typeof(op)),
+                    name, r.value, cF.adjoint, r.viscosity, minimum(cF.relative_error),
                     minimum(cν.relative_error), r.iterations)
         end
     end
@@ -446,14 +449,14 @@ D3Q27   RecursiveRegularized         NaN       1.7e-11           NaN
 
 # 1b. 局所VJPの時間(1スレッド)
 格子    演算子                 衝突 [ns]  手書きVJP [ns]  EnzymeVJP [ns]  アロケーション
-D2Q9    BGK                       44.3        101.9           126.1      0
-D2Q9    TRT                       64.0        119.1           142.3      0
-D2Q9    Regularized               73.7          NaN           242.9      0
-D2Q9    RecursiveRegularized      96.0          NaN           282.9      0
-D3Q19   BGK                      383.4        708.0          1557.4      0
-D3Q19   TRT                      576.5       1008.3          2773.0      0
-D3Q19   Regularized              728.8          NaN          2881.2      0
-D3Q19   RecursiveRegularized    1086.7          NaN          4078.9      0
+D2Q9    BGK                       44.3        105.4           109.3      0
+D2Q9    TRT                       68.0        119.5           155.0      0
+D2Q9    Regularized               73.7          NaN           204.2      0
+D2Q9    RecursiveRegularized      96.1          NaN           261.0      0
+D3Q19   BGK                      476.0        669.1          1531.9      0
+D3Q19   TRT                      596.3       1030.8          2758.3      0
+D3Q19   Regularized              768.6          NaN          2880.4      0
+D3Q19   RecursiveRegularized    1097.0          NaN          4198.5      0
 
 # 2. streaming の転置: |⟨Pa,b⟩ - ⟨a,Pᵀb⟩| / |⟨Pa,b⟩|
 D2Q9    周期    0.0e+00
@@ -511,23 +514,23 @@ GradientCheck: 随伴の方向微分 = 1.7561753670745926e-5
 0.025   6.880000000e-02  -2.752000000e+00  -2.752000000e+00   1.3e-10    2.4e-11          6710
 
 # 4b. 定常随伴: 障害物まわりの流れ(16x12)
-演算子       目的関数        J             dJ/dFx        dJ/dν         外力の誤差  粘性の誤差  反復
-BGK          抗力           3.97737e-02   7.95674e+01  -1.80911e-02   6.7e-12     9.8e-10    1000
-BGK          流量           1.42945e+00   2.85736e+03  -1.18399e+01   1.0e-11     1.1e-10    930
-BGK          運動エネルギー   8.61098e-03   3.44254e+01  -1.45373e-01   4.3e-11     1.8e-10    900
-TRT          抗力           3.90021e-02   7.80255e+01  -1.51798e-04   2.1e-12     2.6e-08    1050
-TRT          流量           1.54151e+00   3.08131e+03  -1.54005e+01   1.4e-11     6.6e-11    940
-TRT          運動エネルギー   9.87304e-03   3.94700e+01  -1.97257e-01   4.8e-11     2.1e-10    920
-Regularized  抗力           3.93581e-02   7.87372e+01  -1.28725e-02   6.1e-12     1.9e-09    1040
-Regularized  流量           1.49221e+00   2.98281e+03  -1.30964e+01   1.0e-11     7.7e-11    940
-Regularized  運動エネルギー   9.31087e-03   3.72230e+01  -1.65636e-01   4.3e-11     1.3e-10    920
+演算子       目的関数        J             dJ/dF·d       dJ/dν         dJ/dF·d の誤差  dJ/dν の誤差  反復
+BGK          抗力           3.97737e-02   6.36445e+01  -1.80911e-02   6.7e-12         9.8e-10      1000
+BGK          流量           1.42945e+00   2.28589e+03  -1.18399e+01   1.0e-11         1.1e-10      930
+BGK          運動エネルギー   8.61098e-03   2.75273e+01  -1.45373e-01   4.3e-11         1.8e-10      900
+TRT          抗力           3.90021e-02   6.24111e+01  -1.51798e-04   2.1e-12         2.6e-08      1050
+TRT          流量           1.54151e+00   2.46505e+03  -1.54005e+01   1.4e-11         6.6e-11      940
+TRT          運動エネルギー   9.87304e-03   3.15620e+01  -1.97257e-01   4.8e-11         2.1e-10      920
+Regularized  抗力           3.93581e-02   6.29804e+01  -1.28725e-02   6.1e-12         1.9e-09      1040
+Regularized  流量           1.49221e+00   2.38624e+03  -1.30964e+01   1.0e-11         7.7e-11      940
+Regularized  運動エネルギー   9.31087e-03   2.97648e+01  -1.65636e-01   4.3e-11         1.3e-10      920
 
 # 5. 計算コスト(1ステップ)
 格子    寸法        演算子       順方向 [ms]  随伴(手書き) [ms]  比     随伴(Enzyme) [ms]  比
-D2Q9    256x256     BGK              0.82         2.85             3.5      7.35             9.0
-D2Q9    256x256     TRT              0.80         2.84             3.6      7.77             9.8
-D3Q19   48x48x48    BGK              2.30        13.15             5.7     98.43            42.8
-D3Q19   48x48x48    TRT              2.64        13.83             5.2    120.12            45.5
+D2Q9    256x256     BGK              0.60         2.43             4.0      5.89             9.8
+D2Q9    256x256     TRT              0.69         3.05             4.4      5.91             8.5
+D3Q19   48x48x48    BGK              1.96        11.18             5.7     72.44            36.9
+D3Q19   48x48x48    TRT              3.10        11.71             3.8    106.06            34.2
 
 # 5b. メモリ(Float64)
 格子    寸法        ステップ  順方向 [MiB]  随伴の作業配列 [MiB]  保存した状態 [MiB]

@@ -166,7 +166,6 @@ Latt & Chopard, Phys. Rev. E 77, 056703 (2008))。
 @inline function open_boundary(fl::NTuple{Q,T}, t::UInt8, ub::SVector{D,T}, δρb::T,
                                lat::AbstractLattice{D,Q}) where {D,Q,T}
     c = velocities(lat)
-    w = weights(lat, T)
     n = SVector{D,T}(@inbounds c[node_normal(t)])
     cn = normal_components(c, node_normal(t))
     S = sum(ntuple(q -> ifelse(cn[q] == 0, fl[q], ifelse(cn[q] < 0, 2 * fl[q], zero(T))), Val(Q)))
@@ -176,13 +175,9 @@ Latt & Chopard, Phys. Rev. E 77, 056703 (2008))。
     v = isvelocity ? ub : (δρb - S) / (1 + δρb) * n
     feq = equilibrium(δρ, v, lat)
     fneq = ntuple(q -> ifelse(cn[q] > 0, fl[opposite(q)] - feq[opposite(q)], fl[q] - feq[q]), Val(Q))
-    ## 応力の各行 Π[a, :] と、そのトレース
+    ## 応力の各行 Π[a, :]
     Π = ntuple(a -> sum(ntuple(q -> (fneq[q] * c[q][a]) * SVector{D,T}(c[q]), Val(Q))), Val(D))
-    trΠ = sum(ntuple(a -> Π[a][a], Val(D)))
-    freg = ntuple(Val(Q)) do q
-        cΠc = sum(ntuple(a -> c[q][a] * sdot(c[q], Π[a]), Val(D)))
-        feq[q] + w[q] * T(9) / 2 * (cΠc - trΠ / 3)
-    end
+    freg = ntuple(q -> feq[q] + stress_projection(Π, lat, q), Val(Q))
     return freg, δρ, v
 end
 

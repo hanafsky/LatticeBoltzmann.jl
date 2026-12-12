@@ -8,6 +8,7 @@ using LatticeBoltzmann: esoteric_step!, OpenBoundaries, open_flag
 using LatticeBoltzmann: scalar_stream_collide!, scalar_macroscopic!
 using LatticeBoltzmann: phase_stream_collide!, phase_pull_sum!
 using LatticeBoltzmann: twophase_stream_collide!
+using LatticeBoltzmann: adjoint_collide!, adjoint_stream!, stream_collide!, Brinkman, VELOCITY_BC, DENSITY_BC
 using Test
 using JET
 using Aqua
@@ -92,6 +93,116 @@ const NODE_UPDATE_CASES = [
         @test_call scalar_macroscopic!(φ, g, φ₀, lat, I)
         scalar_macroscopic!(φ, g, φ₀, lat, I)
         @test (@allocated scalar_macroscopic!(φ, g, φ₀, lat, I)) == 0
+    end
+
+    # 随伴の節点演算(手書きのVJP)。Enzyme 版は本体のテスト(test/adjoint.jl、test/porosity.jl)で調べる。
+    # 多孔度つき(Brinkman)と、開境界の節点(速度、密度)も調べる。
+    @testset "JET: 随伴の節点演算 $(nameof(typeof(lat))) $(nameof(typeof(op))) $T $case" for
+        lat in (D2Q9(), D3Q19(), D3Q27()), op in (BGK(τ = 0.8), TRT(τ = 0.8)), T in (Float32, Float64),
+        case in (:plain, :brinkman, :velocity_bc, :density_bc)
+
+        D, Q = spacedim(lat), nq(lat)
+        dims = ntuple(_ -> 4, D)
+        f = rand(T, dims..., Q) ./ 10
+        λ, μ = rand(T, dims..., Q), zeros(T, dims..., Q)
+        flags = zeros(UInt8, dims)
+        flags[1] = 0x01
+        ρ, u = ones(T, dims), zeros(T, dims..., D)
+        I = CartesianIndex(ntuple(_ -> 2, D))
+        opT = case === :plain ? with_precision(T, op) : Brinkman(with_precision(T, op), fill(T(0.3), dims))
+        gω, gF = zeros(T, dims..., length(relaxation_rates(opT))), zeros(T, dims..., D)
+        gα = zeros(T, dims)
+        open = case in (:velocity_bc, :density_bc)
+        walls = open ? OpenBoundaries() : StaticWalls()
+        if open
+            flags[I] = open_flag(case === :velocity_bc ? VELOCITY_BC : DENSITY_BC, 2)
+            opT.α[I] = 0
+            u[I, 1] = T(0.02)
+        end
+        ## 開境界のある計算では外力はゼロ
+        F = open ? zero(SVector{D,T}) : SVector{D,T}(ntuple(d -> T(0.01) * d, D))
+        vjp = AnalyticVJP()
+        ## 開境界の形では、ただの流体節点も調べる
+        for J in (open ? (I, CartesianIndex(ntuple(_ -> 3, D))) : (I,))
+            @test_opt adjoint_collide!(μ, gω, gF, gα, λ, f, flags, ρ, u, lat, opT, F, vjp, walls, J)
+            @test_call adjoint_collide!(μ, gω, gF, gα, λ, f, flags, ρ, u, lat, opT, F, vjp, walls, J)
+            adjoint_collide!(μ, gω, gF, gα, λ, f, flags, ρ, u, lat, opT, F, vjp, walls, J)
+            @test (@allocated adjoint_collide!(μ, gω, gF, gα, λ, f, flags, ρ, u, lat, opT, F, vjp, walls, J)) == 0
+        end
+        @test_opt adjoint_stream!(λ, μ, flags, lat, I)
+        @test_call adjoint_stream!(λ, μ, flags, lat, I)
+        adjoint_stream!(λ, μ, flags, lat, I)
+        @test (@allocated adjoint_stream!(λ, μ, flags, lat, I)) == 0
+    end
+
+    # 多孔度つきの節点更新。演算子を包んだ `Brinkman` から節点の演算子を取り出して衝突させる。
+    @testset "JET: 多孔質の節点更新 $(nameof(typeof(lat))) $(nameof(typeof(op))) $T" for
+        (lat, op) in NODE_UPDATE_CASES, T in (Float32, Float64)
+
+        D, Q = spacedim(lat), nq(lat)
+        dims = ntuple(_ -> 4, D)
+        f = rand(T, dims..., Q) ./ 10
+        fnew = similar(f)
+        flags = zeros(UInt8, dims)
+        flags[1] = 0x01
+        u, ρ = zeros(T, dims..., D), ones(T, dims)
+        F = SVector{D,T}(ntuple(d -> T(0.01) * d, D))
+        b = Brinkman(with_precision(T, op), fill(T(0.3), dims))
+        I = CartesianIndex(ntuple(_ -> 2, D))
+        node = LatticeBoltzmann.local_collision(b, I)
+        @test node isa BrinkmanNode{typeof(b.op),T} && isbits(node)
+        @test_opt LatticeBoltzmann.local_collision(b, I)
+        for walls in (StaticWalls(), MovingWalls(), OpenBoundaries())
+            @test_opt stream_collide!(fnew, f, flags, ρ, u, lat, b, F, walls, I)
+            @test_call stream_collide!(fnew, f, flags, ρ, u, lat, b, F, walls, I)
+            stream_collide!(fnew, f, flags, ρ, u, lat, b, F, walls, I)
+            @test (@allocated stream_collide!(fnew, f, flags, ρ, u, lat, b, F, walls, I)) == 0
+            for par in (Val(false), Val(true))
+                @test_opt esoteric_step!(f, flags, ρ, u, lat, b, F, walls, I, par)
+                esoteric_step!(f, flags, ρ, u, lat, b, F, walls, I, par)
+                @test (@allocated esoteric_step!(f, flags, ρ, u, lat, b, F, walls, I, par)) == 0
+            end
+        end
+    end
+
+    @testset "多孔度つきの step! と随伴のアロケーション" begin
+        allocated(sim, n) = (step!(sim, n); @allocated step!(sim, n))
+        adjoint_allocated(ws, f) = (adjoint_step!(ws, f); @allocated adjoint_step!(ws, f))
+        for lat in (D2Q9(), D3Q19()), T in (Float32, Float64), collision in (BGK(ν = 0.1), TRT(ν = 0.1))
+            D = spacedim(lat)
+            dims = ntuple(_ -> 8, D)
+            wall(J...) = J[end] == 1 || J[end] == 8
+            for streaming in (TwoGrid(), EsotericPull())
+                sim = Simulation(lat, dims; collision, T, streaming, solid = wall, brinkman = 0.2,
+                                 force = ntuple(d -> d == 1 ? 1e-5 : 0, D))
+                allocated(sim, 9)
+                @test allocated(sim, 9) == 0
+                macroscopic!(sim)
+                @test (@allocated macroscopic!(sim)) < 2000
+            end
+            ## 開境界つき(多孔度は開境界の節点を除いて入れる)
+            sim = Simulation(lat, dims; collision, T, solid = wall,
+                             brinkman = (J...) -> 1 < J[1] < 8 ? 0.2 : 0.0,
+                             velocity_bc = (J...) -> J[1] == 1 && !wall(J...) ? ntuple(d -> d == 1 ? 0.01 : 0.0, D) : nothing,
+                             density_bc = (J...) -> J[1] == 8 && !wall(J...) ? 1.0 : nothing)
+            allocated(sim, 9)
+            @test allocated(sim, 9) == 0
+            ws = AdjointWorkspace(sim)
+            @test ws.walls isa OpenBoundaries && size(ws.brinkman_field) == dims
+            @test minimum(adjoint_allocated(ws, sim.f) for _ in 1:3) == 0
+        end
+    end
+
+    @testset "随伴の1ステップのアロケーション" begin
+        allocated(ws, f) = (adjoint_step!(ws, f); @allocated adjoint_step!(ws, f))
+        for lat in (D2Q9(), D3Q19()), T in (Float32, Float64), collision in (BGK(ν = 0.1), TRT(ν = 0.1))
+            D = spacedim(lat)
+            sim = Simulation(lat, ntuple(_ -> 8, D); collision, T, solid = (I...) -> I[end] == 1,
+                             force = ntuple(d -> d == 1 ? 1e-5 : 0, D))
+            ws = AdjointWorkspace(sim)
+            ## 最初の数回は、カーネルの初回実行に伴うアロケーションが混ざることがある
+            @test minimum(allocated(ws, sim.f) for _ in 1:3) == 0
+        end
     end
 
     @testset "ScalarField の step! のアロケーション" begin
@@ -263,6 +374,79 @@ const NODE_UPDATE_CASES = [
         for streaming in (TwoGrid(), EsotericPull())
             sim = Simulation(lat, dims; collision = op, T, streaming, solid = (J...) -> J[end] == 1,
                              sponge = sponge_layer(8, 4, 3))
+            allocated(sim, 9)
+            @test allocated(sim, 9) == 0
+        end
+    end
+
+    ## 乱流モデル。Smagorinsky は衝突演算子として節点更新にそのまま入る。WALE は節点ごとの演算子を
+    ## `local_collision` で取り出す(速度の配列を読む)
+    @testset "乱流モデル $(nameof(typeof(lat))) $(nameof(typeof(op))) $T" for (lat, op) in NODE_UPDATE_CASES,
+        T in (Float32, Float64)
+
+        D, Q = spacedim(lat), nq(lat)
+        dims = ntuple(_ -> 4, D)
+        f = rand(T, dims..., Q) ./ 100
+        flags = zeros(UInt8, dims)
+        flags[1] = 0x01
+        u = rand(T, dims..., D) ./ 10
+        ρ = ones(T, dims)
+        F = SVector{D,T}(ntuple(d -> 1e-4 * d, D))
+        I = CartesianIndex(ntuple(_ -> 2, D))
+        sm = with_precision(T, Smagorinsky(op; C = 0.17))
+        @test isbits(sm)
+        for walls in (StaticWalls(), MovingWalls(), OpenBoundaries())
+            @test_opt node_update(walls, f, flags, ρ, u, lat, sm, F, I)
+            @test_call node_update(walls, f, flags, ρ, u, lat, sm, F, I)
+            @test node_update(walls, f, flags, ρ, u, lat, sm, F, I) isa NTuple{Q,T}
+            @test (@allocated node_update(walls, f, flags, ρ, u, lat, sm, F, I)) == 0
+        end
+        ## スポンジ層と重ねた形。節点ごとの演算子は Smagorinsky のまま
+        lv = LatticeBoltzmann.LocalViscosity(sm, fill(T(2), dims))
+        @test_opt LatticeBoltzmann.local_collision(lv, I)
+        @test LatticeBoltzmann.local_collision(lv, I) isa typeof(sm)
+        @test (@allocated LatticeBoltzmann.local_collision(lv, I)) == 0
+
+        w = LatticeBoltzmann.attach_fields(with_precision(T, WALE(op; C = 0.5)), flags, u)
+        opT = with_precision(T, op)
+        for model in (w, LatticeBoltzmann.LocalViscosity(w, fill(T(2), dims)))
+            @test_opt LatticeBoltzmann.local_collision(model, I)
+            @test_call LatticeBoltzmann.local_collision(model, I)
+            @test LatticeBoltzmann.local_collision(model, I) isa typeof(opT)
+            LatticeBoltzmann.local_collision(model, I)
+            @test (@allocated LatticeBoltzmann.local_collision(model, I)) == 0
+        end
+        @test LatticeBoltzmann.eddy_viscosity(w, I) isa T
+        ## カーネルの中身ごと(節点の1ステップ)
+        for par in (Val(false), Val(true)), model in (sm, w)
+            @test_opt esoteric_step!(f, flags, ρ, u, lat, model, F, StaticWalls(), I, par)
+            esoteric_step!(f, flags, ρ, u, lat, model, F, StaticWalls(), I, par)
+            @test (@allocated esoteric_step!(f, flags, ρ, u, lat, model, F, StaticWalls(), I, par)) == 0
+        end
+    end
+
+    @testset "乱流モデルの step! のアロケーション" begin
+        allocated(sim, n) = (step!(sim, n); @allocated step!(sim, n))
+        for Model in (Smagorinsky, WALE), lat in (D2Q9(), D3Q19(), D3Q27()), T in (Float32, Float64),
+            streaming in (TwoGrid(), EsotericPull()), collision in (TRT(ν = 0.01), CENTRAL_OPERATORS[2]),
+            sponge in (nothing, sponge_layer(8, 4, 3))
+
+            lat isa D3Q19 && collision in CENTRAL_OPERATORS && continue
+            D = spacedim(lat)
+            for U in (0, 0.05)
+                sim = Simulation(lat, ntuple(_ -> 8, D); collision = Model(collision), T, streaming, sponge,
+                                 solid = (I...) -> I[end] == 1, force = ntuple(d -> d == 1 ? 1e-5 : 0, D),
+                                 wall_velocity = (I...) -> (U, ntuple(_ -> 0, D - 1)...))
+                allocated(sim, 9)
+                @test allocated(sim, 9) == 0
+            end
+            ## 開境界
+            wall(J...) = J[end] == 1 || J[end] == 8
+            sim = Simulation(lat, ntuple(_ -> 8, D); collision = Model(collision), T, streaming, sponge,
+                             solid = wall,
+                             velocity_bc = (J...) -> J[1] == 1 && !wall(J...) ?
+                                           ntuple(d -> d == 1 ? 0.01 : 0.0, D) : nothing,
+                             density_bc = (J...) -> J[1] == 8 && !wall(J...) ? 1.0 : nothing)
             allocated(sim, 9)
             @test allocated(sim, 9) == 0
         end

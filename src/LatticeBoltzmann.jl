@@ -17,11 +17,24 @@ export D2Q9, D3Q19, D3Q27, D2Q5, D3Q7, velocities, weights, opposite, nq, spaced
 export BGK, TRT, Regularized, RecursiveRegularized, CentralMoment, Cumulant, viscosity
 export Simulation, step!, macroscopic!, density, velocity, issolid, wall_force, set_wall_velocity!
 export sponge_layer
+export Smagorinsky, WALE, eddy_viscosity
 export TwoGrid, EsotericPull
 export ScalarField, scalar, diffusivity
 export PhaseField, mobility, interface_width, interface_profile
 export TwoPhase, pressure, surface_tension
 export CPU
+export gradient_check, GradientCheck
+export AnalyticVJP, EnzymeVJP, collision_vjp, relaxation_rates, viscosity_gradient
+export KineticEnergy, FlowRate, LinearObjective, wall_force_objective, objective_value
+export forward_objective, adjoint_gradient, steady_adjoint, AdjointWorkspace, adjoint_step!
+export Brinkman, BrinkmanNode, inverse_permeability, set_inverse_permeability!
+export BrinkmanDissipation, pressure_objective
+export heaviside_projection, heaviside_projection_derivative
+export brinkman_interpolation, brinkman_interpolation_derivative
+export DensityFilter, filter_density, filter_density_transpose
+export TopologyDesign, filtered_density, physical_density, design_gradient
+export volume_fraction, volume_gradient
+export MMA, mma_update!, steady_state!, topology_optimize!
 
 include("lattices.jl")
 include("collision.jl")
@@ -32,9 +45,13 @@ include("kernels.jl")
 include("esoteric.jl")
 include("geometry/grid.jl")
 include("simulation.jl")
+include("turbulence.jl")
 include("scalar.jl")
 include("phasefield.jl")
 include("twophase.jl")
+include("porosity.jl")
+include("adjoint.jl")
+include("topology.jl")
 include("geometry/sdf.jl")
 include("geometry/stl.jl")
 include("geometry/cad.jl")

@@ -444,8 +444,8 @@ end
     φI = @inbounds φ[I]
     ρ = twophase_density(prm, φI)
     ρn = ntuple(q -> twophase_density(prm, φI + d[q]), Val(Q))
-    ∇φ = k * sum(ntuple(q -> (w[q] * d[q]) * SVector{D,T}(c[q]), Val(Q)))
-    Δφ = 2 * k * sum(ntuple(q -> w[q] * d[q], Val(Q)))
+    ∇φ = k * tuplesum(ntuple(q -> (w[q] * d[q]) * SVector{D,T}(c[q]), Val(Q)))
+    Δφ = 2 * k * tuplesum(ntuple(q -> w[q] * d[q], Val(Q)))
     Gμ = log_density_gradient(prm.density_gradient, ρ, ρn, st)
     Gp = log_density_gradient(LinearDensityGradient(), ρ, ρn, st)
     return ∇φ, Δφ, Gμ, Gp
@@ -455,14 +455,14 @@ end
                                       st::AbstractLattice{D,Q}) where {D,Q,T}
     c = velocities(st)
     w = weights(st, T)
-    return (inv_cs2(st, T) / ρ) * sum(ntuple(q -> (w[q] * (ρn[q] - ρ)) * SVector{D,T}(c[q]), Val(Q)))
+    return (inv_cs2(st, T) / ρ) * tuplesum(ntuple(q -> (w[q] * (ρn[q] - ρ)) * SVector{D,T}(c[q]), Val(Q)))
 end
 
 @inline function log_density_gradient(::LogDensityGradient, ρ::T, ρn::NTuple{Q,T},
                                       st::AbstractLattice{D,Q}) where {D,Q,T}
     c = velocities(st)
     w = weights(st, T)
-    return inv_cs2(st, T) * sum(ntuple(q -> (w[q] * log_ratio(ρn[q], ρ)) * SVector{D,T}(c[q]), Val(Q)))
+    return inv_cs2(st, T) * tuplesum(ntuple(q -> (w[q] * log_ratio(ρn[q], ρ)) * SVector{D,T}(c[q]), Val(Q)))
 end
 
 # 各方向の隣との差 `φ(x + c_q) - φ(x)`。固体節点の扱いは `phase_gradient` と同じ。
@@ -472,6 +472,7 @@ end
     sz = size(flags)
     φI = @inbounds φ[I]
     return ntuple(Val(Q)) do q
+        @inline
         J = upstream(I, -c[q], sz)
         φn = @inbounds if flags[J] != SOLID
             φ[J]
@@ -516,6 +517,7 @@ end
     w = weights(lat, T)
     uu = sdot(u, u)
     return ntuple(Val(Q)) do q
+        @inline
         cu = sdot(c[q], u)
         w[q] * (p + 3 * cu + T(9) / 2 * cu * cu - T(3) / 2 * uu)
     end
@@ -538,15 +540,17 @@ end
     c = velocities(lat)
     ρ = twophase_density(prm, φ)
     ω = twophase_relaxation(prm, φ, ρ)
-    p = sum(gl)
-    j = sum(ntuple(q -> gl[q] * c[q], Val(Q)))
+    p = tuplesum(gl)
+    j = tuplesum(ntuple(q -> gl[q] * c[q], Val(Q)))
     ## 表面張力、重力、一様な体積力、圧力の補正
     a0 = (twophase_chemical_potential(prm, φ, Δφ) / ρ) * ∇φ + prm.gravity + prm.force / ρ - (p / 3) * Gp
     u0 = j + a0 / 2
     ## 2次のモーメントから等方的な部分を引いたもの(行の組)。力の項 `w_q c_q·F` の2次のモーメントはゼロ
     S = ntuple(Val(D)) do a
+        @inline
         SVector{D,T}(ntuple(Val(D)) do b
-            sum(ntuple(q -> (c[q][a] * c[q][b]) * gl[q], Val(Q))) - ifelse(a == b, p / 3, zero(T))
+            @inline
+            tuplesum(ntuple(q -> (c[q][a] * c[q][b]) * gl[q], Val(Q))) - ifelse(a == b, p / 3, zero(T))
         end)
     end
     aμ = -(1 - ω / 2) * SVector{D,T}(ntuple(a -> sdot(S[a] - u0[a] * u0, Gμ), Val(D)))
@@ -587,6 +591,7 @@ end
     a = 3 * acc
     uu = sdot(u, u)
     return ntuple(Val(Q)) do q
+        @inline
         qb = opposite(q)
         cu = sdot(c[q], u)
         ns = (gl[q] + gl[qb]) / 2 - w[q] * (p + T(9) / 2 * cu * cu - T(3) / 2 * uu)
@@ -617,7 +622,7 @@ end
     ## 圧力 `p = p* ρ c_s²` が密度の変化で変わらないように、`p*` を密度の比で直す
     ρnew = twophase_density(prm, φI)
     w = weights(lat, T)
-    δ = sum(gs) * (@inbounds(ρlast[I]) / ρnew - 1)
+    δ = tuplesum(gs) * (@inbounds(ρlast[I]) / ρnew - 1)
     gl = ntuple(q -> gs[q] + w[q] * δ, Val(Q))
     @inbounds ρlast[I] = ρnew
     p, v, ω, acc, Π = twophase_moments(gl, φI, ∇φ, Δφ, Gμ, Gp, lat, prm)

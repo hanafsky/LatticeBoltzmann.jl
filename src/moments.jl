@@ -67,8 +67,10 @@ end
     c = velocities(lat)
     ρ = 1 + δρ
     return ntuple(Val(D)) do a
+        @inline
         SVector{D,T}(ntuple(Val(D)) do b
-            raw = sum(ntuple(q -> hermite2(c[q], a, b, T) * fl[q], Val(Q)))
+            @inline
+            raw = tuplesum(ntuple(q -> hermite2(c[q], a, b, T) * fl[q], Val(Q)))
             raw - ρ * u[a] * u[b] + (u[a] * F[b] + F[a] * u[b]) / 2
         end)
     end
@@ -169,6 +171,7 @@ with_precision(::Type{T}, op::RecursiveRegularized) where {T} = RecursiveRegular
 @inline function from_moments(::Regularized{T}, Π::NTuple{D,SVector{D,T}}, δρ::T, u::SVector{D,T},
                               lat::AbstractLattice{D,Q}, F::SVector{D,T}) where {D,Q,T}
     return ntuple(Val(Q)) do q
+        @inline
         Sp, Sm = guo_source(u, F, lat, q)
         equilibrium(δρ, u, lat, q) + stress_projection(Π, lat, q) + (Sp + Sm) / 2
     end
@@ -179,6 +182,7 @@ end
                               F::SVector{D,T}) where {D,Q,T}
     x = higher_coefficients(lat, 1 + δρ, Π, u)
     return ntuple(Val(Q)) do q
+        @inline
         Sp, Sm = guo_source(u, F, lat, q)
         equilibrium(δρ, u, lat, q) + stress_projection(Π, lat, q) + higher_part(lat, x, q) +
         (Sp + Sm) / 2
@@ -240,7 +244,9 @@ end
                                      ::Val{n}) where {D,T,n}
     eq = ρ * prod(ntuple(d -> upow(u[d], n[d]), Val(D)))
     neq = sum(ntuple(Val(D)) do a
+        @inline
         sum(ntuple(Val(D)) do b
+            @inline
             ## 対 (a, b) は a ≤ b の側で1回だけ数える
             mult = a == b ? Int(n[a] == 2) : a < b ? n[a] * n[b] : 0
             rest = prod(ntuple(d -> upow(u[d], n[d] - Int(d == a) - Int(d == b)), Val(D)))

@@ -6,6 +6,19 @@
 # Float32での精度がこれで決まる。衝突は `f - feq` の形なので、`h - heq` でも式は変わらない。
 
 """
+    tuplesum(t)
+
+浮動小数点数(とその `SVector`)のタプルの要素を左から順に足した和。32要素以下では
+`sum(::Tuple)` と同じ順序なので、結果はビット単位で同じ(整数の拡幅など、`sum` の
+ほかの振る舞いは真似ない)。
+GPUでは `sum(::Tuple)` が `Base.afoldl` の呼び出しとして残ることがある(D3Q19の19要素の和、
+issue #23 の調査)ので、再帰で完全に展開する。
+"""
+@inline tuplesum(t::Tuple) = _tuplesum(t...)
+@inline _tuplesum(a) = a
+@inline _tuplesum(a, b, rest...) = _tuplesum(a + b, rest...)
+
+"""
     moments(hl, lattice, F)
 
 重みを引いた分布 `hl` から密度の偏差 `δρ = ρ - 1` と速度を求める。
@@ -13,8 +26,8 @@ Guo forcingに合わせて運動量に `F/2` を加える。
 """
 @inline function moments(fl::NTuple{Q,T}, lat::AbstractLattice{D,Q}, F::SVector{D,T}) where {D,Q,T}
     c = velocities(lat)
-    δρ = sum(fl)
-    j = sum(ntuple(q -> fl[q] * c[q], Val(Q))) + F / 2
+    δρ = tuplesum(fl)
+    j = tuplesum(ntuple(q -> fl[q] * c[q], Val(Q))) + F / 2
     return δρ, j / (1 + δρ)
 end
 
@@ -109,6 +122,7 @@ function collide end
                          lat::AbstractLattice{D,Q}, F::SVector{D,T}) where {D,Q,T}
     ω = op.ω
     return ntuple(Val(Q)) do q
+        @inline
         Sp, Sm = guo_source(u, F, lat, q)
         fl[q] - ω * (fl[q] - equilibrium(δρ, u, lat, q)) + (1 - ω / 2) * (Sp + Sm)
     end
@@ -118,6 +132,7 @@ end
                          lat::AbstractLattice{D,Q}, F::SVector{D,T}) where {D,Q,T}
     ωp, ωm = op.ωp, op.ωm
     return ntuple(Val(Q)) do q
+        @inline
         qb = opposite(q)
         feq, feqb = equilibrium(δρ, u, lat, q), equilibrium(δρ, u, lat, qb)
         np = (fl[q] + fl[qb]) / 2 - (feq + feqb) / 2

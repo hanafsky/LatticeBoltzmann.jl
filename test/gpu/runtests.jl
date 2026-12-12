@@ -64,6 +64,31 @@ end
         end
     end
 
+    @testset "多孔度 $(nameof(typeof(lat))) $(nameof(typeof(streaming)))" for lat in (D2Q9(), D3Q19()),
+        streaming in (TwoGrid(), EsotericPull())
+
+        ## 流路の一部を多孔質にして体積力で流す(順方向だけ。随伴はCPUのみ)
+        D = spacedim(lat)
+        dims = ntuple(d -> d == 1 ? 24 : 12, D)
+        kw = (; nsteps = 801, collision = TRT(ν = 0.1), streaming, force = ntuple(d -> d == 1 ? 1e-5 : 0, D),
+              solid = (I...) -> I[end] == 1 || I[end] == 12,
+              brinkman = (I...) -> 8 <= I[1] <= 14 ? 0.5f0 * (1 + sinpi(I[end] / 6)) / 2 : 0.0f0)
+        cpu, gpu = both(lat, dims; kw...)
+        @test gpu.collision isa Brinkman && !(gpu.collision.α isa Array)
+        du, dρ = compare(cpu, gpu)
+        @test du < RTOL
+        @test dρ < RTOL
+        ## 逆透過率の出し入れ
+        @test inverse_permeability(gpu) == inverse_permeability(cpu)
+        set_inverse_permeability!(gpu, 0.1)
+        set_inverse_permeability!(cpu, 0.1)
+        step!(cpu, 100)
+        step!(gpu, 100)
+        du, dρ = compare(cpu, gpu)
+        @test du < RTOL
+        @test dρ < RTOL
+    end
+
     @testset "Taylor-Green $(nameof(typeof(op)))" for op in (BGK(ν = 0.05), TRT(ν = 0.05))
         ## 壁のない周期領域で、一様でない初期場から
         N, u0 = 64, 0.02
@@ -212,6 +237,56 @@ end
         du, dρ = compare(cpu, gpu)
         @test du < RTOL
         @test dρ < RTOL
+    end
+
+    @testset "乱流モデル $(Model) $(nameof(typeof(lat))) $(nameof(typeof(op))) $(nameof(typeof(streaming)))" for
+        Model in (Smagorinsky, WALE),
+        (lat, op) in ((D2Q9(), BGK(ν = 0.002)), (D2Q9(), Cumulant(ν = 0.002)), (D3Q19(), TRT(ν = 0.002)),
+                      (D3Q19(), RecursiveRegularized(ν = 0.002)), (D3Q27(), CentralMoment(ν = 0.002))),
+        streaming in (TwoGrid(), EsotericPull())
+
+        ## 壁と外力のある領域の渦。渦粘性が効く条件(C を大きめにする)
+        D, N = spacedim(lat), 16
+        dims = ntuple(_ -> N, D)
+        k = 2.0f0 * Float32(π) / N
+        vel(I...) = ntuple(d -> d == 1 ? 0.05f0 * sin(k * I[1]) * cos(k * I[2]) :
+                                d == 2 ? -0.05f0 * cos(k * I[1]) * sin(k * I[2]) : 0.0f0, D)
+        cpu, gpu = both(lat, dims; nsteps = 101, collision = Model(op; C = 0.4), streaming, velocity = vel,
+                        solid = (I...) -> I[end] == 1, force = ntuple(d -> d == 1 ? 1e-5 : 0, D))
+        ## WALE が持つ速度の配列はGPUに載っている(計算の配列そのもの)
+        Model === WALE && @test gpu.collision.u === gpu.u && !(gpu.collision.u isa Array)
+        for _ in 1:2
+            du, dρ = compare(cpu, gpu)
+            @test du < RTOL
+            @test dρ < RTOL
+            νc, νg = eddy_viscosity(cpu), eddy_viscosity(gpu)
+            @test νg isa Array{Float32,D}
+            @test maximum(νc) > 1.0f-4
+            @test maximum(abs, νc .- νg) / maximum(νc) < 1.0f-3
+            step!(cpu)
+            step!(gpu)
+        end
+    end
+
+    @testset "乱流モデル: 開境界・補間bounce-back・スポンジ層 $(Model) $(nameof(typeof(op)))" for
+        Model in (Smagorinsky, WALE), op in (TRT(ν = 0.004, Λ = 1 / 100), Cumulant(ν = 0.004))
+
+        nx, ny, U = 48, 26, 0.04f0
+        wall(i, j) = j == 1 || j == ny
+        cpu, gpu = both(D2Q9(), (nx, ny); nsteps = 801, collision = Model(op; C = 0.3), solid = wall,
+                        shape = LatticeBoltzmann.Sphere((12.3, 13.2), 3.2),
+                        velocity = (i, j) -> (U, 0.0f0), sponge = sponge_layer(nx, 12, 10),
+                        velocity_bc = (i, j) -> i == 1 && !wall(i, j) ? (U, 0.0f0) : nothing,
+                        density_bc = (i, j) -> i == nx && !wall(i, j) ? 1.0f0 : nothing)
+        @test gpu.collision isa LatticeBoltzmann.LocalViscosity{<:Model}
+        @test !isempty(gpu.qw)
+        @test all(isfinite, velocity(gpu))
+        du, dρ = compare(cpu, gpu)
+        @test du < RTOL
+        @test dρ < RTOL
+        νc, νg = eddy_viscosity(cpu), eddy_viscosity(gpu)
+        @test maximum(νc) > 1.0f-5
+        @test maximum(abs, νc .- νg) / maximum(νc) < 1.0f-3
     end
 
     @testset "補間bounce-backと力 $(nameof(typeof(lat)))" for lat in (D2Q9(), D3Q19())

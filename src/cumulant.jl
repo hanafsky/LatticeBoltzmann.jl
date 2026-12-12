@@ -73,6 +73,7 @@ const LATTICE_ORDER_D3Q27 = _inverse_order(TENSOR_ORDER_D3Q27)
 
 @inline function sweep(f::F, a::NTuple{N,T}, u::T, ::Val{S}) where {F,N,T,S}
     return ntuple(Val(N)) do p
+        @inline
         α = (p - 1) ÷ S % 3
         b = p - α * S
         @inbounds f(a[b], a[b+S], a[b+2S], u, α)
@@ -228,6 +229,7 @@ end
                               lat::AbstractLattice{D,Q}, F::SVector{D,T}) where {D,Q,T}
     ## 重みを引いた分布のモーメントに直す。0次は δρ、1次は `F/2 - (-u)`
     k = ntuple(Val(Q)) do p
+        @inline
         o = moment_order(p, Val(D))
         a = sum(ntuple(d -> d * tensor_digit(p, d), Val(D)))   # 1次の成分の方向(o == 1 のとき)
         o == 0 ? δρ : o == 1 ? @inbounds(F[a] / 2 + u[a]) : @inbounds(m[p]) - rest_moment(u, p)
@@ -261,6 +263,7 @@ end
     normal = SVector{D,T}(ntuple(a -> @inbounds(x[1+2*tensor_stride(a)]), Val(D)))
     relaxed = relax_normal(op, normal, u)
     xo = ntuple(Val(Q)) do p
+        @inline
         o = moment_order(p, Val(D))
         a = squared_axis(p, Val(D))
         o < 2 ? zero(T) : o > 2 ? (1 - op.ωh) * @inbounds(x[p]) :
@@ -381,6 +384,7 @@ function initial_higher(op::CentralFamily, lat::AbstractLattice{D,Q}, ρ::T, Π:
     ratio = opT.ω == 1 ? one(T) : (1 - opT.ωb) / opT.ωb * opT.ω / (1 - opT.ω)
     shift = (ratio - 1) * sum(ntuple(a -> Π[a][a], Val(D))) / D
     x = ntuple(Val(Q)) do p
+        @inline
         n = tensor_digits(p, Val(D))
         a, b = something(findfirst(>(0), n), 1), something(findlast(>(0), n), 1)
         sum(n) == 2 ? Π[a][b] + (a == b) * shift : zero(T)

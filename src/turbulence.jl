@@ -214,6 +214,7 @@ Adapt.adapt_structure(to, lv::LocalViscosity{<:WALE}) =
     sz = size(flags)
     v0 = node_velocity(u, I, T)
     return ntuple(Val(D)) do a
+        @inline
         e = SVector{D,Int}(ntuple(d -> Int(d == a), Val(D)))
         Ip, Im = upstream(I, -e, sz), upstream(I, e, sz)
         wp, wm = @inbounds(flags[Ip]) == SOLID, @inbounds(flags[Im]) == SOLID

@@ -22,6 +22,10 @@
 #
 # 対象は CPU の `Array`、`TwoGrid`、静止壁、周期境界、開境界、補間bounce-back。動く壁、
 # `EsotericPull`、スポンジ層は扱わない。
+#
+# 乱流モデルのうち `Smagorinsky` は節点の中で閉じた衝突なので、そのまま `C` に入る。モデル定数 `C` も
+# 緩和率と同じ `θ` の並び(`relaxation_rates`)に置き、`(∂C/∂θ)ᵀ λ` を Enzyme で求める(issue #53)。
+# 隣の節点の速度を読む `WALE` は扱わない。
 
 # ---------------------------------------------------------------------------------------
 # 勾配チェック
@@ -102,19 +106,25 @@ end
 衝突演算子の緩和率のタプル。随伴が返す緩和率についての感度はこの並びになる。
 `BGK`、`Regularized`、`RecursiveRegularized` は `(ω,)`、`TRT` は `(ωp, ωm)`、
 `CentralMoment` と `Cumulant` は `(ω, ωb, ωh)`。
+
+[`Smagorinsky`](@ref) は、中の演算子の並びの末尾にモデル定数 `C` を足したもの(`Smagorinsky(BGK)` なら
+`(ω, C)`、`Smagorinsky(TRT)` なら `(ωp, ωm, C)`)。随伴が返す `relaxation` の末尾が `dJ/dC` になる
+([`smagorinsky_gradient`](@ref))。緩和率ではないが、衝突演算子の持つスカラーとして同じ並びに置く。
 """
 relaxation_rates(op::BGK) = (op.ω,)
 relaxation_rates(op::TRT) = (op.ωp, op.ωm)
 relaxation_rates(op::RegularizedFamily) = (op.ω,)
 relaxation_rates(op::CentralFamily) = (op.ω, op.ωb, op.ωh)
 relaxation_rates(b::Union{Brinkman,BrinkmanNode}) = relaxation_rates(b.op)
+relaxation_rates(sm::Smagorinsky) = (relaxation_rates(sm.op)..., sm.constant)
 
 """
     viscosity_gradient(op, g)
 
 緩和率についての感度 `g`([`relaxation_rates`](@ref) の並び)を、動粘性係数 `ν` についての
 感度に直す。`TRT` では magic parameter `Λ = (1/ωp - 1/2)(1/ωm - 1/2)` を固定して `ν` を動かす。
-`CentralMoment` と `Cumulant` では `ωb` と `ωh` を固定する。
+`CentralMoment` と `Cumulant` では `ωb` と `ωh` を固定する。[`Smagorinsky`](@ref) では、モデル定数 `C` を
+固定して分子粘性(中の演算子の `ν`)を動かす。
 """
 viscosity_gradient(op::Union{BGK,RegularizedFamily,CentralFamily}, g) = -3 * op.ω^2 * g[1]
 function viscosity_gradient(op::TRT, g)
@@ -123,6 +133,34 @@ function viscosity_gradient(op::TRT, g)
     return -3 * op.ωp^2 * g[1] + dωm * g[2]
 end
 viscosity_gradient(b::Union{Brinkman,BrinkmanNode}, g) = viscosity_gradient(b.op, g)
+viscosity_gradient(sm::Smagorinsky, g) = viscosity_gradient(sm.op, Base.front(Tuple(g)))
+
+"""
+    magic_parameter_gradient(op, g)
+
+緩和率についての感度 `g`([`relaxation_rates`](@ref) の並び)を、`TRT` の magic parameter
+`Λ = (1/ωp - 1/2)(1/ωm - 1/2)` についての感度に直す。粘性(`ωp`)は固定する。
+`op` は `TRT`、または `TRT` を包んだ `Smagorinsky`・`Brinkman`。
+"""
+function magic_parameter_gradient(op::TRT, g)
+    ## τm = Λ / (τp - 1/2) + 1/2 なので dωm/dΛ = -ωm² / (τp - 1/2)
+    return -op.ωm^2 / (1 / op.ωp - 1 // 2) * g[2]
+end
+magic_parameter_gradient(b::Union{Brinkman,BrinkmanNode}, g) = magic_parameter_gradient(b.op, g)
+magic_parameter_gradient(sm::Smagorinsky, g) = magic_parameter_gradient(sm.op, Base.front(Tuple(g)))
+magic_parameter_gradient(op::AbstractCollision, g) = throw(ArgumentError(
+    "magic parameter Λ を持つのは TRT だけです: $(nameof(typeof(op)))"))
+
+"""
+    smagorinsky_gradient(op, g)
+
+緩和率についての感度 `g`([`relaxation_rates`](@ref) の並び)から、[`Smagorinsky`](@ref) のモデル定数 `C`
+についての感度を取り出す(並びの末尾)。分子粘性は固定。`op` は `Smagorinsky` か、それを包んだ `Brinkman`。
+"""
+smagorinsky_gradient(::Smagorinsky, g) = Tuple(g)[end]
+smagorinsky_gradient(b::Union{Brinkman,BrinkmanNode}, g) = smagorinsky_gradient(b.op, g)
+smagorinsky_gradient(op::AbstractCollision, g) = throw(ArgumentError(
+    "モデル定数 C を持つのは Smagorinsky だけです: $(nameof(typeof(op)))"))
 
 """
     node_collide(op, hl, lattice, F)
@@ -669,7 +707,7 @@ end
 
 状態(衝突後の分布)から決まるスカラーの目的関数。[`KineticEnergy`](@ref)、[`FlowRate`](@ref)、
 [`BrinkmanDissipation`](@ref)、[`BrinkmanForce`](@ref)、[`LinearObjective`](@ref)、
-[`InterpolatedWallForce`](@ref)(壁にかかる力は
+[`InterpolatedWallForce`](@ref)、[`VelocityMisfit`](@ref)(壁にかかる力は
 [`wall_force_objective`](@ref)、平均圧力は [`pressure_objective`](@ref))。
 
 節点ごとの和で書ける目的関数を足すには、節点の分布 `hl`(衝突後、重みを引いた形)について
@@ -742,6 +780,23 @@ BrinkmanForce(direction::Integer; region = nothing) = BrinkmanForce(Int(directio
 struct LinearObjective{A<:AbstractArray} <: AbstractObjective
     weights::A
 end
+
+"""
+    VelocityMisfit(target; region = nothing)
+
+観測した速度場 `target` との2乗誤差 `(1/2) Σ |u - target|²`(流体節点についての和)。`target` は
+[`velocity`](@ref) と同じ `(格子寸法..., D)` の配列。`region` は [`KineticEnergy`](@ref) と同じで、観測の
+ある節点だけを選ぶのに使う。速度は [`velocity`](@ref) と同じく、衝突後の分布から `ρu = Σ h c - F/2` で求める。
+
+観測データから衝突演算子のパラメータ(粘性、Smagorinsky 定数など)を同定するための目的関数(issue #53)。
+`adjoint_gradient(sim, VelocityMisfit(u_obs), nsteps)` が、`nsteps` ステップ後の速度を観測と比べたときの
+勾配を返す。多孔度(`brinkman`)つきの計算には対応していない。
+"""
+struct VelocityMisfit{A<:AbstractArray,R} <: AbstractObjective
+    target::A
+    region::R
+end
+VelocityMisfit(target::AbstractArray; region = nothing) = VelocityMisfit(target, region)
 
 """
     wall_force_objective(sim, body, direction; wall_distance = sim.qw)
@@ -1003,6 +1058,42 @@ function _add_objective_gradient!(g::Array{T}, gα::Array{T}, obj::LinearObjecti
     return zero(SVector{D,Float64})
 end
 
+# 観測した速度との2乗誤差。目標が節点ごとに違うので、節点の関数(`node_objective`)の口は使わない。
+function _objective(obj::VelocityMisfit, f::Array{T}, flags::Array{UInt8,D}, lat::AbstractLattice{D,Q},
+                    F::SVector{D,T}, op) where {T,D,Q}
+    J = 0.0
+    for I in CartesianIndices(flags)
+        (flags[I] == FLUID && _inregion(obj.region, I)) || continue
+        fl = ntuple(q -> @inbounds(f[I, q]), Val(Q))
+        _, u = moments(fl, lat, -F)
+        J += sum(d -> abs2(Float64(u[d]) - Float64(obj.target[I, d])), 1:D) / 2
+    end
+    return J
+end
+
+function _add_objective_gradient!(g::Array{T}, gα::Array{T}, obj::VelocityMisfit, f::Array{T},
+                                  flags::Array{UInt8,D}, lat::AbstractLattice{D,Q}, F::SVector{D,T},
+                                  op, a::Real) where {T,D,Q}
+    ## e = |u - t|²/2、u = j/ρ、j = Σ c h - F/2、ρ = 1 + Σ h なので
+    ## ∂e/∂h_q = r·(c_q - u)/ρ、∂e/∂F = -r/(2ρ)(r = u - t)
+    c = velocities(lat)
+    dF = zero(SVector{D,Float64})
+    for I in CartesianIndices(flags)
+        (flags[I] == FLUID && _inregion(obj.region, I)) || continue
+        fl = ntuple(q -> @inbounds(f[I, q]), Val(Q))
+        δρ, uT = moments(fl, lat, -F)
+        ## 残差は目的関数の値と同じく倍精度で取る(観測を計算の精度に丸めてから引かない)
+        u = SVector{D,Float64}(uT)
+        r = u - SVector{D,Float64}(ntuple(d -> Float64(obj.target[I, d]), Val(D)))
+        ρ = 1 + Float64(δρ)
+        for q in 1:Q
+            g[I, q] += T(a * sdot(r, SVector{D,Float64}(c[q]) - u) / ρ)
+        end
+        dF -= a * r / (2 * ρ)
+    end
+    return dF
+end
+
 _objective(obj::InterpolatedWallForce, f::Array{T}, flags::Array{UInt8,D}, lat::AbstractLattice{D,Q},
            F::SVector{D,T}, op) where {T,D,Q} = _wall_force(f, flags, obj.qw, lat, obj.body)[obj.direction]
 
@@ -1072,11 +1163,13 @@ function _check_adjoint(sim::Simulation)
     return nothing
 end
 
-# 乱流モデルでは、緩和率が分布(Smagorinsky)や隣の節点の速度(WALE)に依存する。WALE は節点の中で
-# 閉じた VJP では表せず、Smagorinsky も随伴では検証していないので、どちらも受け付けない
+# 乱流モデルでは、緩和率が分布(Smagorinsky)や隣の節点の速度(WALE)に依存する。Smagorinsky は節点の
+# 中で閉じているので、衝突の VJP(Enzyme)がそのまま使える(issue #53)。WALE は隣の節点の速度を読むので、
+# 節点の中で閉じた VJP では表せず、受け付けない
 _check_adjoint_collision(::AbstractCollision) = nothing
 _check_adjoint_collision(::AbstractTurbulenceModel) =
-    throw(ArgumentError("随伴は乱流モデル(Smagorinsky、WALE)に対応していません"))
+    throw(ArgumentError("随伴は WALE に対応していません(隣の節点の速度を読むため)。Smagorinsky は使えます"))
+_check_adjoint_collision(sm::Smagorinsky) = _check_adjoint_collision(sm.op)
 
 function _check_vjp(vjp::AbstractVJP, op::AbstractCollision)
     base = base_collision(op)
@@ -1099,6 +1192,16 @@ end
 function _check_objective(obj::LinearObjective, sim::Simulation{D,Q}) where {D,Q}
     size(obj.weights) == (size(sim.flags)..., Q) || throw(ArgumentError(
         "LinearObjective の weights の大きさ $(size(obj.weights)) が (格子寸法..., Q) と一致しません"))
+    return nothing
+end
+function _check_objective(obj::VelocityMisfit, sim::Simulation{D,Q}) where {D,Q}
+    size(obj.target) == (size(sim.flags)..., D) || throw(ArgumentError(
+        "VelocityMisfit の target の大きさ $(size(obj.target)) が (格子寸法..., D) = " *
+        "$((size(sim.flags)..., D)) と一致しません"))
+    if obj.region isa AbstractArray
+        size(obj.region) == size(sim.flags) || throw(ArgumentError(
+            "region の大きさ $(size(obj.region)) が計算領域 $(size(sim.flags)) と一致しません"))
+    end
     return nothing
 end
 function _check_objective(obj::InterpolatedWallForce, sim::Simulation{D,Q}) where {D,Q}
@@ -1167,6 +1270,9 @@ function _parameters(sim::Simulation{D,Q,T}, collision, force, brinkman) where {
     α = brinkman !== nothing ? _brinkman_field(T, brinkman, sim.flags) :
         collision isa Brinkman && collision !== sim.collision ? _brinkman_field(T, Array(collision.α), sim.flags) :
         sim.collision isa Brinkman ? sim.collision.α : nothing
+    ## 構築時と同じく、多孔度と乱流モデルは併用しない(差し替えで組み合わせた場合も)
+    α !== nothing && op isa AbstractTurbulenceModel && throw(ArgumentError(
+        "多孔度(brinkman)と乱流モデル($(nameof(typeof(op))))は併用できません"))
     return (α === nothing ? op : Brinkman(op, α)), F
 end
 
@@ -1389,9 +1495,11 @@ end
 - `force`: 一様な外力 `F` についての勾配(`SVector{D}`)
 - `force_field`: 節点ごとに外力を変えたときの勾配(`(格子寸法..., D)`)。目的関数の外力への
   陽な依存(速度の定義に入る `F/2`)は含まない
-- `relaxation`: 緩和率についての勾配([`relaxation_rates`](@ref) の並び)
+- `relaxation`: 緩和率についての勾配([`relaxation_rates`](@ref) の並び。`Smagorinsky` では末尾がモデル定数 `C`)
 - `relaxation_field`: 節点ごとに緩和率を変えたときの勾配(`(格子寸法..., 緩和率の数)`)
-- `viscosity`: 動粘性係数 `ν` についての勾配([`viscosity_gradient`](@ref))
+- `viscosity`: 動粘性係数 `ν` についての勾配([`viscosity_gradient`](@ref))。`TRT` の `Λ` についての勾配は
+  [`magic_parameter_gradient`](@ref)、`Smagorinsky` の `C` についての勾配は [`smagorinsky_gradient`](@ref) で
+  `relaxation` から求める
 - `brinkman_field`: 節点ごとの逆透過率 `α` についての勾配(格子寸法)。目的関数の `α` への陽な依存も
   含む。多孔度(`brinkman`)の無い計算では長さ0の配列
 - `wall_distance_field`: 補間bounce-back(`shape`)の、リンクごとの壁までの距離 `qw[I, q]` についての
@@ -1405,6 +1513,8 @@ end
 開境界のある計算は外力を掛けられないので、`force` と `force_field` は「開境界でない流体節点に力を
 足したら」という仮の感度になる(差分で確かめられるのは、外力の無い計算の `relaxation` と
 `brinkman_field`)。
+
+衝突演算子は `Smagorinsky` も使える(既定の `vjp` は `EnzymeVJP()` で、`using Enzyme` が要る)。`WALE` は使えない。
 
 順方向の状態を全ステップ保存する(メモリは `(nsteps + 1) × 分布の配列`)。チェックポイントは未実装。
 """

@@ -99,11 +99,12 @@ metadata:
 
 - 開境界と `force` の併用、開境界の法線が決まらない(軸方向の隣の流体節点がちょうど1つでない)。
 - 補間 bounce-back(`shape` の既定)と動く壁・`EsotericPull` の併用、`CentralMoment` / `Cumulant` と `D3Q19()`。
-- 随伴の対象外(補間 bounce-back、動く壁、`sponge`、乱流モデル、GPU、`EsotericPull`)。開境界は扱えるが、
+- 随伴の対象外(動く壁、`sponge`、`WALE`、GPU、`EsotericPull`)。開境界・補間 bounce-back・`Smagorinsky` は扱えるが、
   外力との併用と、速度境界にしかつながらない流体領域の `steady_adjoint` は不可。
 - `brinkman` の範囲(`0 ≤ α < 2`、開境界の節点で 0)、`brinkman` と乱流モデルの併用。
 - `TwoPhase` に開境界・`shape`・動く壁・`EsotericPull`・`sponge` を渡した(どれも未対応)。
-- `DistributedSimulation` の対象外(開境界、`shape`、`WALE`、`brinkman`、MPI での GPU)。
+- `DistributedSimulation` の対象外(`WALE`、メッシュと CAD の形状、MPI での GPU)。開境界の配置の誤りは
+  単一領域と同じメッセージになるが、節点の添字はそのランクの窓の添字(halo を含む)。
 
 併用の制約の全体は `latticeboltzmann-simulation-setup` の表。
 

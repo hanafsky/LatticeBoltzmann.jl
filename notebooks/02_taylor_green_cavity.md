@@ -3,7 +3,7 @@
 単相コアの検証を2つ行う。どちらもD2Q9、Float64、CPU。
 
 1. 2次元Taylor-Green減衰渦: 壁の無い周期領域で、解析解に対する速度誤差の収束次数を測る
-2. Re = 100 のlid-driven cavity: 動く固体壁(moving-wall bounce-back)を使い、
+2. Re = 100、400、1000 のlid-driven cavity: 動く固体壁(moving-wall bounce-back)を使い、
    中心線上の速度分布をGhia, Ghia & Shin (1982) の表と比べる
 
 同じ問題を小さい解像度にしたものが `test/validation.jl` に回帰テストとして入っている。
@@ -206,14 +206,14 @@ TRT Λ=3/16 非平衡部分を含めて初期化、ν = 0.1  (ν = 0.1, u0 = 0.1
 
 ````
 
-## Lid-driven cavity (Re = 100)
+## Lid-driven cavity (Re = 100、400、1000)
 
 一辺が流体節点 N 個の正方領域を固体節点で囲み、上辺の固体節点に壁の速度 (U, 0) を与える。
 壁は固体節点と流体節点の中間にあるので、cavityの一辺は N、流体節点 i の座標は
 x = (i - 3/2) / N になる。Re = U N / ν。
 
 ````julia
-function cavity(N; Re = 100, U = 0.1, collision = TRT(ν = U * N / Re))
+function cavity(N; Re = 100, U = 0.05, collision = TRT(ν = U * N / Re))
     n = N + 2
     wall = (i, j) -> i == 1 || i == n || j == 1 || j == n
     lid = (i, j) -> j == n ? (U, 0) : (0, 0)
@@ -228,40 +228,49 @@ cavity (generic function with 1 method)
 ### 参照値
 
 Ghia, Ghia & Shin (1982), J. Comput. Phys. 48, 387-411 の Table I(鉛直中心線上の u)と
-Table II(水平中心線上の v)の Re = 100 の列。129×129格子の解で、速度はlidの速度で無次元化してある。
-数値は次の転載から取得した(2026-12-11 取得)。壁上の点は除いてある。
+Table II(水平中心線上の v)の Re = 100、400、1000 の列。129×129格子の解で、速度はlidの速度で
+無次元化してある。原論文の表そのものは見ていない。数値は次の転載が一致することを確かめて使う
+(Table I は2つ、Table II は3つ。2026-12-13 照合。転載どうしが独立かどうかは確かめていない。
+出典と照合の状態は `docs/references.md`)。壁上の点は除いてある。
 
-- Table I: <https://gist.github.com/ivan-pi/3e9326d18a366ffe6a8e5bfda6353219>
-- Table II: <https://gist.github.com/ivan-pi/caa6c6737d36a9140fbcf2ea59c78b3c>
+- ivan-pi の gist(Table I: <https://gist.github.com/ivan-pi/3e9326d18a366ffe6a8e5bfda6353219>、
+  Table II: <https://gist.github.com/ivan-pi/caa6c6737d36a9140fbcf2ea59c78b3c>)
+- OpenCMISS の例題に添付の表(Table I。`OpenCMISS/examples` の `FluidMechanics/NavierStokes/LidDrivenCavity/doc/ghia.txt`)
+- musubi(APES)の参照データ(Table II。`apes-suite/musubi-source` の
+  `examples/fluid_incompressible/benchmark/LidDrivenCavity/LDC_Simple/referenceDatas/velocityY_GeometryCenter.txt`)
+- `roomate/Lattice-Boltzmann-Method` の `csv/Ghia82data_uy.csv`(Table II)
+
+次の2点は比較から外す。Table II の Re = 400、x = 0.9063 の値(-0.23827)は gist に「おそらく誤り」と
+注記があり、前後の点と比べても不自然。Re = 1000、x = 0.9063 の値は転載によって -0.51500 と -0.51550 に
+分かれていて、どちらが原典どおりか確かめられない。
 
 ````julia
-const GHIA_RE100_Y = [0.9766, 0.9688, 0.9609, 0.9531, 0.8516, 0.7344, 0.6172, 0.5000,
-                      0.4531, 0.2813, 0.1719, 0.1016, 0.0703, 0.0625, 0.0547]
-const GHIA_RE100_U = [0.84123, 0.78871, 0.73722, 0.68717, 0.23151, 0.00332, -0.13641, -0.20581,
-                      -0.21090, -0.15662, -0.10150, -0.06434, -0.04775, -0.04192, -0.03717]
-const GHIA_RE100_X = [0.9688, 0.9609, 0.9531, 0.9453, 0.9063, 0.8594, 0.8047, 0.5000,
-                      0.2344, 0.2266, 0.1563, 0.0938, 0.0781, 0.0703, 0.0625]
-const GHIA_RE100_V = [-0.05906, -0.07391, -0.08864, -0.10313, -0.16914, -0.22445, -0.24533, 0.05454,
-                      0.17527, 0.17507, 0.16077, 0.12317, 0.10890, 0.10091, 0.09233]
+const GHIA_Y = [0.9766, 0.9688, 0.9609, 0.9531, 0.8516, 0.7344, 0.6172, 0.5000,
+                0.4531, 0.2813, 0.1719, 0.1016, 0.0703, 0.0625, 0.0547]
+const GHIA_X = [0.9688, 0.9609, 0.9531, 0.9453, 0.9063, 0.8594, 0.8047, 0.5000,
+                0.2344, 0.2266, 0.1563, 0.0938, 0.0781, 0.0703, 0.0625]
+const GHIA_U = Dict(
+    100 => [0.84123, 0.78871, 0.73722, 0.68717, 0.23151, 0.00332, -0.13641, -0.20581,
+            -0.21090, -0.15662, -0.10150, -0.06434, -0.04775, -0.04192, -0.03717],
+    400 => [0.75837, 0.68439, 0.61756, 0.55892, 0.29093, 0.16256, 0.02135, -0.11477,
+            -0.17119, -0.32726, -0.24299, -0.14612, -0.10338, -0.09266, -0.08186],
+    1000 => [0.65928, 0.57492, 0.51117, 0.46604, 0.33304, 0.18719, 0.05702, -0.06080,
+             -0.10648, -0.27805, -0.38289, -0.29730, -0.22220, -0.20196, -0.18109])
+# 比較から外す点は NaN にしておく
+const GHIA_V = Dict(
+    100 => [-0.05906, -0.07391, -0.08864, -0.10313, -0.16914, -0.22445, -0.24533, 0.05454,
+            0.17527, 0.17507, 0.16077, 0.12317, 0.10890, 0.10091, 0.09233],
+    400 => [-0.12146, -0.15663, -0.19254, -0.22847, NaN, -0.44993, -0.38598, 0.05186,
+            0.30174, 0.30203, 0.28124, 0.22965, 0.20920, 0.19713, 0.18360],
+    1000 => [-0.21388, -0.27669, -0.33714, -0.39188, NaN, -0.42665, -0.31966, 0.02526,
+             0.32235, 0.33075, 0.37095, 0.32627, 0.30353, 0.29012, 0.27485])
 ````
 
 ````
-15-element Vector{Float64}:
- -0.05906
- -0.07391
- -0.08864
- -0.10313
- -0.16914
- -0.22445
- -0.24533
-  0.05454
-  0.17527
-  0.17507
-  0.16077
-  0.12317
-  0.1089
-  0.10091
-  0.09233
+Dict{Int64, Vector{Float64}} with 3 entries:
+  1000 => [-0.21388, -0.27669, -0.33714, -0.39188, NaN, -0.42665, -0.31966, 0.02526, 0.32235, 0.33075, 0.37095, 0.32627, 0.30353, 0.29012, 0.27485]
+  100 => [-0.05906, -0.07391, -0.08864, -0.10313, -0.16914, -0.22445, -0.24533, 0.05454, 0.17527, 0.17507, 0.16077, 0.12317, 0.1089, 0.10091, 0.09233]
+  400 => [-0.12146, -0.15663, -0.19254, -0.22847, NaN, -0.44993, -0.38598, 0.05186, 0.30174, 0.30203, 0.28124, 0.22965, 0.2092, 0.19713, 0.1836]
 ````
 
 ### 中心線上の分布
@@ -294,169 +303,118 @@ end
 cavity_centerlines (generic function with 1 method)
 ````
 
+NaN(比較から外した点)を飛ばした最大の差。
+
+````julia
+maxdiff(a, b) = maximum(abs(x - y) for (x, y) in zip(a, b) if isfinite(y))
+````
+
+````
+maxdiff (generic function with 1 method)
+````
+
 ### 定常解と比較
 
 対流時間 N/U の20倍ごとに中心線の分布を取り、変化が 1e-7 を下回るまで進める。
+途中で中心線のサンプルに有限でない値が出たら打ち切る。
 
 ````julia
-function run_cavity(N; U = 0.1, tol = 1e-7, maxchunks = 40)
-    sim = cavity(N; U)
+function run_cavity(N; Re = 100, U = 0.05, tol = 1e-7, maxchunks = 40)
+    sim = cavity(N; Re, U)
     chunk = round(Int, 20N / U)
-    sample(sim) = (l = cavity_centerlines(sim, U); [l.u.(GHIA_RE100_Y); l.v.(GHIA_RE100_X)])
+    sample(sim) = (l = cavity_centerlines(sim, U); [l.u.(GHIA_Y); l.v.(GHIA_X)])
     prev = sample(sim)
+    converged = false
     for _ in 1:maxchunks
         step!(sim, chunk)
         cur = sample(sim)
+        all(isfinite, cur) || break
         change = maximum(abs, cur .- prev)
         prev = cur
-        change < tol && break
+        converged = change < tol
+        converged && break
     end
-    return sim
+    return (; sim, converged)
 end
 
-function compare_cavity(N; U = 0.1)
-    sim = run_cavity(N; U)
+function compare_cavity(N; Re = 100, U = 0.05, verbose = false)
+    sim, converged = run_cavity(N; Re, U)
     line = cavity_centerlines(sim, U)
-    u, v = line.u.(GHIA_RE100_Y), line.v.(GHIA_RE100_X)
-    println("N = ", N, ", U = ", U, ", Ma = ", round(U * sqrt(3), digits = 3), ", ", sim.nsteps, " ステップ")
-    println("  鉛直中心線 x = 0.5 上の u/U")
-    println("  y        LBM        Ghia       差")
-    for (y, a, b) in zip(GHIA_RE100_Y, u, GHIA_RE100_U)
-        println("  ", rpad(y, 9), rpad(round(a, digits = 5), 11), rpad(b, 11), round(a - b, digits = 5))
+    u, v = line.u.(GHIA_Y), line.v.(GHIA_X)
+    uref, vref = GHIA_U[Re], GHIA_V[Re]
+    println("Re = ", Re, ", N = ", N, ", U = ", U, ", Ma = ", round(U * sqrt(3), digits = 3), ", ",
+            sim.nsteps, " ステップ", converged ? "" : "(未収束)", "  max|u|/U = ",
+            round(maximum(abs, velocity(sim)) / U, digits = 4))
+    if verbose
+        println("  鉛直中心線 x = 0.5 上の u/U")
+        println("  y        LBM        Ghia       差")
+        for (y, a, b) in zip(GHIA_Y, u, uref)
+            println("  ", rpad(y, 9), rpad(round(a, digits = 5), 11), rpad(b, 11), round(a - b, digits = 5))
+        end
+        println("  水平中心線 y = 0.5 上の v/U")
+        println("  x        LBM        Ghia       差")
+        for (x, a, b) in zip(GHIA_X, v, vref)
+            println("  ", rpad(x, 9), rpad(round(a, digits = 5), 11), rpad(b, 11), round(a - b, digits = 5))
+        end
     end
-    println("  水平中心線 y = 0.5 上の v/U")
-    println("  x        LBM        Ghia       差")
-    for (x, a, b) in zip(GHIA_RE100_X, v, GHIA_RE100_V)
-        println("  ", rpad(x, 9), rpad(round(a, digits = 5), 11), rpad(b, 11), round(a - b, digits = 5))
-    end
-    eu, ev = maximum(abs, u .- GHIA_RE100_U), maximum(abs, v .- GHIA_RE100_V)
+    eu, ev = maxdiff(u, uref), maxdiff(v, vref)
     println("  最大の差: u/U ", round(eu, sigdigits = 3), ", v/U ", round(ev, sigdigits = 3), "\n")
-    return (; N, U, eu, ev)
-end
-
-results = [compare_cavity(N) for N in (32, 64, 128)]
-push!(results, compare_cavity(128; U = 0.05))
-
-println("まとめ(Ghiaとの最大の差、lidの速度で無次元化)")
-println("  N     U      u/U        v/U")
-for r in results
-    println("  ", rpad(r.N, 6), rpad(r.U, 7), fmt(r.eu), fmt(r.ev))
+    return (; Re, N, U, eu, ev, nsteps = sim.nsteps, converged)
 end
 ````
 
 ````
-N = 32, U = 0.1, Ma = 0.173, 256000 ステップ
-  鉛直中心線 x = 0.5 上の u/U
-  y        LBM        Ghia       差
-  0.9766   NaN        0.84123    NaN
-  0.9688   NaN        0.78871    NaN
-  0.9609   NaN        0.73722    NaN
-  0.9531   NaN        0.68717    NaN
-  0.8516   NaN        0.23151    NaN
-  0.7344   NaN        0.00332    NaN
-  0.6172   NaN        -0.13641   NaN
-  0.5      NaN        -0.20581   NaN
-  0.4531   NaN        -0.2109    NaN
-  0.2813   NaN        -0.15662   NaN
-  0.1719   NaN        -0.1015    NaN
-  0.1016   NaN        -0.06434   NaN
-  0.0703   NaN        -0.04775   NaN
-  0.0625   NaN        -0.04192   NaN
-  0.0547   NaN        -0.03717   NaN
-  水平中心線 y = 0.5 上の v/U
-  x        LBM        Ghia       差
-  0.9688   NaN        -0.05906   NaN
-  0.9609   NaN        -0.07391   NaN
-  0.9531   NaN        -0.08864   NaN
-  0.9453   NaN        -0.10313   NaN
-  0.9063   NaN        -0.16914   NaN
-  0.8594   NaN        -0.22445   NaN
-  0.8047   NaN        -0.24533   NaN
-  0.5      NaN        0.05454    NaN
-  0.2344   NaN        0.17527    NaN
-  0.2266   NaN        0.17507    NaN
-  0.1563   NaN        0.16077    NaN
-  0.0938   NaN        0.12317    NaN
-  0.0781   NaN        0.1089     NaN
-  0.0703   NaN        0.10091    NaN
-  0.0625   NaN        0.09233    NaN
-  最大の差: u/U NaN, v/U NaN
+compare_cavity (generic function with 1 method)
+````
 
-N = 64, U = 0.1, Ma = 0.173, 512000 ステップ
-  鉛直中心線 x = 0.5 上の u/U
-  y        LBM        Ghia       差
-  0.9766   NaN        0.84123    NaN
-  0.9688   NaN        0.78871    NaN
-  0.9609   NaN        0.73722    NaN
-  0.9531   NaN        0.68717    NaN
-  0.8516   NaN        0.23151    NaN
-  0.7344   NaN        0.00332    NaN
-  0.6172   NaN        -0.13641   NaN
-  0.5      NaN        -0.20581   NaN
-  0.4531   NaN        -0.2109    NaN
-  0.2813   NaN        -0.15662   NaN
-  0.1719   NaN        -0.1015    NaN
-  0.1016   NaN        -0.06434   NaN
-  0.0703   NaN        -0.04775   NaN
-  0.0625   NaN        -0.04192   NaN
-  0.0547   NaN        -0.03717   NaN
-  水平中心線 y = 0.5 上の v/U
-  x        LBM        Ghia       差
-  0.9688   NaN        -0.05906   NaN
-  0.9609   NaN        -0.07391   NaN
-  0.9531   NaN        -0.08864   NaN
-  0.9453   NaN        -0.10313   NaN
-  0.9063   NaN        -0.16914   NaN
-  0.8594   NaN        -0.22445   NaN
-  0.8047   NaN        -0.24533   NaN
-  0.5      NaN        0.05454    NaN
-  0.2344   NaN        0.17527    NaN
-  0.2266   NaN        0.17507    NaN
-  0.1563   NaN        0.16077    NaN
-  0.0938   NaN        0.12317    NaN
-  0.0781   NaN        0.1089     NaN
-  0.0703   NaN        0.10091    NaN
-  0.0625   NaN        0.09233    NaN
-  最大の差: u/U NaN, v/U NaN
+### lid の速度 U = 0.1 での長時間の不安定
 
-N = 128, U = 0.1, Ma = 0.173, 1024000 ステップ
-  鉛直中心線 x = 0.5 上の u/U
-  y        LBM        Ghia       差
-  0.9766   NaN        0.84123    NaN
-  0.9688   NaN        0.78871    NaN
-  0.9609   NaN        0.73722    NaN
-  0.9531   NaN        0.68717    NaN
-  0.8516   NaN        0.23151    NaN
-  0.7344   NaN        0.00332    NaN
-  0.6172   NaN        -0.13641   NaN
-  0.5      NaN        -0.20581   NaN
-  0.4531   NaN        -0.2109    NaN
-  0.2813   NaN        -0.15662   NaN
-  0.1719   NaN        -0.1015    NaN
-  0.1016   NaN        -0.06434   NaN
-  0.0703   NaN        -0.04775   NaN
-  0.0625   NaN        -0.04192   NaN
-  0.0547   NaN        -0.03717   NaN
-  水平中心線 y = 0.5 上の v/U
-  x        LBM        Ghia       差
-  0.9688   NaN        -0.05906   NaN
-  0.9609   NaN        -0.07391   NaN
-  0.9531   NaN        -0.08864   NaN
-  0.9453   NaN        -0.10313   NaN
-  0.9063   NaN        -0.16914   NaN
-  0.8594   NaN        -0.22445   NaN
-  0.8047   NaN        -0.24533   NaN
-  0.5      NaN        0.05454    NaN
-  0.2344   NaN        0.17527    NaN
-  0.2266   NaN        0.17507    NaN
-  0.1563   NaN        0.16077    NaN
-  0.0938   NaN        0.12317    NaN
-  0.0781   NaN        0.1089     NaN
-  0.0703   NaN        0.10091    NaN
-  0.0625   NaN        0.09233    NaN
-  最大の差: u/U NaN, v/U NaN
+以前のこのノートは U = 0.1(Ma = 0.17)で計算していたが、現在の実装では N = 32、Re = 100 の計算が
+約 10 万ステップで発散する(下の出力。`max|u|/U` は lid の節点を含む全節点での速度の成分の絶対値の最大)。
+この節の外で、増え始める前後も流体の質量が丸め誤差の範囲で保たれることを確かめた。
+`test/validation.jl` の回帰テスト(N = 64、U = 0.1、2万〜4万ステップ)はこの増加が
+目に見える前に終わる。原因は特定していない(issue として報告する)。以下の比較は U = 0.05 で行う。
 
-N = 128, U = 0.05, Ma = 0.087, 153600 ステップ
+````julia
+let sim = cavity(32; U = 0.1)
+    for k in 1:20
+        step!(sim, 6400)
+        if !all(isfinite, velocity(sim))
+            println("U = 0.1、N = 32: ", sim.nsteps, " ステップまでに発散")
+            break
+        end
+        k % 4 == 0 && println("U = 0.1、N = 32: ", sim.nsteps, " ステップ  max|u|/U = ",
+                              round(maximum(abs, velocity(sim)) / 0.1, digits = 4))
+    end
+end
+````
+
+````
+U = 0.1、N = 32: 25600 ステップ  max|u|/U = 1.0
+U = 0.1、N = 32: 51200 ステップ  max|u|/U = 1.0
+U = 0.1、N = 32: 76800 ステップ  max|u|/U = 2.1867
+U = 0.1、N = 32: 102400 ステップ  max|u|/U = 4.3587
+U = 0.1、N = 32: 108800 ステップまでに発散
+
+````
+
+### Re = 100
+
+点ごとの値は N = 128 だけ表示する。
+
+````julia
+results = [compare_cavity(N; verbose = N == 128) for N in (32, 64, 128)]
+nothing   # 表示は上の出力だけにする
+````
+
+````
+Re = 100, N = 32, U = 0.05, Ma = 0.087, 512000 ステップ(未収束)  max|u|/U = 4.8736
+  最大の差: u/U 0.801, v/U 0.247
+
+Re = 100, N = 64, U = 0.05, Ma = 0.087, 76800 ステップ  max|u|/U = 1.0
+  最大の差: u/U 0.00484, v/U 0.00405
+
+Re = 100, N = 128, U = 0.05, Ma = 0.087, 153600 ステップ  max|u|/U = 1.0
   鉛直中心線 x = 0.5 上の u/U
   y        LBM        Ghia       差
   0.9766   0.84381    0.84123    0.00258
@@ -493,19 +451,59 @@ N = 128, U = 0.05, Ma = 0.087, 153600 ステップ
   0.0625   0.09309    0.09233    0.00076
   最大の差: u/U 0.00507, v/U 0.00636
 
-まとめ(Ghiaとの最大の差、lidの速度で無次元化)
-  N     U      u/U        v/U
-  32    0.1    NaN        NaN        
-  64    0.1    NaN        NaN        
-  128   0.1    NaN        NaN        
-  128   0.05   0.00507    0.006364   
 
 ````
 
-N = 32 から 64 で差は半分以下になるが、それより細かくしても lid の速度の 0.5% 前後から
-下がらない。Mach数を半分にしても変わらないので、圧縮性の誤差ではない。
-参照値(129×129格子の2次精度の解)の側の誤差が見えている可能性があるが、ここでは確かめていない。
-確かめるには、より高精度の参照解との比較が要る。
+### Re = 400、1000
+
+````julia
+append!(results, [compare_cavity(N; Re) for Re in (400, 1000) for N in (64, 128)])
+
+println("まとめ(Ghiaとの最大の差、lidの速度で無次元化、U = 0.05)")
+println("  Re     N     u/U        v/U        ステップ")
+for r in results
+    println("  ", rpad(r.Re, 7), rpad(r.N, 6), fmt(r.eu), fmt(r.ev), r.nsteps, r.converged ? "" : "(未収束)")
+end
+````
+
+````
+Re = 400, N = 64, U = 0.05, Ma = 0.087, 1024000 ステップ(未収束)  max|u|/U = 1.0
+  最大の差: u/U 0.0199, v/U 0.0238
+
+Re = 400, N = 128, U = 0.05, Ma = 0.087, 256000 ステップ  max|u|/U = 1.0
+  最大の差: u/U 0.00832, v/U 0.00775
+
+Re = 1000, N = 64, U = 0.05, Ma = 0.087, 256000 ステップ  max|u|/U = 1.0
+  最大の差: u/U 0.0405, v/U 0.038
+
+Re = 1000, N = 128, U = 0.05, Ma = 0.087, 512000 ステップ  max|u|/U = 1.0
+  最大の差: u/U 0.0142, v/U 0.0106
+
+まとめ(Ghiaとの最大の差、lidの速度で無次元化、U = 0.05)
+  Re     N     u/U        v/U        ステップ
+  100    32    0.8008     0.2471     512000(未収束)
+  100    64    0.004839   0.004045   76800
+  100    128   0.00507    0.006364   153600
+  400    64    0.01994    0.0238     1024000(未収束)
+  400    128   0.008315   0.007747   256000
+  1000   64    0.04049    0.038      256000
+  1000   128   0.01421    0.01063    512000
+
+````
+
+## 結果の読み方
+
+- Re = 100 では、最大の差が N = 64 で lid の速度の 0.4〜0.5%、N = 128 で 0.5〜0.6% で、N = 64 から 128 に
+  細かくしても減らなかった(以前のノートの出力は、U = 0.1 の計算が発散して NaN になっていた)。
+  参照値(129×129格子の2次精度の解)の側の誤差が見えている可能性があるが、ここでは確かめていない。
+  確かめるには、より高精度の参照解との比較が要る。
+- Re = 400、1000 では、N = 64 で 2〜4%、N = 128 で 0.8〜1.4% と、格子を細かくすると差が減る。
+- **長時間の不安定**: U = 0.1 の N = 32 は約 10 万ステップで発散し、U = 0.05 でも N = 32(Re = 100)は
+  最後に max|u|/U = 4.9 になっている(上の「未収束」。この節の外で、30 万ステップ前後から増え始めることを
+  確かめた)。Re = 400、N = 64 の「未収束」は、差がほぼ変わらないまま判定の閾値(1e-7)を下回らなかったもの。
+  U = 0.1、N = 32 の発散は、BGK でも TRT でも、lid の隅の固体節点に壁の速度を与えなくても起きる
+  (この節の外で確かめた)。原因は特定していない。回帰テスト(`test/validation.jl`)は、中心線の値が
+  変わらなくなった直後のステップ数で止めている。
 
 ---
 

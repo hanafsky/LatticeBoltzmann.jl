@@ -36,7 +36,7 @@ end
 - SDF の形状: `Sphere(center, radius)`(2次元では円)、`Box(lo, hi)`、`HalfSpace(point, normal)`、
   `Cylinder(center, radius; axis = 3)`(3次元、無限に長い)。`∪`、`∩`、`\`、`!` で合成する。
 - `solid` と `shape` の両方を渡すと和を取る。`solid` で与えた壁は halfway のまま。
-- 制約: 補間 bounce-back は動く壁・`EsotericPull()`・随伴と併用できない。`shape` に `interpolated = false` を
+- 制約: 補間 bounce-back は動く壁・`EsotericPull()` と併用できない(随伴は使える)。`shape` に `interpolated = false` を
   付ければ halfway の壁になり、これらの制約はかからない。`shape` なしの `interpolated = true` や `grid` は不可。
 
 ```julia

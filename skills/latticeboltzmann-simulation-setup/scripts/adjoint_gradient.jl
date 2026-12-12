@@ -4,8 +4,8 @@
 # 勾配を `adjoint_gradient` で求め、`gradient_check`(中心差分との比較)で確かめる。
 # 定常状態の勾配は `steady_adjoint` で求める(下の2節)。
 #
-# 随伴の対象は CPU の `Array`、`streaming = TwoGrid()`、静止壁と周期境界だけ(開境界・補間
-# bounce-back・動く壁・スポンジ層・乱流モデルは ArgumentError)。BGK と TRT は手書きの VJP で
+# 随伴の対象は CPU の `Array`、`streaming = TwoGrid()`、静止壁、周期境界、開境界、補間
+# bounce-back(動く壁・スポンジ層・乱流モデルは ArgumentError)。BGK と TRT は手書きの VJP で
 # 本体だけで動く。ほかの衝突演算子は `using Enzyme`(パッケージ拡張)が要る。ここは TRT なので要らない。
 #
 # 数秒で終わる。勾配の確認は倍精度で行う。

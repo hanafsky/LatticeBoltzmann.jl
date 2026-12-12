@@ -8,8 +8,10 @@
 
 2D-1 の参照値は C_D = 5.5795、C_L = 0.0106。FEATFLOWのベンチマークのページ
 (https://wwwold.mathematik.tu-dortmund.de/~featflow/en/benchmarks/cfdbenchmarking/flow/dfg_benchmark1_re20.html、
-2026-12-12 閲覧)に載っている値 5.57953523384、0.010618948146 を丸めたもので、ページは
+2026-12-12 閲覧、2026-12-13 再確認)に載っている値 5.57953523384、0.010618948146 を丸めたもので、ページは
 Nabh (1998) のスペクトル法による計算結果としている。Nabh の報告そのものは見ていない。
+Schäfer & Turek (1996) の Table 3 が示す範囲は C_D = 5.57〜5.59、C_L = 0.0104〜0.0110(原典で確認。
+出典と照合の状態は `docs/references.md`)。
 
 ````julia
 using LatticeBoltzmann

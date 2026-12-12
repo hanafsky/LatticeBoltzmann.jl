@@ -9,6 +9,7 @@ using LatticeBoltzmann: scalar_stream_collide!, scalar_macroscopic!
 using LatticeBoltzmann: phase_stream_collide!, phase_pull_sum!
 using LatticeBoltzmann: twophase_stream_collide!
 using LatticeBoltzmann: adjoint_collide!, adjoint_stream!, stream_collide!, Brinkman, VELOCITY_BC, DENSITY_BC
+using LatticeBoltzmann: InterpolatedAdjoint, adjoint_stream_interpolated!, adjoint_wall_distance!
 using Test
 using JET
 using Aqua
@@ -133,6 +134,25 @@ const NODE_UPDATE_CASES = [
         @test_call adjoint_stream!(λ, μ, flags, lat, I)
         adjoint_stream!(λ, μ, flags, lat, I)
         @test (@allocated adjoint_stream!(λ, μ, flags, lat, I)) == 0
+
+        ## 補間bounce-back(issue #51)。距離は 1/2 の前後を両方含む
+        qw = T(0.3) .+ T(0.4) .* rand(T, dims..., Q)
+        iw = InterpolatedAdjoint(qw)
+        for J in (open ? (I, CartesianIndex(ntuple(_ -> 3, D))) : (I,))
+            @test_opt adjoint_collide!(μ, gω, gF, gα, λ, f, flags, ρ, u, lat, opT, F, vjp, iw, J)
+            @test_call adjoint_collide!(μ, gω, gF, gα, λ, f, flags, ρ, u, lat, opT, F, vjp, iw, J)
+            adjoint_collide!(μ, gω, gF, gα, λ, f, flags, ρ, u, lat, opT, F, vjp, iw, J)
+            @test (@allocated adjoint_collide!(μ, gω, gF, gα, λ, f, flags, ρ, u, lat, opT, F, vjp, iw, J)) == 0
+        end
+        @test_opt adjoint_stream_interpolated!(λ, μ, flags, qw, lat, I)
+        @test_call adjoint_stream_interpolated!(λ, μ, flags, qw, lat, I)
+        adjoint_stream_interpolated!(λ, μ, flags, qw, lat, I)
+        @test (@allocated adjoint_stream_interpolated!(λ, μ, flags, qw, lat, I)) == 0
+        gq = zeros(T, dims..., Q)
+        @test_opt adjoint_wall_distance!(gq, μ, f, flags, qw, lat, I)
+        @test_call adjoint_wall_distance!(gq, μ, f, flags, qw, lat, I)
+        adjoint_wall_distance!(gq, μ, f, flags, qw, lat, I)
+        @test (@allocated adjoint_wall_distance!(gq, μ, f, flags, qw, lat, I)) == 0
     end
 
     # 多孔度つきの節点更新。演算子を包んだ `Brinkman` から節点の演算子を取り出して衝突させる。

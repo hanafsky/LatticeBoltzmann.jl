@@ -353,13 +353,14 @@ function DistributedSimulation(lattice::AbstractLattice{D,Q}, dims; comm = nothi
                                solid = nothing, velocity = nothing, density = 1, wall_velocity = nothing,
                                sponge = nothing, velocity_bc = nothing, density_bc = nothing,
                                shape = nothing, grid = nothing, interpolated::Bool = false,
-                               kwargs...) where {D,Q}
+                               T::Type{<:AbstractFloat} = Float32, backend = CPU(),
+                               streaming::AbstractStreaming = TwoGrid(), force = ntuple(_ -> 0, Val(D)),
+                               nonequilibrium::Bool = true, kwargs...) where {D,Q}
     length(dims) == D || throw(ArgumentError("dims の長さは格子の次元 $D と一致させてください"))
     ## 局所の `Simulation` にそのまま渡すのは、添字を受ける関数を含まないと確かめた引数だけ。
     ## 他の引数(`brinkman` など)を渡すと、関数が窓の添字で呼ばれて黙って違う計算になるので受け付けない
-    unknown = setdiff(keys(kwargs), (:T, :backend, :streaming, :force, :nonequilibrium))
-    isempty(unknown) || throw(ArgumentError(
-        "DistributedSimulation は引数 $(join(unknown, "、")) にまだ対応していません"))
+    isempty(kwargs) || throw(ArgumentError(
+        "DistributedSimulation は引数 $(join(keys(kwargs), "、")) にまだ対応していません"))
     gdims = ntuple(d -> Int(dims[d]), Val(D))
     velocity_bc === nothing && density_bc === nothing || throw(ArgumentError(
         "DistributedSimulation は開境界(velocity_bc、density_bc)にまだ対応していません"))
@@ -383,7 +384,7 @@ function DistributedSimulation(lattice::AbstractLattice{D,Q}, dims; comm = nothi
     xcomm, P, coords = distributed_comm(comm, Val(D), procs)
     dec = Decomposition(gdims, P, coords; halo)
     return _distributed(lattice, dec, xcomm; collision, solid, velocity, density, wall_velocity, sponge,
-                        kwargs...)
+                        T, backend, streaming, force, nonequilibrium)
 end
 
 # ランクごとの処理 `f` を実行する。どこかのランクで例外が起きたら、すべてのランクで例外を投げる

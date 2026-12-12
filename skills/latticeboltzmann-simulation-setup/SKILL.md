@@ -1,0 +1,111 @@
+---
+name: latticeboltzmann-simulation-setup
+description: LatticeBoltzmann.jl で計算を組むときの選択と制約。格子(D2Q9 / D3Q19 / D3Q27 / D2Q5 / D3Q7)、衝突演算子(BGK / TRT / Regularized / Cumulant など、Smagorinsky / WALE)、streaming、壁と形状(shape、STL、build123d の read_geometry)、開境界(velocity_bc / density_bc、sponge_layer)、wall_force、ScalarField、PhaseField、随伴(adjoint_gradient / steady_adjoint)、Brinkman 多孔度(brinkman)とトポロジー最適化(TopologyDesign / topology_optimize!)、MPI での分割実行(DistributedSimulation、mpiexec、LocalExchange)、併用できない組み合わせ。Use when choosing lattice, collision operator, boundaries or coupled fields for a LatticeBoltzmann.jl Simulation, or splitting it across MPI ranks.
+metadata:
+  compat: "LatticeBoltzmann 0.1"
+---
+
+# LatticeBoltzmann.jl: 計算の組み立て
+
+`Simulation` の基本(引数、格子単位、出力)は `latticeboltzmann-quickstart` にある。ここでは
+「何を選ぶか」と「何と何が併用できないか」を決める。API の正は docstring(`?Simulation` など)。
+`notebooks/`、`benchmark/`、`docs/`、番号つきの `scripts/NN_…` はパッケージのリポジトリにある
+(インストール済みなら `pkgdir(LatticeBoltzmann)` の下、または GitHub の hanafsky/LatticeBoltzmann.jl)。
+
+## 手順
+
+1. **格子**を決める(下の表)。
+2. **衝突演算子**を決める。迷ったら `TRT`。`τ` が 1/2 に近い計算は
+   [references/collision.md](references/collision.md) を読んでから選ぶ。
+3. **境界**を決める。壁・動く壁・曲がった壁・CAD 形状・開境界・スポンジ層・力の評価は
+   [references/boundaries.md](references/boundaries.md)。
+4. 温度・濃度・界面を運ぶなら [references/coupled-fields.md](references/coupled-fields.md)。
+   勾配(最適化・感度解析)が要るなら [references/adjoint.md](references/adjoint.md)。
+   多孔質(`brinkman`)やトポロジー最適化は [references/topology.md](references/topology.md)。
+   複数のプロセス(MPI)で分けて進めるなら [references/distributed.md](references/distributed.md)。
+5. 下の**併用の制約**の表と突き合わせる。表の「不可」は構築時か呼び出し時に `ArgumentError` になる。
+6. 小さな寸法・倍精度(`T = Float64`)で解析解か記録のある値と比べてから、本番の寸法にする。
+   `scripts/` の例がその形になっている。
+
+## 格子
+
+| 格子 | 用途 |
+|---|---|
+| `D2Q9()` | 2次元の流体。すべての衝突演算子が使える |
+| `D3Q19()` | 3次元の流体の標準。`CentralMoment`・`Cumulant` は使えない |
+| `D3Q27()` | 3次元で `CentralMoment`・`Cumulant` を使うとき。D3Q19 より演算が多い |
+| `D2Q5()`, `D3Q7()` | `ScalarField` 専用。`Simulation` に渡すと `ArgumentError` |
+
+## 衝突演算子(要約)
+
+すべて `ν = …` か `τ = …` で指定する(`τ = 3ν + 1/2`)。詳しい比較と記録は references/collision.md。
+
+| 演算子 | 選ぶ場面 |
+|---|---|
+| `TRT(ν = …, Λ = 3/16)` | 既定の選択。halfway の壁が `τ` によらず半格子の位置に来る |
+| `BGK(ν = …)` | 最も単純。比較の基準 |
+| `Regularized(ν = …)` | 周期領域のせん断層で BGK・TRT より発散しにくい場合がある(常にではない) |
+| `RecursiveRegularized(ν = …)` | 低粘性で安定。D3Q19 でも使える |
+| `CentralMoment(ν = …)` | D2Q9 / D3Q27。散逸が大きめ。乱流モデルとは重ねない |
+| `Cumulant(ν = …)` | D2Q9 / D3Q27。低粘性で安定、Galilei 不変性が良い |
+| `Smagorinsky(op; C = 0.1)`, `WALE(op; C = 0.325)` | 上のどれかを包む渦粘性モデル。解像できない高 Re の流れ |
+
+## streaming
+
+- `TwoGrid()`(既定): 配列2本。すべての機能が使える。
+- `EsotericPull()`: 配列1本(分布のメモリが半分)。補間 bounce-back、`wall_force`、
+  随伴とは併用できない。CPU の Float64 では `TwoGrid` より遅い(benchmark/README.md)。
+
+## 併用の制約
+
+「不可」はすべて `ArgumentError`(GPU の行を除き test/skills.jl で確かめている)。「補間 bounce-back」は
+`shape` を渡したときの既定(`interpolated = true`)。`shape` に `interpolated = false` を付けると固体節点を
+形状から決めるだけの halfway の壁になり、この行の制約はかからない。
+
+| 組み合わせ | 可否 |
+|---|---|
+| 開境界(`velocity_bc` / `density_bc`)+ `force` | 不可 |
+| 開境界に接する壁が動く(構築時、`set_wall_velocity!`) | 不可 |
+| 1つの節点に `velocity_bc` と `density_bc` の両方 | 不可 |
+| 補間 bounce-back + 動く壁 | 不可。`set_wall_velocity!` も不可 |
+| 補間 bounce-back + `EsotericPull()` | 不可 |
+| `interpolated = true` か `grid` を `shape` なしで | 不可 |
+| メッシュの `shape`(`TriangleMesh`、`read_geometry`)を2次元の格子で | 不可 |
+| `CentralMoment` / `Cumulant` + `D3Q19()` | 不可 |
+| `D2Q5()` / `D3Q7()` で `Simulation` | 不可 |
+| 乱流モデルを重ねる(`Smagorinsky(WALE(…))` など) | 不可 |
+| `wall_force` + `EsotericPull()` か動く壁 | 不可 |
+| `sponge` + 6つの演算子・乱流モデル | 可 |
+| `Smagorinsky` / `WALE` + `EsotericPull`・開境界・`shape`・`sponge`・`force` | 可 |
+| `ScalarField` / `PhaseField` + 開境界・`shape`・動く壁 | 可。ただしスカラー側は周期のまま、壁は halfway、壁の速度は無視(references/coupled-fields.md) |
+| `brinkman` + 乱流モデル | 不可 |
+| `brinkman` の値が `0 ≤ α < 2` の外、または開境界の節点で 0 でない | 不可 |
+| `set_inverse_permeability!` を `brinkman` なしで作った計算に | 不可 |
+| 随伴 + `EsotericPull`・補間 bounce-back・動く壁・`sponge`・乱流モデル・GPU | 不可 |
+| 随伴 + 開境界(`velocity_bc` / `density_bc`)、`brinkman` | 可 |
+| 随伴 + 開境界 + 外力(`force` を差し替えた評価) | 不可 |
+| `steady_adjoint` + 速度境界にしかつながらない流体領域 | 不可 |
+| 随伴 + `AnalyticVJP()` + BGK・TRT 以外 | 不可(`EnzymeVJP()` と `using Enzyme` を使う) |
+| `DistributedSimulation` + 開境界・`shape` / `grid` / `interpolated`・`WALE`・`brinkman`・(MPI で)CPU 以外のバックエンド | 不可。`wall_force` も無い |
+| `DistributedSimulation` + `EsotericPull`・動く壁・`sponge`・`force`・`Smagorinsky` | 可。単一領域とビット一致 |
+
+## 初期化
+
+- `velocity` と `density` に初期場を与える。`nonequilibrium = true`(既定)は初期速度の勾配から
+  分布の非平衡部分も与え、初期のせん断応力が初期場と整合する。`false` は平衡分布だけ。
+- 開境界のある計算では、初期場を流入と同じ流れにしておくと起動時の圧力波が弱い
+  (scripts/09_build123d_to_flow.jl、scripts/cylinder_open_boundary.jl)。
+
+## scripts/(実行できる例)
+
+どれも数秒で終わり、最後に自分で結果を検査する。CI でも実行している。
+
+- `scripts/poiseuille_channel.jl`: 体積力・周期・固体節点の壁。解析解と比較
+- `scripts/cylinder_open_boundary.jl`: 開境界、`Sphere` の補間 bounce-back、`wall_force` の抗力係数
+- `scripts/scalar_and_phase.jl`: `ScalarField` の拡散、流体と組んだ `ScalarField`・`PhaseField`
+- `scripts/adjoint_gradient.jl`: `adjoint_gradient`・`steady_adjoint` と `gradient_check`
+- `scripts/topology_pipe_bend.jl`: `brinkman`、開境界の定常随伴、`TopologyDesign`、`topology_optimize!`
+- `scripts/distributed_local_exchange.jl`: `DistributedSimulation` を `LocalExchange()` で分割し、単一領域と
+  ビット単位で比べる(MPI なしで走る)
+
+新しい計算はこれらを写して寸法と引数を変えるところから始める。

@@ -92,19 +92,22 @@ end
     relaxation_rates(op)
 
 衝突演算子の緩和率のタプル。随伴が返す緩和率についての感度はこの並びになる。
-`BGK`、`Regularized`、`RecursiveRegularized` は `(ω,)`、`TRT` は `(ωp, ωm)`。
+`BGK`、`Regularized`、`RecursiveRegularized` は `(ω,)`、`TRT` は `(ωp, ωm)`、
+`CentralMoment` と `Cumulant` は `(ω, ωb, ωh)`。
 """
 relaxation_rates(op::BGK) = (op.ω,)
 relaxation_rates(op::TRT) = (op.ωp, op.ωm)
 relaxation_rates(op::RegularizedFamily) = (op.ω,)
+relaxation_rates(op::CentralFamily) = (op.ω, op.ωb, op.ωh)
 
 """
     viscosity_gradient(op, g)
 
 緩和率についての感度 `g`([`relaxation_rates`](@ref) の並び)を、動粘性係数 `ν` についての
 感度に直す。`TRT` では magic parameter `Λ = (1/ωp - 1/2)(1/ωm - 1/2)` を固定して `ν` を動かす。
+`CentralMoment` と `Cumulant` では `ωb` と `ωh` を固定する。
 """
-viscosity_gradient(op::Union{BGK,RegularizedFamily}, g) = -3 * op.ω^2 * g[1]
+viscosity_gradient(op::Union{BGK,RegularizedFamily,CentralFamily}, g) = -3 * op.ω^2 * g[1]
 function viscosity_gradient(op::TRT, g)
     ## τp = 3ν + 1/2、τm = Λ / (3ν) + 1/2 なので dωp/dν = -3 ωp²、dωm/dν = ωm² (τm - 1/2) / ν
     dωm = op.ωm^2 * (1 / op.ωm - 1 // 2) / viscosity(op)

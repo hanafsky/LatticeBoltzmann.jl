@@ -23,6 +23,7 @@ function with_viscosity(op::TRT, ν)
     Λ = (1 / op.ωp - 0.5) * (1 / op.ωm - 0.5)
     return TRT(; ν, Λ)
 end
+with_viscosity(op::Union{CentralMoment,Cumulant}, ν) = typeof(op).name.wrapper(; ν, ωb = op.ωb, ωh = op.ωh)
 with_viscosity(op, ν) = typeof(op).name.wrapper(; ν)
 
 # 流路(上下が壁、流れ方向は周期)に四角い障害物を置く。
@@ -119,7 +120,7 @@ end
         @test length(relaxation_rates(TRT(τ = 0.8))) == 2
         @test relaxation_rates(Regularized(τ = 0.8)) == relaxation_rates(RecursiveRegularized(τ = 0.8))
         ## dJ/dν = Σ (∂J/∂ω) (dω/dν) を、粘性を動かした演算子の緩和率の差分と比べる
-        for op in (BGK(ν = 0.07), TRT(ν = 0.07, Λ = 0.21), Regularized(ν = 0.07))
+        for op in (BGK(ν = 0.07), TRT(ν = 0.07, Λ = 0.21), Regularized(ν = 0.07), Cumulant(ν = 0.07, ωb = 1.2))
             g = Tuple(pseudo(7, length(relaxation_rates(op))))
             h = 1e-6
             dω = (collect(relaxation_rates(with_viscosity(op, 0.07 + h))) .-
@@ -353,8 +354,23 @@ end
             @test vjp_allocated(EnzymeVJP(), op, fl, lat, F, λ) == 0
         end
 
+        ## 直積の格子でだけ使える演算子(緩和率は3つ)
+        @testset "局所VJP(Enzyme) $(nameof(typeof(lat))) $(nameof(typeof(op)))" for
+            lat in (D2Q9(), D3Q27()), op in (CentralMoment(τ = 0.8, ωb = 1.1, ωh = 0.9),
+                                              Cumulant(τ = 0.8, ωb = 1.1, ωh = 0.9))
+
+            @test length(relaxation_rates(op)) == 3
+            fl, F, λ = local_state(lat, 1)
+            λin, gω, gF = @inferred collision_vjp(EnzymeVJP(), op, fl, lat, F, λ)
+            dfl, dω, dF = fd_vjp(op, fl, lat, F, λ)
+            @test close(λin, dfl; rtol = 1e-8)
+            @test close(gω, dω; rtol = 1e-8)
+            @test close(gF, dF; rtol = 1e-8)
+        end
+
         @testset "Enzyme の随伴sweep $(nameof(typeof(op)))" for
-            op in (TRT(ν = 0.05), Regularized(ν = 0.05), RecursiveRegularized(ν = 0.05))
+            op in (TRT(ν = 0.05), Regularized(ν = 0.05), RecursiveRegularized(ν = 0.05),
+                   CentralMoment(ν = 0.05), Cumulant(ν = 0.05, ωb = 1.2, ωh = 0.9))
 
             sim, block = unsteady_case(op)
             r, errors = check_unsteady(sim, wall_force_objective(sim, block, 1), 30; time = :mean,

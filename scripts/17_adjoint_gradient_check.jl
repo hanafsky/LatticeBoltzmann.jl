@@ -24,7 +24,7 @@
 #    1e-11 台で一致する。Enzyme 版は Regularized と RecursiveRegularized でも同じ精度で、
 #    型が確定していてアロケーションが無い。
 # 2. **streaming の転置**: 内積のテストは壁あり・周期とも丸め誤差で成り立つ。
-# 3. **非定常の勾配**: 16×12 の障害物つき流路、40ステップで、初期状態・外力・緩和率・粘性の
+# 3. **非定常の勾配**: 16×12 の障害物つき流路、40ステップで(衝突演算子6種類)、初期状態・外力・緩和率・粘性の
 #    どれについても中心差分との相対誤差は 1e-9 以下(目標は 1e-6)。64×48、400ステップでも 1e-7 以下。
 # 4. **定常随伴**: Poiseuille 流れの流量の粘性についての感度は解析解 `-Q/ν` と 1e-9 以下で一致。
 #    障害物まわりの流れの抗力・流量・運動エネルギーの感度は、定常状態まで計算し直した差分と
@@ -185,7 +185,8 @@ end
 
 function unsteady_table(io = stdout; nx = 16, ny = 12, nsteps = 40)
     println(io, "演算子                VJP       目的関数          初期状態   外力       緩和率     粘性")
-    ops = (BGK(ν = 0.05), TRT(ν = 0.05), Regularized(ν = 0.05), RecursiveRegularized(ν = 0.05))
+    ops = (BGK(ν = 0.05), TRT(ν = 0.05), Regularized(ν = 0.05), RecursiveRegularized(ν = 0.05),
+           CentralMoment(ν = 0.05), Cumulant(ν = 0.05))
     for op in ops, vjp in (AnalyticVJP(), EnzymeVJP())
         vjp isa AnalyticVJP && !(op isa Union{BGK,TRT}) && continue
         vjp isa EnzymeVJP && !ENZYME_EXT && continue

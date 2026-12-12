@@ -24,7 +24,7 @@ Enzyme は弱い依存なので、`using Enzyme` で拡張が読み込まれる�
    1e-11 台で一致する。Enzyme 版は Regularized と RecursiveRegularized でも同じ精度で、
    型が確定していてアロケーションが無い。
 2. **streaming の転置**: 内積のテストは壁あり・周期とも丸め誤差で成り立つ。
-3. **非定常の勾配**: 16×12 の障害物つき流路、40ステップで、初期状態・外力・緩和率・粘性の
+3. **非定常の勾配**: 16×12 の障害物つき流路、40ステップで(衝突演算子6種類)、初期状態・外力・緩和率・粘性の
    どれについても中心差分との相対誤差は 1e-9 以下(目標は 1e-6)。64×48、400ステップでも 1e-7 以下。
 4. **定常随伴**: Poiseuille 流れの流量の粘性についての感度は解析解 `-Q/ν` と 1e-9 以下で一致。
    障害物まわりの流れの抗力・流量・運動エネルギーの感度は、定常状態まで計算し直した差分と
@@ -225,7 +225,8 @@ end
 
 function unsteady_table(io = stdout; nx = 16, ny = 12, nsteps = 40)
     println(io, "演算子                VJP       目的関数          初期状態   外力       緩和率     粘性")
-    ops = (BGK(ν = 0.05), TRT(ν = 0.05), Regularized(ν = 0.05), RecursiveRegularized(ν = 0.05))
+    ops = (BGK(ν = 0.05), TRT(ν = 0.05), Regularized(ν = 0.05), RecursiveRegularized(ν = 0.05),
+           CentralMoment(ν = 0.05), Cumulant(ν = 0.05))
     for op in ops, vjp in (AnalyticVJP(), EnzymeVJP())
         vjp isa AnalyticVJP && !(op isa Union{BGK,TRT}) && continue
         vjp isa EnzymeVJP && !ENZYME_EXT && continue
@@ -445,14 +446,14 @@ D3Q27   RecursiveRegularized         NaN       1.7e-11           NaN
 
 # 1b. 局所VJPの時間(1スレッド)
 格子    演算子                 衝突 [ns]  手書きVJP [ns]  EnzymeVJP [ns]  アロケーション
-D2Q9    BGK                       44.2        101.9           109.7      0
-D2Q9    TRT                       66.3        119.1           143.9      0
-D2Q9    Regularized               75.9          NaN           204.6      0
-D2Q9    RecursiveRegularized      95.9          NaN           259.4      0
-D3Q19   BGK                      369.9        628.3          1360.5      0
-D3Q19   TRT                      552.5        962.0          2333.2      0
-D3Q19   Regularized              706.5          NaN          2738.6      0
-D3Q19   RecursiveRegularized     995.5          NaN          3680.4      0
+D2Q9    BGK                       44.3        101.9           126.1      0
+D2Q9    TRT                       64.0        119.1           142.3      0
+D2Q9    Regularized               73.7          NaN           242.9      0
+D2Q9    RecursiveRegularized      96.0          NaN           282.9      0
+D3Q19   BGK                      383.4        708.0          1557.4      0
+D3Q19   TRT                      576.5       1008.3          2773.0      0
+D3Q19   Regularized              728.8          NaN          2881.2      0
+D3Q19   RecursiveRegularized    1086.7          NaN          4078.9      0
 
 # 2. streaming の転置: |⟨Pa,b⟩ - ⟨a,Pᵀb⟩| / |⟨Pa,b⟩|
 D2Q9    周期    0.0e+00
@@ -482,6 +483,12 @@ Regularized           Enzyme    抗力             5.0e-12    6.5e-12    1.9e-10
 RecursiveRegularized  Enzyme    運動エネルギー   2.8e-10    1.1e-11    1.6e-10    2.4e-10
 RecursiveRegularized  Enzyme    流量(時間平均)   1.5e-11    2.6e-13    2.7e-11    5.1e-11
 RecursiveRegularized  Enzyme    抗力             1.2e-12    9.1e-12    1.8e-10    8.4e-11
+CentralMoment         Enzyme    運動エネルギー   1.6e-10    5.1e-12    1.1e-10    1.4e-10
+CentralMoment         Enzyme    流量(時間平均)   1.9e-11    5.7e-13    3.7e-11    5.8e-11
+CentralMoment         Enzyme    抗力             3.8e-12    4.7e-12    1.6e-10    1.6e-10
+Cumulant              Enzyme    運動エネルギー   1.2e-10    6.9e-12    1.1e-10    2.0e-10
+Cumulant              Enzyme    流量(時間平均)   8.1e-11    1.8e-12    2.2e-11    4.8e-11
+Cumulant              Enzyme    抗力             2.9e-11    1.4e-11    9.8e-11    3.1e-10
 
 # 3b. 同じ(64x48、400ステップ、TRT)
 初期状態 2.1e-08  外力 4.6e-11  緩和率 4.2e-10  粘性 8.9e-11
@@ -517,10 +524,10 @@ Regularized  運動エネルギー   9.31087e-03   3.72230e+01  -1.65636e-01   4
 
 # 5. 計算コスト(1ステップ)
 格子    寸法        演算子       順方向 [ms]  随伴(手書き) [ms]  比     随伴(Enzyme) [ms]  比
-D2Q9    256x256     BGK              0.59         1.59             2.7      4.75             8.1
-D2Q9    256x256     TRT              0.48         1.72             3.6      4.27             8.8
-D3Q19   48x48x48    BGK              1.55         9.05             5.8     53.43            34.4
-D3Q19   48x48x48    TRT              1.82         9.24             5.1     72.15            39.5
+D2Q9    256x256     BGK              0.82         2.85             3.5      7.35             9.0
+D2Q9    256x256     TRT              0.80         2.84             3.6      7.77             9.8
+D3Q19   48x48x48    BGK              2.30        13.15             5.7     98.43            42.8
+D3Q19   48x48x48    TRT              2.64        13.83             5.2    120.12            45.5
 
 # 5b. メモリ(Float64)
 格子    寸法        ステップ  順方向 [MiB]  随伴の作業配列 [MiB]  保存した状態 [MiB]

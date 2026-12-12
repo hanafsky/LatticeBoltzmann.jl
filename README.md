@@ -12,7 +12,7 @@
 ## 現状(Phase 3)
 
 - 格子: D2Q9、D3Q19、D3Q27
-- 衝突演算子: BGK、TRT、regularized BGK、recursive regularized BGK
+- 衝突演算子: BGK、TRT、regularized BGK、recursive regularized BGK、central-moment(cascaded)、cumulant。central-moment と cumulant は D2Q9 と D3Q27 で使え、BGK が発散する低粘性の条件でも走る(`scripts/15_cumulant_collision.jl`)
 - 外力: Guoの方法による一様な体積力
 - 境界:
   - 領域の端は周期境界

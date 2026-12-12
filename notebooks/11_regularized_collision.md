@@ -382,7 +382,7 @@ cost_report (generic function with 1 method)
 
 計算コスト
 
-- CPU(単精度、下の表)では、`Regularized` は BGK の約9割、`RecursiveRegularized` は7〜8割。
+- CPU(単精度、下の表)では、`Regularized` は BGK の8〜9割、`RecursiveRegularized` は約7割。
   CPU の値は実行ごとに揺れ、他の処理が同時に走っていると順位も入れ替わる。
 - Metal(`cost_report(; backend = MetalBackend())`、この出力には含めていない)で2回測った値は、
   D2Q9 と D3Q19 では4つの演算子の差が数%以内。D3Q27 の `RecursiveRegularized` だけ遅く、
@@ -477,9 +477,9 @@ U = 0.10  N = 256  τ = 0.50256  TRT                    2700 ステップまで�
 U = 0.10  N = 256  τ = 0.50256  Regularized            3000 ステップまでに発散(予定 5120)
 U = 0.10  N = 256  τ = 0.50256  RecursiveRegularized  発散せず  E/E0 = 0.9737  max|u|/U = 1.583
 MLUPS(POCLBackend、Float32、Juliaのスレッド数 4)
-D2Q9   512×512      BGK 236  TRT 210  Regularized 209  RecursiveRegularized 186
-D3Q19  96×96×96     BGK 67  TRT 59  Regularized 63  RecursiveRegularized 54
-D3Q27  96×96×96     BGK 45  TRT 43  Regularized 40  RecursiveRegularized 33
+D2Q9   512×512      BGK 369  TRT 322  Regularized 310  RecursiveRegularized 270
+D3Q19  96×96×96     BGK 118  TRT 110  Regularized 99  RecursiveRegularized 83
+D3Q27  96×96×96     BGK 69  TRT 65  Regularized 63  RecursiveRegularized 46
 
 ````
 

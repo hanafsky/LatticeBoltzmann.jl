@@ -336,7 +336,7 @@ end
 #
 # 計算コスト
 #
-# - CPU(単精度、下の表)では、`Regularized` は BGK の約9割、`RecursiveRegularized` は7〜8割。
+# - CPU(単精度、下の表)では、`Regularized` は BGK の8〜9割、`RecursiveRegularized` は約7割。
 #   CPU の値は実行ごとに揺れ、他の処理が同時に走っていると順位も入れ替わる。
 # - Metal(`cost_report(; backend = MetalBackend())`、この出力には含めていない)で2回測った値は、
 #   D2Q9 と D3Q19 では4つの演算子の差が数%以内。D3Q27 の `RecursiveRegularized` だけ遅く、

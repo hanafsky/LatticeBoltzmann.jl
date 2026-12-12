@@ -489,7 +489,9 @@ write_lines_svg (generic function with 1 method)
 
 - **対象のパラメータ**: 衝突演算子のスカラーは、計算全体で一様な値だけ。節点ごとの緩和率についての勾配
   (`relaxation_field`)も返るが、今回は使っていない。WALE は隣の節点の速度を読むので随伴の対象外のまま。
-  `Smagorinsky` と多孔度(`brinkman`)の併用は、順方向と同じく受け付けない。
+  `Smagorinsky` と多孔度(`brinkman`)の併用は、順方向と同じく受け付けない。`Smagorinsky` の随伴は、ここでの
+  周期領域のほか、壁(halfway)・開境界・補間bounce-back のある小さな流路でも `C` の勾配が差分と合うことを
+  テスト(test/parameter_identification.jl)で確かめた。`steady_adjoint` との組み合わせは試していない。
 - **再同定したのは** BGK の `ν` と Smagorinsky(BGK) の `C_s`。TRT の `ν`・`Λ` と Smagorinsky(TRT) は勾配の
   一致だけを確かめた。周期の Taylor-Green 渦では `Λ` の感度がとても小さい(相対感度 `x dJ/dx` が `ν` の 5e-4 倍(10 ステップ)〜
   5e-6 倍(100 ステップ))。

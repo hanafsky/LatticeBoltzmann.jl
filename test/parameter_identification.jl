@@ -162,6 +162,20 @@ end
             make = x -> Smagorinsky(BGK(ν = 0.005); C = x)
             obj = VelocityMisfit(ident_final_velocity(sim3, 10, make(0.075)))
             @test minimum(ident_check(sim3, obj, 10, make, smagorinsky_gradient, 0.1).relative_error) < 1e-6
+            ## 壁(halfway)、開境界(速度流入・密度流出)、補間bounce-back(shape)のある流路でも、C の勾配が差分と合う
+            wall(i, j) = j == 1 || j == 8
+            make = x -> Smagorinsky(TRT(ν = 0.02); C = x)
+            for kw in ((; solid = (i, j) -> wall(i, j) || (6 <= i <= 7 && 4 <= j <= 5), force = (2e-5, 0.0)),
+                       (; solid = wall, velocity_bc = (i, j) -> i == 1 && !wall(i, j) ? (0.03, 0.0) : nothing,
+                          density_bc = (i, j) -> i == 16 && !wall(i, j) ? 1.0 : nothing),
+                       (; solid = wall, shape = Sphere((7.0, 4.3), 1.6), force = (2e-5, 0.0)))
+                chan = Simulation(D2Q9(), (16, 8); collision = make(0.15), T = Float64, kw...)
+                step!(chan, 50)
+                c = gradient_check(x -> forward_objective(chan, KineticEnergy(), 20; collision = make(x)), 0.15,
+                                   smagorinsky_gradient(make(0.15), adjoint_gradient(chan, KineticEnergy(), 20).relaxation);
+                                   steps = [1e-4, 1e-5, 1e-6])
+                @test minimum(c.relative_error) < 1e-6
+            end
             ## ひずみがゼロの節点(静止状態)でも勾配は有限
             rest = Simulation(D2Q9(), (8, 8); collision = BGK(ν = 0.01), T = Float64)
             r = adjoint_gradient(rest, VelocityMisfit(0.01 .* ident_pseudo(3, 8, 8, 2)), 5;

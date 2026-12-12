@@ -403,6 +403,18 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                 body = (i, j) -> !wall(i, j)
                 @test isequal(wall_force(step!(dist(; kw...), 3), body), wall_force(step!(flow(; kw...), 3), body))
             end,
+            "`friction` +" => function ()
+                g = (i, j) -> (1e-5 * sin(2π * j / 8), 0.0)
+                @test_throws r"空間に依存する force・friction は併用できません" flow(; open..., friction = 0.01)
+                @test_throws r"brinkman と、空間に依存する" flow(; force = g, brinkman = 0.1)
+                @test_throws r"WALE と併用できません" Simulation(D2Q9(), (16, 8); collision = WALE(TRT(ν = 0.1)), force = g)
+                @test_throws r"BodyForce" adjoint_gradient(adjoint_sim(; force = g), KineticEnergy(), 1)
+                @test_throws r"一様な力" DistributedSimulation(D2Q9(), (16, 8); comm = LocalExchange(),
+                                                              collision = TRT(ν = 0.1), force = g)
+                ## 可の行: Smagorinsky、sponge、EsotericPull
+                @test flow(; collision = Smagorinsky(TRT(ν = 0.1)), force = g, friction = 0.01,
+                           sponge = sponge_layer(16, 4, 3), streaming = EsotericPull()) isa Simulation
+            end,
             "`AnalyticVJP()`" => function ()
                 sim = adjoint_sim(; collision = Regularized(ν = 0.1), solid = wall)
                 @test_throws r"AnalyticVJP は BGK と TRT" adjoint_gradient(sim, KineticEnergy(), 1; vjp = AnalyticVJP())

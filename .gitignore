@@ -8,3 +8,6 @@ Manifest.toml
 /skills/*
 !/skills/latticeboltzmann-*/
 skills-lock.json
+
+# 参照データ(scripts/27 が作る。大きいのでコミットしない)
+/data/

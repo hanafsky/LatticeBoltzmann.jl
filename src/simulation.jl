@@ -34,7 +34,12 @@ struct EsotericPull <: AbstractStreaming end
 - `T = Float32`: 計算の精度
 - `backend = CPU()`: KernelAbstractionsのバックエンド。`MetalBackend()` や `CUDABackend()` も渡せる
 - `streaming = TwoGrid()`: streamingの方式。`EsotericPull()` でメモリを節約できる
-- `force`: 一様な体積力。長さ `D` のタプルやベクトル
+- `force`: 体積力。一様な力は長さ `D` のタプルやベクトル。空間に依存する力は、添字を受けて長さ `D` の
+  タプルを返す関数か、`(格子寸法..., D)` の配列(固体節点の値は使わない)。例:
+  `force = (i, j) -> (A * sin(2π * k * (j - 0.5) / ny), 0)`(強制 Kolmogorov 流れ)
+- `friction = 0`: 一様な線形摩擦の係数 `γ`(`0 ≤ γ < 2`)。流体節点に力 `-γ ρ u` が掛かる。
+  空間に依存する `force` と `friction` は、乱流モデルは `Smagorinsky` とだけ併用でき(`WALE` は不可)、
+  開境界・`brinkman`・随伴(`adjoint_gradient` など)・`DistributedSimulation` とは併用できない
 - `solid`: 固体節点。`Bool` の配列か、添字 `(i, j[, k])` を受けて `Bool` を返す関数
 - `wall_velocity`: 固体節点の壁の速度。添字を受けて長さ `D` のタプルを返す関数
 - `velocity_bc`: 速度を与える開境界。添字を受けて、境界の節点なら速度のタプル、
@@ -114,14 +119,15 @@ _at(x, I) = x(Tuple(I)...)
 function Simulation(lattice::AbstractLattice{D,Q}, dims; collision::AbstractCollision,
                     T::Type{<:AbstractFloat} = Float32, backend = CPU(),
                     streaming::AbstractStreaming = TwoGrid(),
-                    force = ntuple(_ -> 0, Val(D)), solid = nothing, wall_velocity = nothing,
+                    force = ntuple(_ -> 0, Val(D)), friction::Real = 0, solid = nothing,
+                    wall_velocity = nothing,
                     density = 1, velocity = nothing, nonequilibrium::Bool = true,
                     velocity_bc = nothing, density_bc = nothing, sponge = nothing,
                     brinkman = nothing, shape = nothing, grid = nothing,
                     interpolated::Bool = shape !== nothing) where {D,Q}
-    return build_simulation(lattice, dims, nothing; collision, T, backend, streaming, force, solid,
-                            wall_velocity, density, velocity, nonequilibrium, velocity_bc, density_bc,
-                            sponge, brinkman, shape, grid, interpolated)
+    return build_simulation(lattice, dims, nothing; collision, T, backend, streaming, force, friction,
+                            solid, wall_velocity, density, velocity, nonequilibrium, velocity_bc,
+                            density_bc, sponge, brinkman, shape, grid, interpolated)
 end
 
 # `Simulation` の本体。`owned` は、開境界の配置を検査する節点の範囲(`nothing` はすべての節点)。
@@ -131,13 +137,19 @@ end
 function build_simulation(lattice::AbstractLattice{D,Q}, dims, owned; collision::AbstractCollision,
                           T::Type{<:AbstractFloat} = Float32, backend = CPU(),
                           streaming::AbstractStreaming = TwoGrid(),
-                          force = ntuple(_ -> 0, Val(D)), solid = nothing, wall_velocity = nothing,
+                          force = ntuple(_ -> 0, Val(D)), friction::Real = 0, solid = nothing,
+                          wall_velocity = nothing,
                           density = 1, velocity = nothing, nonequilibrium::Bool = true,
                           velocity_bc = nothing, density_bc = nothing, sponge = nothing,
                           brinkman = nothing, shape = nothing, grid = nothing,
                           interpolated::Bool = shape !== nothing) where {D,Q}
     length(dims) == D || throw(ArgumentError("dims の長さは格子の次元 $D と一致させてください"))
-    length(force) == D || throw(ArgumentError("force の長さは格子の次元 $D と一致させてください"))
+    ## 一様でない力(関数・配列)は節点ごとの力として衝突演算子に持たせる(forcing.jl)
+    uniform = _uniform_force(force, Val(D))
+    force isa Union{Tuple,AbstractVector,Number} && !uniform &&
+        throw(ArgumentError("force の長さは格子の次元 $D と一致させてください"))
+    _check_friction(friction)
+    bodyforce = !uniform || friction != 0
     check_collision(collision, lattice)
     sz = ntuple(d -> Int(dims[d]), Val(D))
 
@@ -200,6 +212,8 @@ function build_simulation(lattice::AbstractLattice{D,Q}, dims, owned; collision:
     open_boundaries = _set_normals!(flags, lattice, owned)
     if open_boundaries
         ## 開境界の作り直しは外力を考慮していない
+        bodyforce && throw(ArgumentError(
+            "開境界(velocity_bc、density_bc)と、空間に依存する force・friction は併用できません"))
         iszero(SVector{D,T}(force)) || throw(ArgumentError(
             "開境界(velocity_bc、density_bc)と外力 force は併用できません"))
         _check_open_neighbors(flags, u, lattice, owned)
@@ -214,7 +228,8 @@ function build_simulation(lattice::AbstractLattice{D,Q}, dims, owned; collision:
         Array{T}(undef, ntuple(_ -> 0, Val(D + 1)))
     end
 
-    op, F = with_precision(T, collision), SVector{D,T}(force)
+    op = with_precision(T, collision)
+    F = uniform ? SVector{D,T}(force) : zero(SVector{D,T})
     scale = _viscosity_scale(T, sponge, sz)
     open_boundaries && _check_open_stability(flags, u, lattice, op, scale, owned)
     if scale !== nothing
@@ -227,6 +242,14 @@ function build_simulation(lattice::AbstractLattice{D,Q}, dims, owned; collision:
     α === nothing || turbulence_model(op) === nothing || throw(ArgumentError(
         "多孔度(brinkman)は乱流モデル(Smagorinsky、WALE)と併用できません"))
     α === nothing || (op = Brinkman(op, α))
+    if bodyforce
+        α === nothing || throw(ArgumentError(
+            "brinkman と、空間に依存する force・friction は併用できません(一様な摩擦は friction で指定してください)"))
+        turbulence_model(op) isa WALE && throw(ArgumentError(
+            "空間に依存する force・friction は WALE と併用できません(Smagorinsky は使えます)"))
+        g = uniform ? zeros(T, sz..., D) : _force_field(T, force, flags)
+        op = BodyForce(op, g, T(friction))
+    end
     _to_postcollision!(f, u, flags, lattice, op, F, nonequilibrium && velocity !== nothing)
     return _simulation(lattice, op, streaming, F, backend, f, flags, ρ, u, qw, moving_walls,
                        open_boundaries)
@@ -481,7 +504,8 @@ function Base.show(io::IO, sim::Simulation{D,Q,T}) where {D,Q,T}
     print(io, "Simulation(", nameof(typeof(sim.lattice)), ", ", join(size(sim), "×"), ", ", T,
           ", ", nameof(typeof(base_collision(sim.collision))),
           has_sponge(sim.collision) ? " + sponge" : "",
-          sim.collision isa Brinkman ? " + brinkman" : "", ", ", nameof(typeof(sim.backend)),
+          sim.collision isa Brinkman ? " + brinkman" : "",
+          sim.collision isa BodyForce ? " + body force" : "", ", ", nameof(typeof(sim.backend)),
           ", ", sim.nsteps, " steps)")
 end
 
@@ -717,6 +741,51 @@ velocity(sim::Simulation) = Array(macroscopic!(sim).u)
 固体節点を示す `Bool` 配列をホストの `Array` で返す。
 """
 issolid(sim::Simulation) = Array(sim.flags) .== SOLID
+
+"""
+    distribution(sim)
+
+現在の分布 `f`(衝突後、時刻 `sim.nsteps` の)をホストの `Array` で返す。形は `(格子寸法..., Q)`。
+内部では重みを引いた形で持っているが、ここでは重みを足し戻した `f` を返す。固体節点の値は意味を
+持たない。`streaming = TwoGrid()` の計算でだけ使える。
+"""
+distribution(sim::Simulation) = _distribution(sim.streaming, sim)
+function _distribution(::TwoGrid, sim::Simulation{D,Q,T}) where {D,Q,T}
+    f = Array{T}(undef, size(sim.flags)..., Q)
+    R = CartesianIndices(f)
+    copyto!(f, R, Array(sim.f), R)
+    w = weights(sim.lattice, T)
+    for q in 1:Q
+        selectdim(f, D + 1, q) .+= w[q]
+    end
+    return f
+end
+_distribution(::AbstractStreaming, sim) =
+    throw(ArgumentError("distribution は streaming = TwoGrid() の計算でだけ使えます"))
+
+"""
+    set_distribution!(sim, f)
+
+分布を `f`(形は `(格子寸法..., Q)`、[`distribution`](@ref) と同じく重みを足した衝突後の分布)で
+置き換える。固体節点の値は使わない。粗視化した分布から計算を始めるときに使う。巨視量は次の
+`velocity(sim)` などで `f` から計算し直される(`sim.u`、`sim.ρ` は書き換えない)。
+`streaming = TwoGrid()` の計算でだけ使える。
+"""
+set_distribution!(sim::Simulation, f::AbstractArray{<:Real}) = _set_distribution!(sim.streaming, sim, f)
+function _set_distribution!(::TwoGrid, sim::Simulation{D,Q,T}, f) where {D,Q,T}
+    size(f) == (size(sim.flags)..., Q) || throw(ArgumentError(
+        "f の大きさ $(size(f)) が (格子寸法..., Q) = $((size(sim.flags)..., Q)) と一致しません"))
+    w = weights(sim.lattice, T)
+    flags = Array(sim.flags)
+    h = zeros(T, size(sim.f))
+    for q in 1:Q, I in CartesianIndices(flags)
+        flags[I] == SOLID || (h[I, q] = T(f[I, q] - w[q]))
+    end
+    copyto!(sim.f, h)
+    return sim
+end
+_set_distribution!(::AbstractStreaming, sim, f) =
+    throw(ArgumentError("set_distribution! は streaming = TwoGrid() の計算でだけ使えます"))
 
 """
     wall_force(sim, body)

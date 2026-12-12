@@ -403,6 +403,8 @@ function DistributedSimulation(lattice::AbstractLattice{D,Q}, dims; comm = nothi
     isempty(kwargs) || throw(ArgumentError(
         "DistributedSimulation は引数 $(join(keys(kwargs), "、")) にまだ対応していません"))
     gdims = ntuple(d -> Int(dims[d]), Val(D))
+    _uniform_force(force, Val(D)) || throw(ArgumentError(
+        "DistributedSimulation の force は一様な力(長さ $D のタプル)だけに対応しています"))
     shape === nothing || shape isa AbstractShape || throw(ArgumentError(
         "DistributedSimulation の shape は SDF の形状(Sphere、Box などとその合成)だけに対応しています。" *
         "メッシュと CAD の形状(TriangleMesh、read_geometry)にはまだ対応していません"))

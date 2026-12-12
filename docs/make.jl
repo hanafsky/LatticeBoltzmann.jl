@@ -1,23 +1,42 @@
 using LatticeBoltzmann
 using Documenter
 
-DocMeta.setdocmeta!(LatticeBoltzmann, :DocTestSetup, :(using LatticeBoltzmann); recursive=true)
+DocMeta.setdocmeta!(LatticeBoltzmann, :DocTestSetup, :(using LatticeBoltzmann); recursive = true)
 
 makedocs(;
-    modules=[LatticeBoltzmann],
-    authors="hanafsky and contributors",
-    repo="https://github.com/hanafsky/LatticeBoltzmann.jl/blob/{commit}{path}#{line}",
-    sitename="LatticeBoltzmann.jl",
-    format=Documenter.HTML(;
-        prettyurls=get(ENV, "CI", "false") == "true",
-        canonical="https://hanafsky.github.io/LatticeBoltzmann.jl",
-        assets=String[],
+    modules = [LatticeBoltzmann],
+    authors = "hanafsky and contributors",
+    repo = Remotes.GitHub("hanafsky", "LatticeBoltzmann.jl"),
+    sitename = "LatticeBoltzmann.jl",
+    format = Documenter.HTML(;
+        prettyurls = get(ENV, "CI", "false") == "true",
+        canonical = "https://hanafsky.github.io/LatticeBoltzmann.jl",
+        edit_link = "main",
+        assets = String[],
     ),
-    pages=[
+    pages = [
         "Home" => "index.md",
+        "Getting started" => "getting_started.md",
+        "Manual" => [
+            "Lattices and collision operators" => "manual/lattices_collision.md",
+            "Boundaries and geometry" => "manual/boundaries_geometry.md",
+            "GPU backends" => "manual/gpu.md",
+            "MPI" => "manual/mpi.md",
+            "Two-phase flow" => "manual/twophase.md",
+            "Adjoint and optimization" => "manual/adjoint_optimization.md",
+        ],
+        "API reference" => "api.md",
     ],
+    # Report docstrings of exported names that are not included on any page, but do
+    # not fail the build on them yet: most docstrings are still being translated (#93).
+    # (Exported names without any docstring are not reported by `checkdocs`.)
+    # The existing docstrings also contain `@ref` links that may not resolve yet.
+    checkdocs = :exports,
+    warnonly = [:missing_docs, :cross_references],
 )
 
 deploydocs(;
-    repo="github.com/hanafsky/LatticeBoltzmann.jl",
+    repo = "github.com/hanafsky/LatticeBoltzmann.jl",
+    devbranch = "main",
+    push_preview = false,
 )

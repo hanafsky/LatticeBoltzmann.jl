@@ -2,13 +2,35 @@
 CurrentModule = LatticeBoltzmann
 ```
 
-# LatticeBoltzmann
+# LatticeBoltzmann.jl
 
-Documentation for [LatticeBoltzmann](https://github.com/hanafsky/LatticeBoltzmann.jl).
+LatticeBoltzmann.jl is a lattice Boltzmann solver for fluid flow written in Julia.
+The same [KernelAbstractions.jl](https://github.com/JuliaGPU/KernelAbstractions.jl)
+kernels run in two and three dimensions, on the CPU and on GPUs.
 
-```@index
-```
+!!! warning "Work in progress"
+    The package is being rewritten and this documentation is a skeleton. Many docstrings
+    are still in Japanese; they are being translated to English. The implementation
+    before the rewrite is kept in the git history.
 
-```@autodocs
-Modules = [LatticeBoltzmann]
-```
+## Features
+
+- Lattices D2Q9, D3Q19 and D3Q27 for the flow, D2Q5 and D3Q7 for scalars
+- Collision operators: BGK, TRT, regularized and recursive regularized BGK,
+  central-moment and cumulant, with Smagorinsky and WALE eddy-viscosity models
+- Walls by halfway bounce-back, curved walls by interpolated bounce-back,
+  velocity inlets, pressure outlets and sponge layers
+- Geometry from signed distance functions, STL files and CAD exports
+- Advection–diffusion of scalars, a conservative phase field and two-phase flow
+- Discrete adjoint gradients, topology optimization and shape optimization
+- Domain decomposition with MPI (package extension)
+- Output of forces and of ParaView `.vti` / `.pvd` files
+
+## Where to go next
+
+- [Getting started](@ref) runs a first simulation.
+- The Manual explains each part of the package.
+- The [API reference](@ref) lists the docstrings that are not covered in the Manual.
+
+The validation runs live in the `scripts/` folder of the repository, and their outputs
+(in Japanese) in `notebooks/`.

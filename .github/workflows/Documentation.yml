@@ -1,0 +1,47 @@
+name: Documentation
+# Based on the example workflow in the Documenter manual:
+# https://documenter.juliadocs.org/stable/man/hosting/#GitHub-Actions
+on:
+  push:
+    branches:
+      - main
+    tags: '*'
+  pull_request:
+  workflow_dispatch:
+concurrency:
+  # Cancel superseded runs of the same branch or pull request.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    # These permissions are needed to:
+    # - deploy the documentation to the gh-pages branch (contents, statuses)
+    # - delete old caches (actions): https://github.com/julia-actions/cache#usage
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: read
+      statuses: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1'
+      - uses: julia-actions/cache@v3
+      - name: Install dependencies
+        # docs/Manifest.toml is not committed, so the package is dev'd in explicitly.
+        shell: julia --color=yes --project=docs {0}
+        run: |
+          using Pkg
+          Pkg.develop(PackageSpec(path=pwd()))
+          Pkg.instantiate()
+      - name: Build and deploy
+        # deploydocs pushes only for main (to dev/) and for version tags (to the
+        # versioned folders); on pull requests it only builds.
+        run: julia --color=yes --project=docs docs/make.jl
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # The deploy key is only needed to deploy, so pull request builds do not get it.
+          DOCUMENTER_KEY: ${{ github.event_name != 'pull_request' && secrets.DOCUMENTER_KEY || '' }}

@@ -71,9 +71,9 @@ struct NoScaleCollision <: LatticeBoltzmann.AbstractCollision end
         @test occursin("WALE", sprint(show, sim))
         @test occursin("Smagorinsky + sponge",
                        sprint(show, Simulation(D2Q9(), (8, 8); collision = sm, sponge = (i, j) -> i > 4 ? 2 : 1)))
-        ## 随伴(adjoint.jl)は乱流モデルに対応していない
+        ## 随伴(adjoint.jl)は WALE に対応していない。Smagorinsky は使える(issue #53)
         @test_throws ArgumentError LatticeBoltzmann._check_adjoint(sim)
-        @test_throws ArgumentError LatticeBoltzmann._check_adjoint(Simulation(D2Q9(), (8, 8); collision = sm))
+        @test LatticeBoltzmann._check_adjoint(Simulation(D2Q9(), (8, 8); collision = sm)) === nothing
         @test LatticeBoltzmann._check_adjoint(Simulation(D2Q9(), (8, 8); collision = BGK(ν = 0.01))) === nothing
         ## 乱流モデルの無い計算では渦粘性はゼロ
         plain = Simulation(D2Q9(), (8, 8); collision = BGK(ν = 0.01))

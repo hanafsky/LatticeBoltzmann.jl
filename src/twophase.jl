@@ -39,7 +39,7 @@
 # - 圧力の補正 `F_p` を力で入れず、隣から届いた分布の圧力の部分を直接置き換える(既定の
 #   `pressure_coupling = :invariant`。下の「圧力の扱い」)。論文の形 `F_p` では、`p*` が界面で `1/ρ` に
 #   比例して変わるので、密度比が大きいと結果が圧力の基準(定数の足し方)に依存した(issue #76、
-#   scripts/25_two_phase_pressure_gauge.jl)。置き換えた形は基準によらない(丸め誤差まで)
+#   scripts/26_two_phase_pressure_gauge.jl)。置き換えた形は基準によらない(丸め誤差まで)
 # - 両相の密度が違うときは、応力の非平衡部分のトレース(`∇·u` に比例する部分)を、せん断とは別の
 #   緩和率 `ωb = 1` で緩和する(`bulk_relaxation = :auto`)。音波を減衰させる体積粘性で、置き換えた形の
 #   安定性に要る。副作用として、粘性が小さく流れが速いと発散しやすくなる(特に `:trt`)
@@ -104,7 +104,7 @@ end
 # 同じ `ω`。トレースは `∇·u` に比例し、非圧縮の流れではほぼゼロなので、ここを別の緩和率にしても流れは
 # (主要な次数で)変わらず、音波の減衰(体積粘性)だけが変わる。`ωb = 1` はトレースの非平衡部分を1ステップで消す。
 # ただし `ω` が 2 に近い(粘性が小さい)ところで `ωb` を `ω` と違う値にすると、速い流れで発散しやすく
-# なる(`:trt` で顕著。scripts/25_two_phase_pressure_gauge.jl の5節)。
+# なる(`:trt` で顕著。scripts/26_two_phase_pressure_gauge.jl の5節)。
 #
 # 単一緩和時間
 struct TwoPhaseBGK{B}
@@ -126,7 +126,7 @@ TwoPhaseRegularized() = TwoPhaseRegularized(nothing)
 # ---- 圧力の扱い ----
 #
 # `p*` は節点ごとに自分の密度で割った量なので、密度の違う隣から届いた分布の圧力の部分をどう扱うか
-# (issue #76、scripts/25_two_phase_pressure_gauge.jl)。節点 `I` に送り手 `J` から届く方向 `q` の分布の
+# (issue #76、scripts/26_two_phase_pressure_gauge.jl)。節点 `I` に送り手 `J` から届く方向 `q` の分布の
 # 圧力の部分は `w_q p*_J`(`p*_J = p_J/(ρ_J c_s²)`)。最初の3つは、これを
 #
 #     w_q [p_I/(ρ_I c_s²) + κ (p_J - p_I)/c_s²]
@@ -222,7 +222,7 @@ end
 `EsotericPull`、スポンジ層には対応していない(渡すと `ArgumentError`)。
 
 # 設定の指針
-数値は `scripts/18_two_phase_flow.jl` と `scripts/25_two_phase_pressure_gauge.jl` で確かめた範囲
+数値は `scripts/18_two_phase_flow.jl` と `scripts/26_two_phase_pressure_gauge.jl` で確かめた範囲
 (D2Q9 が中心)。
 
 - **界面幅** `W = 4`〜`5`。Laplace 則の圧力差は、密度比 1 で `-16/(15 W²)`(`W = 4` で -7%)だけ
@@ -262,7 +262,7 @@ end
 PR #75 までの形(論文の形。`pressure_coupling = :force, bulk_relaxation = nothing`)では、静止した
 平らな界面で重い相の圧力が軽い相の圧力の定数倍に落ち着き(密度比 1000、`W = 4` で約 1/4 倍)、
 密度比 1000 の上昇気泡の `t = 3` の重心の高さが基準によって約 10%(幅 160 格子)変わった。既定の形では
-1e-5 以下(scripts/25_two_phase_pressure_gauge.jl)。
+1e-5 以下(scripts/26_two_phase_pressure_gauge.jl)。
 
 単精度(`T = Float32`)では、基準は流れの中の圧力の変化と同じ桁にしておく。分布は圧力の部分を除いて
 持つが、圧力 `P = p/c_s²` そのものは状態として持つので、`|p₀|` が圧力の変化よりずっと大きいと
@@ -790,7 +790,7 @@ end
 # 圧力の差 `P_K - P_I` に掛ける `κ`(密度の逆数)。基準によらないことは `κ` の値によらないので、
 # 正確な割り算(GPU では遅い。Metal の D3Q19 で全体が約 4 割遅くなった)の代わりに `newton_inv` を使う。
 # GPU の速い割り算(`div_fast`)は CPU と最後の桁が違い、それが単精度の圧力で 0.5% の差に育った
-# (scripts/25_two_phase_pressure_gauge.jl の6節)。`newton_inv` は整数演算と `fma` だけなので、
+# (scripts/26_two_phase_pressure_gauge.jl の6節)。`newton_inv` は整数演算と `fma` だけなので、
 # CPU と GPU で同じ値になる。
 @inline pressure_weight(::InvariantPressure, ρK::T, ρnew::T) where {T} = 2 * newton_inv(ρnew + ρK)
 @inline pressure_weight(::SenderPressure, ρK::T, ρnew::T) where {T} = newton_inv(ρK)

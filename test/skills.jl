@@ -329,9 +329,7 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                 end
                 ## 補間bounce-back(shape)は扱える(表の「可」の行)
                 @test isfinite(adjoint_gradient(adjoint_sim(; shape = circle), obj, 2).value)
-                for model in (Smagorinsky(TRT(ν = 0.1)), WALE(TRT(ν = 0.1)))
-                    @test_throws r"乱流モデル" adjoint_gradient(adjoint_sim(; collision = model, solid = wall), obj, 1)
-                end
+                @test_throws r"WALE" adjoint_gradient(adjoint_sim(; collision = WALE(TRT(ν = 0.1)), solid = wall), obj, 1)
                 ## GPU の行は CI では確かめられない
             end,
             "`brinkman` + 乱流モデル" => function ()

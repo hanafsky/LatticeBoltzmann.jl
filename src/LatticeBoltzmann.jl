@@ -26,6 +26,7 @@ export TwoPhase, pressure, surface_tension
 export CPU
 export gradient_check, GradientCheck
 export AnalyticVJP, EnzymeVJP, collision_vjp, relaxation_rates, viscosity_gradient
+export magic_parameter_gradient, smagorinsky_gradient, VelocityMisfit
 export KineticEnergy, FlowRate, LinearObjective, wall_force_objective, objective_value
 export forward_objective, adjoint_gradient, steady_adjoint, AdjointWorkspace, adjoint_step!
 export Brinkman, BrinkmanNode, inverse_permeability, set_inverse_permeability!

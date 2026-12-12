@@ -96,7 +96,11 @@ end
     ## 引数の型を `NTuple{D,SVector{D,T}}` と書くと、空のタプルで `T` が決まらない(moments.jl と同じ)
     tr = sum(ntuple(a -> Π[a][a], Val(D)))
     sq = sum(ntuple(a -> sum(abs2, Π[a]), Val(D)))
-    return sqrt(max(2 * (sq - tr * tr / D), zero(T)))
+    s = 2 * (sq - tr * tr / D)
+    ## ひずみがゼロの節点で、自動微分(随伴の EnzymeVJP)が √ の導関数 ∞ に 0 を掛けて NaN を作らない
+    ## ように、0 以下の値は √ に渡さない。値は `sqrt(max(s, 0))` と同じ(`s` が NaN なら NaN のまま)
+    nonpositive = s <= zero(T)
+    return ifelse(nonpositive, zero(T), sqrt(ifelse(nonpositive, one(T), s)))
 end
 
 """

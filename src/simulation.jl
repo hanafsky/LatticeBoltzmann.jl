@@ -106,6 +106,7 @@ function Simulation(lattice::AbstractLattice{D,Q}, dims; collision::AbstractColl
     sz = ntuple(d -> Int(dims[d]), Val(D))
 
     ## 形状(SDF)から固体の節点を決める。`solid` と両方あれば和を取る
+    usersolid = nothing
     if shape === nothing
         interpolated && throw(ArgumentError("interpolated = true には shape が必要です"))
         grid === nothing || throw(ArgumentError("grid は shape と一緒に指定してください"))

@@ -72,6 +72,7 @@ metadata:
 | 開境界(`velocity_bc` / `density_bc`)+ `force` | 不可 |
 | 開境界に接する壁が動く(構築時、`set_wall_velocity!`) | 不可 |
 | 1つの節点に `velocity_bc` と `density_bc` の両方 | 不可 |
+| 動く壁 + 1 から離れた初期密度(`density`) | 可。ただし壁の補正は基準の密度 1 で行うので、密度 ρ0 の流体には速度が 1/ρ0 倍の壁として働く(references/boundaries.md) |
 | 補間 bounce-back + 動く壁 | 不可。`set_wall_velocity!` も不可 |
 | 補間 bounce-back + `EsotericPull()` | 不可 |
 | `interpolated = true` か `grid` を `shape` なしで | 不可 |

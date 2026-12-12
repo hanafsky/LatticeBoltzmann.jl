@@ -36,7 +36,8 @@ struct EsotericPull <: AbstractStreaming end
 - `streaming = TwoGrid()`: streamingの方式。`EsotericPull()` でメモリを節約できる
 - `force`: 一様な体積力。長さ `D` のタプルやベクトル
 - `solid`: 固体節点。`Bool` の配列か、添字 `(i, j[, k])` を受けて `Bool` を返す関数
-- `wall_velocity`: 固体節点の壁の速度。添字を受けて長さ `D` のタプルを返す関数
+- `wall_velocity`: 固体節点の壁の速度。添字を受けて長さ `D` のタプルを返す関数。壁の補正は
+  基準の密度 1 で行うので、流体の密度は 1 の近くで使う(密度 ρ0 の流体には速度 `U/ρ0` の壁として働く)
 - `velocity_bc`: 速度を与える開境界。添字を受けて、境界の節点なら速度のタプル、
   そうでなければ `nothing` を返す関数
 - `density_bc`: 密度を与える開境界。添字を受けて、境界の節点なら密度、そうでなければ

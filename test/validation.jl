@@ -83,11 +83,13 @@ end
 
 # 一辺が流体節点 N 個の正方cavity。四辺を固体節点で囲み、上辺だけが速度 (U, 0) で動く。
 # 壁は固体節点と流体節点の中間にあるので、流体節点 i の座標は x = (i - 3/2) / N。
-function cavity(N; Re = 100, U = 0.1, T = Float64, collision = TRT(ν = U * N / Re))
+# `lidspeed(i, n)` で lid に沿った速度の分布を変えられる(既定は隅の固体節点を含めて一様)。
+function cavity(N; Re = 100, U = 0.1, T = Float64, collision = TRT(ν = U * N / Re),
+                streaming = TwoGrid(), lidspeed = (i, n) -> U)
     n = N + 2
     wall = (i, j) -> i == 1 || i == n || j == 1 || j == n
-    lid = (i, j) -> j == n ? (U, 0) : (0, 0)
-    return Simulation(D2Q9(), (n, n); collision, T, solid = wall, wall_velocity = lid)
+    lid = (i, j) -> j == n ? (lidspeed(i, n), 0) : (0, 0)
+    return Simulation(D2Q9(), (n, n); collision, T, streaming, solid = wall, wall_velocity = lid)
 end
 
 # 壁上の値 `lo`, `hi` を両端に足した分布を、座標 `s` (0から1) に線形補間する。
@@ -171,11 +173,11 @@ end
 
     @testset "Lid-driven cavity Re = $Re" for (Re, nsteps, tol) in ((100, 20_000, 0.0075), (400, 40_000, 0.03))
         ## N = 64 で参照値との最大の差を5千〜1万ステップごとに見ると、Re = 100 は1万5千ステップ以降、
-        ## Re = 400 は3万ステップ以降、表示の4桁(1e-5)で変わらない(2026-12-13 の実測)。その値は
-        ## Re = 100 で u 0.0050、v 0.0034、Re = 400 で u 0.0208、v 0.0234(lid の速度が単位。Re = 400 は
+        ## Re = 400 は4万ステップ以降、表示の桁(1e-5)で変わらない(2026-12-13 の実測。動く壁の補正を
+        ## 基準の密度で行う修正(issue #83)の後)。その値は Re = 100 で u 0.0054、v 0.0037、Re = 400 で
+        ## u 0.0208、v 0.0233(lid の速度が単位。修正の前は Re = 100 で u 0.0050、v 0.0034。Re = 400 は
         ## N = 64 では解像が足りず、N = 128 で 0.008 程度。scripts/02_taylor_green_cavity.jl)。
-        ## U = 0.1 では数万ステップ後に増える不安定があるので(scripts/02_taylor_green_cavity.jl)、
-        ## ステップ数を定常に達する程度にとどめる。
+        ## 6万ステップまで同じ値のまま(修正の前は数万ステップ後に増える不安定があった)。
         N, U = 64, 0.1
         sim = cavity(N; Re, U)
         step!(sim, nsteps)
@@ -185,6 +187,44 @@ end
         ## 壁は質量を通さない
         fluid = .!issolid(sim)
         @test sum(density(sim)[fluid]) ≈ count(fluid) rtol = 1e-10
+    end
+
+    @testset "Lid-driven cavity の長時間の安定 $(nameof(typeof(streaming)))" for
+        streaming in (TwoGrid(), EsotericPull())
+
+        ## issue #83。動く壁の補正に節点の密度を使っていたときは、1ステップごとに符号の変わる
+        ## 縞状のモードが成長し、この条件では約6万2千ステップで発散した
+        ## (scripts/25_cavity_instability.jl)。補正は基準の密度 1 で行う。
+        N, U = 16, 0.1
+        sim = cavity(N; U, streaming)
+        step!(sim, 90_000)
+        u1 = velocity(sim)
+        step!(sim, 10_000)
+        u2 = velocity(sim)
+        fluid = .!issolid(sim)
+        @test all(isfinite, u2)
+        @test maximum(abs, u2[fluid, :]) < U
+        ## 定常に収束している(1万ステップでの変化が丸め誤差の程度)。成長していたモードは1ステップごとに
+        ## 符号が変わるので、偶数ステップの差では見えない。1ステップの差も見る
+        @test maximum(abs, u2 .- u1) < 1e-12
+        step!(sim, 1)
+        @test maximum(abs, velocity(sim) .- u2) < 1e-12
+        @test sum(density(sim)[fluid]) ≈ count(fluid) rtol = 1e-12
+    end
+
+    @testset "lid の速度が一様でない cavity の質量" begin
+        ## 隣りあう lid の節点の斜めのリンクの補正は、全体で足すと打ち消し合う。節点ごとに違う密度を
+        ## 掛けていたときは打ち消し合わず、lid の速度が場所によって違うと(隅を止める、滑らかな分布)
+        ## 質量が増えていった(issue #83)
+        N, U = 16, 0.1
+        for lidspeed in ((i, n) -> i <= 2 || i >= n - 1 ? 0.0 : U,
+                         (i, n) -> U * max(0.0, 1 - (2 * (i - 1.5) / N - 1)^8))
+            sim = cavity(N; U, lidspeed)
+            step!(sim, 5000)
+            fluid = .!issolid(sim)
+            @test all(isfinite, velocity(sim))
+            @test sum(density(sim)[fluid]) ≈ count(fluid) rtol = 1e-12
+        end
     end
     @testset "ABC流れ 2次収束 $(nameof(typeof(lat))) $(nameof(typeof(op)))" for
         lat in (D3Q19(), D3Q27()), op in (BGK(ν = 0.05), TRT(ν = 0.05))

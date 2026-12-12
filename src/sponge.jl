@@ -27,6 +27,12 @@ function scale_viscosity end
 @inline scale_viscosity(op::Regularized{T}, s::T) where {T} = Regularized{T}(scaled_rate(op.ω, s))
 @inline scale_viscosity(op::RecursiveRegularized{T}, s::T) where {T} =
     RecursiveRegularized{T}(scaled_rate(op.ω, s))
+# せん断の緩和率だけを変え、体積粘性(`ωb`)と高次のモーメント(`ωh`)の緩和率は保つ。
+# この2つの演算子では開境界の安定限界を測っていないので、`open_boundary_limits` は定義して
+# いない(構築時の警告は出ない)。
+@inline scale_viscosity(op::CentralMoment{T}, s::T) where {T} =
+    CentralMoment{T}(scaled_rate(op.ω, s), op.ωb, op.ωh)
+@inline scale_viscosity(op::Cumulant{T}, s::T) where {T} = Cumulant{T}(scaled_rate(op.ω, s), op.ωb, op.ωh)
 
 """
     LocalViscosity(op, scale)

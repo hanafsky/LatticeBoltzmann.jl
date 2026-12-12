@@ -29,7 +29,7 @@ struct EsotericPull <: AbstractStreaming end
 
 # キーワード引数
 - `collision`: 衝突演算子(必須)。`BGK(ν = 0.1)`、`TRT(ν = 0.1)`、`Regularized(ν = 0.1)`、
-  `RecursiveRegularized(ν = 0.1)`
+  `RecursiveRegularized(ν = 0.1)`、`CentralMoment(ν = 0.1)`、`Cumulant(ν = 0.1)`
 - `T = Float32`: 計算の精度
 - `backend = CPU()`: KernelAbstractionsのバックエンド。`MetalBackend()` や `CUDABackend()` も渡せる
 - `streaming = TwoGrid()`: streamingの方式。`EsotericPull()` でメモリを節約できる
@@ -117,6 +117,7 @@ function Simulation(lattice::AbstractLattice{D,Q}, dims; collision::AbstractColl
                     interpolated::Bool = shape !== nothing) where {D,Q}
     length(dims) == D || throw(ArgumentError("dims の長さは格子の次元 $D と一致させてください"))
     length(force) == D || throw(ArgumentError("force の長さは格子の次元 $D と一致させてください"))
+    check_collision(collision, lattice)
     sz = ntuple(d -> Int(dims[d]), Val(D))
 
     ## 形状(SDF)から固体の節点を決める。`solid` と両方あれば和を取る

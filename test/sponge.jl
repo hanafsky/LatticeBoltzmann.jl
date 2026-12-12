@@ -93,6 +93,46 @@ LatticeBoltzmann.viscosity(::NoSpongeCollision) = 0.1
         end
     end
 
+    ## CentralMoment と Cumulant(D2Q9 と D3Q27 だけで使える)。せん断の緩和率だけが変わる
+    @testset "CentralMoment / Cumulant $(Op) $T" for Op in (CentralMoment, Cumulant), T in (Float32, Float64)
+        opT = with_precision(T, Op(ν = 0.02, ωb = 0.9, ωh = 1.2))
+        @test scale_viscosity(opT, one(T)) === opT
+        for s in (T(0.5), T(3), T(40))
+            scaled = scale_viscosity(opT, s)
+            @test typeof(scaled) === typeof(opT)
+            @test isbits(scaled)
+            @test viscosity(scaled) ≈ s * viscosity(opT) rtol = (T == Float32 ? 2f-5 : 1e-12)
+            @test scaled.ωb === opT.ωb
+            @test scaled.ωh === opT.ωh
+        end
+        ## 安定限界は測っていないので、警告は出さない
+        @test open_boundary_limits(opT) == (inflow = Inf, outflow = Inf)
+    end
+
+    @testset "CentralMoment / Cumulant: 一様な倍率 $(nameof(typeof(lat))) $(Op) $(nameof(typeof(streaming)))" for
+        lat in (D2Q9(), D3Q27()), Op in (CentralMoment, Cumulant), streaming in (TwoGrid(), EsotericPull())
+
+        D = spacedim(lat)
+        dims = (ntuple(_ -> 4, D - 1)..., 12)
+        common = (; T = Float64, streaming, solid = (I...) -> I[end] == 1 || I[end] == 12,
+                  force = ntuple(d -> d == 1 ? 1e-5 : 0, D),
+                  velocity = (I...) -> ntuple(d -> d == 1 ? 1e-3 * I[end] : 0.0, D))
+        make(ν; kwargs...) = Simulation(lat, dims; collision = Op(; ν, ωb = 0.9, ωh = 1.2), common..., kwargs...)
+        a, b = make(0.03; sponge = 2.5), make(2.5 * 0.03)
+        @test a.collision isa LocalViscosity
+        @test Array(a.f) ≈ Array(b.f) rtol = 1e-12
+        ## 倍率1なら、スポンジを指定しない計算と同じ演算子で、結果も1ビットも変わらない
+        c, d = make(0.03; sponge = (I...) -> 1), make(0.03)
+        @test c.collision === d.collision
+        for n in (40, 41)
+            foreach(sim -> step!(sim, n), (a, b, c, d))
+            @test velocity(a) ≈ velocity(b) rtol = 1e-10
+            @test density(a) ≈ density(b) rtol = 1e-12
+            @test velocity(c) == velocity(d)
+            @test density(c) == density(d)
+        end
+    end
+
     ## 壁の扱いごとにカーネルが違うので、動く壁と補間bounce-backの経路も通す
     @testset "一様な倍率: 動く壁 $(nameof(typeof(streaming)))" for streaming in (TwoGrid(), EsotericPull())
         common = (; T = Float64, streaming, solid = (i, j) -> j == 1 || j == 12,
@@ -154,6 +194,8 @@ LatticeBoltzmann.viscosity(::NoSpongeCollision) = 0.1
         (name, collision, sponge) in (("BGK", BGK(; ν), outlet), ("Regularized", Regularized(; ν), outlet),
                                       ("RecursiveRegularized", RecursiveRegularized(; ν), outlet),
                                       ("TRT Λ = 1/100", TRT(; ν, Λ = 1 / 100), outlet),
+                                      ("CentralMoment", CentralMoment(; ν), outlet),
+                                      ("Cumulant", Cumulant(; ν), outlet),
                                       ("TRT Λ = 3/16", TRT(; ν), both_ends)),
         streaming in (TwoGrid(), EsotericPull())
 

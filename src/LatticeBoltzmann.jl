@@ -14,7 +14,7 @@ import Adapt
 const KA = KernelAbstractions
 
 export D2Q9, D3Q19, D3Q27, D2Q5, D3Q7, velocities, weights, opposite, nq, spacedim
-export BGK, TRT, Regularized, RecursiveRegularized, viscosity
+export BGK, TRT, Regularized, RecursiveRegularized, CentralMoment, Cumulant, viscosity
 export Simulation, step!, macroscopic!, density, velocity, issolid, wall_force, set_wall_velocity!
 export sponge_layer
 export TwoGrid, EsotericPull
@@ -24,6 +24,7 @@ export CPU
 include("lattices.jl")
 include("collision.jl")
 include("moments.jl")
+include("cumulant.jl")
 include("sponge.jl")
 include("kernels.jl")
 include("esoteric.jl")

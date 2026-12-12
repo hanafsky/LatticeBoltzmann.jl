@@ -102,6 +102,8 @@ include(joinpath(@__DIR__, "mpi", "cases.jl"))
                                                          solid = falses(4, 4))
         @test_throws ArgumentError DistributedSimulation(D2Q9(), dims; comm = ex, collision = BGK(ν = 0.1),
                                                          procs = (1, 1, 1))
+        @test_throws ArgumentError DistributedSimulation(D2Q9(), dims; comm = ex, collision = BGK(ν = 0.1),
+                                                         brinkman = (i, j) -> 0.1)
         ## 倍率を精度 T に丸めると 1 になるスポンジ層は、全体の計算と同じく無いものとして扱う
         kw = (; collision = TRT(ν = 0.1), T = Float32, sponge = (i, j) -> 1 + 1e-9)
         @test !(DistributedSimulation(D2Q9(), dims; comm = ex, halo = :all, kw...).sim.collision isa
@@ -126,10 +128,11 @@ end
         close(out.in)
         log = @async read(out, String)
         ## MPI の起動が止まったときに CI の時間を使い切らないよう、期限を設ける
-        finished = timedwait(() -> process_exited(proc), 900.0) == :ok
+        ## (2 ランクと 4 ランクの2回で、CI のジョブの残り時間に収まる長さ)
+        finished = timedwait(() -> process_exited(proc), 480.0) == :ok
         if !finished
             kill(proc)
-            timedwait(() -> process_exited(proc), 30.0) == :ok || kill(proc, Base.SIGKILL)
+            timedwait(() -> process_exited(proc), 30.0) == :ok || kill(proc, 9)   # SIGKILL
         end
         ## 子プロセスが残ってパイプが閉じない場合にも止まらないよう、ログの読み取りにも期限を設ける
         text = timedwait(() -> istaskdone(log), 30.0) == :ok ? fetch(log) : "(ログを読み切れませんでした)"

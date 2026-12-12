@@ -194,6 +194,7 @@ halo の無い軸では、カーネルと同じく周期で折り返す。
         ## 偶数の方向は受け手の節点 x = y + c_q に置かれている
         c = @inbounds velocities(lat)[q]
         x = ntuple(Val(D)) do e
+            @inline
             k = y[e] + c[e]
             halo[e] == 0 ? ifelse(k < 1, sz[e], ifelse(k > sz[e], 1, k)) : k
         end
@@ -323,7 +324,8 @@ mpiexec -n 4 julia --project script.jl
 
 対応していないもの(`ArgumentError` になる): 開境界(`velocity_bc`、`density_bc`)、形状と補間
 bounce-back(`shape`、`grid`、`interpolated`)、乱流モデル `WALE`(隣の節点の速度を読むので、速度の
-halo の交換が要る)。CPU 以外のバックエンドと MPI の組み合わせ(issue #45)。
+halo の交換が要る)、多孔度(`brinkman`)、上に挙げていない引数。CPU 以外のバックエンドと MPI の
+組み合わせ(issue #45)。
 
 `TwoGrid` と `EsotericPull` のどちらでも、全体を1つの `Simulation` で進めた計算とビット単位で
 一致する(同じ節点では同じ値から同じ順に計算するため)。
@@ -353,6 +355,11 @@ function DistributedSimulation(lattice::AbstractLattice{D,Q}, dims; comm = nothi
                                shape = nothing, grid = nothing, interpolated::Bool = false,
                                kwargs...) where {D,Q}
     length(dims) == D || throw(ArgumentError("dims の長さは格子の次元 $D と一致させてください"))
+    ## 局所の `Simulation` にそのまま渡すのは、添字を受ける関数を含まないと確かめた引数だけ。
+    ## 他の引数(`brinkman` など)を渡すと、関数が窓の添字で呼ばれて黙って違う計算になるので受け付けない
+    unknown = setdiff(keys(kwargs), (:T, :backend, :streaming, :force, :nonequilibrium))
+    isempty(unknown) || throw(ArgumentError(
+        "DistributedSimulation は引数 $(join(unknown, "、")) にまだ対応していません"))
     gdims = ntuple(d -> Int(dims[d]), Val(D))
     velocity_bc === nothing && density_bc === nothing || throw(ArgumentError(
         "DistributedSimulation は開境界(velocity_bc、density_bc)にまだ対応していません"))

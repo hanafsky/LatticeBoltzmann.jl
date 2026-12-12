@@ -15,6 +15,7 @@
 - 衝突演算子: BGK、TRT、regularized BGK、recursive regularized BGK、central-moment(cascaded)、cumulant。central-moment と cumulant は D2Q9 と D3Q27 で使え、BGK が発散する低粘性の条件でも走る(`scripts/15_cumulant_collision.jl`)
 - 乱流モデル: 衝突演算子を包む渦粘性モデル `Smagorinsky(op)`(非平衡応力から求める局所の形)と `WALE(op)`。6つの演算子のどれとも組み合わせられる(`scripts/19_turbulence_models.jl`)
 - 外力: Guoの方法による一様な体積力
+- 多孔度: 節点ごとの逆透過率 `α` による Brinkman の抵抗力 `-α ρ u`(`Simulation` の `brinkman`)
 - 境界:
   - 領域の端は周期境界
   - 壁は固体節点で作るhalfway bounce-back。壁の速度は計算の途中で変えられる
@@ -29,8 +30,9 @@
 - 単精度: 分布を重みを引いた形で持ち、Float32でも丸め誤差が流速の大きさに依らない
 - スカラーの移流拡散: 流体とは別の分布(D2Q5、D3Q7)で温度や濃度を運ぶ `ScalarField`。流体から速度を受け取る一方向の連成
 - phase field: conservative Allen-Cahn 方程式で界面を運ぶ `PhaseField`(界面の輸送だけ。表面張力など流体への反作用は未実装)
-- MPI(`using MPI` でパッケージ拡張が有効になる): `DistributedSimulation` で全体の格子を直交するブロックに分け、面を横切る分布だけを隣のランクと交換する。CPU の `TwoGrid()` と `EsotericPull()`、静止壁・動く壁、外力、スポンジ層、Smagorinsky。全体を1つの `Simulation` で進めた計算とビット単位で一致する(`scripts/21_mpi_halo_exchange.jl`)。開境界、補間bounce-back、WALE、GPU はまだ
-- 離散随伴(最適化の土台): 目的関数(運動エネルギー、流量、物体にかかる力)の、初期状態・外力・粘性についての勾配。非定常は `adjoint_gradient`、定常は `steady_adjoint`、差分との照合は `gradient_check`。CPUの `TwoGrid()`、静止壁と周期境界だけ。BGKとTRTは本体だけで動き、ほかの衝突演算子は `using Enzyme`(パッケージ拡張)で動く
+- 離散随伴(最適化の土台): 目的関数(運動エネルギー、流量、物体にかかる力)の、初期状態・外力・粘性についての勾配。非定常は `adjoint_gradient`、定常は `steady_adjoint`、差分との照合は `gradient_check`。CPUの `TwoGrid()`、静止壁、周期境界、開境界(速度流入・密度流出)。BGKとTRTは本体だけで動き、ほかの衝突演算子は `using Enzyme`(パッケージ拡張)で動く
+- トポロジー最適化: 設計変数から逆透過率への写像(密度フィルタ、Heaviside射影、Borrvall-Peterssonの補間)と感度の連鎖 `TopologyDesign`、逆透過率についての感度、制約1本のMMA、定常流れの最適化ループ `topology_optimize!`。pipe bend と double pipe を再現(`scripts/20_topology_optimization.jl`)
+- MPI(`using MPI` でパッケージ拡張が有効になる): `DistributedSimulation` で全体の格子を直交するブロックに分け、面を横切る分布だけを隣のランクと交換する。CPU の `TwoGrid()` と `EsotericPull()`、静止壁・動く壁、外力、スポンジ層、Smagorinsky。全体を1つの `Simulation` で進めた計算とビット単位で一致する(`scripts/21_mpi_halo_exchange.jl`)。開境界、補間bounce-back、WALE、多孔度(`brinkman`)、GPU はまだ
 
 検証の計算は `scripts/` にあり、実行結果つきの出力を `notebooks/` に置いています。
 

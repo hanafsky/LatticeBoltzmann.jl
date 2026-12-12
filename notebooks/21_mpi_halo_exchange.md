@@ -239,7 +239,8 @@ D3Q19 の 2 ランクが1ランクより遅いのは、負荷の高い状態で�
 CentralMoment、Cumulant)、Smagorinsky、CPU。
 
 まだ(`ArgumentError`): 開境界(法線を決める検査が窓の端で周期に折り返してしまう)、形状と補間
-bounce-back(形状の座標を窓にずらす `Grid` が要る)、WALE(隣の節点の速度の halo が要る)、GPU と
+bounce-back(形状の座標を窓にずらす `Grid` が要る)、WALE(隣の節点の速度の halo が要る)、多孔度
+`brinkman`(逆透過率の関数を全体の添字で呼ぶ仕組みと、全体で揃える判定が要る)、GPU と
 MPI の組み合わせ(issue #45)。`wall_force` も分割した計算には無い(ランクごとの和の集約が要る)。
 
 ---

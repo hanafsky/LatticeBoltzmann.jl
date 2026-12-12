@@ -9,8 +9,15 @@ JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
 KernelAbstractions = "63c18a36-062a-441e-b654-da1e3ab1ce7c"
 StaticArrays = "90137ffa-7385-5640-81b9-e52037218182"
 
+[weakdeps]
+Enzyme = "7da242da-08ed-463a-9acd-ee780be4f1d9"
+
+[extensions]
+LatticeBoltzmannEnzymeExt = "Enzyme"
+
 [compat]
 Adapt = "4"
+Enzyme = "0.13"
 JSON = "1"
 KernelAbstractions = "0.10"
 StaticArrays = "1.9"
@@ -18,7 +25,8 @@ Test = "1"
 julia = "1.10"
 
 [extras]
+Enzyme = "7da242da-08ed-463a-9acd-ee780be4f1d9"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [targets]
-test = ["Test"]
+test = ["Enzyme", "Test"]

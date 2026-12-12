@@ -31,6 +31,11 @@ function procs_choices(lat)
     return FULL ? choices : choices[1:min(2, end)]
 end
 
+# 力の総和の、全体の計算との相対差の上限。ランクごとの和を足すので加算の順が変わる。
+# 倍精度の和で、測った差は(compare の出力の「力の相対差の最大」)これより何桁も小さい
+const FORCE_RTOL = 1e-12
+const MAX_FORCE_DIFF = Ref(0.0)
+
 function compare(lat, streaming, case, collision, T, procs)
     dims = distributed_dims(lat)
     kw = (; collision, streaming, T, case.kw...)
@@ -42,8 +47,22 @@ function compare(lat, streaming, case, collision, T, procs)
         step!(dsim, n)
         u, ρ, s, f = gather(velocity, dsim), gather(density, dsim), gather(issolid, dsim),
                      gather(post_collision, dsim)
+        withforce = haskey(case, :body) && streaming isa TwoGrid
+        F = withforce ? wall_force(dsim, case.body) : nothing
+        ## どのランクも同じ力を受け取る
+        sameforce = !withforce || MPI.Allreduce(Vector(F), max, comm) == MPI.Allreduce(Vector(F), min, comm)
         rank == 0 || continue
         step!(ref, n)
+        if withforce
+            Fref = wall_force(ref, case.body)
+            rel = maximum(abs, F - Fref) / max(maximum(abs, Fref), floatmin(Float64))
+            MAX_FORCE_DIFF[] = max(MAX_FORCE_DIFF[], rel)
+            if !(rel <= FORCE_RTOL && sameforce)
+                println("力の不一致: ", nameof(typeof(lat)), " ", case.name, " ", nameof(typeof(collision)), " ",
+                        T, " procs = ", procs, " 相対差 ", rel, " ランク間で同じ ", sameforce)
+                ok = false
+            end
+        end
         uref, ρref, solid = velocity(ref), density(ref), issolid(ref)
         same = s == solid && bit_equal(u, uref) && bit_equal(ρ, ρref) &&
                bit_equal_fluid(f, post_collision(ref), solid)
@@ -60,12 +79,13 @@ end
 let total = 0, failed = 0
     t0 = time()
     for lat in (D2Q9(), D3Q19(), D3Q27()), streaming in (TwoGrid(), EsotericPull()),
-        (k, case) in enumerate(distributed_cases(lat))
+        (k, case) in applicable_cases(lat, streaming)
 
         collisions = !FULL ? (TRT(ν = 0.05),) :
                      k == 1 ? distributed_collisions(lat) : distributed_collisions(lat)[1:2]
-        types = FULL && k == 1 ? (Float64, Float32) : (Float64,)
+        types = FULL && (k == 1 || get(case, :float32, false)) ? (Float64, Float32) : (Float64,)
         for procs in procs_choices(lat), collision in collisions, T in types
+            collision_applies(case, collision) || continue
             ok = compare(lat, streaming, case, collision, T, procs)
             total += 1
             failed += !ok
@@ -83,7 +103,7 @@ let total = 0, failed = 0
     failed = MPI.Bcast(failed, 0, comm)
     if rank == 0
         println("ランク数 ", nranks, ": ", total, " 組のうち ", total - failed, " 組がビット一致 (",
-                round(time() - t0; digits = 1), " 秒)")
+                round(time() - t0; digits = 1), " 秒)、力の相対差の最大 ", MAX_FORCE_DIFF[])
     end
     MPI.Barrier(comm)
     exit(failed == 0 ? 0 : 1)

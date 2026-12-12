@@ -18,6 +18,14 @@ function node_update(walls, f, flags, ρ, u, lat, op, F, I)
     return collide(op, fl, δρ, v, lat, F)
 end
 
+# 格子と衝突演算子の組。central-moment と cumulant は、速度集合が直積の格子(D2Q9、D3Q27)だけ。
+# 緩和率を既定の 1 以外にして、高次の項が定数として消えない形で調べる。
+const CENTRAL_OPERATORS = (CentralMoment(τ = 0.8, ωb = 1.2, ωh = 0.9), Cumulant(τ = 0.8, ωb = 1.2, ωh = 0.9))
+const NODE_UPDATE_CASES = [
+    [(lat, op) for lat in (D2Q9(), D3Q19(), D3Q27()),
+                   op in (BGK(τ = 0.8), TRT(τ = 0.8), Regularized(τ = 0.8), RecursiveRegularized(τ = 0.8))]...,
+    [(lat, op) for lat in (D2Q9(), D3Q27()), op in CENTRAL_OPERATORS]...]
+
 @testset "QA" begin
     @testset "Aqua" begin
         Aqua.test_all(LatticeBoltzmann)
@@ -28,8 +36,7 @@ end
     end
 
     @testset "JET: 節点更新 $(nameof(typeof(lat))) $(nameof(typeof(op))) $T $(nameof(typeof(walls)))" for
-        lat in (D2Q9(), D3Q19(), D3Q27()),
-        op in (BGK(τ = 0.8), TRT(τ = 0.8), Regularized(τ = 0.8), RecursiveRegularized(τ = 0.8)),
+        (lat, op) in NODE_UPDATE_CASES,
         T in (Float32, Float64), walls in (StaticWalls(), MovingWalls(), OpenBoundaries())
 
         D, Q = spacedim(lat), nq(lat)
@@ -177,8 +184,9 @@ end
         allocated(sim, n) = (step!(sim, n); @allocated step!(sim, n))
         for lat in (D2Q9(), D3Q19(), D3Q27()), T in (Float32, Float64), U in (0, 0.05),
             streaming in (TwoGrid(), EsotericPull()),
-            collision in (TRT(ν = 0.1), Regularized(ν = 0.1), RecursiveRegularized(ν = 0.1))
+            collision in (TRT(ν = 0.1), Regularized(ν = 0.1), RecursiveRegularized(ν = 0.1), CENTRAL_OPERATORS...)
 
+            lat isa D3Q19 && collision in CENTRAL_OPERATORS && continue
             D = spacedim(lat)
             sim = Simulation(lat, ntuple(_ -> 8, D); collision, T, streaming,
                              solid = (I...) -> I[end] == 1,

@@ -110,6 +110,56 @@ end
         @test dρ < RTOL
     end
 
+    @testset "central-moment と cumulant $(nameof(typeof(lat))) $(nameof(typeof(op))) $(nameof(typeof(streaming)))" for
+        lat in (D2Q9(), D3Q27()),
+        op in (CentralMoment(τ = 0.7), Cumulant(τ = 0.7), Cumulant(τ = 0.7, ωb = 1.2, ωh = 0.9)),
+        streaming in (TwoGrid(), EsotericPull())
+
+        ## Regularized系と同じ配置。D3Q27 の cumulant は節点の更新がいちばん大きいカーネルになる
+        D = spacedim(lat)
+        dims = ntuple(d -> d == 1 ? 32 : 24, D)
+        cpu, gpu = both(lat, dims; nsteps = 501, collision = op, streaming,
+                        force = ntuple(d -> d == 1 ? 1e-5 : 0, D),
+                        solid = (I...) -> sum(abs2, I .- 10.5) < 4.2^2,
+                        velocity = (I...) -> ntuple(d -> 0.03f0 * sinpi((I[1] + 3d) / 16), D))
+        du, dρ = compare(cpu, gpu)
+        @test du < RTOL
+        @test dρ < RTOL
+    end
+
+    @testset "central-moment と cumulant: 開境界と補間bounce-back $(nameof(typeof(op)))" for
+        op in (CentralMoment(ν = 0.05), Cumulant(ν = 0.05))
+
+        nx, ny = 48, 22
+        wall(i, j) = j == 1 || j == ny
+        y(j) = (j - 1.5f0) / (ny - 2)
+        cpu, gpu = both(D2Q9(), (nx, ny); nsteps = 501, collision = op, solid = wall,
+                        shape = Sphere((16.3, 11.2), 3.4),
+                        velocity_bc = (i, j) -> i == 1 && !wall(i, j) ? (0.12f0 * y(j) * (1 - y(j)), 0.0f0) : nothing,
+                        density_bc = (i, j) -> i == nx && !wall(i, j) ? 1.0f0 : nothing)
+        @test gpu.open_boundaries && !isempty(gpu.qw)
+        du, dρ = compare(cpu, gpu)
+        @test du < RTOL
+        @test dρ < RTOL
+    end
+
+    @testset "central-moment と cumulant: 3次元の開境界 $(nameof(typeof(op)))" for
+        op in (CentralMoment(τ = 0.8), Cumulant(τ = 0.8))
+
+        nx, n = 24, 12
+        dims = (nx, 4, n)
+        wall(I...) = I[3] == 1 || I[3] == n
+        y(I) = (I[3] - 1.5f0) / (n - 2)
+        cpu, gpu = both(D3Q27(), dims; nsteps = 501, collision = op, solid = wall,
+                        velocity_bc = (I...) -> I[1] == 1 && !wall(I...) ?
+                                      (0.08f0 * y(I) * (1 - y(I)), 0.0f0, 0.0f0) : nothing,
+                        density_bc = (I...) -> I[1] == nx && !wall(I...) ? 1.0f0 : nothing)
+        @test cpu.open_boundaries && gpu.open_boundaries
+        du, dρ = compare(cpu, gpu)
+        @test du < RTOL
+        @test dρ < RTOL
+    end
+
     @testset "3Dの障害物まわりの流れ" begin
         ## 壁が格子に沿わない形(球)と周期境界の組み合わせ
         dims = (32, 24, 24)

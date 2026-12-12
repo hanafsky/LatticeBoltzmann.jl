@@ -13,7 +13,7 @@
 # ヤコビアンの転置で求める。`Pᵀ` は逆向きのシフトとbounce-backの転置で、手で書く。
 #
 # 対象は CPU の `Array`、`TwoGrid`、静止壁と周期境界だけ。開境界、補間bounce-back、動く壁、
-# `EsotericPull` は扱わない。
+# `EsotericPull`、スポンジ層は扱わない。
 
 # ---------------------------------------------------------------------------------------
 # 勾配チェック
@@ -511,6 +511,7 @@ function _check_adjoint(sim::Simulation)
     isempty(sim.qw) || throw(ArgumentError("随伴は補間bounce-back(shape)に対応していません"))
     sim.open_boundaries && throw(ArgumentError("随伴は開境界(velocity_bc、density_bc)に対応していません"))
     sim.moving_walls && throw(ArgumentError("随伴は動く壁に対応していません"))
+    sim.collision isa LocalViscosity && throw(ArgumentError("随伴はスポンジ層(sponge)に対応していません"))
     sim.f isa Array || throw(ArgumentError("随伴は CPU の Array でだけ使えます(GPUは未対応)"))
     return nothing
 end

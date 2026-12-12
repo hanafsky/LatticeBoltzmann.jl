@@ -40,6 +40,8 @@ struct EsotericPull <: AbstractStreaming end
   そうでなければ `nothing` を返す関数
 - `density_bc`: 密度を与える開境界。添字を受けて、境界の節点なら密度、そうでなければ
   `nothing` を返す関数。圧力は `p = (ρ - 1) / 3`
+- `sponge`: スポンジ層。添字を受けて、その節点の動粘性係数に掛ける倍率(正の数。`nothing` は1)を
+  返す関数か、倍率の配列。[`sponge_layer`](@ref) で流出の手前の層を作れる
 - `shape`: 形状。SDF(`Sphere`、`Box` などとその合成)、三角形メッシュ(`TriangleMesh`)、
   CADの形状(`read_geometry` の戻り値)。固体の節点は `solid_mask(shape, grid)` で決まり、
   `solid` と両方あれば和を取る。メッシュは3次元だけ
@@ -64,6 +66,13 @@ struct EsotericPull <: AbstractStreaming end
 法線になる。流入と流出を領域の両端に置けば、端の周期的なつながりは開境界で断ち切られる。
 開境界は外力 `force` と併用できず、開境界に接する壁は静止していなければならない。
 開境界の節点には初期場の非平衡部分を与えない。
+
+開境界には安定限界がある。境界での流速 `U` と動粘性係数 `ν` の比 `U/ν`(格子Reynolds数)が
+大きいと、境界に張り付いたモードが成長して発散する。密度を与える境界から流れが出ていく場合の限界は
+BGK で 7〜8、`Regularized` で 5〜6、TRT(`Λ = 3/16`)で約 20。TRT では速度を与える流入側にも限界があり、
+`Λ = 3/16` で 10〜14(`Λ` を小さくすると上がる)。構築時に分かる範囲で超えていれば警告が出る。
+緩和時間が 1/2 に近い計算では、開境界の近くに粘性を上げた層を置く(`sponge`)。層の中では粘性が
+変わるので、測りたい領域(物体や検査面)は層の外に置く。
 
 構築後に壁の速度を変えるには [`set_wall_velocity!`](@ref) を使う。`sim.u` を直接書き換えると、
 カーネルの選び直しと開境界の検査が行われない(静止壁だけの計算は、壁の速度を読まない
@@ -103,7 +112,7 @@ function Simulation(lattice::AbstractLattice{D,Q}, dims; collision::AbstractColl
                     streaming::AbstractStreaming = TwoGrid(),
                     force = ntuple(_ -> 0, Val(D)), solid = nothing, wall_velocity = nothing,
                     density = 1, velocity = nothing, nonequilibrium::Bool = true,
-                    velocity_bc = nothing, density_bc = nothing,
+                    velocity_bc = nothing, density_bc = nothing, sponge = nothing,
                     shape = nothing, grid = nothing,
                     interpolated::Bool = shape !== nothing) where {D,Q}
     length(dims) == D || throw(ArgumentError("dims の長さは格子の次元 $D と一致させてください"))
@@ -184,6 +193,13 @@ function Simulation(lattice::AbstractLattice{D,Q}, dims; collision::AbstractColl
     end
 
     op, F = with_precision(T, collision), SVector{D,T}(force)
+    scale = _viscosity_scale(T, sponge, sz)
+    open_boundaries && _check_open_stability(flags, u, lattice, op, scale)
+    if scale !== nothing
+        applicable(scale_viscosity, op, one(T)) || throw(ArgumentError(
+            "衝突演算子 $(nameof(typeof(op))) はスポンジ層(sponge)に対応していません"))
+        op = LocalViscosity(op, scale)
+    end
     _to_postcollision!(f, u, flags, lattice, op, F, nonequilibrium && velocity !== nothing)
     return _simulation(lattice, op, streaming, F, backend, f, flags, ρ, u, qw, moving_walls,
                        open_boundaries)
@@ -260,6 +276,76 @@ function _check_open_neighbors(flags::Array{UInt8,D}, u, lattice::AbstractLattic
     return nothing
 end
 
+# 開境界(regularized境界条件)の安定限界の目安。境界での流速 `U` と動粘性係数 `ν` の比(格子Reynolds数
+# `U/ν`)がこれを超えると、境界に張り付いたモード(境界に沿って1節点ごとに符号が変わる)が成長して
+# 発散する。一様流に小さな乱れを入れて成長率を測った値で、緩和時間にはほとんどよらない
+# (scripts/14_open_boundary_stability.jl)。`inflow` は速度を与える境界から流れが入る場合、
+# `outflow` は密度を与える境界から流れが出る場合。測っていない演算子には限界を設けない。
+# 下の関数が返すのは警告を出す目安で、測った範囲の下端かそれより少し小さい値(安全側)にしてある。
+# TRT の流入側は `6 / Λ^(1/4)`(Λ = 3/16 で 9.1、1/12 で 11.2、1/24 で 13.3)、流出側は Λ ≥ 3/16 で 18、
+# それより小さい Λ では BGK と同じ 7。
+#
+# 成長が始まる U/ν の測定値:
+#
+# | 演算子                 | inflow        | outflow |
+# |------------------------|---------------|---------|
+# | BGK                    | 30 まで安定   | 7〜8    |
+# | Regularized            | 30 まで安定   | 5〜6    |
+# | RecursiveRegularized   | 30 まで安定   | 6〜7    |
+# | TRT(Λ = 3/16)         | 10〜14        | 18〜22  |
+# | TRT(Λ = 1/12)         | 10〜15        | 9〜10   |
+# | TRT(Λ = 1/24)         | 14〜18        | 8〜10   |
+open_boundary_limits(::AbstractCollision) = (inflow = Inf, outflow = Inf)
+open_boundary_limits(::BGK) = (inflow = Inf, outflow = 7.0)
+open_boundary_limits(::Regularized) = (inflow = Inf, outflow = 5.0)
+open_boundary_limits(::RecursiveRegularized) = (inflow = Inf, outflow = 6.0)
+function open_boundary_limits(op::TRT)
+    Λ = (1 / op.ωp - 1 / 2) * (1 / op.ωm - 1 / 2)
+    return (inflow = 6 / sqrt(sqrt(Λ)), outflow = Λ >= 0.18 ? 18.0 : 7.0)
+end
+
+# 構築時に分かる範囲で、開境界の格子Reynolds数を限界と比べ、超えていれば警告する。
+# - 速度境界: その節点に与えた速度が内向き(法線との内積が正)なら、その大きさを使う。
+#   速度境界から流れが出ていく場合は調べない。
+# - 密度境界: 流れの向きも大きさも計算してみるまで分からないので、開境界の節点に与えた速度
+#   (速度境界の値と、密度境界の節点の初期速度)の最大値を、どの密度境界の節点にも当てはめる。
+#   流れが入ってくる密度境界や、流速の小さい密度境界では過大な見積もりになる。
+# `scale` はスポンジ層の粘性の倍率(無ければ `nothing`)。
+function _check_open_stability(flags::Array{UInt8,D}, u::Array{T}, lattice::AbstractLattice{D},
+                               op::AbstractCollision, scale) where {D,T}
+    limits = open_boundary_limits(op)
+    ## 限界を設けていない演算子では何も調べない(`viscosity` を持たない演算子でも通る)
+    isfinite(limits.inflow) || isfinite(limits.outflow) || return nothing
+    ν = viscosity(op)
+    c = velocities(lattice)
+    speed(I) = sqrt(sum(abs2, view(u, I, :)))
+    at(I) = scale === nothing ? one(T) : scale[I]
+    isopen(t) = t != FLUID && t != SOLID
+    umax = maximum(I -> isopen(flags[I]) ? speed(I) : zero(T), CartesianIndices(flags); init = zero(T))
+    inflow, outflow = zero(T), zero(T)
+    for I in CartesianIndices(flags)
+        t = flags[I]
+        isopen(t) || continue
+        if node_kind(t) == VELOCITY_BC
+            inward = sdot(c[node_normal(t)], node_velocity(u, I, T)) > 0
+            inward && (inflow = max(inflow, speed(I) / (ν * at(I))))
+        else
+            outflow = max(outflow, umax / (ν * at(I)))
+        end
+    end
+    if inflow > limits.inflow
+        @warn "速度を与える開境界(velocity_bc)での格子Reynolds数 |u|/ν が大きく、流入側で発散するおそれが" *
+              "あります。境界の近くで粘性を上げる(sponge)か、TRT の Λ を小さくしてください。" inflow limit =
+            limits.inflow
+    end
+    if outflow > limits.outflow
+        @warn "密度を与える開境界(density_bc)での格子Reynolds数 |u|/ν が大きく、流出側で発散するおそれが" *
+              "あります。流出の手前で粘性を上げてください(sponge = sponge_layer(...))。" outflow limit =
+            limits.outflow
+    end
+    return nothing
+end
+
 # 節点 `I` での速度の勾配 `g[a] = ∂u/∂x_a` を中心差分で求める。領域の端は周期で折り返す。
 # 差分が固体節点にかかる方向は(壁の位置が半格子ずれていて差分が合わないので)ゼロとする。
 function _velocity_gradient(u::Array{T}, flags::Array{UInt8,D}, I::CartesianIndex{D}) where {T,D}
@@ -288,16 +374,18 @@ function _to_postcollision!(f::Array{T}, u::Array{T}, flags::Array{UInt8,D},
                             lattice::AbstractLattice{D,Q}, op, F::SVector{D,T},
                             nonequilibrium::Bool) where {T,D,Q}
     c, w = velocities(lattice), weights(lattice, T)
-    ω = shear_relaxation(op)
     for I in CartesianIndices(flags)
         flags[I] == FLUID || continue
+        ## スポンジ層では節点ごとに緩和率が違う
+        opI = local_collision(op, I)
+        ω = shear_relaxation(opI)
         ρI = node_density(f, I, Val(Q))
         g = nonequilibrium ? _velocity_gradient(u, flags, I) : ntuple(_ -> zero(SVector{D,T}), Val(D))
         divu = sum(ntuple(a -> g[a][a], Val(D)))
         ## 衝突後の応力(行の組)。`g[a][b] = ∂u_b/∂x_a`
         Πo = ntuple(a -> SVector{D,T}(ntuple(b -> -(1 - ω) / ω * ρI / 3 * (g[a][b] + g[b][a]), Val(D))),
                     Val(D))
-        high = initial_higher(op, lattice, ρI, Πo, node_velocity(u, I, T))
+        high = initial_higher(opI, lattice, ρI, Πo, node_velocity(u, I, T))
         for q in 1:Q
             cgc = sum(ntuple(a -> c[q][a] * sdot(c[q], g[a]), Val(D)))
             f[I, q] += w[q] * (3 * sdot(c[q], F) / 2 - (1 - ω) / ω * 3 * ρI * (cgc - divu / 3)) + high[q]
@@ -311,6 +399,7 @@ function _simulation(lattice::L, collision::C, streaming::S, force::SVector{D,T}
                      fh::Array{T}, flagsh::Array{UInt8,D}, ρh::Array{T,D},
                      uh::Array{T}, qwh::Array{T}, moving_walls::Bool,
                      open_boundaries::Bool) where {D,Q,T,L<:AbstractLattice{D,Q},C,S,B}
+    collision = _to_backend(backend, collision)
     flags = KA.allocate(backend, UInt8, size(flagsh))
     ## ホストのメモリで走るバックエンド(CPU)では、分布の配列に余白を付けることがある
     pad = flags isa Array ? _storage_padding(lattice, size(flagsh), sizeof(T)) : ntuple(_ -> 0, Val(D))
@@ -326,9 +415,17 @@ function _simulation(lattice::L, collision::C, streaming::S, force::SVector{D,T}
     copyto!(u, uh)
     qw = KA.allocate(backend, T, size(qwh))
     isempty(qwh) || copyto!(qw, qwh)
-    return Simulation{D,Q,T,L,C,S,B,typeof(f),typeof(flags),typeof(ρ)}(
+    return Simulation{D,Q,T,L,typeof(collision),S,B,typeof(f),typeof(flags),typeof(ρ)}(
         lattice, collision, streaming, force, backend, f, ftmp, flags, ρ, u, qw, moving_walls,
         open_boundaries, 0)
+end
+
+# 衝突演算子が持つ配列(スポンジ層の倍率)をバックエンドに送る
+_to_backend(backend, op::AbstractCollision) = op
+function _to_backend(backend, lv::LocalViscosity)
+    scale = KA.allocate(backend, eltype(lv.scale), size(lv.scale))
+    copyto!(scale, lv.scale)
+    return LocalViscosity(lv.op, scale)
 end
 
 Base.size(sim::Simulation) = size(sim.flags)
@@ -336,7 +433,8 @@ Base.eltype(::Simulation{D,Q,T}) where {D,Q,T} = T
 
 function Base.show(io::IO, sim::Simulation{D,Q,T}) where {D,Q,T}
     print(io, "Simulation(", nameof(typeof(sim.lattice)), ", ", join(size(sim), "×"), ", ", T,
-          ", ", nameof(typeof(sim.collision)), ", ", nameof(typeof(sim.backend)),
+          ", ", nameof(typeof(base_collision(sim.collision))),
+          sim.collision isa LocalViscosity ? " + sponge" : "", ", ", nameof(typeof(sim.backend)),
           ", ", sim.nsteps, " steps)")
 end
 

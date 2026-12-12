@@ -110,7 +110,7 @@ end
                                 walls::StaticWalls, I::CartesianIndex{D}, par::Val) where {D,Q}
     fl = esoteric_pull(walls, f, flags, u, lat, I, par)
     δρ, v = moments(fl, lat, F)
-    fo = collide(op, fl, δρ, v, lat, F)
+    fo = collide(local_collision(op, I), fl, δρ, v, lat, F)
     esoteric_store!(f, flags, lat, I, fo, par, @inbounds(flags[I]) == FLUID)
     return nothing
 end
@@ -120,7 +120,7 @@ end
     if @inbounds(flags[I]) == FLUID
         fl = esoteric_pull(walls, f, flags, u, lat, I, par)
         δρ, v = moments(fl, lat, F)
-        esoteric_store!(f, flags, lat, I, collide(op, fl, δρ, v, lat, F), par, true)
+        esoteric_store!(f, flags, lat, I, collide(local_collision(op, I), fl, δρ, v, lat, F), par, true)
     end
     return nothing
 end
@@ -130,7 +130,7 @@ end
     t = @inbounds flags[I]
     if t != SOLID
         fl, δρ, v = node_state(esoteric_pull(walls, f, flags, u, lat, I, par), t, ρ, u, lat, F, I)
-        esoteric_store!(f, flags, lat, I, collide(op, fl, δρ, v, lat, F), par, true)
+        esoteric_store!(f, flags, lat, I, collide(local_collision(op, I), fl, δρ, v, lat, F), par, true)
     end
     return nothing
 end

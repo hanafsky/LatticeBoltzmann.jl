@@ -314,6 +314,8 @@ end
         @test_throws ArgumentError adjoint_gradient(
             Simulation(D2Q9(), (8, 8); collision = TRT(ν = 0.1), T = Float64,
                        shape = HalfSpace((0.0, 1.3), (0.0, 1.0))), obj, 2)
+        @test_throws ArgumentError adjoint_gradient(
+            Simulation(D2Q9(), (8, 8); sponge = (i, j) -> i > 6 ? 2.0 : 1.0, kwargs...), obj, 2)
         sim = Simulation(D2Q9(), (8, 8); kwargs...)
         @test_throws ArgumentError adjoint_gradient(sim, obj, -1)
         @test_throws ArgumentError adjoint_gradient(sim, obj, 0; time = :mean)

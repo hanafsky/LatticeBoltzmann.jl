@@ -16,6 +16,9 @@ const GPU = getfield(@__MODULE__, Symbol(BACKEND_NAME, "Backend"))()
 # 演算の順序はCPUとGPUで同じだが、積和の融合(FMA)の有無まではそろえられないので、
 # 一致は丸め誤差の範囲で見る。速度の代表値に対する相対差で測る。
 const RTOL = 1.0f-5
+# phase field は、法線 ∇φ/|∇φ| の向きが丸め誤差に敏感なので(界面から遠い所では勾配そのものが
+# 丸め誤差の大きさ)、CPUとGPUの差が移流拡散より大きい。
+const PHASE_TOL = 1.0f-4
 
 function both(lattice, dims; nsteps, kwargs...)
     run(backend) = step!(Simulation(lattice, dims; T = Float32, backend, kwargs...), nsteps)
@@ -309,6 +312,63 @@ end
         @test maximum(abs, φc .- φg) < RTOL
         ## 流れに運ばれて、塊が下流へずれている(下流へずれると位相は負になる)
         shift = angle(sum(φg[I] * cis(-2.0f0 * π * (I[1] - 8) / 24) for I in CartesianIndices(φg)))
+        @test shift < -0.05
+    end
+
+    @testset "phase field $(nameof(typeof(lat))) 固体 = $walls" for lat in (D2Q9(), D2Q5(), D3Q19(), D3Q7()),
+        walls in (false, true)
+
+        ## 一様でない速度場(せん断流)で界面を運ぶ。固体のある場合は、界面が壁に触れている。
+        ## 速度は壁に沿う成分だけ(最後の軸の成分はゼロ)
+        D = spacedim(lat)
+        dims = ntuple(_ -> 32, D)
+        fields = map((CPU(), GPU)) do backend
+            PhaseField(lat, dims; mobility = 0.02, width = 4, T = Float32, backend,
+                       solid = walls ? (I...) -> I[end] <= 8 : nothing,
+                       velocity = (I...) -> ntuple(d -> d == D ? 0.0f0 : 0.04f0 * sin(2.0f0 * π * I[d + 1] / 32), D),
+                       initial = (I...) -> interface_profile(8 - sqrt(sum(abs2, I .- 14.5f0)), 4))
+        end
+        @test !(fields[2].g isa Array)
+        @test fields[1].walls === fields[2].walls === Val(walls)
+        fluid = .!issolid(fields[1])
+        @test issolid(fields[2]) == issolid(fields[1])
+        φ0 = scalar(fields[2])
+        total0 = sum(Float64, φ0[fluid])
+        foreach(f -> step!(f, 500), fields)
+        φc, φg = scalar.(fields)
+        @test φg isa Array{Float32,D}
+        @test maximum(abs, φc .- φg) < PHASE_TOL
+        ## 界面は動いていて、総量は保存している
+        @test maximum(abs, φg[fluid] .- φ0[fluid]) > 0.5
+        @test abs(sum(Float64, φg[fluid]) / total0 - 1) < 1e-5
+        @test -0.01 < minimum(φg) && maximum(φg) < 1.01
+    end
+
+    @testset "流体と phase field の連成 $(nameof(typeof(lat))) $(nameof(typeof(streaming)))" for
+        lat in (D2Q9(), D3Q19()), streaming in (TwoGrid(), EsotericPull())
+
+        ## 流路の流れに滴を乗せる。固体のフラグと速度場はGPU上の配列を共有する
+        D, n = spacedim(lat), 18
+        dims = (32, ntuple(_ -> 4, D - 2)..., n)
+        pairs = map((CPU(), GPU)) do backend
+            sim = Simulation(lat, dims; T = Float32, backend, collision = TRT(ν = 0.1), streaming,
+                             force = ntuple(d -> d == 1 ? 2.0f-5 : 0, D),
+                             solid = (I...) -> I[end] == 1 || I[end] == n)
+            phase = PhaseField(sim; mobility = 0.02, width = 3,
+                               initial = (I...) -> interface_profile(5 - hypot(I[1] - 10.0f0, I[end] - 9.5f0), 3))
+            for _ in 1:400
+                step!(sim)
+                step!(phase, sim)
+            end
+            sim, phase
+        end
+        @test pairs[2][2].flags === pairs[2][1].flags
+        du, dρ = compare(pairs[1][1], pairs[2][1])
+        @test du < RTOL
+        φc, φg = scalar(pairs[1][2]), scalar(pairs[2][2])
+        @test maximum(abs, φc .- φg) < PHASE_TOL
+        ## 流れに運ばれて、滴が下流へずれている(下流へずれると位相は負になる)
+        shift = angle(sum(φg[I] * cis(-2.0f0 * π * (I[1] - 10) / 32) for I in CartesianIndices(φg)))
         @test shift < -0.05
     end
 

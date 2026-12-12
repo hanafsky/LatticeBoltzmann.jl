@@ -185,6 +185,60 @@ end
         @test dρ < RTOL
     end
 
+    @testset "スカラーの移流拡散 $(nameof(typeof(lat))) Λ = $Λ" for lat in (D2Q5(), D3Q7()),
+        Λ in (nothing, 1 / 4)
+
+        ## 与えた速度場(一様でない)と固体の障害物
+        D = spacedim(lat)
+        dims = ntuple(_ -> 24, D)
+        fields = map((CPU(), GPU)) do backend
+            ScalarField(lat, dims; κ = 0.08, Λ, T = Float32, backend, reference = 1,
+                        solid = (I...) -> sum(abs2, I .- 12.5f0) < 4.2f0^2,
+                        velocity = (I...) -> ntuple(d -> 0.05f0 * sin(2.0f0 * π * I[mod1(d + 1, D)] / 24) +
+                                                         0.03f0 * sin(2.0f0 * π * I[d] / 24), D),
+                        initial = (I...) -> 1 + 0.5f0 * sin(2.0f0 * π * I[1] / 24))
+        end
+        @test !(fields[2].g isa Array)
+        fluid = .!issolid(fields[1])
+        @test issolid(fields[2]) == issolid(fields[1])
+        φ0 = scalar(fields[2])
+        total0 = sum(Float64, φ0[fluid])
+        foreach(f -> step!(f, 500), fields)
+        φc, φg = scalar.(fields)
+        @test φg isa Array{Float32,D}
+        @test maximum(abs, φc .- φg) < RTOL
+        ## 場は変化していて、総量は保存している
+        @test maximum(abs, φg[fluid] .- φ0[fluid]) > 0.1
+        @test abs(sum(Float64, φg[fluid]) / total0 - 1) < 1e-5
+    end
+
+    @testset "流体とスカラーの連成 $(nameof(typeof(lat))) $(nameof(typeof(streaming)))" for
+        lat in (D2Q9(), D3Q19()), streaming in (TwoGrid(), EsotericPull())
+
+        ## 流路の流れにスカラーを乗せる。固体のフラグと速度場はGPU上の配列を共有する
+        D, n = spacedim(lat), 14
+        dims = (24, ntuple(_ -> 4, D - 2)..., n)
+        pairs = map((CPU(), GPU)) do backend
+            sim = Simulation(lat, dims; T = Float32, backend, collision = TRT(ν = 0.1), streaming,
+                             force = ntuple(d -> d == 1 ? 2.0f-5 : 0, D),
+                             solid = (I...) -> I[end] == 1 || I[end] == n)
+            field = ScalarField(sim; κ = 0.05, initial = (I...) -> exp(-(I[1] - 8.0f0)^2 / 8))
+            for _ in 1:400
+                step!(sim)
+                step!(field, sim)
+            end
+            sim, field
+        end
+        @test pairs[2][2].flags === pairs[2][1].flags
+        du, dρ = compare(pairs[1][1], pairs[2][1])
+        @test du < RTOL
+        φc, φg = scalar(pairs[1][2]), scalar(pairs[2][2])
+        @test maximum(abs, φc .- φg) < RTOL
+        ## 流れに運ばれて、塊が下流へずれている(下流へずれると位相は負になる)
+        shift = angle(sum(φg[I] * cis(-2.0f0 * π * (I[1] - 8) / 24) for I in CartesianIndices(φg)))
+        @test shift < -0.05
+    end
+
     @testset "Float64 を扱えないバックエンドではエラーになる" begin
         if BACKEND_NAME == "Metal"
             @test_throws Exception step!(Simulation(D2Q9(), (8, 8); collision = BGK(ν = 0.1),

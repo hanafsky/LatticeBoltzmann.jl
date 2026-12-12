@@ -242,6 +242,59 @@ end
         @test all(loc -> all(==(writers[loc][1]), get(readers, loc, Int[])), keys(writers))
     end
 
+    @testset "分布の配列の余白" begin
+        pad, crowding = LatticeBoltzmann._storage_padding, LatticeBoltzmann._stream_crowding
+        ## 面の大きさがキャッシュのウェイの倍数でなければ付けない。小さな計算にも付けない
+        @test pad(D2Q9(), (1000, 1000), 4) == (0, 0)
+        @test pad(D3Q19(), (100, 100, 100), 4) == (0, 0, 0)
+        @test pad(D2Q9(), (8, 8), 8) == (0, 0)
+        ## 2の冪の寸法では全部の流れが同じセットに重なる。余白で4本以下になる
+        for (lat, dims, s) in ((D2Q9(), (1024, 1024), 4), (D2Q9(), (1024, 1024), 8),
+                               (D3Q19(), (128, 128, 128), 4), (D3Q27(), (128, 128, 128), 8),
+                               (D3Q19(), (96, 96, 96), 4), (D2Q9(), (1000, 1024), 4))
+            p = pad(lat, dims, s)
+            @test crowding(lat, dims, s)[1] > 8
+            @test any(>(0), p) && all(in(0:4), p)
+            @test crowding(lat, dims .+ p, s)[1] <= 4
+        end
+    end
+
+    @testset "余白を付けた配列の中身" begin
+        A = rand(Float32, 3, 4, 5)
+        B = LatticeBoltzmann._padded(A, (2, 1))
+        @test size(B) == (5, 5, 5)
+        @test B[1:3, 1:4, :] == A
+        @test iszero(B[4:5, :, :]) && iszero(B[:, 5:5, :])
+        @test LatticeBoltzmann._padded(A, (0, 0)) === A
+    end
+
+    @testset "余白は結果を変えない $(nameof(typeof(lat))) $(nameof(typeof(streaming))) U = $U" for
+        (lat, dims) in ((D2Q9(), (64, 64)), (D3Q19(), (16, 16, 16))),
+        streaming in (TwoGrid(), EsotericPull()), U in (0.0, 0.05)
+
+        ## 余白が付く寸法で、余白を取り除いた配列に差し替えた計算とビット単位で一致する
+        D = spacedim(lat)
+        make() = Simulation(lat, dims; collision = TRT(τ = 0.8), T = Float32, streaming,
+            solid = (I...) -> I[end] == 1 || I[end] == dims[end] || sum(abs2, I .- 6) < 6,
+            force = ntuple(d -> d == 1 ? 1e-4 : -2e-5, D),
+            wall_velocity = (I...) -> ntuple(d -> d == 1 && I[end] == dims[end] ? U : 0.0, D),
+            velocity = (I...) -> ntuple(d -> 0.01 * cos(I[1] + d), D))
+        a, b = make(), make()
+        @test size(a.f)[1:D] != dims && size(a.f, D + 1) == nq(lat)
+        b.f = b.f[axes(b.flags)..., :]
+        isempty(b.ftmp) || (b.ftmp = b.ftmp[axes(b.flags)..., :])
+        for nsteps in (0, 1, 8)
+            step!(a, nsteps - a.nsteps)
+            step!(b, nsteps - b.nsteps)
+            @test reinterpret(UInt32, velocity(a)) == reinterpret(UInt32, velocity(b))
+            @test reinterpret(UInt32, density(a)) == reinterpret(UInt32, density(b))
+        end
+        if streaming isa TwoGrid && U == 0
+            body = (I...) -> sum(abs2, I .- 6) < 6
+            @test wall_force(a, body) == wall_force(b, body)
+        end
+    end
+
     @testset "ステップ数の検査 $(nameof(typeof(streaming)))" for streaming in (TwoGrid(), EsotericPull())
         sim = Simulation(D2Q9(), (4, 4); collision = BGK(ν = 0.1), streaming,
                          velocity = (i, j) -> (0.01 * i, 0.0))
@@ -286,4 +339,5 @@ include("interpolated.jl")
 include("vtk.jl")
 include("moving_walls.jl")
 include("mesh_links.jl")
+include("scalar.jl")
 include("regularized.jl")

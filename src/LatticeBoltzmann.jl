@@ -12,10 +12,11 @@ using StaticArrays: SVector
 
 const KA = KernelAbstractions
 
-export D2Q9, D3Q19, D3Q27, velocities, weights, opposite, nq, spacedim
+export D2Q9, D3Q19, D3Q27, D2Q5, D3Q7, velocities, weights, opposite, nq, spacedim
 export BGK, TRT, Regularized, RecursiveRegularized, viscosity
 export Simulation, step!, macroscopic!, density, velocity, issolid, wall_force, set_wall_velocity!
 export TwoGrid, EsotericPull
+export ScalarField, scalar, diffusivity
 export CPU
 
 include("lattices.jl")
@@ -25,6 +26,7 @@ include("kernels.jl")
 include("esoteric.jl")
 include("geometry/grid.jl")
 include("simulation.jl")
+include("scalar.jl")
 include("geometry/sdf.jl")
 include("geometry/stl.jl")
 include("geometry/cad.jl")

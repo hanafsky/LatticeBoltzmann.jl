@@ -5,6 +5,7 @@
 using LatticeBoltzmann
 using LatticeBoltzmann: pull, moments, collide, with_precision, SVector, StaticWalls, MovingWalls
 using LatticeBoltzmann: esoteric_step!, OpenBoundaries, open_flag
+using LatticeBoltzmann: scalar_stream_collide!, scalar_macroscopic!
 using Test
 using JET
 using Aqua
@@ -57,6 +58,57 @@ end
             @test_call esoteric_step!(f, flags, ρ, u, lat, opT, F, walls, I, par)
             esoteric_step!(f, flags, ρ, u, lat, opT, F, walls, I, par)
             @test (@allocated esoteric_step!(f, flags, ρ, u, lat, opT, F, walls, I, par)) == 0
+        end
+    end
+
+    @testset "JET: スカラーの節点更新 $(nameof(typeof(lat))) $T" for
+        lat in (D2Q5(), D3Q7(), D2Q9(), D3Q19()), T in (Float32, Float64)
+
+        D, Q = spacedim(lat), nq(lat)
+        dims = ntuple(_ -> 4, D)
+        g = rand(T, dims..., Q)
+        gnew = similar(g)
+        flags = zeros(UInt8, dims)
+        flags[1] = 0x01
+        u = rand(T, dims..., D) ./ 10
+        φ = zeros(T, dims)
+        ωs, ωa, φ₀ = T(0.7), T(1.6), T(1)
+        I = CartesianIndex(ntuple(_ -> 2, D))
+
+        @test_opt scalar_stream_collide!(gnew, g, flags, u, lat, ωs, ωa, φ₀, I)
+        @test_call scalar_stream_collide!(gnew, g, flags, u, lat, ωs, ωa, φ₀, I)
+        scalar_stream_collide!(gnew, g, flags, u, lat, ωs, ωa, φ₀, I)
+        @test (@allocated scalar_stream_collide!(gnew, g, flags, u, lat, ωs, ωa, φ₀, I)) == 0
+        @test_opt scalar_macroscopic!(φ, g, φ₀, lat, I)
+        @test_call scalar_macroscopic!(φ, g, φ₀, lat, I)
+        scalar_macroscopic!(φ, g, φ₀, lat, I)
+        @test (@allocated scalar_macroscopic!(φ, g, φ₀, lat, I)) == 0
+    end
+
+    @testset "ScalarField の step! のアロケーション" begin
+        allocated(args...) = (step!(args...); @allocated step!(args...))
+        for (lat, fluid) in ((D2Q5(), D2Q9()), (D3Q7(), D3Q19())), T in (Float32, Float64),
+            Λ in (nothing, 1 / 4)
+
+            D = spacedim(lat)
+            dims = ntuple(_ -> 8, D)
+            solid = (I...) -> I[end] == 1
+            field = ScalarField(lat, dims; κ = 0.1, Λ, T, solid, velocity = ntuple(_ -> 0.02, D),
+                                initial = (I...) -> I[1] / 8)
+            allocated(field, 9)
+            @test allocated(field, 9) == 0
+            ## 速度場を配列で渡す形
+            allocated(field, field.u, 3)
+            @test allocated(field, field.u, 3) == 0
+            ## 流体の計算から速度を受け取る形
+            for streaming in (TwoGrid(), EsotericPull())
+                sim = Simulation(fluid, dims; collision = TRT(ν = 0.1), T, solid, streaming,
+                                 force = ntuple(d -> d == 1 ? 1e-5 : 0, D))
+                coupled = ScalarField(sim; κ = 0.1, Λ, initial = (I...) -> I[1] / 8)
+                step!(sim)
+                allocated(coupled, sim)
+                @test allocated(coupled, sim) == 0
+            end
         end
     end
 

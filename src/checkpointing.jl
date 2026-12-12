@@ -53,6 +53,8 @@ function checkpoint_schedule(c::Symbol, nsteps::Integer)
     c === :auto && return UniformCheckpoints(max(1, round(Int, sqrt(nsteps))))
     throw(ArgumentError("checkpoints は :all、:auto、正の整数、BinomialCheckpoints(s) のどれかにしてください: :$c"))
 end
+checkpoint_schedule(b::Bool, nsteps::Integer) = throw(ArgumentError(
+    "checkpoints は :all、:auto、正の整数、BinomialCheckpoints(s) のどれかにしてください: $b"))
 function checkpoint_schedule(k::Integer, nsteps::Integer)
     k >= 1 || throw(ArgumentError("checkpoints(保存の間隔)は1以上にしてください: $k"))
     return UniformCheckpoints(Int(k))
@@ -191,7 +193,7 @@ function _reverse_sweep!(sched::BinomialCheckpoints, f0, N::Int, step!::S, onfor
 end
 
 # f^a から n ステップ進めた状態を、新しい(テープの)配列に作る。f^a は書き換えない。
-function _advance!(tape::StateTape, frontier, fa, a::Int, n::Int, step!, onforward)
+function _advance!(tape::StateTape, frontier, fa, a::Int, n::Int, step!::S, onforward::O) where {S,O}
     cur = fa
     for j in 1:n
         dst = _take!(tape)
@@ -208,16 +210,29 @@ end
 
 # 区間 [a, b) を逆向きに処理する(n = b-1, …, a の順に onreverse)。f^a は持っているチェックポイントで、
 # s はそれを含めて使ってよいスナップショットの数。b = N の区間では、最初に f^N も処理する。
-function _binomial!(tape::StateTape, frontier, fa, a::Int, b::Int, N::Int, s::Int, step!, onforward,
-                    onreverse)
+function _binomial!(tape::StateTape, frontier, fa, a::Int, b::Int, N::Int, s::Int, step!::S, onforward::O,
+                    onreverse::R) where {S,O,R}
     l = b - a
-    if l == 1
+    if l <= s + 1
+        ## 区間の状態を全部持てる(f^{a+1} … f^{b-2} をチェックポイント、f^{b-1} を作業用に)。
+        ## binomial_split が m = 1 を選び続ける場合と同じステップ数で、再帰が深くならない
+        states = [fa]
+        for n in a+1:b-1
+            push!(states, _advance!(tape, frontier, states[end], n - 1, 1, step!, onforward))
+            n < b - 1 && _hold!(tape)
+        end
         if b == N
-            fN = _advance!(tape, frontier, fa, a, 1, step!, onforward)
+            fN = _advance!(tape, frontier, states[end], b - 1, 1, step!, onforward)
             onreverse(N, fN)
             _give!(tape, fN)
         end
-        onreverse(a, fa)
+        for n in b-1:-1:a
+            onreverse(n, states[n-a+1])
+            if n > a
+                _give!(tape, states[n-a+1])
+                n < b - 1 && _unhold!(tape)
+            end
+        end
     elseif s == 1
         ## スナップショットが始めの状態だけ: 毎回 f^a から進め直す
         for n in b-1:-1:a+1

@@ -84,6 +84,7 @@ same_gradient(a, b) = all(getfield(a, k) == getfield(b, k) for k in GRAD_FIELDS)
         @test_throws ArgumentError checkpoint_schedule(:some, 100)
         @test_throws ArgumentError checkpoint_schedule(1.5, 100)
         @test_throws ArgumentError BinomialCheckpoints(0)
+        @test_throws ArgumentError checkpoint_schedule(true, 100)
     end
 
     @testset "一様: 各ステップを1回ずつ逆向きに処理する(N = $N, k = $k)" for N in (0, 1, 2, 7, 12, 30),
@@ -115,6 +116,14 @@ same_gradient(a, b) = all(getfield(a, k) == getfield(b, k) for k in GRAD_FIELDS)
             @test tape.steps == p[N, s] + 1
         end
         @test all(1 <= binomial_split(l, s) <= l - 1 for l in 2:200, s in 2:10)
+    end
+
+    @testset "binomial: 長い展開と多いスナップショット(再帰の深さ)" begin
+        for (N, s) in ((20_000, 19_999), (20_000, 20_000), (20_000, 5_000), (20_000, 2))
+            forward, reverse, tape = toy_sweep(BinomialCheckpoints(s), N)
+            @test forward == 0:N && reverse == N:-1:0
+            @test tape.peak_held <= s
+        end
     end
 
     D2 = D2Q9()
@@ -152,6 +161,20 @@ same_gradient(a, b) = all(getfield(a, k) == getfield(b, k) for k in GRAD_FIELDS)
             @test same_gradient(adjoint_gradient(sim, obj, M; kw..., checkpoints = c),
                                 adjoint_gradient(sim, obj, M; kw...))
         end
+    end
+
+    @testset "固体節点に値のある初期状態(書き換えない)" begin
+        sim = channel(force = (2e-5, 0.0))
+        f0 = _initial_state(sim, nothing)
+        for I in CartesianIndices(sim.flags)
+            sim.flags[I] == LatticeBoltzmann.SOLID && (f0[I, :] .= 0.3)
+        end
+        f0copy = copy(f0)
+        full = adjoint_gradient(sim, KineticEnergy(), 11; initial = f0)
+        for c in (3, :auto, BinomialCheckpoints(2))
+            @test same_gradient(adjoint_gradient(sim, KineticEnergy(), 11; initial = f0, checkpoints = c), full)
+        end
+        @test f0 == f0copy
     end
 
     @testset "全保存の参照実装と一致" begin
@@ -213,6 +236,22 @@ same_gradient(a, b) = all(getfield(a, k) == getfield(b, k) for k in GRAD_FIELDS)
         obj0 = VelocityMisfit([targets[2], targets[1]], [0, 3])
         r0 = adjoint_gradient(sim, obj0, 3; checkpoints = 2)
         @test r0.value ≈ forward_objective(sim, obj0, 3)
+        @test same_gradient(r0, adjoint_gradient(sim, obj0, 3))
+        Jf(θ) = forward_objective(sim, obj0, 3; initial = θ)
+        @test minimum(gradient_check(Jf, f0, r0.initial).relative_error) < 1e-7
+        ## 最後の観測が N より前(λ^N = 0 から始まる)
+        obj1 = VelocityMisfit(targets[1:2], times[1:2])
+        J1(ν) = forward_objective(sim, obj1, N; collision = BGK(; ν))
+        r1 = adjoint_gradient(sim, obj1, N; checkpoints = 4)
+        @test same_gradient(r1, adjoint_gradient(sim, obj1, N))
+        @test minimum(gradient_check(J1, ν0, r1.viscosity).relative_error) < 1e-7
+        ## region つき
+        region = [i <= 6 for i in 1:12, j in 1:10]
+        obj2 = VelocityMisfit(targets, times; region)
+        J2(ν) = forward_objective(sim, obj2, N; collision = BGK(; ν))
+        r2 = adjoint_gradient(sim, obj2, N; checkpoints = BinomialCheckpoints(3))
+        @test minimum(gradient_check(J2, ν0, r2.viscosity).relative_error) < 1e-7
+        @test_throws ArgumentError steady_adjoint(sim, obj)
         ## 誤った指定
         @test_throws ArgumentError VelocityMisfit(targets, [1, 2])
         @test_throws ArgumentError VelocityMisfit(targets, [3, 3, 4])

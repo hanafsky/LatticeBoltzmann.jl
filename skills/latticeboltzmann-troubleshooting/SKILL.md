@@ -36,10 +36,11 @@ metadata:
 5. 解像できない高 Re を承知で走らせるなら `Smagorinsky(op)` / `WALE(op)`。ただし `WALE(TRT)` は
    double shear layer の発散を止められなかった(notebooks/19)。
 
-6. **気液二相流(`TwoPhase`)**: 密度比 1000 の上昇気泡で発散した設定は、`collision = :bgk`、
-   移動度 0.002、界面幅 3、液体の動粘性係数 0.0005 以下(notebooks/18)。既定の `:regularized` と
-   `:dynamic`、界面幅 4〜5、移動度 0.02〜0.1、動粘性係数 0.002 以上に戻す。重力があるなら初期の
-   `pressure` に静水圧を入れ、軽い相の圧力が界面の近くでゼロに近くなるように基準を選ぶ。
+6. **気液二相流(`TwoPhase`)**: 既定の `:regularized` と `:dynamic`、界面幅 4〜5、移動度 0.02〜0.1、
+   動粘性係数 0.002 以上に戻す。重力があるなら初期の `pressure` に静水圧を入れる。密度が違い粘性が
+   小さい速い流れ(流速 0.05 以上)で発散するなら、既定で入る体積粘性(`bulk_relaxation = :auto` → 1)
+   が原因のことがある。`:trt` なら `:regularized` にし、流速を下げる(notebooks/23)。
+   `bulk_relaxation = nothing` にすると、密度が違うとき界面の音波が増幅するので勧めない。
 
 発散を止めることと解が正しいことは別。走り切ったら、渦度の最大値や総エネルギーを
 別の演算子・細かい格子と比べる。
@@ -60,10 +61,10 @@ metadata:
 - **力の評価**: `wall_force` の `body` に壁や開境界に近い節点が入っていないか。
 - **乱流モデル**: Smagorinsky は層流のせん断流でも渦粘性を出して放物線からずらす。層流で使わない
   (要るなら WALE)。
-- **気液二相流(`TwoPhase`)**: 密度比が大きいと、結果が圧力の基準(初期の `pressure` に足す定数)に
-  依存する(issue #76、未解決)。密度比 1000 の上昇気泡で、基準を領域の幅ぶんの静水圧だけ動かすと
-  重心の高さが約3%変わった(notebooks/18)。Laplace 則の圧力差は界面幅 4 で 1〜7% 小さい。層状の
-  せん断流れは `interpolation = :harmonic` にする。詳細は
+- **気液二相流(`TwoPhase`)**: 既定の設定では、結果は圧力の基準(初期の `pressure` に足す定数)に
+  よらない(issue #76、notebooks/23)。基準で結果が変わるなら `pressure_coupling = :force` や
+  `bulk_relaxation = nothing`(PR #75 までの形)を渡していないか確かめる。Laplace 則の圧力差は
+  界面幅 4 で数% 小さい。層状のせん断流れは `interpolation = :harmonic` にする。詳細は
   latticeboltzmann-simulation-setup/references/two-phase.md。
 
 ## 遅い

@@ -87,13 +87,52 @@ end
             ## 加速度: 表面張力 + 重力 + 圧力の補正 + 粘性の補正(補正を除いた速度 u0 で評価)
             a0 = (twophase_chemical_potential(prm, φ, Δφ) / ρ) * ∇φ + prm.gravity - (pl / 3) * Gp
             u0 = j + a0 / 2
-            @test all(isapprox.(a, a0 - (1 - ωl / 2) * ((S .- u0 * u0') * Gμ); rtol = 1e3 * eps(T)))
+            ## 既定の regularized はトレースを ωb = 1 で緩和するので、トレースの部分の係数は 1 - 1/2
+            S0 = S .- u0 * u0'
+            trS0 = sum(S0[d, d] for d in 1:D) / D
+            Id = [T(a == b) for a in 1:D, b in 1:D]
+            Sμ = (1 - ωl / 2) * (S0 - trS0 * Id) + (1 - T(1) / 2) * trS0 * Id
+            @test all(isapprox.(a, a0 - Sμ * Gμ; rtol = 1e3 * eps(T)))
             out = twophase_collide(prm.collision, gl, pl, v, ωl, a, Π, lat)
             @test sum(out) ≈ pl atol = 20 * eps(T)
             @test all(isapprox.(sum(out[q] * c[q] for q in 1:Q), j + a; atol = 20 * eps(T)))
             Πo = [sum(out[q] * c[q][a] * c[q][b] for q in 1:Q) - (a == b) * pl / 3 - v[a] * v[b]
                   for a in 1:D, b in 1:D]
-            @test all(isapprox.(Πo, [(1 - ωl) * Π[a][b] for a in 1:D, b in 1:D]; atol = 50 * eps(T)))
+            ## regularized(既定)はトレースを bulk_relaxation(既定 1)で緩和する
+            ωb = T(1)
+            tr = sum(Π[a][a] for a in 1:D) / D
+            @test all(isapprox.(Πo, [(1 - ωl) * (Π[a][b] - (a == b) * tr) + (1 - ωb) * (a == b) * tr
+                                     for a in 1:D, b in 1:D]; atol = 50 * eps(T)))
+        end
+        ## トレースを別に緩和しない regularized(bulk_relaxation = nothing)は応力全体を 1 - ω 倍にする
+        let prm = TwoPhase(D == 2 ? D2Q9() : D3Q19(), ntuple(_ -> 4, D); density = (100, 1), viscosity = (0.02, 0.2),
+                           surface_tension = 0.01, width = 4, mobility = 0.02, T, bulk_relaxation = nothing).parameters
+            @test prm.collision === TwoPhaseRegularized()
+            gl = ntuple(q -> geq[q] + T(0.01) * w[q] * sin(T(3q)), Val(Q))
+            pl = sum(gl)
+            v = sum(gl[q] * c[q] for q in 1:Q)
+            Π = ntuple(a -> SVector{D,T}(ntuple(b -> sum(gl[q] * c[q][a] * c[q][b] for q in 1:Q) -
+                                                     (a == b) * pl / 3 - v[a] * v[b], Val(D))), Val(D))
+            out = twophase_collide(prm.collision, gl, pl, v, ω, zero(acc), Π, lat)
+            Πo = [sum(out[q] * c[q][a] * c[q][b] for q in 1:Q) - (a == b) * pl / 3 - v[a] * v[b]
+                  for a in 1:D, b in 1:D]
+            @test all(isapprox.(Πo, [(1 - ω) * Π[a][b] for a in 1:D, b in 1:D]; atol = 50 * eps(T)))
+            ## トレースのない応力では bulk_relaxation によらない
+            Πd = ntuple(a -> SVector{D,T}(ntuple(b -> a == b ? T(0) : T(1e-3) * (a + b), Val(D))), Val(D))
+            @test all(isapprox.(twophase_collide(TwoPhaseRegularized(T(1)), gl, pl, v, ω, acc, Πd, lat),
+                                twophase_collide(TwoPhaseRegularized(), gl, pl, v, ω, acc, Πd, lat); atol = 20 * eps(T)))
+            ## BGK と TRT でもトレースだけが ωb で緩和され、0次・1次のモーメントは変わらない
+            ωb = T(0.8)
+            tr = sum(Π[a][a] for a in 1:D) / D
+            for (opb, op0) in ((TwoPhaseBGK(ωb), TwoPhaseBGK()),
+                               (TwoPhaseTRT{T,T}(T(3) / 16, ωb), TwoPhaseTRT{T}(T(3) / 16)))
+                ob = twophase_collide(opb, gl, pl, v, ω, acc, Π, lat)
+                o0 = twophase_collide(op0, gl, pl, v, ω, acc, Π, lat)
+                @test sum(ob) ≈ sum(o0) atol = 20 * eps(T)
+                @test all(isapprox.(sum(ob[q] * c[q] for q in 1:Q), sum(o0[q] * c[q] for q in 1:Q); atol = 20 * eps(T)))
+                dΠ = [sum((ob[q] - o0[q]) * c[q][a] * c[q][b] for q in 1:Q) for a in 1:D, b in 1:D]
+                @test all(isapprox.(dΠ, [(a == b) * (ω - ωb) * tr for a in 1:D, b in 1:D]; atol = 50 * eps(T)))
+            end
         end
         ## Λ = (1/ω - 1/2)² の TRT は BGK と同じ
         gl = ntuple(q -> geq[q] + T(0.01) * w[q] * cos(T(q)), Val(Q))
@@ -112,9 +151,13 @@ end
         dims = ntuple(_ -> 6, D)
         flags = zeros(UInt8, dims)
         I = CartesianIndex(ntuple(_ -> 3, D))
-        make(dg) = TwoPhase(D == 2 ? D2Q9() : D3Q19(), dims; density = (50, 1), viscosity = (0.1, 0.1),
-                            surface_tension = 1e-3, width = 4, mobility = 0.02, T, density_gradient = dg).parameters
+        make(dg; pc = :force) = TwoPhase(D == 2 ? D2Q9() : D3Q19(), dims; density = (50, 1), viscosity = (0.1, 0.1),
+                                         surface_tension = 1e-3, width = 4, mobility = 0.02, T, density_gradient = dg,
+                                         pressure_coupling = pc).parameters
+        ## 圧力の補正の力 `Gp` を使うのは :force だけ。既定(:invariant)ではゼロ
         prm, prmlin = make(:log), make(:linear)
+        @test all(iszero, twophase_derivatives(T[T(0.3) + T(0.02) * J[1] for J in CartesianIndices(dims)], flags, st,
+                                               I, Val(true), make(:log; pc = :invariant))[4])
         ## 1次式: 勾配は厳密、∇² はゼロ
         a = ntuple(d -> T(0.02) * d, D)
         linear = T[T(0.3) + sum(a .* (Tuple(J) .- 3)) for J in CartesianIndices(dims)]
@@ -234,6 +277,24 @@ end
         @test_throws ArgumentError TwoPhase(D2Q9(), (8, 6); kw..., collision = :mrt)
         @test_throws ArgumentError TwoPhase(D2Q9(), (8, 6); kw..., Λ = 0)
         @test_throws ArgumentError TwoPhase(D2Q9(), (8, 6); kw..., density_gradient = :exact)
+        @test_throws ArgumentError TwoPhase(D2Q9(), (8, 6); kw..., pressure_coupling = :exact)
+        @test_throws ArgumentError TwoPhase(D2Q9(), (8, 6); kw..., bulk_relaxation = 2)
+        @test_throws ArgumentError TwoPhase(D2Q9(), (8, 6); kw..., bulk_relaxation = 0)
+        @test_throws ArgumentError TwoPhase(D2Q9(), (8, 6); kw..., bulk_relaxation = prevfloat(2.0))   ## Float32 で 2
+        @test TwoPhase(D2Q9(), (8, 6); kw..., bulk_relaxation = nothing).parameters.collision === TwoPhaseRegularized()
+        @test tp.parameters.coupling === LatticeBoltzmann.InvariantPressure()
+        ## bulk_relaxation = :auto(既定): 置き換える扱いで密度が違うときだけ 1
+        @test tp.parameters.collision === (kw.density[1] != kw.density[2] ? TwoPhaseRegularized(1.0f0) :
+                                           TwoPhaseRegularized())
+        @test TwoPhase(D2Q9(), (8, 6); kw..., density = (10, 1)).parameters.collision === TwoPhaseRegularized(1.0f0)
+        @test TwoPhase(D2Q9(), (8, 6); kw..., density = (2, 2)).parameters.collision === TwoPhaseRegularized()
+        @test TwoPhase(D2Q9(), (8, 6); kw..., density = (10, 1), pressure_coupling = :force).parameters.collision ===
+              TwoPhaseRegularized()
+        @test TwoPhase(D2Q9(), (8, 6); kw..., density = (10, 1), collision = :trt, bulk_relaxation = 0.7).parameters.collision ===
+              TwoPhaseTRT{Float32,Float32}(3.0f0 / 16, 0.7f0)
+        for pc in (:invariant, :sender, :transport, :force, :force_reciprocal)
+            @test TwoPhase(D2Q9(), (8, 6); kw..., pressure_coupling = pc) isa TwoPhase
+        end
         ## 緩和率は界面の中でも (0, 2) に入ること。`:harmonic` は界面の中で動粘性係数が両相より小さくなり、
         ## 単精度では緩和率が 2 に丸まる組がある
         thin = (; kw..., density = (1000, 1), viscosity = (1e-7, 1e-7))
@@ -282,9 +343,9 @@ end
         step!(tp, 6000)
         φ, p, u = scalar(tp), pressure(tp), tp_speed(tp)
         @test all(isfinite, u)
-        ## 内外の圧力差は σ/R。W = 4 では差分の誤差で 6〜9% 小さい
+        ## 内外の圧力差は σ/R。W = 4 では差分の誤差で 1.5〜9% 小さい
         Δp = p[N÷2, N÷2] - p[1, 1]
-        @test -0.12 < Δp / (1e-3 / R) - 1 < -0.02
+        @test -0.12 < Δp / (1e-3 / R) - 1 < -0.01
         ## 圧力は各相の中で一様
         @test maximum(p[φ .> 0.999]) - minimum(p[φ .> 0.999]) < 0.02 * Δp
         @test maximum(p[φ .< 0.001]) - minimum(p[φ .< 0.001]) < 0.02 * Δp
@@ -398,36 +459,89 @@ end
         @test rise(4) < -1e-5
     end
 
-    @testset "圧力の基準" begin
-        W = 6
-        flat(p0; ρ = (10, 1)) = TwoPhase(D2Q9(), (48, 4); density = ρ, viscosity = (0.1, 0.1), surface_tension = 0,
-                                         width = W, mobility = 0.02, T = Float64, pressure = p0,
-                                         phase = (i, j) -> interface_profile(12 - abs(i - 24.5), W))
-        ## 一様な圧力の静止状態。流れは残らないが、圧力は厳密には一様に保たれない(p* = p/(ρ c_s²) の
-        ## 勾配と圧力の補正の打ち消しが差分では厳密でない)。密度比 10、W = 6 でずれは数%
-        tp = flat(1e-3)
-        @test all(pressure(tp) .≈ 1e-3)
-        step!(tp, 5000)
-        @test maximum(tp_speed(tp)) < 1e-7
-        p = pressure(tp)
-        @test 0.95 < p[24, 2] / p[1, 2] < 1
-        @test 0.98 < p[1, 2] / 1e-3 < 1.03
-        ## 圧力の大きさに比例する(圧力について線形)
-        tp2 = flat(1e-2)
-        step!(tp2, 5000)
-        @test pressure(tp2)[24, 2] / pressure(tp2)[1, 2] ≈ p[24, 2] / p[1, 2] rtol = 1e-3
-        ## 流体を最後に進めたときの密度を持っている
-        @test Array(tp.ρ) ≈ density(tp)
-        ## 動く界面: 一様な圧力 p₀ のもとで並進する滴。節点の密度が変わっても圧力 p = p* ρ c_s² が
-        ## 変わらないように p* を直しているので、速度の乱れは p₀/ρ の大きさで収まる
-        N, R, U, p0 = 32, 8, 0.05, 1e-3
-        drop = TwoPhase(D2Q9(), (N, N); density = (1000, 1), viscosity = (0.1, 0.1), surface_tension = 1e-3,
-                        width = 4, mobility = 0.02, T = Float64, velocity = (U, U), pressure = p0,
-                        phase = (i, j) -> interface_profile(R - hypot(i - 16.5, j - 16.5), 4))
-        φ0 = scalar(drop)
-        step!(drop, round(Int, N / U))
-        @test maximum(abs, velocity(drop) .- U) / U < 0.05
-        @test sqrt(sum(abs2, scalar(drop) .- φ0) / sum(abs2, φ0)) < 0.05
+    @testset "届いた分布の圧力の部分の置き換え" begin
+        ## twophase_pull: 圧力の部分を除いた分布(送り手 K。上流が固体なら自分の反対向き)に
+        ## w_q [P_I/ρ_I' + κ (P_K - P_I)] を足す。P = p* ρ は前のステップ、密度 ρ' は新しい時刻
+        lat = D2Q9()
+        c, w = velocities(lat), weights(lat, Float64)
+        for (pc, κf) in ((:invariant, (ρI, ρK) -> 2 / (ρI + ρK)), (:sender, (ρI, ρK) -> 1 / ρK),
+                         (:transport, (ρI, ρK) -> 1 / ρI))
+            tp = TwoPhase(lat, (5, 6); density = (50, 2), viscosity = (0.1, 0.1), surface_tension = 1e-3, width = 4,
+                          mobility = 0.02, T = Float64, solid = (i, j) -> j == 1, pressure_coupling = pc)
+            prm, flags = tp.parameters, tp.phase.flags
+            g = [sin(1.0 * k) for k in 1:length(tp.g)]
+            g = reshape(g, size(tp.g))
+            P = reshape([0.01 * cos(0.7 * k) for k in 1:30], 5, 6)
+            ρold = fill(NaN, 5, 6)   ## 置き換える扱いは前のステップの密度を使わない
+            φnew = reshape([abs(cos(0.45 * k)) for k in 1:30], 5, 6)
+            for I in (CartesianIndex(3, 4), CartesianIndex(2, 2))   ## 内部と、壁に接した節点
+                ρI = twophase_density(prm, φnew[I])
+                ## 隣の密度は差分の経路から受け取る(差分の格子と流体の格子が同じとき)。φ から求めた値と比べる
+                ρn = twophase_derivatives(φnew, flags, lat, I, Val(true), prm)[5]
+                gl = LatticeBoltzmann.twophase_pull(prm.coupling, g, P, ρold, ρn, φnew, flags, ρI, lat, lat, I, prm)
+                ## 差分の格子が違う(D2Q5 の差分)ときは φ を読む経路
+                gl5 = LatticeBoltzmann.twophase_pull(prm.coupling, g, P, ρold, ntuple(_ -> NaN, 5), φnew, flags, ρI,
+                                                     lat, D2Q5(), I, prm)
+                PI = P[I]
+                for q in 1:9
+                    J = CartesianIndex(mod1(I[1] - c[q][1], 5), mod1(I[2] - c[q][2], 6))
+                    solidJ = flags[J] == LatticeBoltzmann.SOLID
+                    K = solidJ ? I : J
+                    hq = solidJ ? g[I, LatticeBoltzmann.opposite(q)] : g[J, q]
+                    π = PI / ρI + κf(ρI, twophase_density(prm, φnew[K])) * (P[K] - PI)
+                    @test gl[q] ≈ hq + w[q] * π rtol = 1e-10 atol = 1e-13
+                    @test gl5[q] ≈ hq + w[q] * π rtol = 1e-10 atol = 1e-13
+                end
+            end
+        end
+    end
+
+    @testset "圧力の基準(issue #76)" begin
+        ## 圧力に一様な定数 p₀ を足しても、速度と界面は丸め誤差しか変わらない(既定の :invariant)
+        W = 4
+        flat(p0; ρ = (1000, 1), kw...) = TwoPhase(D2Q9(), (48, 4); density = ρ, viscosity = (0.1, 0.1),
+                                                  surface_tension = 1e-3, width = W, mobility = 0.02, T = Float64,
+                                                  pressure = p0, phase = (i, j) -> interface_profile(12 - abs(i - 24.5), W),
+                                                  kw...)
+        a, b = flat(0.0), flat(1e-2)
+        @test all(pressure(b) .- pressure(a) .≈ 1e-2)
+        step!(a, 3000)
+        step!(b, 3000)
+        @test maximum(abs, velocity(a) .- velocity(b)) < 1e-15
+        @test maximum(abs, scalar(a) .- scalar(b)) < 1e-12
+        ## 足した定数は各相でそのまま残る(重い相と軽い相で同じ)
+        Δp = pressure(b) .- pressure(a)
+        @test all(x -> isapprox(x, 1e-2; rtol = 1e-10), Δp)
+        ## 分布は圧力の部分を除いて持つ: 一様な基準の差は分布に現れない
+        @test maximum(abs, Array(a.g) .- Array(b.g)) < 1e-15
+        ## 論文の形(:force)は基準に依存する: 重い相の圧力が軽い相の定数倍に落ち着く
+        c, d = flat(0.0; pressure_coupling = :force), flat(1e-2; pressure_coupling = :force)
+        step!(c, 3000)
+        step!(d, 3000)
+        Δf = pressure(d) .- pressure(c)
+        @test Δf[24, 2] / Δf[1, 2] < 0.5
+        @test maximum(abs, velocity(c) .- velocity(d)) > 1e-9
+        ## 動く界面: 並進する密度比 1000 の滴(節点の密度が変わる)。壁と重力のある領域で、
+        ## 静水圧の基準を変えても同じ
+        drop(p0; kw...) = TwoPhase(D2Q9(), (32, 34); density = (1000, 1), viscosity = (0.02, 0.1),
+                                   surface_tension = 1e-3, width = 4, mobility = 0.02, T = Float64,
+                                   velocity = (0.04, 0), gravity = (0, -1e-6), solid = (i, j) -> j == 1 || j == 34,
+                                   pressure = (i, j) -> 1e-3 * (34 - j) + p0,
+                                   phase = (i, j) -> interface_profile(8 - hypot(i - 16.5, j - 17.5), 4), kw...)
+        for coll in (:regularized, :trt)
+            e, f = drop(0.0; collision = coll), drop(0.05; collision = coll)
+            step!(e, 800)
+            step!(f, 800)
+            @test all(isfinite, velocity(e))
+            @test maximum(abs, velocity(e) .- velocity(f)) < 1e-13
+            ## φ は、ほぼゼロの遠方で phase field の鋭くする項(∇φ/|∇φ|)が丸め誤差を拡大する
+            @test maximum(abs, scalar(e) .- scalar(f)) < 1e-7
+        end
+        ## 単精度でも、差は単精度の丸め誤差の大きさ
+        g32, h32 = drop(0.0; T = Float32), drop(0.05; T = Float32)
+        step!(g32, 800)
+        step!(h32, 800)
+        @test maximum(abs, velocity(g32) .- velocity(h32)) < 1e-6
     end
 
     @testset "壁に乗った滴(接触角 90°)" begin

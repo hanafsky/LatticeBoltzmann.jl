@@ -1,0 +1,493 @@
+# # 二相流: 圧力の基準への依存(issue #76)
+#
+# `TwoPhase`(scripts/18_two_phase_flow.jl)で、密度比が大きいと、初期の圧力に足す定数(圧力の基準)で
+# 結果が変わっていた。圧力 `p → p + p₀` は非圧縮の流れでは何も変えないはずなので、これは離散化の誤差。
+# ここでは原因を切り分け、対策を比べ、採用した形を既存の検証で確かめる。
+#
+# 断りのない限り Float64、D2Q9、`W = 4`、`M = 0.02`、衝突は regularized、粘性の補間は `:dynamic`。
+# 同じマシンで他の計算も走っているので、速さは目安。
+#
+# ## 比べる形
+#
+# 分布のモーメントは密度で割った圧力 `p* = p/(ρ c_s²)` と速度 `u`(Fakhari ら, PRE 96, 053301 (2017))。
+# 節点 `I` に送り手 `J` から届く分布の圧力の部分は `w_q p*_J` で、送り手の密度で割ってある。
+# `TwoPhase` のキーワード `pressure_coupling` で、これの扱いを選ぶ:
+#
+# - `:force`(PR #75 までの既定): 届いた分布をそのまま使い、圧力の補正 `F_p = -p* c_s² ∇ρ` を力で
+#   入れる(`∇ρ/ρ` は密度の差分を密度で割る)。節点の密度が変わったら `p*` を密度の比で直す
+# - `:force_reciprocal`: `:force` の `∇ρ/ρ` を `-ρ ∇(1/ρ)` の差分にしたもの
+# - 残りの3つは、届いた分布の圧力の部分を `w_q [p_I/(ρ_I c_s²) + κ (p_J - p_I)/c_s²]` に置き換え、
+#   `F_p` は使わない。一様な `p₀` を足しても各方向に `w_q p₀/(ρ_I c_s²)`(平衡分布の圧力の部分)が
+#   足されるだけなので、streaming と衝突を通して厳密に(丸め誤差まで)基準によらない
+#   - `:transport`: `κ = 1/ρ_I`(圧力 `p` そのものを流す)
+#   - `:sender`: `κ = 1/ρ_J`(圧力の差を送り手の密度で割る)
+#   - `:invariant`(この PR の既定): `κ = 2/(ρ_I + ρ_J)`(リンクの中点の密度で割る)
+#
+# もう一つのキーワード `bulk_relaxation` は、応力の非平衡部分のトレース(`∇·u` に比例する部分)の
+# 緩和率。`nothing` はせん断と同じ緩和率(PR #75 まで)。1 にすると音波を減衰させる(体積粘性。
+# 非圧縮の流れでは `∇·u ≈ 0` なので、流れは主要な次数で変わらない)。この PR の既定は `:auto` で、
+# 届いた分布の圧力の部分を置き換える扱いで両相の密度が違うときだけ 1、それ以外は `nothing`
+# (密度が同じなら `κ = 1/ρ` で `:force` と同じ計算になり、体積粘性は要らない。理由は2節と5節)。
+# 「PR #75」と書いた行は `pressure_coupling = :force, bulk_relaxation = nothing`。
+#
+# 実装では、置き換える扱いのとき分布 `tp.g` は圧力の部分 `w_q p*` を除いて持ち、圧力は
+# `tp.p`(`P = p/c_s²`)が持つ。隣から読むのは除いた分布と `P` だけになる(速さのため。5節)。
+
+using LatticeBoltzmann
+using LinearAlgebra
+using Printf
+
+speed(u) = sqrt.(dropdims(sum(abs2, u; dims = ndims(u)); dims = ndims(u)))
+maxdiff(a, b) = maximum(abs, a .- b)
+const PR75 = (; pressure_coupling = :force, bulk_relaxation = nothing)
+
+# ## 1. 平らな静止した界面
+#
+# 周期領域に重い相の帯(幅 N/2)を置き、静止状態から進める(表面張力 1e-3。平らなので圧力差は
+# 生じない)。一様な圧力 `p₀ = 0` と `p₀ = 0.01` の2回を走らせ、速度と `φ` の差と、`p₀ = 0.01` の
+# 計算で足した圧力が重い相と軽い相に残っている比を見る。基準によらないなら、差は丸め誤差で、比は 1。
+
+function flat(; p0, ρ = (1000, 1), W = 4, N = 64, nsteps = 5000, ν = (0.1, 0.1), T = Float64, kwargs...)
+    tp = TwoPhase(D2Q9(), (N, 4); density = ρ, viscosity = ν, surface_tension = 1e-3, width = W,
+                  mobility = 0.02, T, pressure = p0,
+                  phase = (i, j) -> interface_profile(N / 4 - abs(i - (N + 1) / 2), W), kwargs...)
+    step!(tp, nsteps)
+    return tp
+end
+
+function flat_gauge(; P = 1e-2, N = 64, kwargs...)
+    a, b = flat(; p0 = 0.0, N, kwargs...), flat(; p0 = P, N, kwargs...)
+    pb = pressure(b) .- pressure(a)
+    return (; du = maxdiff(velocity(a), velocity(b)), dφ = maxdiff(scalar(a), scalar(b)),
+            ratio = pb[N÷2, 2] / pb[1, 2], umax = maximum(speed(velocity(b))))
+end
+
+const COUPLINGS = ((:force, PR75), (:force_reciprocal, (; pressure_coupling = :force_reciprocal)),
+                   (:transport, (; pressure_coupling = :transport)), (:sender, (; pressure_coupling = :sender)),
+                   (:invariant, (;)))
+
+println("平らな静止した界面(N = 64、5000 ステップ、p₀ = 0 と 0.01 の差)")
+println("  扱い               密度比   W   max|Δu|    max|Δφ|    重い相/軽い相の p₀ の比   max|u|")
+for (name, kw) in COUPLINGS, ρ in ((10, 1), (100, 1), (1000, 1)), W in (4, 6, 8)
+    r = flat_gauge(; ρ, W, kw...)
+    @printf("  %-17s  %-6d   %d   %.2e   %.2e   %.4f                  %.1e\n", name, ρ[1], W, r.du, r.dφ,
+            r.ratio, r.umax)
+end
+
+# `:force` と `:force_reciprocal` では、重い相の圧力が軽い相の定数倍に落ち着く(issue #76 の症状。
+# 密度比 1000、W = 4 で約 1/4)。`∇ρ/ρ` の差分の形を替えても変わらない。残りの3つでは比が 1 で、
+# 速度と `φ` の差は丸め誤差。
+#
+# `:force` で緩和率を `ω = 1`(`ν = 1/6`。衝突後の分布に応力の非平衡部分が残らない)にしても比は
+# 1 にならない。非平衡部分ではなく、平衡部分の `p*` の流れ方が原因。
+
+for ρ in ((10, 1), (1000, 1))
+    r = flat_gauge(; ρ, W = 4, ν = (1 / 6, 1 / 6), PR75...)
+    @printf("  PR #75、ν = 1/6、密度比 %-5d W = 4: 比 %.4f\n", ρ[1], r.ratio)
+end
+
+# ### 原因
+#
+# 連続の式では、`:force` の運動量の式は基準によらない(`-c_s² ∇p*` と `F_p/ρ` の和が `-∇p/ρ`)。
+# 壊れるのは離散化で、2か所ある。
+#
+# 1. **0次のモーメント(圧力の式)**: streaming のあと、節点の `p*` は隣の `p*_J = p_J/(ρ_J c_s²)` の
+#    重み付きの和になる。一様な `p₀` でも `p₀/ρ_J` は界面で1節点ごとに数倍変わるので、和は `p₀/ρ_I` に
+#    戻らない(`p₀ ∇²(1/ρ)` にあたる量が毎ステップ残る)。力は0次のモーメントを変えないので、`F_p` を
+#    どう差分しても直せない
+# 2. **1次のモーメント(運動量)**: streaming が作る `-c_s² D p*`(差分)と `F_p/ρ = -p* c_s² Dρ/ρ` の
+#    和は、差分では積の微分の公式が成り立たないので `-D p/ρ` にならない。さらに `F_p` は台形則で
+#    入るので、半分は隣の節点に平滑化されて効く
+#
+# どちらも `1/ρ` が1節点で数倍変わる界面の軽い側で O(1) の誤差になる。W を大きくすると減るが、W を
+# 格子単位で固定して格子を細かくしても減らない。PR #75 の「`p*` を `ρ_old/ρ_new` 倍に直す処理」は、
+# 時間方向の同じ問題(節点の密度が変わると `p = p* ρ c_s²` が変わる)だけを直していた。
+#
+# 届いた分布の圧力の部分を直接置き換える形(`:transport`、`:sender`、`:invariant`)は、0次・1次・2次の
+# モーメントをまとめて基準によらなくする。置き換えた分布の1次のモーメントは `-κ` で重みを付けた
+# `∇p` の差分で、`F_p` は要らない。問題は安定性で、次の節で比べる。
+
+# ## 2. 線形安定性
+#
+# 周期の 32×1 の格子に平らな界面の帯を置き(表面張力ゼロ、基準の状態は静止・圧力ゼロ)、分布の各成分に
+# 小さな値を入れて1ステップ進め、1ステップの写像の行列を作る(`φ` は毎回元に戻す。表面張力ゼロ・静止の
+# 状態のまわりでは `φ` の変化は2次の量)。固有値の絶対値の最大から 1 を引いた値が正なら、その割合で
+# 1ステップごとに増幅する(負の値 -1e-10 程度は、固有値 1 の圧力の一様なモード)。
+
+function step_matrix(; N = 32, ρ = (1000, 1), W = 4, ν = (0.01, 0.01), ε = 1e-8, kwargs...)
+    tp = TwoPhase(D2Q9(), (N, 1); density = ρ, viscosity = ν, surface_tension = 0, width = W, mobility = 0.02,
+                  T = Float64, phase = (i, j) -> interface_profile(N / 4 - abs(i - (N + 1) / 2), W), kwargs...)
+    f = tp.phase
+    saved = (copy(f.g), copy(f.gtmp), copy(f.φ), copy(tp.ρ))
+    ## 状態は分布 `tp.g` と圧力 `tp.p`(`P = p/c_s²`)の組。`:invariant` などでは `tp.g` は圧力の部分を
+    ## 除いた分布で、圧力は `tp.p` が持つ。`:force` では `tp.p` は読まれない(その列はゼロ)
+    ng, np = length(tp.g), length(tp.p)
+    M = zeros(ng + np, ng + np)
+    for k in 1:ng+np
+        tp.g .= 0
+        tp.p .= 0
+        k <= ng ? (tp.g[k] = ε) : (tp.p[k-ng] = ε)
+        f.g .= saved[1]
+        f.gtmp .= saved[2]
+        f.φ .= saved[3]
+        tp.ρ .= saved[4]
+        f.u .= 0
+        step!(tp)
+        M[:, k] = [vec(tp.g); vec(tp.p)] ./ ε
+    end
+    return M
+end
+
+growth(; kwargs...) = maximum(abs, eigvals(step_matrix(; kwargs...))) - 1
+
+const STABILITY_CASES = (((10, 1), (0.01, 0.01)), ((1000, 1), (0.03, 0.03)), ((1000, 1), (0.01, 0.01)),
+                         ((1000, 1), (0.005, 0.05)), ((1000, 1), (0.003, 0.003)))
+println("1ステップの写像の固有値の絶対値の最大 - 1(N = 32、W = 4、ν = (重い相, 軽い相)。状態は分布と P)")
+println("  扱い          bulk     ", join((@sprintf("%-4d %-13s", ρ[1], string(ν)) for (ρ, ν) in STABILITY_CASES), ""))
+for pc in (:force, :transport, :sender, :invariant), ωb in (nothing, 1)
+    g = [growth(; ρ, ν, pressure_coupling = pc, bulk_relaxation = ωb) for (ρ, ν) in STABILITY_CASES]
+    @printf("  %-12s  %-7s  %s\n", pc, string(ωb), join((@sprintf("%+.1e          ", x) for x in g), ""))
+end
+
+# - `bulk_relaxation = nothing` では、`:transport` と `:invariant` はどの場合も増幅する(界面をはさむ
+#   音波の定在波)。`:sender` は密度比 1000、ν = 0.003 で増幅する。`:force` の増幅はそれより小さい
+# - トレースを `ω_b = 1` で緩和すると(体積粘性で音波を減衰させると)、`:transport` 以外はこの範囲で
+#   増幅しなくなる。`:force` も同じく安定になる
+#
+# 動く界面では事情が違う。平らな帯を一様な速度 U = 0.05 で流したときの、速度の乱れ
+# `max|u - U|` の時間変化(250 ステップごと):
+
+function flat_move(; U = 0.05, ρ = (1000, 1), kwargs...)
+    tp = flat(; p0 = 0.0, nsteps = 0, ρ, velocity = (U, 0.0), kwargs...)
+    out = Float64[]
+    for _ in 1:8
+        step!(tp, 250)
+        push!(out, maximum(abs, velocity(tp)[:, :, 1] .- U))
+    end
+    return join((@sprintf("%.1e", x) for x in out), " ")
+end
+
+println("動く平らな界面(密度比 1000、U = 0.05、ν = 0.1)")
+for pc in (:force, :transport, :sender, :invariant), ωb in (nothing, 1)
+    @printf("  %-10s bulk %-7s  %s\n", pc, string(ωb), flat_move(; pressure_coupling = pc, bulk_relaxation = ωb))
+end
+
+# `:sender` は界面が動くと発散する(界面の重い側で格子の幅で振動するモードが育つ)。圧力の差を
+# 軽い送り手の密度で割るので、重い節点の加速度の係数が大きすぎる。`:invariant` は係数が
+# 有界(`ρ_I κ ≤ 2`)で、動く界面でも安定。
+#
+# **採用**: `pressure_coupling = :invariant` と、密度が違うときの `bulk_relaxation = 1` の組。どちらか
+# 一方では足りない(下の上昇気泡で確かめる)。
+
+# ## 3. 静止した液滴と並進する液滴
+#
+# 基準を `p₀ = 0` と `p₀ = 0.01` にした2回の計算の差。Laplace 則の圧力差 `Δp/(σ/R) - 1`(`p₀ = 0`)と、
+# 並進では1周したあとの形の L2 も出す。
+
+function droplet(; p0, ρ = (1000, 1), N = 64, R = 16, W = 4, U = 0.0, nsteps = 6000, T = Float64, kwargs...)
+    tp = TwoPhase(D2Q9(), (N, N); density = ρ, viscosity = (0.1, 0.1), surface_tension = 1e-3, width = W,
+                  mobility = 0.02, T, pressure = p0, velocity = (U, U),
+                  phase = (i, j) -> interface_profile(R - hypot(i - N / 2 - 0.5, j - N / 2 - 0.5), W), kwargs...)
+    φ0 = scalar(tp)
+    step!(tp, nsteps)
+    return tp, φ0
+end
+
+println("液滴(N = 64、R = 16、密度比 1000、p₀ = 0 と 0.01 の差)")
+println("  扱い          場合          max|Δu|    max|Δφ|    Δp/(σ/R) - 1   形の L2")
+for (name, kw) in (("PR #75", PR75), ("invariant", (;))),
+    (label, kc) in (("静止 6000", (;)), ("並進 1周", (; U = 0.05, nsteps = 1280)))
+
+    (a, φ0), (b, _) = droplet(; p0 = 0.0, kw..., kc...), droplet(; p0 = 1e-2, kw..., kc...)
+    p = pressure(a)
+    err = (p[32, 32] - p[1, 1]) / (1e-3 / 16) - 1
+    shape = sqrt(sum(abs2, scalar(a) .- φ0) / sum(abs2, φ0))
+    @printf("  %-11s   %-12s  %.2e   %.2e   %+.4f        %.2e\n", name, label,
+            maxdiff(velocity(a), velocity(b)), maxdiff(scalar(a), scalar(b)), err, shape)
+end
+
+# 新しい形では速度の差が丸め誤差。`φ` の差(1e-8 程度)は、`φ` がほぼゼロの遠方の節点で出ている:
+# phase field の鋭くする項は `∇φ/|∇φ|` を含み、`|∇φ|` が丸め誤差の大きさの所では丸め誤差を拡大する
+# (圧力とは関係のない、phase field 側の性質)。
+
+# ## 4. 上昇気泡(Hysing らのケース2、密度比 1000)
+#
+# scripts/18_two_phase_flow.jl の5節と同じ設定(幅 1、高さ 2、上下は滑りなしの壁、左右は周期、
+# 粘性比 10、`Re = 35`、`Eo = 125`、`√(gD) = 0.005`)。初期の圧力は液体の静水圧で、上端をゼロとした
+# 値に定数(領域の幅 N ぶんの静水圧 `ρ₁ g N` が単位)を足す。-1.5 が「気泡の初期の高さでゼロ」、
+# 0 が「上端でゼロ」。重心の高さ `y_c`、上昇速度 `V`、円形度を文献の単位で出す。
+
+function rising_bubble(; N = 80, Ug = 0.005, ρratio = 1000, νratio = 10, Re = 35, Eo = 125, W = 4, M = 0.02,
+                       tmax = 3.0, dt = 0.02, T = Float64, backend = CPU(), p_offset = -1.5, kwargs...)
+    D = N / 2
+    g = Ug^2 / D
+    ρ1, ρ0 = Float64(ρratio), 1.0
+    ν1 = Ug * D / Re
+    σ = ρ1 * Ug^2 * D / Eo
+    ny = 2N + 2
+    c = (N / 2 + 0.5, N / 2 + 1.5)
+    tp = TwoPhase(D2Q9(), (N, ny); density = (ρ1, ρ0), viscosity = (ν1, ν1 * νratio), surface_tension = σ,
+                  width = W, mobility = M, gravity = (0, -g), T, backend,
+                  pressure = (i, j) -> ρ1 * g * (ny - 0.5 - j + p_offset * N),
+                  solid = (i, j) -> j == 1 || j == ny,
+                  phase = (i, j) -> interface_profile(hypot(i - c[1], j - c[2]) - D / 2, W), kwargs...)
+    tunit = (D / Ug) * (0.7 / 0.5)
+    y = [j - 1.5 for i in 1:N, j in 1:ny]
+    fluid = .!issolid(tp)
+    rows = NamedTuple[]
+    for k in 0:round(Int, tmax / dt)
+        k > 0 && step!(tp, round(Int, k * dt * tunit) - tp.nsteps)
+        φ, u = Float64.(scalar(tp)), Float64.(velocity(tp))
+        all(isfinite, u) || break
+        gas = (1 .- φ) .* fluid
+        area = sum(gas)
+        perimeter = sum(hypot((φ[mod1(i + 1, N), j] - φ[mod1(i - 1, N), j]) / 2, (φ[i, j+1] - φ[i, j-1]) / 2)
+                        for i in 1:N, j in 3:ny-2)
+        push!(rows, (; t = k * dt, yc = sum(gas .* y) / area / N, vc = sum(gas .* u[:, :, 2]) / area / Ug * 0.7,
+                     circularity = 2 * sqrt(π * area) / perimeter))
+    end
+    return (; rows, finished = length(rows) == round(Int, tmax / dt) + 1)
+end
+
+function bubble_summary(label, r)
+    r.finished || return @printf("  %-28s 発散(t = %.2f の後)\n", label, r.rows[end].t)
+    vm = argmax(x -> x.vc, filter(x -> x.t >= 0.2, r.rows))
+    cm = argmin(x -> x.circularity, r.rows)
+    @printf("  %-28s y_c(3) = %.5f   V_max = %.4f (t = %.2f)   円形度の最小 %.4f (t = %.2f)\n", label,
+            r.rows[end].yc, vm.vc, vm.t, cm.circularity, cm.t)
+    return r.rows[end].yc
+end
+
+function bubble_gauge(label, offsets; kwargs...)
+    println(label)
+    ys = [bubble_summary(@sprintf("定数 %+.11g", o), rising_bubble(; p_offset = o, kwargs...)) for o in offsets]
+    ok = filter(y -> y isa Float64, ys)
+    length(ok) == length(ys) &&
+        @printf("  y_c(3) の幅(最大 - 最小)/ 平均 = %.2e\n", (maximum(ok) - minimum(ok)) / (sum(ok) / length(ok)))
+end
+
+const OFFSETS = (-1.5, -1.0, 0.0, 2.0)
+bubble_gauge("ケース2、N = 80: PR #75", OFFSETS; PR75...)
+bubble_gauge("ケース2、N = 80: :force と bulk_relaxation = 1", OFFSETS; pressure_coupling = :force, bulk_relaxation = 1)
+bubble_gauge("ケース2、N = 80: :invariant と bulk_relaxation = nothing", (-1.5, -1.5 + 1e-10, 0.0);
+             bulk_relaxation = nothing)
+bubble_gauge("ケース2、N = 80: :invariant と bulk_relaxation = 1(この PR の既定。密度比 1000 なので 1)",
+             (OFFSETS..., -1.5 + 1e-10))
+
+# - PR #75 の形は、基準で `y_c(3)` が 17% 動く
+# - トレースの緩和だけ(`:force`、`bulk_relaxation = 1`)では基準への依存は残る
+# - 基準によらない形だけ(`:invariant`、`bulk_relaxation = nothing`)では、上昇速度の最大が 1.6 と
+#   物理的でない値になる(2節の増幅するモードが育つ)。基準を 1e-10 動かしただけで `y_c(3)` が 1e-3 程度
+#   動き、基準を変えたときの差はこの丸め誤差の増幅と区別できない
+# - 2つを組み合わせると、基準を変えても `y_c(3)` は 1e-5 以下しか変わらず、1e-10 動かしたときの
+#   変化と同じ大きさ(丸め誤差)
+#
+# 細かい格子(N = 160)では、Metal(Float32)があれば Float32 で確かめる。
+
+using Metal
+const GPU_KW = Metal.functional() ? (; T = Float32, backend = MetalBackend()) : nothing
+
+if GPU_KW !== nothing
+    bubble_gauge("ケース2、N = 160、Metal Float32: PR #75", OFFSETS; N = 160, PR75..., GPU_KW...)
+    bubble_gauge("ケース2、N = 160、Metal Float32: この PR の既定", OFFSETS; N = 160, GPU_KW...)
+else
+    println("  Metal は使えない環境なのでスキップ")
+end
+
+# ## 5. 既存の検証への影響
+#
+# scripts/18_two_phase_flow.jl の主な項目を、PR #75 の形(`PR75`)と新しい既定で並べる。
+
+# ### Laplace 則と spurious current(N = 96、20000 ステップ、σ = 1e-3、ν = 0.1)
+
+function static_droplet(; N = 96, R = 24, σ = 1e-3, ρ = (1, 1), nsteps = 20000, kwargs...)
+    tp = TwoPhase(D2Q9(), (N, N); density = ρ, viscosity = (0.1, 0.1), surface_tension = σ, width = 4,
+                  mobility = 0.02, T = Float64,
+                  phase = (i, j) -> interface_profile(R - hypot(i - N / 2 - 0.5, j - N / 2 - 0.5), 4), kwargs...)
+    step!(tp, nsteps)
+    p = pressure(tp)
+    return (; err = (p[N÷2, N÷2] - p[1, 1]) / (σ / R) - 1, umax = maximum(speed(velocity(tp))))
+end
+
+println("  密度比   R    Δp/(σ/R) - 1(PR #75 / 新)   |u|max(PR #75 / 新)")
+for ρ in ((1, 1), (10, 1), (1000, 1)), R in (12, 18, 24)
+    a, b = static_droplet(; ρ, R, PR75...), static_droplet(; ρ, R)
+    @printf("  %-6d   %2d   %+.4f / %+.4f              %.1e / %.1e\n", ρ[1], R, a.err, b.err, a.umax, b.umax)
+end
+
+# ### 層状の二相 Poiseuille 流れ(H = 64、相対 L2 誤差)
+
+function layered(; ρ, ν, interpolation, H = 64, kwargs...)
+    n, h = H + 2, H / 2
+    y(j) = j - 1.5 - h
+    μ1, μ0 = ρ[1] * ν[1], ρ[2] * ν[2]
+    G = 1e-3 * (μ0 + μ1) / h^2
+    tp = TwoPhase(D2Q9(), (4, n); density = ρ, viscosity = ν, surface_tension = 1e-3, width = 4, mobility = 0.02,
+                  T = Float64, force = (G, 0), interpolation, solid = (i, j) -> j == 1 || j == n,
+                  phase = (i, j) -> interface_profile(-y(j), 4), kwargs...)
+    exact(yv) = (μ = yv < 0 ? μ1 : μ0;
+                 G * h^2 / (2μ) * (-(yv / h)^2 - (yv / h) * (μ0 - μ1) / (μ0 + μ1) + 2μ / (μ0 + μ1)))
+    e = [exact(y(j)) for j in 2:n-1]
+    ## 2000 ステップごとの変化が 1e-6 以下になるまで進める(scripts/18 と同じ)
+    prev = zeros(H)
+    while tp.nsteps < 2_000_000
+        step!(tp, 2000)
+        u = velocity(tp)[1, 2:n-1, 1]
+        all(isfinite, u) || return NaN
+        change = maximum(abs, u .- prev) / maximum(abs, u)
+        prev = u
+        change < 1e-6 && break
+    end
+    u = velocity(tp)[1, 2:n-1, 1]
+    return sqrt(sum(abs2, u .- e) / sum(abs2, e))
+end
+
+println("  場合                          :harmonic(PR #75 / 新)   :dynamic(PR #75 / 新)")
+for (label, ρ, ν) in (("μ 比 1000(ρ 同じ)", (1, 1), (1.0, 0.001)), ("密度比 1000、ν 同じ", (1000, 1), (0.1, 0.1)))
+    h = (layered(; ρ, ν, interpolation = :harmonic, PR75...), layered(; ρ, ν, interpolation = :harmonic))
+    d = (layered(; ρ, ν, interpolation = :dynamic, PR75...), layered(; ρ, ν, interpolation = :dynamic))
+    @printf("  %-26s    %.2e / %.2e         %.2e / %.2e\n", label, h..., d...)
+end
+
+# ### 液滴の対角方向の並進(U = 0.02、1周、形の L2)
+
+function translate(; N, ρ, kwargs...)
+    R, U = N / 4, 0.02
+    tp = TwoPhase(D2Q9(), (N, N); density = ρ, viscosity = (0.1, 0.1), surface_tension = 1e-3, width = 4,
+                  mobility = 0.02, T = Float64, velocity = (U, U),
+                  phase = (i, j) -> interface_profile(R - hypot(i - N / 2 - 0.5, j - N / 2 - 0.5), 4), kwargs...)
+    φ0 = scalar(tp)
+    step!(tp, round(Int, N / U))
+    return sqrt(sum(abs2, scalar(tp) .- φ0) / sum(abs2, φ0))
+end
+
+println("  密度比   N     形の L2(PR #75 / 新)")
+for ρ in ((1, 1), (1000, 1)), N in (64, 128)
+    @printf("  %-6d   %-4d  %.2e / %.2e\n", ρ[1], N, translate(; N, ρ, PR75...), translate(; N, ρ))
+end
+
+# ### 上昇気泡 ケース1(密度比 10、N = 160)とケース2(N = 160、基準 -1.5)
+
+for (label, kw) in (("ケース1 PR #75", (; ρratio = 10, νratio = 1, Eo = 10, PR75...)),
+                    ("ケース1 新", (; ρratio = 10, νratio = 1, Eo = 10)),
+                    ("ケース2 PR #75", PR75), ("ケース2 新", (;)))
+    bubble_summary(label, rising_bubble(; N = 160, kw...))
+end
+
+# ### 上昇気泡の格子収束と参照値(N = 320、Metal Float32)
+#
+# 参照値は Hysing ら (2009) の表で、原典との照合は docs/references.md(PR #80)による:
+# ケース1 の y_c(3) = 1.0799〜1.0817、ケース2 は 1.1249〜1.1380。既定の形の y_c(3) は、
+# ケース1 が 1.07615(N = 160)→ 1.07829(N = 320)、ケース2 が 1.09680(N = 80)→ 1.10552(N = 160)→
+# 1.11633(N = 320)で、細かくすると参照の範囲に近づく。ただし N = 160 では PR #75 の形
+# (ケース1 1.07951、ケース2 1.11215)のほうが参照に近い。PR #75 の形のケース2 は基準で 10% 動くので、
+# その近さは基準 -1.5 の選び方にもよる。PR #75 の形の N = 320 は notebooks/18 の記録(1.123)で、
+# ここでは測り直していない。
+
+if GPU_KW !== nothing
+    bubble_summary("ケース1 新 N = 320", rising_bubble(; N = 320, ρratio = 10, νratio = 1, Eo = 10, GPU_KW...))
+    bubble_summary("ケース2 新 N = 320", rising_bubble(; N = 320, GPU_KW...))
+end
+
+# ### 安定性(上昇気泡 ケース2、N = 64)
+#
+# scripts/18_two_phase_flow.jl の6節と同じ条件。`t = 3` まで走れば「安定」。
+
+println("  設定                               PR #75                  新")
+for kw in ((;), (; collision = :trt), (; collision = :bgk), (; M = 0.002), (; M = 0.005), (; M = 0.05), (; M = 0.1),
+           (; Ug = 0.0025), (; Ug = 0.01), (; Ug = 0.02), (; W = 3), (; W = 5), (; Re = 100), (; Re = 300),
+           (; Re = 1000), (; interpolation = :kinematic), (; interpolation = :harmonic),
+           (; density_gradient = :linear), (; ρratio = 10000), (; p_offset = 0.0), (; p_offset = 0.0, collision = :trt),
+           (; p_offset = 0.0, M = 0.005), (; p_offset = 0.0, Ug = 0.01))
+    res = map((merge(PR75, kw), kw)) do k
+        r = rising_bubble(; N = 64, dt = 0.5, k...)
+        r.finished ? @sprintf("安定 y_c(3) = %.3f", r.rows[end].yc) : @sprintf("発散(t = %.1f の後)", r.rows[end].t)
+    end
+    @printf("  %-34s %-22s  %s\n", isempty(kw) ? "(既定)" : string(kw)[2:end-1], res...)
+end
+
+# ### 体積粘性と速い流れ
+#
+# 体積粘性(`bulk_relaxation = 1`)には副作用がある。粘性が小さく流れが速いと発散しやすくなる。
+# 一様な粘性の平行平板間の流れ(流路幅 64、上下は壁)を、解析解の放物線の速度(中央で U)から始めて
+# 20000 ステップ走らせ、走り切った最大の U(0.02 / 0.05 / 0.08 / 0.1 / 0.15 / 0.2 のうち)を並べる。
+# 一相だけの領域だが、密度比 1000 の設定(`density = (1000, 1)`、全域が重い相)なので、既定では
+# `bulk_relaxation = 1` になる。
+
+function fast_channel(; ν, U, H = 64, nsteps = 20000, kwargs...)
+    n = H + 2
+    G = 8 * ν * U / H^2
+    y(j) = j - 1.5
+    tp = TwoPhase(D2Q9(), (4, n); density = (1000, 1), viscosity = (ν, ν), surface_tension = 1e-3, width = 4,
+                  mobility = 0.02, T = Float64, force = (1000G, 0), solid = (i, j) -> j == 1 || j == n,
+                  velocity = (i, j) -> (4U * y(j) * (H - y(j)) / H^2, 0.0), phase = 1.0, kwargs...)
+    for _ in 1:10
+        step!(tp, nsteps ÷ 10)
+        all(isfinite, velocity(tp)) || return false
+    end
+    return true
+end
+
+function speed_limit(; kwargs...)
+    last = 0.0
+    for U in (0.02, 0.05, 0.08, 0.1, 0.15, 0.2)
+        fast_channel(; U, kwargs...) || return last
+        last = U
+    end
+    return last
+end
+
+const LIMIT_ν = (0.0003, 0.001, 0.002, 0.005, 0.01, 0.03)
+println("  走り切った最大の U(bulk_relaxation = nothing / 1)")
+println("  衝突          ", join((@sprintf("ν = %-8g ", ν) for ν in LIMIT_ν), ""))
+for coll in (:regularized, :trt, :bgk)
+    r = [@sprintf("%-4g / %-4g  ", speed_limit(; ν, collision = coll, bulk_relaxation = nothing),
+                  speed_limit(; ν, collision = coll, bulk_relaxation = 1)) for ν in LIMIT_ν]
+    @printf("  %-12s  %s\n", coll, join(r, ""))
+end
+
+# ### 速さ [MLUPS]
+
+function mlups(make, nsteps)
+    obj = make()
+    step!(obj, 5)
+    t = @elapsed step!(obj, nsteps)
+    return prod(size(obj)) * nsteps / t / 1e6
+end
+
+two_phase(lattice, dims; T, backend, kwargs...) = () -> TwoPhase(
+    lattice, dims; density = (1000, 1), viscosity = (0.1, 0.1), surface_tension = 1e-3, width = 4,
+    mobility = 0.02, T, backend, kwargs...,
+    phase = (I...) -> interface_profile(dims[1] / 4 - sqrt(sum(abs2, I .- dims[1] / 2)), 4))
+
+println("  バックエンド  精度     格子    寸法          PR #75   新")
+for (lattice, dims, n) in ((D2Q9(), (512, 512), 40), (D3Q19(), (96, 96, 96), 10)), T in (Float32, Float64)
+    kw = (; T, backend = CPU())
+    @printf("  CPU           %-7s  %-5s   %-12s  %6.1f   %6.1f\n", T, nameof(typeof(lattice)), join(dims, "×"),
+            mlups(two_phase(lattice, dims; kw..., PR75...), n), mlups(two_phase(lattice, dims; kw...), n))
+end
+if GPU_KW !== nothing
+    for (lattice, dims, n) in ((D2Q9(), (2000, 2000), 50), (D3Q19(), (200, 200, 200), 20))
+        @printf("  Metal         Float32  %-5s   %-12s  %6.0f   %6.0f\n", nameof(typeof(lattice)), join(dims, "×"),
+                mlups(two_phase(lattice, dims; GPU_KW..., PR75...), n), mlups(two_phase(lattice, dims; GPU_KW...), n))
+    end
+end
+
+# ## まとめ
+#
+# - **原因**: 連続の式では基準によらないが、離散化で壊れていた。(1) streaming が隣の
+#   `p*_J = p_J/(ρ_J c_s²)` を混ぜるので、一様な `p₀` でも圧力の式に `p₀/ρ` の差分が残る(力では直せない
+#   0次のモーメントの誤差)、(2) `∇p*` の差分と `F_p = -p* c_s² ∇ρ` の和が差分では `-∇p/ρ` にならない。
+#   どちらも `1/ρ` が1節点で数倍変わる界面の軽い側で O(1) になり、格子を細かくしても減らない
+# - **対策**: 届いた分布の圧力の部分を `w_q [p_I/(ρ_I c_s²) + 2 (p_J - p_I)/((ρ_I + ρ_J) c_s²)]` に置き換える
+#   (`pressure_coupling = :invariant`)。一様な `p₀` は平衡分布の圧力の部分しか変えないので、基準に厳密に
+#   よらない。これだけでは界面の音波が増幅するので、密度が違うときは応力のトレースを `ω_b = 1` で緩和する
+#   (`bulk_relaxation = :auto`)
+# - **結果**: 平らな界面・液滴で、基準を変えたときの速度の差は丸め誤差。密度比 1000 の上昇気泡で、基準を
+#   -1.5〜+2 と変えたときの `y_c(3)` の幅は、PR #75 の 17%(N = 80)/ 10%(N = 160)から 1e-5 以下に
+#   なった(基準を 1e-10 動かしたときと同じ大きさ)
+# - **既存の検証**: Laplace 則、並進、層状の流れ、ケース1 は同じ程度(5節の表)。上昇気泡の安定性は
+#   よくなった(PR #75 で発散した `:bgk`、`M = 0.002`、`W = 3`、`Re = 300 / 1000` が走る)
+# - **制約**: (1) 体積粘性は、粘性が小さく流れが速いと発散しやすくする。特に `:trt` は大きく悪くなる
+#   (5節「体積粘性と速い流れ」)。密度が両相で同じなら既定では入らない。(2) 速さは Metal の D3Q19 で
+#   約 3 割遅い(隣の `P` を読むぶん)。(3) 文献のベンチマーク値との照合はしていない

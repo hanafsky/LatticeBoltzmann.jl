@@ -403,6 +403,14 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                 body = (i, j) -> !wall(i, j)
                 @test isequal(wall_force(step!(dist(; kw...), 3), body), wall_force(step!(flow(; kw...), 3), body))
             end,
+            "複数時刻の `VelocityMisfit" => function ()
+                sim = adjoint_sim(; solid = wall)
+                obj = VelocityMisfit([zeros(16, 8, 2), zeros(16, 8, 2)], [1, 2])
+                @test_throws r"time" adjoint_gradient(sim, obj, 2; time = :mean)
+                @test_throws r"adjoint_gradient と forward_objective でだけ" steady_adjoint(sim, obj)
+                @test_throws r"adjoint_gradient と forward_objective でだけ" objective_value(sim, obj)
+                @test isfinite(adjoint_gradient(sim, obj, 2; checkpoints = :auto).value)
+            end,
             "`AnalyticVJP()`" => function ()
                 sim = adjoint_sim(; collision = Regularized(ν = 0.1), solid = wall)
                 @test_throws r"AnalyticVJP は BGK と TRT" adjoint_gradient(sim, KineticEnergy(), 1; vjp = AnalyticVJP())

@@ -29,6 +29,7 @@ export AnalyticVJP, EnzymeVJP, collision_vjp, relaxation_rates, viscosity_gradie
 export magic_parameter_gradient, smagorinsky_gradient, VelocityMisfit
 export KineticEnergy, FlowRate, LinearObjective, wall_force_objective, objective_value
 export forward_objective, adjoint_gradient, steady_adjoint, AdjointWorkspace, adjoint_step!
+export BinomialCheckpoints, checkpoint_schedule
 export Brinkman, BrinkmanNode, inverse_permeability, set_inverse_permeability!
 export BrinkmanDissipation, BrinkmanForce, InterpolatedWallForce, pressure_objective
 export heaviside_projection, heaviside_projection_derivative
@@ -52,6 +53,7 @@ include("scalar.jl")
 include("phasefield.jl")
 include("twophase.jl")
 include("porosity.jl")
+include("checkpointing.jl")
 include("adjoint.jl")
 include("topology.jl")
 include("geometry/sdf.jl")

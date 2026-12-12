@@ -39,7 +39,9 @@ struct EsotericPull <: AbstractStreaming end
   そうでなければ `nothing` を返す関数
 - `density_bc`: 密度を与える開境界。添字を受けて、境界の節点なら密度、そうでなければ
   `nothing` を返す関数。圧力は `p = (ρ - 1) / 3`
-- `shape`: 形状(`Sphere`、`Box` などとその合成)。内側が固体になり、`solid` と両方あれば和を取る
+- `shape`: 形状。SDF(`Sphere`、`Box` などとその合成)、三角形メッシュ(`TriangleMesh`)、
+  CADの形状(`read_geometry` の戻り値)。固体の節点は `solid_mask(shape, grid)` で決まり、
+  `solid` と両方あれば和を取る。メッシュは3次元だけ
 - `grid = Grid(dims)`: `shape` の座標と節点の対応
 - `interpolated`: 壁までの距離を使う補間bounce-back(線形Bouzidi)にするか。`shape` があれば
   既定で `true`。曲がった壁や斜めの壁の位置が、節点の中間に限られなくなる
@@ -102,7 +104,7 @@ function Simulation(lattice::AbstractLattice{D,Q}, dims; collision::AbstractColl
                     density = 1, velocity = nothing, nonequilibrium::Bool = true,
                     velocity_bc = nothing, density_bc = nothing,
                     shape = nothing, grid = nothing,
-                    interpolated::Bool = shape isa AbstractShape) where {D,Q}
+                    interpolated::Bool = shape !== nothing) where {D,Q}
     length(dims) == D || throw(ArgumentError("dims の長さは格子の次元 $D と一致させてください"))
     length(force) == D || throw(ArgumentError("force の長さは格子の次元 $D と一致させてください"))
     sz = ntuple(d -> Int(dims[d]), Val(D))
@@ -118,9 +120,8 @@ function Simulation(lattice::AbstractLattice{D,Q}, dims; collision::AbstractColl
             throw(ArgumentError("grid の節点数 $(size(grid)) が dims $sz と一致しません"))
         shape isa AbstractShape && !(shape isa AbstractShape{D}) &&
             throw(ArgumentError("shape の次元が格子の次元 $D と一致しません"))
-        interpolated && !(shape isa AbstractShape) && throw(ArgumentError(
-            "補間bounce-backは SDF の形状(Sphere、Box など)でだけ使えます。" *
-            "メッシュには interpolated = false を指定してください"))
+        shape isa AbstractShape || D == 3 ||
+            throw(ArgumentError("メッシュの形状は3次元の格子でだけ使えます"))
         inshape = solid_mask(shape, grid)
         ## `solid` で与えた壁は、形状と重なっていても節点の中間にある壁として扱う
         usersolid = solid === nothing ? nothing : [Bool(_at(solid, I)) for I in CartesianIndices(sz)]
@@ -195,13 +196,15 @@ function _wall_distances(::Type{T}, shape, grid::Grid{D}, flags::Array{UInt8,D},
     c = velocities(lattice)
     sz = size(flags)
     qw = fill(T(0.5), sz..., Q)
+    distance = _link_caster(shape, grid, flags .== SOLID)
     for I in CartesianIndices(flags)
         flags[I] == SOLID && continue
         x = position(grid, I)
         for q in 2:Q
             J = upstream(I, c[q], sz)
             flags[J] == SOLID || continue
-            d = wall_distance(shape, x, -c[q], grid.spacing)
+            ## メッシュで交点が見つからないリンクは、節点の中間の壁(0.5)のままにする
+            d = distance(I, x, -c[q])
             d <= 1 || continue
             qw[I, q] = usersolid !== nothing && usersolid[J] ? T(min(d, 0.5)) : T(d)
         end

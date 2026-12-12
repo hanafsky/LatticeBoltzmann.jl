@@ -27,6 +27,7 @@ include("simulation.jl")
 include("geometry/sdf.jl")
 include("geometry/stl.jl")
 include("geometry/cad.jl")
+include("geometry/links.jl")
 include("vtk.jl")
 
 end

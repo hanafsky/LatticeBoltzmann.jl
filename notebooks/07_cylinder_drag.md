@@ -6,8 +6,10 @@
 1. 周期領域に置いた円柱: 定常では、円柱にかかる力が流体全体にかかる外力とつり合う
 2. チャネル内の円柱(Schäfer & Turek 1996 のベンチマーク 2D-1、Re = 20)の抗力・揚力係数
 
-2D-1 の参照値は C_D = 5.5795、C_L = 0.0106(FEATFLOWのベンチマークのページに載っている値。
-Schäfer & Turek の原論文とは照合していない)。
+2D-1 の参照値は C_D = 5.5795、C_L = 0.0106。FEATFLOWのベンチマークのページ
+(https://wwwold.mathematik.tu-dortmund.de/~featflow/en/benchmarks/cfdbenchmarking/flow/dfg_benchmark1_re20.html、
+2026-12-12 閲覧)に載っている値 5.57953523384、0.010618948146 を丸めたもので、ページは
+Nabh (1998) のスペクトル法による計算結果としている。Nabh の報告そのものは見ていない。
 
 ````julia
 using LatticeBoltzmann

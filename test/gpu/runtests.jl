@@ -122,6 +122,18 @@ end
         @test maximum(abs, Fc .- Fg) < 1e-4 * abs(Fc[1])
     end
 
+    @testset "CADの形状(メッシュからの壁距離)" begin
+        ## build123d のフィクスチャ。壁距離はホストで求めてGPUに載せる
+        geom = read_geometry(joinpath(@__DIR__, "..", "data", "channel_cylinder"))
+        grid = Grid(geom; spacing = 0.02)
+        cpu, gpu = both(D3Q19(), size(grid); nsteps = 300, collision = TRT(ν = 0.05), shape = geom, grid,
+                        force = (1e-5, 0, 0))
+        @test !isempty(gpu.qw)
+        du, dρ = compare(cpu, gpu)
+        @test du < RTOL
+        @test dρ < RTOL
+    end
+
     @testset "壁の速度の変更 $(nameof(typeof(streaming)))" for streaming in (TwoGrid(), EsotericPull())
         ## 静止壁で進めてから動かし、向きを変え、止める
         n, U = 18, 0.05f0

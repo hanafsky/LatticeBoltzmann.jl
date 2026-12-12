@@ -324,7 +324,6 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                 obj = KineticEnergy()
                 for (pattern, kw) in ((r"TwoGrid", (; streaming = EsotericPull(), solid = wall)),
                                       (r"補間bounce-back", (; shape = circle)),
-                                      (r"開境界", open),
                                       (r"動く壁", (; solid = wall, wall_velocity = moving_wall)),
                                       (r"スポンジ層", (; solid = wall, sponge = sponge_layer(16, 4, 3))))
                     @test_throws pattern adjoint_gradient(adjoint_sim(; kw...), obj, 1)
@@ -333,6 +332,35 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                     @test_throws r"乱流モデル" adjoint_gradient(adjoint_sim(; collision = model, solid = wall), obj, 1)
                 end
                 ## GPU の行は CI では確かめられない
+            end,
+            "`brinkman` + 乱流モデル" => function ()
+                for model in (Smagorinsky(TRT(ν = 0.1)), WALE(TRT(ν = 0.1)))
+                    @test_throws r"乱流モデル.*併用できません" Simulation(D2Q9(), (16, 8); collision = model,
+                                                                           solid = wall, brinkman = 0.1)
+                end
+            end,
+            "`0 ≤ α < 2` の外" => function ()
+                @test_throws r"0 ≤ α < 2" flow(; solid = wall, brinkman = 2.0)
+                @test_throws r"0 ≤ α < 2" flow(; solid = wall, brinkman = -0.1)
+                @test_throws r"開境界の節点.*0 にしてください" flow(; open..., brinkman = 0.1)
+                @test flow(; open..., brinkman = (i, j) -> i in (1, 16) ? 0 : 0.1) isa Simulation
+            end,
+            "`set_inverse_permeability!` を" => function ()
+                @test_throws r"brinkman を指定して作った" set_inverse_permeability!(flow(; solid = wall), 0.1)
+                sim = flow(; solid = wall, brinkman = 0)
+                @test inverse_permeability(set_inverse_permeability!(sim, 0.1))[4, 4] ≈ 0.1
+            end,
+            "随伴 + 開境界 + 外力" => function ()
+                sim = adjoint_sim(; open...)
+                @test_throws r"force は併用できません" adjoint_gradient(sim, KineticEnergy(), 1; force = (1e-5, 0.0))
+                ## 外力なしなら開境界の随伴は動く(表の「可」の行)
+                @test isfinite(adjoint_gradient(sim, KineticEnergy(), 2).value)
+            end,
+            "速度境界にしかつながらない" => function ()
+                outflow_velocity(i, j) = i == 16 && !wall(i, j) ? (0.01, 0.0) : nothing
+                sim = adjoint_sim(; solid = wall,
+                                  velocity_bc = (i, j) -> something(inflow(i, j), outflow_velocity(i, j), Some(nothing)))
+                @test_throws r"速度を与える境界.*にしかつながらない" steady_adjoint(sim, KineticEnergy())
             end,
             "`AnalyticVJP()`" => function ()
                 sim = adjoint_sim(; collision = Regularized(ν = 0.1), solid = wall)

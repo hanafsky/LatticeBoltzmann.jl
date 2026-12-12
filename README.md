@@ -93,7 +93,7 @@ build123d で作った形状から計算する手順は `scripts/09_build123d_to
 AI エージェント(Claude Code、Codex など)向けの Agent Skills を `skills/` に同梱しています。パッケージと同じバージョンで配布されます。スキルの `scripts/` の例はテストで実行し、文章中のコード例は構文と、呼んでいる関数・キーワード引数が実在するかを検査しているので、API とずれると CI が落ちます。
 
 - `latticeboltzmann-quickstart`: 最小の計算の組み方、`Simulation` の主な引数、格子単位、CPU / GPU の切り替え
-- `latticeboltzmann-simulation-setup`: 格子・衝突演算子・境界・形状・スカラー場・phase field・随伴の選び方と、併用できない組み合わせ。実行できる例(`scripts/`)つき
+- `latticeboltzmann-simulation-setup`: 格子・衝突演算子・境界・形状・スカラー場・phase field・随伴・多孔度とトポロジー最適化の選び方と、併用できない組み合わせ。実行できる例(`scripts/`)つき
 - `latticeboltzmann-troubleshooting`: 発散、結果のずれ、速度、GPU のエラーの切り分け
 
 使うプロジェクトで、次を明示的に実行するとコピーされます。`using LatticeBoltzmann` しただけでは何も書き込みません。

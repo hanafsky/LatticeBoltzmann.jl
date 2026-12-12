@@ -1,6 +1,6 @@
 ---
 name: latticeboltzmann-simulation-setup
-description: LatticeBoltzmann.jl で計算を組むときの選択と制約。格子(D2Q9 / D3Q19 / D3Q27 / D2Q5 / D3Q7)、衝突演算子(BGK / TRT / Regularized / Cumulant など、Smagorinsky / WALE)、streaming、壁と形状(shape、STL、build123d の read_geometry)、開境界(velocity_bc / density_bc、sponge_layer)、wall_force、ScalarField、PhaseField、随伴(adjoint_gradient / steady_adjoint)、併用できない組み合わせ。Use when choosing lattice, collision operator, boundaries or coupled fields for a LatticeBoltzmann.jl Simulation.
+description: LatticeBoltzmann.jl で計算を組むときの選択と制約。格子(D2Q9 / D3Q19 / D3Q27 / D2Q5 / D3Q7)、衝突演算子(BGK / TRT / Regularized / Cumulant など、Smagorinsky / WALE)、streaming、壁と形状(shape、STL、build123d の read_geometry)、開境界(velocity_bc / density_bc、sponge_layer)、wall_force、ScalarField、PhaseField、随伴(adjoint_gradient / steady_adjoint)、Brinkman 多孔度(brinkman)とトポロジー最適化(TopologyDesign / topology_optimize!)、併用できない組み合わせ。Use when choosing lattice, collision operator, boundaries or coupled fields for a LatticeBoltzmann.jl Simulation.
 metadata:
   compat: "LatticeBoltzmann 0.1"
 ---
@@ -21,6 +21,7 @@ metadata:
    [references/boundaries.md](references/boundaries.md)。
 4. 温度・濃度・界面を運ぶなら [references/coupled-fields.md](references/coupled-fields.md)。
    勾配(最適化・感度解析)が要るなら [references/adjoint.md](references/adjoint.md)。
+   多孔質(`brinkman`)やトポロジー最適化は [references/topology.md](references/topology.md)。
 5. 下の**併用の制約**の表と突き合わせる。表の「不可」は構築時か呼び出し時に `ArgumentError` になる。
 6. 小さな寸法・倍精度(`T = Float64`)で解析解か記録のある値と比べてから、本番の寸法にする。
    `scripts/` の例がその形になっている。
@@ -76,7 +77,13 @@ metadata:
 | `sponge` + 6つの演算子・乱流モデル | 可 |
 | `Smagorinsky` / `WALE` + `EsotericPull`・開境界・`shape`・`sponge`・`force` | 可 |
 | `ScalarField` / `PhaseField` + 開境界・`shape`・動く壁 | 可。ただしスカラー側は周期のまま、壁は halfway、壁の速度は無視(references/coupled-fields.md) |
-| 随伴 + `EsotericPull`・補間 bounce-back・開境界・動く壁・`sponge`・乱流モデル・GPU | 不可 |
+| `brinkman` + 乱流モデル | 不可 |
+| `brinkman` の値が `0 ≤ α < 2` の外、または開境界の節点で 0 でない | 不可 |
+| `set_inverse_permeability!` を `brinkman` なしで作った計算に | 不可 |
+| 随伴 + `EsotericPull`・補間 bounce-back・動く壁・`sponge`・乱流モデル・GPU | 不可 |
+| 随伴 + 開境界(`velocity_bc` / `density_bc`)、`brinkman` | 可 |
+| 随伴 + 開境界 + 外力(`force` を差し替えた評価) | 不可 |
+| `steady_adjoint` + 速度境界にしかつながらない流体領域 | 不可 |
 | 随伴 + `AnalyticVJP()` + BGK・TRT 以外 | 不可(`EnzymeVJP()` と `using Enzyme` を使う) |
 
 ## 初期化
@@ -94,5 +101,6 @@ metadata:
 - `scripts/cylinder_open_boundary.jl`: 開境界、`Sphere` の補間 bounce-back、`wall_force` の抗力係数
 - `scripts/scalar_and_phase.jl`: `ScalarField` の拡散、流体と組んだ `ScalarField`・`PhaseField`
 - `scripts/adjoint_gradient.jl`: `adjoint_gradient`・`steady_adjoint` と `gradient_check`
+- `scripts/topology_pipe_bend.jl`: `brinkman`、開境界の定常随伴、`TopologyDesign`、`topology_optimize!`
 
 新しい計算はこれらを写して寸法と引数を変えるところから始める。

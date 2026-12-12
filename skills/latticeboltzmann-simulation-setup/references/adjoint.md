@@ -36,7 +36,7 @@ references/shape-optimization.md)。補間 bounce-back の `steady_adjoint` は�
 
 | 関数 | 用途 |
 |---|---|
-| `adjoint_gradient(sim, obj, nsteps; time = :final)` | 非定常。`nsteps` 後(`:mean` なら平均)の目的関数と勾配 |
+| `adjoint_gradient(sim, obj, nsteps; time = :final, checkpoints = :all)` | 非定常。`nsteps` 後(`:mean` なら平均)の目的関数と勾配。`checkpoints` は下の「メモリ」 |
 | `steady_adjoint(sim, obj; tol = 1e-10, initial)` | 定常。`sim` を定常状態まで進めてから呼ぶ。`initial` に前回の `adjoint` を渡すと反復が減る |
 | `forward_objective(sim, obj, nsteps; force, collision, initial, brinkman)` | 差し替えて順方向に評価(差分の確認用) |
 | `steady_state!(sim; tol = 1e-10)` | 定常状態まで進める(`steady_adjoint` の前に) |
@@ -47,7 +47,9 @@ references/shape-optimization.md)。補間 bounce-back の `steady_adjoint` は�
 `wall_force_objective(sim, body, direction)`(物体にかかる力の成分)、`pressure_objective(sim, region)`
 (`region` の流体節点の平均圧力。流入のすぐ内側の列を選べば、流出を基準にした圧力損失)、
 `BrinkmanDissipation(; region)`(多孔質の抵抗による散逸)、`VelocityMisfit(target; region)`(観測した速度場
-`target`(`velocity(sim)` と同じ形)との2乗誤差 `Σ|u - target|²/2`。`brinkman` とは併用不可)。
+`target`(`velocity(sim)` と同じ形)との2乗誤差 `Σ|u - target|²/2`。`brinkman` とは併用不可。複数の時刻の観測は
+`VelocityMisfit(targets, times)`(`targets[k]` が `times[k]` ステップ後の速度場。`time = :mean` とは併用不可、
+`objective_value`・`steady_adjoint` には使えない))。
 
 戻り値(NamedTuple)の主なフィールド: `value`、`force`(一様な外力)、`viscosity`(`ν`。TRT は `Λ` 固定、
 `Smagorinsky` は `C` 固定)、`relaxation`(`relaxation_rates(op)` の並び。`Smagorinsky` では末尾が `C`)、`force_field`・`relaxation_field`(節点ごと)、
@@ -62,6 +64,25 @@ references/shape-optimization.md)。補間 bounce-back の `steady_adjoint` は�
 | `ν` | `BGK`・`TRT`(`Λ` 固定)・`Smagorinsky`(`C` 固定)ほか | `r.viscosity`(= `viscosity_gradient(op, r.relaxation)`) |
 | `Λ`(`ν` 固定) | `TRT`、`Smagorinsky(TRT)` | `magic_parameter_gradient(op, r.relaxation)` |
 | `C` | `Smagorinsky` | `smagorinsky_gradient(op, r.relaxation)` |
+
+## メモリ(checkpointing)
+
+`adjoint_gradient` は逆向きに進むのに順方向の状態 `f⁰ … f^N` を使う。持ち方は `checkpoints` で選ぶ。状態1つは
+`格子点数 × Q × 8` バイト(倍精度)。
+
+| `checkpoints` | 同時に持つ状態 | 順方向のステップ数 |
+|---|---|---|
+| `:all`(既定) | `N + 1` 個 | `N` |
+| 整数 `k` | `⌈N/k⌉ + k` 個程度 | `2N - ⌈N/k⌉` |
+| `:auto` | `2√N` 個程度(`k = round(√N)`) | 約 `2N` |
+| `BinomialCheckpoints(s)` | `s + 2` 個以下 | `binomial(s + t, s) ≥ N` となる最小の `t` について約 `t N` |
+
+- 順方向は決定的なので、どの持ち方でも結果は全保存とビット単位で同じ(テストで `==` を確かめている)。
+- 実際に持った量は戻り値の `checkpointing`(`stored_states`、`stored_bytes`、`forward_steps`、
+  `recomputed_steps`)で分かる。
+- 目安: 2D 256² × 1000 ステップで全保存 4.7 GB。3D 128³ × 100 ステップは全保存 32 GB で、`:auto` なら
+  20 個 = 6.4 GB。`k ≥ N` は全保存と同じメモリで計算し直しが増えるだけ。
+- `steady_adjoint` は履歴を持たないので関係しない。
 
 ## 手順
 
@@ -104,9 +125,9 @@ J(c) = forward_objective(sim, obj, N; collision = Smagorinsky(BGK(ν = ν0); C =
 
 - 16×12 の障害物つき流路、40ステップで、6つの演算子すべての勾配が中心差分と相対誤差 1e-9 以下。
 - 随伴の1ステップは、手書き VJP で順方向の約3〜7倍。Enzyme の VJP は D2Q9 で約10倍、D3Q19 で約35〜50倍。
-- `adjoint_gradient` は順方向の状態を全ステップ保存する(メモリは `(nsteps + 1) ×` 分布の配列)。
-  チェックポイントは未実装なので、長い非定常には向かない(2D 64² × 1000 ステップで 282 MB、3D 128³ × 100
-  ステップで 30 GB の見積もり。notebooks/24)。
+- `adjoint_gradient` は既定で順方向の状態を全ステップ保存する(メモリは `(nsteps + 1) ×` 分布の配列。
+  2D 64² × 1000 ステップで 282 MB。notebooks/24)。長い非定常や 3D では `checkpoints = :auto` か
+  `BinomialCheckpoints(s)`(上の「メモリ」、notebooks/26)。
 - notebooks/24: 10〜100 ステップの展開を通した勾配が中心差分と相対誤差 1e-8 以下(多くは 1e-10 前後)。
   2D(D2Q9)で `ν`(BGK・TRT・Smagorinsky(BGK))、`Λ`(TRT)、`C`(Smagorinsky(BGK)・Smagorinsky(TRT))、
   3D(D3Q19、10・30 ステップ)で `ν`(BGK)と `C`(Smagorinsky(BGK))。再同定は `ν`(BGK)と `C`(Smagorinsky(BGK))。随伴1回は順方向の 5.5〜10 倍(Smagorinsky の

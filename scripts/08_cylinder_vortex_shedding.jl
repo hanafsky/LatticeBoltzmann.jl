@@ -1,0 +1,116 @@
+# # 円柱からの渦放出: Schäfer-Turek 2D-2(Re = 100)
+#
+# `07_cylinder_drag.jl` と同じチャネル内の円柱を、Re = 100 で計算する。流れは周期的な渦放出に
+# なるので、抗力・揚力係数の最大値と Strouhal 数 St = f D / Ū を取り出す。
+#
+# 参照範囲は C_Dmax = 3.22〜3.24、C_Lmax = 0.99〜1.01、St = 0.295〜0.305
+# (Schäfer & Turek 1996 のベンチマークの範囲として広く引用される値。原論文とは照合していない)。
+
+using LatticeBoltzmann
+using Printf
+
+# ## 計算の設定
+#
+# チャネル 2.2 × 0.41、円柱の直径 0.1、中心 (0.2, 0.2)。流入は放物線で平均流速 Ū。
+# 円柱が流路の中心から少しずれているので、対称性が破れて渦放出が自然に始まる。
+
+function shedding_setup(N; Re = 100, umax = 0.06, T = Float64, backend = CPU(), interpolated = true,
+                        collision = ν -> TRT(ν = ν))
+    N % 10 == 0 || throw(ArgumentError("N は10の倍数にしてください"))
+    D = N
+    H = 41 * (N ÷ 10)
+    nx, ny = 22N + 1, H + 2
+    ū = 2umax / 3
+    ν = ū * D / Re
+    grid = Grid((nx, ny); origin = (-0.5, -1.0))
+    shape = Sphere((2.0N, 2.0N), N / 2)
+    wall(i, j) = j == 1 || j == ny
+    inflow(i, j) = i == 1 && !wall(i, j) ? (4umax * (j - 1.5) * (H - (j - 1.5)) / H^2, 0.0) : nothing
+    outflow(i, j) = i == nx && !wall(i, j) ? 1.0 : nothing
+    ## 静止した流体に流入を急に与えると、強い圧力波が流入と流出の間を往復して発散する
+    ## (Re = 100 では粘性が小さく減衰しない)。初期場を流入と同じ放物線にして波を弱める。
+    profile(i, j) = (4umax * (j - 1.5) * (H - (j - 1.5)) / H^2, 0.0)
+    sim = Simulation(D2Q9(), (nx, ny); collision = collision(ν), T, backend, grid, shape,
+                     interpolated, solid = wall, velocity_bc = inflow, density_bc = outflow,
+                     velocity = profile)
+    body = [i in 1.4N:2.6N+2 && j in 1.4N:2.6N+2 for i in 1:nx, j in 1:ny] .& issolid(sim)
+    return (; sim, body, ū, D, ν, nx)
+end
+
+# ## 係数の時系列
+#
+# 力を `every` ステップごとに取り、係数 C = 2F / (ρ Ū² D) の時系列にする。
+
+function shedding_history(N; periods = 60, every = nothing, kwargs...)
+    s = shedding_setup(N; kwargs...)
+    ## 渦放出の周期の目安(St ≈ 0.3)。1周期に約100点取る
+    period = s.D / (0.3 * s.ū)
+    every = every === nothing ? max(1, round(Int, period / 100)) : every
+    nsamples = round(Int, periods * period / every)
+    cd, cl = Float64[], Float64[]
+    for _ in 1:nsamples
+        step!(s.sim, every)
+        F = wall_force(s.sim, s.body)
+        push!(cd, 2F[1] / (s.ū^2 * s.D))
+        push!(cl, 2F[2] / (s.ū^2 * s.D))
+    end
+    return (; cd, cl, every, s.ū, s.D, s.ν, s.sim)
+end
+
+# ## 周期と最大値
+#
+# 揚力係数が平均値を下から上へ横切る時刻(線形補間)の間隔を周期とする。最後の `ncycles` 周期を
+# 使い、周期のばらつきも返す(周期的な状態に達したかの目安)。
+
+function shedding_statistics(h; ncycles = 10)
+    cl, cd = h.cl, h.cd
+    tail = length(cl) ÷ 2 : length(cl)
+    mean_cl = sum(cl[tail]) / length(tail)
+    crossings = Float64[]
+    for k in first(tail):length(cl)-1
+        a, b = cl[k] - mean_cl, cl[k+1] - mean_cl
+        a < 0 <= b && push!(crossings, (k + a / (a - b)) * h.every)
+    end
+    length(crossings) > ncycles || error("周期が $(length(crossings) - 1) 個しか取れていません")
+    periods = diff(crossings)[end-ncycles+1:end]
+    period = sum(periods) / ncycles
+    last = round(Int, crossings[end-ncycles] / h.every):round(Int, crossings[end] / h.every)
+    return (; St = h.D / (period * h.ū), cdmax = maximum(cd[last]), cdmin = minimum(cd[last]),
+            clmax = maximum(cl[last]), clmin = minimum(cl[last]),
+            period_spread = (maximum(periods) - minimum(periods)) / period)
+end
+
+function shedding_report(; cases = ((10, 0.06), (20, 0.06), (20, 0.03)), kwargs...)
+    println("Schäfer-Turek 2D-2(参照範囲 C_Dmax 3.22〜3.24、C_Lmax 0.99〜1.01、St 0.295〜0.305)")
+    results = []
+    for (N, umax) in cases
+        h = shedding_history(N; umax, kwargs...)
+        r = shedding_statistics(h)
+        @printf("N = %2d  umax = %.3f  C_Dmax = %.4f  C_Lmax = %.4f  C_Lmin = %.4f  St = %.4f  (周期のばらつき %.1e)\n",
+                N, umax, r.cdmax, r.clmax, r.clmin, r.St, r.period_spread)
+        push!(results, (; N, umax, r...))
+    end
+    return results
+end
+
+# ## 結果の読み方
+#
+# 60周期ぶん計算した値(CPU、倍精度。N = 40 はMetalの単精度で40周期)。
+#
+# | N  | umax | C_Dmax | C_Lmax | St     |
+# |----|------|--------|--------|--------|
+# | 20 | 0.06 | 3.2741 | 0.9399 | 0.3015 |
+# | 20 | 0.03 | 3.2532 | 0.9290 | 0.3011 |
+# | 40 | 0.06 | 3.2815 | 1.0116 | 0.3018 |
+#
+# - Strouhal 数は N = 20 でも参照範囲(0.295〜0.305)に入る。
+# - 揚力係数の最大値は N = 20 で約6%小さく、N = 40 で参照範囲の上端(1.01)になる。
+# - 抗力係数の最大値は参照範囲より1%ほど大きい。流入速度を半分にすると 3.274 → 3.253 に
+#   下がるので、定常の 2D-1 と同じく圧縮性の誤差が含まれるとみている。
+# - 揚力の最大と最小の大きさが違うのは、円柱が流路の中心からずれているため。
+# - N = 10(円柱の直径が10格子)は、BGKでもTRT(Λ = 1/12、3/16、1/4)でも発散した。
+#   緩和時間が τ ≈ 0.512 と 1/2 に近く、解像度が足りない。高Reで粗い格子を使うには、
+#   より安定な衝突モデル(Phase 4)が要る。
+# - 流出は密度固定で、ベンチマークのdo-nothing条件とは厳密には違う。
+
+shedding_results = shedding_report(cases = ((20, 0.06), (20, 0.03)))

@@ -82,6 +82,19 @@ metadata:
 - MLUPS の記録(Apple M2、同じマシンで他の計算が走っていた状態): CPU の D2Q9 1000² Float32 で約 300、
   Metal で約 1200(benchmark/README.md)。比較するなら `benchmark/mlups.jl` で同じ条件を測る。
 
+## メモリが足りない(随伴)
+
+`adjoint_gradient` は既定(`checkpoints = :all`)で順方向の状態を全部持つので、メモリが
+`(nsteps + 1) × 格子点数 × Q × 8` バイト(倍精度)要る(2D 256² × 1000 ステップで 4.7 GB、3D 128³ × 100 ステップで
+32 GB)。足りないとスワップで極端に遅くなるか、`OutOfMemoryError` で止まる。
+
+- `checkpoints = :auto` を渡す。状態はおよそ `2√nsteps` 個になり、時間は 1 割前後増える。結果は全保存と
+  ビット単位で同じ。
+- それでも足りなければ `checkpoints = BinomialCheckpoints(s)`。状態は `s + 2` 個以下で、展開の長さによらない。
+  `s` を小さくするほど順方向の計算し直しが増える。
+- 戻り値の `checkpointing.stored_states` と `checkpointing.stored_bytes` で、実際に持った量を確かめられる。
+- `steady_adjoint` は履歴を持たないので、定常の問題ならそちらを使う。
+
 ## GPU のエラー
 
 - **コンパイルエラー(Float64)**: Metal は Float64 を扱えない。`T = Float32`(既定)にする。

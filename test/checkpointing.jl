@@ -104,7 +104,7 @@ same_gradient(a, b) = all(getfield(a, k) == getfield(b, k) for k in GRAD_FIELDS)
         @test forward == 0:N
         @test reverse == N:-1:0
         @test tape.peak_held <= s
-        @test tape.allocated <= (min(s, max(N, 1)) - 1) + 3
+        @test tape.allocated <= (min(s, max(N, 1)) - 1) + 2
     end
 
     @testset "binomial: 順方向のステップ数が最小" begin
@@ -165,7 +165,7 @@ same_gradient(a, b) = all(getfield(a, k) == getfield(b, k) for k in GRAD_FIELDS)
     @testset "メモリの記録" begin
         sim = channel(force = (2e-5, 0.0))
         N = 100
-        for (c, bound) in ((10, 10 + 10 + 1), (:auto, 22), (BinomialCheckpoints(4), 4 + 3))
+        for (c, bound) in ((10, 10 + 10 + 1), (:auto, 22), (BinomialCheckpoints(4), 4 + 2))
             r = adjoint_gradient(sim, KineticEnergy(), N; checkpoints = c)
             @test r.checkpointing.stored_states <= bound
             @test r.checkpointing.state_bytes == 16 * 12 * 9 * 8

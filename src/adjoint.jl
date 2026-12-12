@@ -1557,7 +1557,8 @@ end
   勾配(`(格子寸法..., Q)`)。固体節点の配置は固定したまま距離だけを動かしたときのもので、目的関数の
   `qw` への陽な依存([`InterpolatedWallForce`](@ref))も含む。補間bounce-backでない計算では長さ0の配列
 - `checkpointing`: 状態の保存の記録。`schedule`(下の `checkpoints` を直したもの)、`stored_states`(同時に
-  持った状態の配列の数。初期状態を含む)、`state_bytes`(状態の配列1つのバイト数)、`forward_steps`(順方向の
+  持った状態の配列の数。初期状態を含む)、`state_bytes`(状態の配列1つのバイト数)、`stored_bytes`(持った状態の
+  配列の `Base.summarysize` の和)、`forward_steps`(順方向の
   ステップ数。計算し直しを含む)、`recomputed_steps`(そのうち計算し直した分)
 
 パラメータについての勾配は、初期状態 `f^0` を固定したときのもの(`Simulation` の構築は
@@ -1577,7 +1578,7 @@ end
 | `:all`(既定) | `N + 1` | `N` |
 | 整数 `k` | `⌈N/k⌉ + k` 程度 | `2N - ⌈N/k⌉` |
 | `:auto` | `k = round(√N)` で `2√N` 程度 | `2N - √N` 程度 |
-| [`BinomialCheckpoints`](@ref)`(s)` | `s + 3` 以下 | `β(s, t) ≥ N` となる最小の `t` について `t N` 程度 |
+| [`BinomialCheckpoints`](@ref)`(s)` | `s + 2` 以下 | `β(s, t) ≥ N` となる最小の `t` について `t N` 程度 |
 
 状態の配列1つは `格子点数 × Q × sizeof(T)` バイト。順方向は決定的なので、どの持ち方でも結果はビット単位で同じ。
 `k ≥ N` は全保存と同じメモリで計算し直しが増えるだけなので、使う意味がない。
@@ -1621,7 +1622,9 @@ function _adjoint_gradient(ws::AdjointWorkspace{T,D}, sim::Simulation, obj, N::I
     end
     tape = _reverse_sweep!(schedule, f0, N, step!, onforward, onreverse)
     ## 状態の配列 1 つの大きさ。`stored_states` は同時に持った状態の数(初期状態を含む)
+    ## 終わったときには、テープが確保した配列はすべて `pool` に戻っている
     checkpointing = (; schedule, stored_states = tape.allocated + 1, state_bytes = sizeof(f0),
+                     stored_bytes = Base.summarysize(tape.pool) + Base.summarysize(f0),
                      forward_steps = tape.steps, recomputed_steps = tape.steps - N)
     return (; value = J[], initial = ws.λ, _sensitivities(ws, dF[])..., checkpointing)
 end

@@ -43,6 +43,9 @@ struct EsotericPull <: AbstractStreaming end
   `nothing` を返す関数。圧力は `p = (ρ - 1) / 3`
 - `sponge`: スポンジ層。添字を受けて、その節点の動粘性係数に掛ける倍率(正の数。`nothing` は1)を
   返す関数か、倍率の配列。[`sponge_layer`](@ref) で流出の手前の層を作れる
+- `brinkman`: Brinkman 多孔度モデルの逆透過率 `α`(`0 ≤ α < 2`)。数か、格子と同じ寸法の配列か、
+  添字を受ける関数(`nothing` は 0)。節点ごとに抵抗力 `-α ρ u` が掛かる。開境界の節点では 0 にする。
+  あとから [`set_inverse_permeability!`](@ref) で入れ直せる
 - `shape`: 形状。SDF(`Sphere`、`Box` などとその合成)、三角形メッシュ(`TriangleMesh`)、
   CADの形状(`read_geometry` の戻り値)。固体の節点は `solid_mask(shape, grid)` で決まり、
   `solid` と両方あれば和を取る。メッシュは3次元だけ
@@ -114,7 +117,7 @@ function Simulation(lattice::AbstractLattice{D,Q}, dims; collision::AbstractColl
                     force = ntuple(_ -> 0, Val(D)), solid = nothing, wall_velocity = nothing,
                     density = 1, velocity = nothing, nonequilibrium::Bool = true,
                     velocity_bc = nothing, density_bc = nothing, sponge = nothing,
-                    shape = nothing, grid = nothing,
+                    brinkman = nothing, shape = nothing, grid = nothing,
                     interpolated::Bool = shape !== nothing) where {D,Q}
     length(dims) == D || throw(ArgumentError("dims の長さは格子の次元 $D と一致させてください"))
     length(force) == D || throw(ArgumentError("force の長さは格子の次元 $D と一致させてください"))
@@ -201,6 +204,11 @@ function Simulation(lattice::AbstractLattice{D,Q}, dims; collision::AbstractColl
             "衝突演算子 $(nameof(typeof(op))) はスポンジ層(sponge)に対応していません"))
         op = LocalViscosity(op, scale)
     end
+    α = _brinkman_field(T, brinkman, flags)
+    ## 乱流モデルとの組み合わせは確かめていない(WALE は包むと速度の配列が渡らない)ので受け付けない
+    α === nothing || turbulence_model(op) === nothing || throw(ArgumentError(
+        "多孔度(brinkman)は乱流モデル(Smagorinsky、WALE)と併用できません"))
+    α === nothing || (op = Brinkman(op, α))
     _to_postcollision!(f, u, flags, lattice, op, F, nonequilibrium && velocity !== nothing)
     return _simulation(lattice, op, streaming, F, backend, f, flags, ρ, u, qw, moving_walls,
                        open_boundaries)
@@ -388,9 +396,11 @@ function _to_postcollision!(f::Array{T}, u::Array{T}, flags::Array{UInt8,D},
         Πo = ntuple(a -> SVector{D,T}(ntuple(b -> -(1 - ω) / ω * ρI / 3 * (g[a][b] + g[b][a]), Val(D))),
                     Val(D))
         high = initial_higher(opI, lattice, ρI, Πo, node_velocity(u, I, T))
+        ## 多孔質の節点では、抵抗力も含めた力を使う(porosity.jl)
+        FI = local_force(opI, F, ρI, node_velocity(u, I, T))
         for q in 1:Q
             cgc = sum(ntuple(a -> c[q][a] * sdot(c[q], g[a]), Val(D)))
-            f[I, q] += w[q] * (3 * sdot(c[q], F) / 2 - (1 - ω) / ω * 3 * ρI * (cgc - divu / 3)) + high[q]
+            f[I, q] += w[q] * (3 * sdot(c[q], FI) / 2 - (1 - ω) / ω * 3 * ρI * (cgc - divu / 3)) + high[q]
         end
     end
     return f
@@ -438,7 +448,8 @@ Base.eltype(::Simulation{D,Q,T}) where {D,Q,T} = T
 function Base.show(io::IO, sim::Simulation{D,Q,T}) where {D,Q,T}
     print(io, "Simulation(", nameof(typeof(sim.lattice)), ", ", join(size(sim), "×"), ", ", T,
           ", ", nameof(typeof(base_collision(sim.collision))),
-          sim.collision isa LocalViscosity ? " + sponge" : "", ", ", nameof(typeof(sim.backend)),
+          has_sponge(sim.collision) ? " + sponge" : "",
+          sim.collision isa Brinkman ? " + brinkman" : "", ", ", nameof(typeof(sim.backend)),
           ", ", sim.nsteps, " steps)")
 end
 
@@ -618,6 +629,9 @@ function _step!(sim::Simulation{D,Q,T,L,C,TwoGrid}, walls, n::Int) where {D,Q,T,
     return nothing
 end
 
+# カーネルが書いた巨視量の、衝突演算子ごとの補正。多孔度(porosity.jl)だけが使う。
+correct_macroscopic!(sim, ::AbstractCollision) = nothing
+
 """
     macroscopic!(sim)
 
@@ -627,6 +641,7 @@ function macroscopic!(sim::Simulation{D,Q,T,L,C,TwoGrid}) where {D,Q,T,L,C}
     macroscopic_kernel!(sim.backend)(sim.ρ, sim.u, sim.f, sim.flags, sim.lattice, sim.force;
                                      ndrange = size(sim.flags))
     KA.synchronize(sim.backend)
+    correct_macroscopic!(sim, sim.collision)
     return sim
 end
 
@@ -639,6 +654,7 @@ function macroscopic!(sim::Simulation{D,Q,T,L,C,EsotericPull}) where {D,Q,T,L,C}
         kernel!(sim.ρ, sim.u, sim.f, sim.flags, sim.lattice, sim.force, Val(false); ndrange = nd)
     end
     KA.synchronize(sim.backend)
+    correct_macroscopic!(sim, sim.collision)
     return sim
 end
 

@@ -143,8 +143,9 @@ galilean_report (generic function with 1 method)
 
 ## 安定性: double shear layer
 
-`11_regularized_collision.jl` と同じ設定(Minion & Brown 1997 の thin shear layer、
-`κ = 80`、`δ = 0.05`、`Re = U N / ν = 30000`)。時刻 `t = 2 N / U` まで走らせ、発散したステップ数、
+`11_regularized_collision.jl` と同じ設定(Minion & Brown 1997 の thin shear layer の初期条件、
+`κ = 80`、`δ = 0.05`。Re は Minion & Brown の 10000 ではなく `Re = U N / ν = 30000`)。
+時刻 `t = 2 N / U` まで走らせ、発散したステップ数、
 または最後の運動エネルギーの比と速度の最大値を出す。
 
 `every` ステップごとに速度を調べ、非有限の値が出たら、そのステップ数を返す。最後まで走れば `nothing`。
@@ -218,8 +219,9 @@ u = U \sin(x/L) \cos(y/L) \cos(z/L), \quad v = -U \cos(x/L) \sin(y/L) \cos(z/L),
 ```
 
 を置く。`Re = U L / ν = 1600` では渦が引き伸ばされて乱流に遷移し、散逸率 `-dE/dt` は `t ≈ 9 L/U` で
-最大になる。解像した計算(擬スペクトル法 512³。たとえば van Rees et al., J. Comput. Phys. 230, 2794
-(2011))での最大値は約 `0.013 U³/L`。ここでは `N = 32`、`64` の粗い格子で、最後(`t = 20 L/U`)まで
+最大になる。高次精度 CFD ワークショップ(HiOCFD)の参照データ(擬スペクトル法 512³、
+`spectral_Re1600_512.gdiag`)での最大値は `0.0129 U³/L`(`t = 8.97 L/U`。`docs/references.md`)。
+ここでは `N = 32`、`64` の粗い格子で、最後(`t = 20 L/U`)まで
 走るか、運動エネルギーがどう減るかを見る。格子が粗いので、解像した計算とは合わない。
 
 ````julia

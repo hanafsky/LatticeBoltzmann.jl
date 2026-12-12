@@ -22,6 +22,7 @@ export TwoGrid, EsotericPull
 export DistributedSimulation, LocalExchange, gather, local_field
 export ScalarField, scalar, diffusivity
 export PhaseField, mobility, interface_width, interface_profile
+export TwoPhase, pressure, surface_tension
 export CPU
 export gradient_check, GradientCheck
 export AnalyticVJP, EnzymeVJP, collision_vjp, relaxation_rates, viscosity_gradient
@@ -49,6 +50,7 @@ include("turbulence.jl")
 include("distributed.jl")
 include("scalar.jl")
 include("phasefield.jl")
+include("twophase.jl")
 include("porosity.jl")
 include("adjoint.jl")
 include("topology.jl")

@@ -362,6 +362,24 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                                   velocity_bc = (i, j) -> something(inflow(i, j), outflow_velocity(i, j), Some(nothing)))
                 @test_throws r"速度を与える境界.*にしかつながらない" steady_adjoint(sim, KineticEnergy())
             end,
+            "`TwoPhase` + 開境界" => function ()
+                two(; lattice = D2Q9(), kw...) = TwoPhase(lattice, (16, 8); density = (10, 1), viscosity = (0.1, 0.1),
+                                                          surface_tension = 1e-3, width = 4, mobility = 0.02, kw...)
+                @test_throws r"開境界" two(; velocity_bc = inflow)
+                @test_throws r"開境界" two(; density_bc = outflow)
+                @test_throws r"補間bounce-back" two(; shape = circle)
+                @test_throws r"補間bounce-back" two(; interpolated = true)
+                @test_throws r"動く壁" two(; solid = wall, wall_velocity = moving_wall)
+                @test_throws r"TwoGrid\(\) でだけ" two(; streaming = EsotericPull())
+                @test_throws r"スポンジ層" two(; sponge = sponge_layer(16, 4, 3))
+                @test_throws r"D2Q9、D3Q19、D3Q27" two(; lattice = D2Q5())
+                @test_throws r"D2Q9、D3Q19、D3Q27" TwoPhase(D3Q7(), (4, 4, 4); density = (10, 1), viscosity = (0.1, 0.1),
+                                                           surface_tension = 1e-3, width = 4, mobility = 0.02)
+                ## 表の「可」の行: 固体節点の壁、重力、一様な体積力
+                tp = two(; solid = wall, gravity = (0, -1e-6), force = (1e-6, 0), T = Float64,
+                         phase = (i, j) -> wall(i, j) ? 0.0 : interface_profile(4.5 - j, 4))
+                @test all(isfinite, velocity(step!(tp, 5)))
+            end,
             "`DistributedSimulation` + 開境界" => function ()
                 ## MPI なしで確かめられるよう、1プロセスの中で交換する LocalExchange を使う
                 dist(; collision = TRT(ν = 0.1), kw...) =

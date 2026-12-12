@@ -792,6 +792,7 @@ end
 
 """
     VelocityMisfit(target; region = nothing)
+    VelocityMisfit(targets, times; region = nothing)
 
 観測した速度場 `target` との2乗誤差 `(1/2) Σ |u - target|²`(流体節点についての和)。`target` は
 [`velocity`](@ref) と同じ `(格子寸法..., D)` の配列。`region` は [`KineticEnergy`](@ref) と同じで、観測の
@@ -800,12 +801,34 @@ end
 観測データから衝突演算子のパラメータ(粘性、Smagorinsky 定数など)を同定するための目的関数(issue #53)。
 `adjoint_gradient(sim, VelocityMisfit(u_obs), nsteps)` が、`nsteps` ステップ後の速度を観測と比べたときの
 勾配を返す。多孔度(`brinkman`)つきの計算には対応していない。
+
+2つ目の形は複数の時刻の観測: `targets[k]` が `times[k]` ステップ後の速度場で、
+`J = Σ_k (1/2) Σ |u(times[k]) - targets[k]|²`。`times` は重複のない 0 以上の整数(0 は初期状態)で、
+[`adjoint_gradient`](@ref) と [`forward_objective`](@ref) の `nsteps` 以下にする。時刻は目的関数が持つので、
+`time = :mean` とは併用できない(`time` は既定の `:final` のままにする)。[`objective_value`](@ref) と
+[`steady_adjoint`](@ref) には使えない。
 """
-struct VelocityMisfit{A<:AbstractArray,R} <: AbstractObjective
+struct VelocityMisfit{A<:AbstractArray,R,S<:Union{Nothing,Vector{Int}}} <: AbstractObjective
     target::A
     region::R
+    ## 複数の時刻の観測では、`target` が速度場のベクトルで、`times` がその時刻(1つの観測では nothing)
+    times::S
 end
-VelocityMisfit(target::AbstractArray; region = nothing) = VelocityMisfit(target, region)
+VelocityMisfit(target::AbstractArray, region) = VelocityMisfit(target, region, nothing)
+VelocityMisfit(target::AbstractArray; region = nothing) = VelocityMisfit(target, region, nothing)
+function VelocityMisfit(targets::AbstractVector{<:AbstractArray}, times::AbstractVector{<:Integer};
+                        region = nothing)
+    length(targets) == length(times) || throw(ArgumentError(
+        "targets の数 $(length(targets)) と times の数 $(length(times)) が一致しません"))
+    isempty(times) && throw(ArgumentError("times が空です"))
+    all(>=(0), times) || throw(ArgumentError("times は0以上の整数にしてください: $times"))
+    allunique(times) || throw(ArgumentError("times に重複があります: $times"))
+    return VelocityMisfit(collect(targets), region, Vector{Int}(times))
+end
+
+# 1つの時刻の観測と、複数の時刻の観測。
+const SingleVelocityMisfit = VelocityMisfit{<:AbstractArray,<:Any,Nothing}
+const VelocityMisfitSeries = VelocityMisfit{<:AbstractVector{<:AbstractArray},<:Any,Vector{Int}}
 
 """
     wall_force_objective(sim, body, direction; wall_distance = sim.qw)
@@ -1068,7 +1091,7 @@ function _add_objective_gradient!(g::Array{T}, gα::Array{T}, obj::LinearObjecti
 end
 
 # 観測した速度との2乗誤差。目標が節点ごとに違うので、節点の関数(`node_objective`)の口は使わない。
-function _objective(obj::VelocityMisfit, f::Array{T}, flags::Array{UInt8,D}, lat::AbstractLattice{D,Q},
+function _objective(obj::SingleVelocityMisfit, f::Array{T}, flags::Array{UInt8,D}, lat::AbstractLattice{D,Q},
                     F::SVector{D,T}, op) where {T,D,Q}
     J = 0.0
     for I in CartesianIndices(flags)
@@ -1080,7 +1103,7 @@ function _objective(obj::VelocityMisfit, f::Array{T}, flags::Array{UInt8,D}, lat
     return J
 end
 
-function _add_objective_gradient!(g::Array{T}, gα::Array{T}, obj::VelocityMisfit, f::Array{T},
+function _add_objective_gradient!(g::Array{T}, gα::Array{T}, obj::SingleVelocityMisfit, f::Array{T},
                                   flags::Array{UInt8,D}, lat::AbstractLattice{D,Q}, F::SVector{D,T},
                                   op, a::Real) where {T,D,Q}
     ## e = |u - t|²/2、u = j/ρ、j = Σ c h - F/2、ρ = 1 + Σ h なので
@@ -1204,9 +1227,11 @@ function _check_objective(obj::LinearObjective, sim::Simulation{D,Q}) where {D,Q
     return nothing
 end
 function _check_objective(obj::VelocityMisfit, sim::Simulation{D,Q}) where {D,Q}
-    size(obj.target) == (size(sim.flags)..., D) || throw(ArgumentError(
-        "VelocityMisfit の target の大きさ $(size(obj.target)) が (格子寸法..., D) = " *
-        "$((size(sim.flags)..., D)) と一致しません"))
+    for target in (obj.times === nothing ? (obj.target,) : obj.target)
+        size(target) == (size(sim.flags)..., D) || throw(ArgumentError(
+            "VelocityMisfit の target の大きさ $(size(target)) が (格子寸法..., D) = " *
+            "$((size(sim.flags)..., D)) と一致しません"))
+    end
     if obj.region isa AbstractArray
         size(obj.region) == size(sim.flags) || throw(ArgumentError(
             "region の大きさ $(size(obj.region)) が計算領域 $(size(sim.flags)) と一致しません"))
@@ -1314,6 +1339,29 @@ function _time_weight(time::Symbol, n::Int, nsteps::Int)
     end
 end
 
+# 時刻 n(0 ≤ n ≤ N)の目的関数に掛ける重みと、その時刻に評価する目的関数。
+_objective_at(obj::AbstractObjective, time::Symbol, n::Int, N::Int) = (_time_weight(time, n, N), obj)
+function _objective_at(obj::VelocityMisfitSeries, time::Symbol, n::Int, N::Int)
+    k = findfirst(==(n), obj.times)
+    k === nothing && return (0.0, VelocityMisfit(first(obj.target), obj.region, nothing))
+    return (1.0, VelocityMisfit(obj.target[k], obj.region, nothing))
+end
+
+# `time` と `nsteps` の組み合わせを調べる。
+_check_times(obj::AbstractObjective, time::Symbol, N::Int) = (_time_weight(time, 0, N); nothing)
+function _check_times(obj::VelocityMisfitSeries, time::Symbol, N::Int)
+    time === :final || throw(ArgumentError(
+        "複数の時刻の VelocityMisfit は時刻を自分で持つので、time(:$time)は指定しないでください"))
+    maximum(obj.times) <= N || throw(ArgumentError(
+        "VelocityMisfit の観測の時刻 $(maximum(obj.times)) がステップ数 $N を超えています"))
+    return nothing
+end
+
+# 時刻を持たない評価(現在の状態、定常状態)に使えるか。
+_check_single_time(obj::AbstractObjective) = nothing
+_check_single_time(obj::VelocityMisfitSeries) = throw(ArgumentError(
+    "複数の時刻の VelocityMisfit は adjoint_gradient と forward_objective でだけ使えます"))
+
 """
     objective_value(sim, objective)
 
@@ -1322,6 +1370,7 @@ end
 function objective_value(sim::Simulation, obj::AbstractObjective)
     _check_adjoint(sim)
     _check_objective(obj, sim, sim.collision)
+    _check_single_time(obj)
     _check_wall_distance(obj, Array(sim.qw))
     return _objective(obj, _state(sim), sim.flags, sim.lattice, sim.force, sim.collision)
 end
@@ -1348,17 +1397,19 @@ function forward_objective(sim::Simulation, obj::AbstractObjective, nsteps::Inte
     _check_objective(obj, sim, op)
     qw = _wall_distance_array(sim, wall_distance)
     _check_wall_distance(obj, qw)
+    _check_times(obj, time, Int(nsteps))
     return _forward_objective(sim, obj, Int(nsteps), time, _initial_state(sim, initial), op, F, qw)
 end
 
 function _forward_objective(sim::Simulation, obj, nsteps::Int, time::Symbol, f::Array, op, F, qw)
     fnew = zero(f)
-    J = _time_weight(time, 0, nsteps) * _objective(obj, f, sim.flags, sim.lattice, F, op)
+    a0, o0 = _objective_at(obj, time, 0, nsteps)
+    J = a0 * _objective(o0, f, sim.flags, sim.lattice, F, op)
     for n in 1:nsteps
         _forward_step!(fnew, f, sim, op, F, qw)
         f, fnew = fnew, f
-        a = _time_weight(time, n, nsteps)
-        a == 0 || (J += a * _objective(obj, f, sim.flags, sim.lattice, F, op))
+        a, o = _objective_at(obj, time, n, nsteps)
+        a == 0 || (J += a * _objective(o, f, sim.flags, sim.lattice, F, op))
     end
     return J
 end
@@ -1490,7 +1541,7 @@ end
 """
     adjoint_gradient(sim, objective, nsteps; time = :final, vjp = default_vjp(collision),
                      initial = 現在の状態, collision = sim.collision, force = sim.force,
-                     brinkman = sim の逆透過率, wall_distance = sim.qw)
+                     brinkman = sim の逆透過率, wall_distance = sim.qw, checkpoints = :all)
 
 `sim` の現在の状態から `nsteps` ステップ進めたときの目的関数 `J` と、その勾配を離散随伴で求める。
 `sim` は書き換えない。
@@ -1514,6 +1565,10 @@ end
 - `wall_distance_field`: 補間bounce-back(`shape`)の、リンクごとの壁までの距離 `qw[I, q]` についての
   勾配(`(格子寸法..., Q)`)。固体節点の配置は固定したまま距離だけを動かしたときのもので、目的関数の
   `qw` への陽な依存([`InterpolatedWallForce`](@ref))も含む。補間bounce-backでない計算では長さ0の配列
+- `checkpointing`: 状態の保存の記録。`schedule`(下の `checkpoints` を直したもの)、`stored_states`(同時に
+  持った状態の配列の数。初期状態を含む)、`state_bytes`(状態の配列1つのバイト数)、`stored_bytes`(持った状態の
+  配列の `Base.summarysize` の和)、`forward_steps`(順方向の
+  ステップ数。計算し直しを含む)、`recomputed_steps`(そのうち計算し直した分)
 
 パラメータについての勾配は、初期状態 `f^0` を固定したときのもの(`Simulation` の構築は
 外力と緩和率に応じて `f^0` を変えるが、その分は含まない)。
@@ -1525,48 +1580,62 @@ end
 
 衝突演算子は `Smagorinsky` も使える(既定の `vjp` は `EnzymeVJP()` で、`using Enzyme` が要る)。`WALE` は使えない。
 
-順方向の状態を全ステップ保存する(メモリは `(nsteps + 1) × 分布の配列`)。チェックポイントは未実装。
+逆向きに進むには順方向の状態 `f^0 … f^N` が要る。`checkpoints` でその持ち方を選ぶ([`checkpoint_schedule`](@ref))。
+
+| `checkpoints` | 同時に持つ状態の数 | 順方向のステップ数 |
+|---|---|---|
+| `:all`(既定) | `N + 1` | `N` |
+| 整数 `k` | `⌈N/k⌉ + k` 程度 | `2N - ⌈N/k⌉` |
+| `:auto` | `k = round(√N)` で `2√N` 程度 | `2N - √N` 程度 |
+| [`BinomialCheckpoints`](@ref)`(s)` | `s + 2` 以下 | `β(s, t) ≥ N` となる最小の `t` について `t N` 程度 |
+
+状態の配列1つは `格子点数 × Q × sizeof(T)` バイト。順方向は決定的なので、どの持ち方でも結果はビット単位で同じ。
+`k ≥ N` は全保存と同じメモリで計算し直しが増えるだけなので、使う意味がない。
 """
 function adjoint_gradient(sim::Simulation{D,Q,T}, obj::AbstractObjective, nsteps::Integer;
                           time::Symbol = :final, initial = nothing,
                           collision::AbstractCollision = sim.collision, force = sim.force,
                           brinkman = nothing, wall_distance = nothing,
-                          vjp::AbstractVJP = default_vjp(collision)) where {D,Q,T}
+                          vjp::AbstractVJP = default_vjp(collision), checkpoints = :all) where {D,Q,T}
     nsteps >= 0 || throw(ArgumentError("ステップ数は0以上にしてください: $nsteps"))
+    N = Int(nsteps)
+    schedule = checkpoint_schedule(checkpoints, N)
     ws = AdjointWorkspace(sim; vjp, collision, force, brinkman, wall_distance)
     _check_objective(obj, sim, ws.collision)
     _check_wall_distance(obj, ws.qw)
-    N = Int(nsteps)
-    _time_weight(time, 0, N)
-    return _adjoint_gradient(ws, sim, obj, N, time, _initial_state(sim, initial))
+    _check_times(obj, time, N)
+    return _adjoint_gradient(ws, sim, obj, N, time, _initial_state(sim, initial), schedule)
 end
 
 function _adjoint_gradient(ws::AdjointWorkspace{T,D}, sim::Simulation, obj, N::Int, time::Symbol,
-                           f0::Array{T}) where {T,D}
+                           f0::Array{T}, schedule = UniformCheckpoints(1)) where {T,D}
     lat, flags, op, F = ws.lattice, ws.flags, ws.collision, ws.force
-    ## 順方向: 状態 f^0 … f^N をすべて保存する
-    states = Vector{typeof(f0)}(undef, N + 1)
-    states[1] = f0
-    J = 0.0
-    for n in 1:N
-        states[n+1] = _forward_step!(zero(f0), states[n], sim, op, F, ws.qw)
-        a = _time_weight(time, n, N)
-        a == 0 || (J += a * _objective(obj, states[n+1], flags, lat, F, op))
-    end
-    N == 0 && (J = _objective(obj, f0, flags, lat, F, op))
-    ## 逆方向: λ^N = a_N ∂j/∂f(f^N)、λ^n = Pᵀ C'ᵀ λ^{n+1} + a_n ∂j/∂f(f^n)
     gα, gq = ws.brinkman_field, ws.wall_distance_field
-    aN = N == 0 ? 1.0 : _time_weight(time, N, N)
-    dF = _add_objective_gradient!(ws.λ, gα, obj, states[N+1], flags, lat, F, op, aN)
-    _add_objective_wall_gradient!(gq, obj, states[N+1], flags, lat, aN)
-    for n in N-1:-1:0
-        adjoint_step!(ws, states[n+1])
-        a = _time_weight(time, n, N)
-        a == 0 && continue
-        dF += _add_objective_gradient!(ws.λ, gα, obj, states[n+1], flags, lat, F, op, a)
-        _add_objective_wall_gradient!(gq, obj, states[n+1], flags, lat, a)
+    J = Ref(0.0)
+    dF = Ref(zero(SVector{D,Float64}))
+    step! = (fnew, f) -> _forward_step!(fnew, f, sim, op, F, ws.qw)
+    ## 順方向: 状態が初めてできたときに目的関数を足す(計算し直した状態では足さない)
+    onforward = function (n, f)
+        a, o = _objective_at(obj, time, n, N)
+        a == 0 || (J[] += a * _objective(o, f, flags, lat, F, op))
+        return nothing
     end
-    return (; value = J, initial = ws.λ, _sensitivities(ws, dF)...)
+    ## 逆方向: λ^N = a_N ∂j/∂f(f^N)、λ^n = Pᵀ C'ᵀ λ^{n+1} + a_n ∂j/∂f(f^n)
+    onreverse = function (n, f)
+        n < N && adjoint_step!(ws, f)
+        a, o = _objective_at(obj, time, n, N)
+        a == 0 && return nothing
+        dF[] += _add_objective_gradient!(ws.λ, gα, o, f, flags, lat, F, op, a)
+        _add_objective_wall_gradient!(gq, o, f, flags, lat, a)
+        return nothing
+    end
+    tape = _reverse_sweep!(schedule, f0, N, step!, onforward, onreverse)
+    ## 状態の配列 1 つの大きさ。`stored_states` は同時に持った状態の数(初期状態を含む)
+    ## 終わったときには、テープが確保した配列はすべて `pool` に戻っている
+    checkpointing = (; schedule, stored_states = tape.allocated + 1, state_bytes = sizeof(f0),
+                     stored_bytes = Base.summarysize(tape.pool) + Base.summarysize(f0),
+                     forward_steps = tape.steps, recomputed_steps = tape.steps - N)
+    return (; value = J[], initial = ws.λ, _sensitivities(ws, dF[])..., checkpointing)
 end
 
 # 流体節点の連結成分。格子速度のリンクでつながる流体節点(領域の端は周期)に同じ番号を付ける。
@@ -1694,6 +1763,7 @@ function steady_adjoint(sim::Simulation{D,Q,T}, obj::AbstractObjective; tol::Rea
     check >= 1 || throw(ArgumentError("check は1以上にしてください: $check"))
     ws = AdjointWorkspace(sim; vjp)
     _check_objective(obj, sim, ws.collision)
+    _check_single_time(obj)
     _check_wall_distance(obj, ws.qw)
     if initial !== nothing
         size(initial) == size(ws.λ) || throw(ArgumentError(

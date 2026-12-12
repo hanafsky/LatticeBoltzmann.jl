@@ -85,3 +85,23 @@ write_vti("cylinder.vti", sim; grid) # ParaViewで開ける
 ```
 
 build123d で作った形状から計算する手順は `scripts/09_build123d_to_flow.jl` にあります。
+
+## エージェント向けスキル
+
+AI エージェント(Claude Code、Codex など)向けの Agent Skills を `skills/` に同梱しています。パッケージと同じバージョンで配布され、スキルの例はテストで実行しているので、API とずれると CI が落ちます。
+
+- `latticeboltzmann-quickstart`: 最小の計算の組み方、`Simulation` の主な引数、格子単位、CPU / GPU の切り替え
+- `latticeboltzmann-simulation-setup`: 格子・衝突演算子・境界・形状・スカラー場・phase field・随伴の選び方と、併用できない組み合わせ。実行できる例(`scripts/`)つき
+- `latticeboltzmann-troubleshooting`: 発散、結果のずれ、速度、GPU のエラーの切り分け
+
+使うプロジェクトで、次を明示的に実行するとコピーされます。`using LatticeBoltzmann` しただけでは何も書き込みません。
+
+```julia
+using LatticeBoltzmann
+LatticeBoltzmann.install_skills()                                      # ./.claude/skills(Claude Code)
+LatticeBoltzmann.install_skills(joinpath(pwd(), ".agents", "skills"))  # Codex など
+```
+
+- 同名のスキルが既にあれば飛ばします。パッケージを更新したら `force = true` で入れ直してください(そのフォルダは置き換わります)。
+- シンボリックリンクではなくコピーです。各スキルのフォルダの `.installed-from` に、入れたときのバージョンを記録します。
+- コピーするのは `latticeboltzmann-` で始まるフォルダだけで、スキルの中のスクリプトは実行しません。

@@ -67,7 +67,11 @@ include(joinpath(@__DIR__, "mpi", "cases.jl"))
                                      collision = TRT(ν = 0.05), streaming, solid = (I...) -> I[end] == 1)
         allocated(dsim, n) = (step!(dsim, n); @allocated step!(dsim, n))
         allocated(dsim, 3)
-        @test allocated(dsim, 3) == 0
+        ## Julia 1.10 ではカーネルの起動に小さなアロケーションが残る(本体の step! のゼロアロケーションも
+        ## QA(Julia 1.12)でだけ調べている)ので、新しい Julia でだけ調べる
+        if VERSION >= v"1.11"
+            @test allocated(dsim, 3) == 0
+        end
     end
 
     @testset "壁の速度の入れ直し $(nameof(typeof(streaming)))" for streaming in (TwoGrid(), EsotericPull())

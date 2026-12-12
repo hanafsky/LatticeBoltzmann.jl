@@ -302,10 +302,12 @@ function _simulation(lattice::L, collision::C, streaming::S, force::SVector{D,T}
                      fh::Array{T}, flagsh::Array{UInt8,D}, ρh::Array{T,D},
                      uh::Array{T}, qwh::Array{T}, moving_walls::Bool,
                      open_boundaries::Bool) where {D,Q,T,L<:AbstractLattice{D,Q},C,S,B}
-    fh = _layout(streaming, fh, lattice)
+    flags = KA.allocate(backend, UInt8, size(flagsh))
+    ## ホストのメモリで走るバックエンド(CPU)では、分布の配列に余白を付けることがある
+    pad = flags isa Array ? _storage_padding(lattice, size(flagsh), sizeof(T)) : ntuple(_ -> 0, Val(D))
+    fh = _padded(_layout(streaming, fh, lattice), pad)
     f = KA.allocate(backend, T, size(fh))
     ftmp = KA.allocate(backend, T, _scratch_size(streaming, size(fh)))
-    flags = KA.allocate(backend, UInt8, size(flagsh))
     ρ = KA.allocate(backend, T, size(ρh))
     u = KA.allocate(backend, T, size(uh))
     copyto!(f, fh)
@@ -391,6 +393,61 @@ function set_wall_velocity!(sim::Simulation{D,Q,T}, wall_velocity) where {D,Q,T}
     copyto!(sim.u, u)
     sim.moving_walls = moving
     return sim
+end
+
+# 分布の配列の余白。
+#
+# カーネルは方向ごとに読む流れと書く流れ(二格子pullで合計 2Q 本)を同時に進める。分布の配列は
+# `f[節点..., q]` の並びなので、流れどうしのアドレスの差は「方向ごとの面」の大きさで決まる。
+# 面のバイト数がキャッシュの1ウェイの大きさの倍数に近いと、多くの流れが同じセットに入って
+# 追い出し合う。Apple M2 では、L1データキャッシュ(8ウェイ、1ウェイ16 KiB)の同じセットに
+# 9本以上入る寸法(1024²、128³ のほか 96³ や 1000×1024 も)で、速度が半分近くまで落ちる
+# (scripts/13_cpu_performance.jl)。
+#
+# そこで、配列の空間方向の寸法を計算領域より少し大きく取って、面の大きさをずらす。カーネルは
+# 節点の範囲を `flags` の大きさから決めるので、余白の要素は読まれも書かれもせず、計算の結果は
+# 1ビットも変わらない。余白は、重なりが小さければ付けない。流れの数え方は二格子pullのものだが、
+# Esoteric pull でも読み書きの流れは同じ面の間隔で並ぶので、同じ余白を使う(効果は測ってある)。
+
+# 周期 `period` バイトで折り返したとき、幅 `width` バイトの窓に同時に入る流れの最大数。
+_crowding(offsets, period, width) =
+    maximum(a -> count(b -> mod(b - a, period) < width, offsets), offsets)
+
+# 空間方向の寸法が `psz`、要素が `s` バイトの配列での、流れの重なり。
+# 1つ目はL1キャッシュの同じセット(16 KiB 周期、64 B の行)に入る流れの数、2つ目はページ番号の
+# 下位が同じになる(1 MiB 周期、16 KiB のページ)流れの数。定数は Apple M2 のもの。
+function _stream_crowding(lattice::AbstractLattice{D,Q}, psz::NTuple{D,Int}, s::Int) where {D,Q}
+    c = velocities(lattice)
+    stride = ntuple(d -> s * prod(psz[1:d-1]), Val(D))
+    plane = s * prod(psz)
+    offsets = [(q - 1) * plane - r for q in 1:Q for r in (0, sum(c[q] .* stride))]
+    return _crowding(offsets, 16384, 64), _crowding(offsets, 1 << 20, 16384)
+end
+
+# 各方向の余白(0〜4)のうち、重なりが許容範囲(セットに4本、ページに8本まで)に収まる
+# いちばん小さいものを選ぶ。収まるものが無ければ、重なりがいちばん小さいものにする。
+# 面が1ウェイより小さい計算では流れが近いのは当たり前で、害もないので、余白を付けない。
+function _storage_padding(lattice::AbstractLattice{D}, sz::NTuple{D,Int}, s::Int) where {D}
+    best, bestkey = ntuple(_ -> 0, Val(D)), nothing
+    s * prod(sz) < 16384 && return best
+    for P in CartesianIndices(ntuple(_ -> 0:4, Val(D)))
+        pad = Tuple(P)
+        sets, pages = _stream_crowding(lattice, sz .+ pad, s)
+        key = (max(sets, 4), max(pages, 8), prod(sz .+ pad))
+        if bestkey === nothing || key < bestkey
+            best, bestkey = pad, key
+        end
+    end
+    return best
+end
+
+# 分布の配列の空間方向に余白を付ける。余白の中身はゼロ(使われない)。
+function _padded(fh::Array{T}, pad::NTuple{D,Int}) where {T,D}
+    all(iszero, pad) && return fh
+    sz = size(fh)
+    A = zeros(T, (ntuple(d -> sz[d], Val(D)) .+ pad)..., sz[D+1])
+    copyto!(A, CartesianIndices(sz), fh, CartesianIndices(sz))
+    return A
 end
 
 # ホスト側で組んだ分布(節点ごとの衝突後の分布)を、streamingの方式が使う配置に直す。

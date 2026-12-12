@@ -31,7 +31,7 @@
 # 「PR #75」と書いた行は `pressure_coupling = :force, bulk_relaxation = nothing`。
 #
 # 実装では、置き換える扱いのとき分布 `tp.g` は圧力の部分 `w_q p*` を除いて持ち、圧力は
-# `tp.p`(`P = p/c_s²`)が持つ。隣から読むのは除いた分布と `P` だけになる(速さのため。5節)。
+# `tp.p`(`P = p/c_s²`)が持つ。隣から読むのは除いた分布と `P` だけになる(速さのため。7節)。
 
 using LatticeBoltzmann
 using LinearAlgebra
@@ -277,7 +277,7 @@ bubble_gauge("ケース2、N = 80: :invariant と bulk_relaxation = 1(この PR 
 # - PR #75 の形は、基準で `y_c(3)` が 17% 動く
 # - トレースの緩和だけ(`:force`、`bulk_relaxation = 1`)では基準への依存は残る
 # - 基準によらない形だけ(`:invariant`、`bulk_relaxation = nothing`)では、上昇速度の最大が 1.6 と
-#   物理的でない値になる(2節の増幅するモードが育つ)。基準を 1e-10 動かしただけで `y_c(3)` が 1e-3 程度
+#   物理的でない値になる(2節の増幅するモードが育つ)。基準を 1e-10 動かしただけで `y_c(3)` が 1e-3〜1e-2 程度
 #   動き、基準を変えたときの差はこの丸め誤差の増幅と区別できない
 # - 2つを組み合わせると、基準を変えても `y_c(3)` は 1e-5 以下しか変わらず、1e-10 動かしたときの
 #   変化と同じ大きさ(丸め誤差)
@@ -383,10 +383,14 @@ end
 # (ケース1 1.07951、ケース2 1.11215)のほうが参照に近い。PR #75 の形のケース2 は基準で 10% 動くので、
 # その近さは基準 -1.5 の選び方にもよる。PR #75 の形の N = 320 は notebooks/18 の記録(1.123)で、
 # ここでは測り直していない。
+#
+# (notebook のこの節の出力は、同じコードを別に実行したもの。再生成のときは print が拾われなかった。
+# 戻り値として表示されたケース2 の値 1.1163260 は、別の実行と同じだった)
 
 if GPU_KW !== nothing
-    bubble_summary("ケース1 新 N = 320", rising_bubble(; N = 320, ρratio = 10, νratio = 1, Eo = 10, GPU_KW...))
-    bubble_summary("ケース2 新 N = 320", rising_bubble(; N = 320, GPU_KW...))
+    for (label, kw) in (("ケース1 新 N = 320", (; ρratio = 10, νratio = 1, Eo = 10)), ("ケース2 新 N = 320", (;)))
+        bubble_summary(label, rising_bubble(; N = 320, kw..., GPU_KW...))
+    end
 end
 
 # ### 安定性(上昇気泡 ケース2、N = 64)
@@ -446,7 +450,70 @@ for coll in (:regularized, :trt, :bgk)
     @printf("  %-12s  %s\n", coll, join(r, ""))
 end
 
-# ### 速さ [MLUPS]
+# ## 6. CPU と GPU の圧力の差
+#
+# GPU のテスト(test/gpu/runtests.jl)は、密度比 1000 の動く滴を CPU と GPU の単精度で 300 ステップ進め、
+# 圧力の差を最大の圧力の 0.1% で比べる。κ を GPU の速い割り算(`div_fast`)で求めていた途中の実装では、
+# この差が 0.5% になった。原因を切り分ける。比べるのは CPU 倍精度、CPU 単精度、Metal 単精度。
+
+function gpu_drop(T, backend; n, kwargs...)
+    tp = TwoPhase(D2Q9(), (28, 34); density = (1000, 1), viscosity = (0.05, 0.1), surface_tension = 2e-3,
+                  width = 4, mobility = 0.02, T, backend, collision = :trt,
+                  gravity = (0, -2e-6), force = (0, 2e-6), velocity = (0.02, 0),
+                  phase = (I...) -> interface_profile(7 - sqrt(sum(abs2, I .- 14.5)), 4), kwargs...)
+    step!(tp, n)
+    return tp
+end
+
+## 圧力の差を最大の圧力で割る。平均を引いた差(基準のずれを除く)、x 方向の圧力の差分の差も出す
+function pressure_gap(a, b)
+    pa, pb = Float64.(pressure(a)), Float64.(pressure(b))
+    d = pa .- pb
+    m = sum(d) / length(d)
+    s = maximum(abs, pa)
+    gx(p) = circshift(p, (-1, 0)) .- circshift(p, (1, 0))
+    k = argmax(abs.(d))
+    return (; rel = maximum(abs, d) / s, relc = maximum(abs, d .- m) / s, φ = Float64(scalar(a)[k]),
+            grad = maximum(abs, gx(pa) .- gx(pb)) / maximum(abs, gx(pa)),
+            du = maximum(abs, Float64.(velocity(a)) .- Float64.(velocity(b))))
+end
+
+if GPU_KW !== nothing
+    println("  扱い        ステップ  比べるもの            最大の差   平均を引く  (差の最大の φ)  ∂x p の差   Δu")
+    for (name, kw) in (("invariant", (;)), ("PR #75", PR75)), n in (1, 10, 300)
+        c64, c32 = gpu_drop(Float64, CPU(); n, kw...), gpu_drop(Float32, CPU(); n, kw...)
+        g32 = gpu_drop(Float32, MetalBackend(); n, kw...)
+        for (label, a, b) in (("CPU32 と Metal32", c32, g32), ("CPU64 と CPU32", c64, c32))
+            r = pressure_gap(a, b)
+            @printf("  %-10s  %-6d    %-18s  %.2e   %.2e    (%.2f)          %.2e   %.1e\n",
+                    name, n, label, r.rel, r.relc, r.φ, r.grad, r.du)
+        end
+    end
+end
+
+# 読み取れること:
+#
+# - CPU 単精度と Metal 単精度は、どちらの扱いでもビット単位で一致する(差 0)。
+# - CPU 倍精度と CPU 単精度の差は、どちらの扱いでも最大の圧力の 0.2〜2.7%(1ステップ目が最大)。
+#   - 差は界面の重い側(φ ≈ 0.9〜1)に局在し、平均を引いても、圧力の差分で比べても減らない。
+#   - 重い相の圧力は `ρ c_s² p*` で、`p*` の単精度の最後の桁が密度比 1000 倍になるため。
+#   - 速度の差は 1e-8 で、力学には効いていない。
+# - 単精度の圧力は、それだけ丸め誤差に敏感である。そのため CPU と GPU の演算が1か所でも最後の桁で違うと、
+#   圧力の差は 0.1% を超えて育つ。
+#   - `div_fast` を使っていたときは(別に測った値)、9ステップ目に分布の最後の桁が違い始め、
+#     300 ステップで 0.48% になった(平均を引いても 0.48%。差は局所的で、基準のずれではない)。
+#   - 正確な割り算にすると、300 ステップまでビット単位で一致した。
+# - 正確な割り算は Metal では遅い(別に測った値)。D3Q19 で、PR #75 の形に対して約 0.47 倍になった。
+#   速い割り算では約 0.7 倍。
+# - そこで κ は `newton_inv` で求める。
+#   - 整数演算による初期値と、`fma` による Newton 反復(単精度3回、倍精度4回、誤差 1 ulp 以下)だけを使う。
+#   - そのため CPU と GPU で同じ値になる。
+#   - 速さは速い割り算と同じで、7節の表がこの形の値。
+# - 隣の密度を読むことによる GPU での競合や、読む時刻のずれは無い。
+#   - あれば、差は1ステップ目から出るはず。
+#   - 上の表は、1ステップ目から 300 ステップまでビット単位で一致している。
+
+# ## 7. 速さ [MLUPS]
 
 function mlups(make, nsteps)
     obj = make()
@@ -473,6 +540,11 @@ if GPU_KW !== nothing
     end
 end
 
+# この表は、同じマシンで他の計算が走っているときに測ったので、絶対値が低い(CPU も)。
+# 他の計算が少ないときに、PR #75 の形と交互に4回ずつ測った値(Metal Float32)は次のとおり(別に測った値)。
+# - D2Q9: PR #75 が 365〜379、新しい形が 324〜333(約 0.89 倍)。
+# - D3Q19: PR #75 が 125〜128、新しい形が 82〜83(約 0.65 倍)。
+
 # ## まとめ
 #
 # - **原因**: 連続の式では基準によらないが、離散化で壊れていた。(1) streaming が隣の
@@ -490,4 +562,7 @@ end
 #   よくなった(PR #75 で発散した `:bgk`、`M = 0.002`、`W = 3`、`Re = 300 / 1000` が走る)
 # - **制約**: (1) 体積粘性は、粘性が小さく流れが速いと発散しやすくする。特に `:trt` は大きく悪くなる
 #   (5節「体積粘性と速い流れ」)。密度が両相で同じなら既定では入らない。(2) 速さは Metal の D3Q19 で
-#   約 3 割遅い(隣の `P` を読むぶん)。(3) 文献のベンチマーク値との照合はしていない
+#   約 35% 遅い(隣の `P` を読むぶん。7節)。(3) 上昇気泡の重心の高さは、Hysing らの参照の範囲より
+#   わずかに下(N = 320 でケース1 0.15%、ケース2 0.8%)
+# - **CPU と GPU**: κ を CPU と GPU で同じ値になる形で求めるので、Metal の単精度は CPU の単精度とビット単位で
+#   一致する(6節)。単精度の重い相の圧力は、倍精度と比べて最大の圧力の 1% 程度の丸め誤差を持つ

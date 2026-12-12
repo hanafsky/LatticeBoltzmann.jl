@@ -447,8 +447,12 @@ end
         @test shift < -0.05
     end
 
-    @testset "二相流 $(nameof(typeof(lat))) $collision 固体 = $walls" for
-        (lat, collision) in ((D2Q9(), :trt), (D2Q9(), :regularized), (D3Q19(), :trt), (D3Q27(), :bgk)),
+    ## 圧力の扱いは既定の :invariant(届いた分布の圧力の部分を置き換える)と、論文の形 :force(圧力の
+    ## 補正の力と、節点の密度をその場で書き換える経路)
+    @testset "二相流 $(nameof(typeof(lat))) $collision $pressure_coupling 固体 = $walls" for
+        (lat, collision, pressure_coupling) in ((D2Q9(), :trt, :invariant), (D2Q9(), :regularized, :invariant),
+                                                (D3Q19(), :trt, :invariant), (D3Q27(), :bgk, :invariant),
+                                                (D2Q9(), :regularized, :force)),
         walls in (false, true)
 
         ## 密度比 1000 の滴が、重力と初期速度のある流体の中を動く。固体のある場合は床と天井がある
@@ -456,7 +460,7 @@ end
         dims = ntuple(d -> d == D ? 34 : 28, D)
         runs = map((CPU(), GPU)) do backend
             tp = TwoPhase(lat, dims; density = (1000, 1), viscosity = (0.05, 0.1), surface_tension = 2.0f-3,
-                          width = 4, mobility = 0.02, T = Float32, backend, collision,
+                          width = 4, mobility = 0.02, T = Float32, backend, collision, pressure_coupling,
                           gravity = ntuple(d -> d == D ? -2.0f-6 : 0, D),
                           force = ntuple(d -> d == D ? 2.0f-6 : 0, D),
                           velocity = ntuple(d -> d == 1 ? 0.02f0 : 0, D),
@@ -476,11 +480,15 @@ end
         @test maximum(abs, φc .- φg) < PHASE_TOL
         @test maximum(abs, uc .- ug) < 1.0f-5
         pc, pg = pressure(cpu), pressure(gpu)
-        ## 重い相の圧力は毎ステップ `P = ρ p*` で作り直す。`p*` は分布の和で、速度の項(大きさ |u|)の
-        ## 打ち消しの丸め誤差が密度比 1000 倍になって `P` に入り、次のステップに持ち越される。CPU と GPU の
-        ## 差は速度よりずっと大きい(壁のない場合で最大の圧力の 0.4〜0.8%。一様なずれではなく局所的。
-        ## 速度の差は 1e-8)
-        @test maximum(abs, pc .- pg) < 2.0f-2 * maximum(abs, pc)
+        ## 重い相の圧力は `ρ c_s² p*` で、単精度では `p*` の最後の桁が密度比 1000 倍になる(単精度と倍精度の
+        ## CPU 同士でも最大の圧力の 0.2〜2.7% 違う。scripts/25 の6節)。そのため CPU と GPU の演算が1か所でも最後の桁で違うと、
+        ## 圧力の差は速度よりずっと大きく育つ(κ を GPU の速い割り算で求めたときは 0.5%)。κ は CPU と GPU で
+        ## 同じ値になる `newton_inv` で求めるので、Metal では CPU とビット単位で一致する。ここではほかの
+        ## バックエンドの演算の違いを見込んで最大の圧力の 0.1% で比べる
+        @test maximum(abs, pc .- pg) < 1.0f-3 * maximum(abs, pc)
+        ## Metal では演算が CPU と同じなので、ビット単位で一致する(隣の密度や圧力を読む時刻のずれや競合が
+        ## あれば崩れる)
+        BACKEND_NAME == "Metal" && @test pc == pg && φc == φg
         ## 滴は動いていて、総量は保存している
         @test maximum(abs, φg .- φ0) > 0.3
         @test abs(sum(Float64, φg) / sum(Float64, φ0) - 1) < 1e-5

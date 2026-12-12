@@ -528,13 +528,30 @@ end
                                    velocity = (0.04, 0), gravity = (0, -1e-6), solid = (i, j) -> j == 1 || j == 34,
                                    pressure = (i, j) -> 1e-3 * (34 - j) + p0,
                                    phase = (i, j) -> interface_profile(8 - hypot(i - 16.5, j - 17.5), 4), kw...)
-        for coll in (:regularized, :trt)
+        for coll in (:regularized, :trt, :bgk)
             e, f = drop(0.0; collision = coll), drop(0.05; collision = coll)
             step!(e, 800)
             step!(f, 800)
             @test all(isfinite, velocity(e))
             @test maximum(abs, velocity(e) .- velocity(f)) < 1e-13
             ## φ は、ほぼゼロの遠方で phase field の鋭くする項(∇φ/|∇φ|)が丸め誤差を拡大する
+            @test maximum(abs, scalar(e) .- scalar(f)) < 1e-7
+        end
+        ## 3次元。D3Q27 は差分の格子(D3Q19)と型が違うので、隣の密度を φ から求め直す経路を通る
+        drop3(lat, p0; kw...) = TwoPhase(lat, (14, 14, 16); density = (1000, 1), viscosity = (0.02, 0.1),
+                                         surface_tension = 1e-3, width = 4, mobility = 0.02, T = Float64,
+                                         velocity = (0.03, 0, 0), gravity = (0, 0, -1e-6),
+                                         solid = (i, j, k) -> k == 1 || k == 16,
+                                         pressure = (i, j, k) -> 1e-3 * (16 - k) + p0,
+                                         phase = (i, j, k) -> interface_profile(4 - sqrt((i - 7.5)^2 + (j - 7.5)^2 + (k - 8.5)^2), 4),
+                                         kw...)
+        for (lat, coll) in ((D3Q19(), :regularized), (D3Q27(), :bgk))
+            e, f = drop3(lat, 0.0; collision = coll), drop3(lat, 0.05; collision = coll)
+            step!(e, 200)
+            step!(f, 200)
+            @test all(isfinite, velocity(e))
+            @test maximum(abs, velocity(e)) > 0.01
+            @test maximum(abs, velocity(e) .- velocity(f)) < 1e-13
             @test maximum(abs, scalar(e) .- scalar(f)) < 1e-7
         end
         ## 単精度でも、差は単精度の丸め誤差の大きさ

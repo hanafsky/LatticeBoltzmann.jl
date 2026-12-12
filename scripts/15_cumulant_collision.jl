@@ -1,0 +1,334 @@
+# # central-moment 衝突と cumulant 衝突: 精度、Galilei 不変性、安定性、コスト
+#
+# `CentralMoment`(cascaded。Geier et al. 2006、De Rosis 2016, 2017)と `Cumulant`(Geier et al. 2015)を、
+# `BGK`・`TRT`・`Regularized`・`RecursiveRegularized` と比べる。
+#
+# 1. 精度: Poiseuille流れの壁の位置、Taylor-Green減衰渦の誤差と実効的な粘性
+# 2. Galilei 不変性: 一様な流れを重ねた Taylor-Green 減衰渦の減衰率
+# 3. 安定性(2次元): double shear layer(`11_regularized_collision.jl` と同じ設定)
+# 4. 安定性(3次元): Taylor-Green 渦 Re = 1600 を粗い格子で
+# 5. 計算コスト
+#
+# 描画パッケージは入れていないので、結果は表で出す。
+
+using LatticeBoltzmann
+using Printf
+
+const OPERATORS = (("BGK", ν -> BGK(ν = ν)), ("TRT", ν -> TRT(ν = ν)),
+                   ("Regularized", ν -> Regularized(ν = ν)),
+                   ("RecursiveRegularized", ν -> RecursiveRegularized(ν = ν)),
+                   ("CentralMoment", ν -> CentralMoment(ν = ν)),
+                   ("Cumulant", ν -> Cumulant(ν = ν)))
+nothing #hide
+
+# ## 精度: Poiseuille流れ
+#
+# 平行平板間を体積力で流す。halfway bounce-back の壁の実際の位置は、衝突演算子と緩和時間による。
+# regularized 系は、TRTで反対称成分の緩和時間を1にしたのと同じになり、`τ = 7/8` で放物線が
+# 丸め誤差まで再現される(`11_regularized_collision.jl`)。3次以上を緩和率1で平衡に戻す点は
+# central-moment と cumulant も同じなので、こちらがどうなるかを見る。
+
+function poiseuille_error(collision; n = 18, umax = 0.05, lattice = D2Q9())
+    D = spacedim(lattice)
+    H = n - 2
+    ν = viscosity(collision)
+    g = 8ν * umax / H^2
+    dims = (ntuple(_ -> 4, D - 1)..., n)
+    sim = Simulation(lattice, dims; collision, T = Float64, force = (g, ntuple(_ -> 0, D - 1)...),
+                     solid = (I...) -> I[end] == 1 || I[end] == n)
+    step!(sim, round(Int, 12 * H^2 / ν))
+    u = velocity(sim)
+    y = (2:n-1) .- 1.5
+    exact = @. g / (2ν) * y * (H - y)
+    return maximum(abs, [u[ntuple(_ -> 1, D - 1)..., j, 1] for j in 2:n-1] .- exact) / umax
+end
+
+function poiseuille_report(; τs = (0.55, 0.8, 0.875, 1.2), sizes = (10, 18, 34))
+    println("Poiseuille流れ: 放物線からの最大の差 / umax(D2Q9)")
+    results = []
+    for (name, make) in OPERATORS, τ in τs
+        errs = [poiseuille_error(make((τ - 0.5) / 3); n) for n in sizes]
+        @printf("%-21s τ = %.3f  %s\n", name, τ, join((@sprintf("n = %d: %.2e", n, e) for (n, e) in zip(sizes, errs)), "  "))
+        push!(results, (; name, τ, errs))
+    end
+    return results
+end
+
+# ## 精度と Galilei 不変性: Taylor-Green減衰渦
+#
+# 周期領域の厳密解 `u = -u0 cos kx sin ky exp(-2νk²t)`、`v = u0 sin kx cos ky exp(-2νk²t)` に、
+# 一様な流れ `U` を重ねる。Navier-Stokes方程式では、渦は形を変えずに `U` で流され、減衰率は `U` に
+# よらない。速度から平均を引いた変動のエネルギーの減衰 `exp(-4νk²t)` から実効的な粘性を求め、
+# 指定した粘性との比を見る。`U = 0` なら精度の検証で、厳密解との誤差も出す。
+#
+# 格子ボルツマン法では、格子速度が3値であること(`c³ = c`)から、法線応力の粘性に `U²` に比例する
+# 誤差が出る。`Cumulant` はこれを打ち消す補正を持つ。
+
+function taylor_green_run(N; collision, u0 = 0.16 / N, nsteps = N^2 ÷ 4, U = (0.0, 0.0), lattice = D2Q9())
+    D = spacedim(lattice)
+    ν = viscosity(collision)
+    k = 2π / N
+    exact(i, j, t) = (-u0 * cos(k * (i - 1 - U[1] * t)) * sin(k * (j - 1 - U[2] * t)) * exp(-2ν * k^2 * t),
+                      u0 * sin(k * (i - 1 - U[1] * t)) * cos(k * (j - 1 - U[2] * t)) * exp(-2ν * k^2 * t))
+    pad(v) = (v..., ntuple(_ -> 0.0, D - 2)...)
+    dims = (N, N, ntuple(_ -> 4, D - 2)...)
+    sim = Simulation(lattice, dims; collision, T = Float64,
+                     velocity = (I...) -> pad(exact(I[1], I[2], 0) .+ U),
+                     density = (I...) -> 1 - 3 * u0^2 / 4 * (cos(2k * (I[1] - 1)) + cos(2k * (I[2] - 1))))
+    ## 変動(平均を引いた速度)の、最初の2成分のエネルギー
+    function fluctuation(sim)
+        u = velocity(sim)
+        ux, uy = selectdim(u, D + 1, 1), selectdim(u, D + 1, 2)
+        return ux .- sum(ux) / length(ux), uy .- sum(uy) / length(uy)
+    end
+    energy(f) = sum(abs2, f[1]) + sum(abs2, f[2])
+    e0 = energy(fluctuation(sim))
+    step!(sim, nsteps)
+    f = fluctuation(sim)
+    all(isfinite, f[1]) || return (; err = NaN, νratio = NaN)
+    num = sum((f[1][I] - exact(I[1], I[2], nsteps)[1])^2 + (f[2][I] - exact(I[1], I[2], nsteps)[2])^2
+              for I in CartesianIndices(f[1]))
+    den = sum(sum(abs2, exact(I[1], I[2], nsteps)) for I in CartesianIndices(f[1]))
+    νeff = -log(energy(f) / e0) / (4 * k^2 * nsteps)
+    return (; err = sqrt(num / den), νratio = νeff / ν)
+end
+
+function taylor_green_report(; ν = 0.05, sizes = (32, 64, 128))
+    println("Taylor-Green減衰渦: 速度の相対L2誤差と、実効的な粘性 / 指定した粘性(ν = $(ν))")
+    results = []
+    for (name, make) in OPERATORS
+        rs = [taylor_green_run(N; collision = make(ν)) for N in sizes]
+        @printf("%-21s %s\n", name,
+                join((@sprintf("N = %d: %.2e (ν比 %.5f)", N, r.err, r.νratio) for (N, r) in zip(sizes, rs)), "  "))
+        push!(results, (; name, rs))
+    end
+    return results
+end
+
+# 一様な流れの向きと大きさを変える。`u0` は小さく取り、渦自身の非線形の効果を除く。
+function galilean_report(; N = 32, ν = 0.01, u0 = 1e-3, lattice = D2Q9(),
+                         flows = ((0.0, 0.0), (0.05, 0.0), (0.1, 0.0), (0.2, 0.0), (0.1, 0.1), (0.2, 0.1)))
+    println("一様な流れを重ねた Taylor-Green 減衰渦: 実効的な粘性 / 指定した粘性",
+            "($(nameof(typeof(lattice)))、N = $(N)、ν = $(ν))")
+    @printf("%-21s %s\n", "U =", join((@sprintf("(%.2f, %.2f)", U...) for U in flows), "  "))
+    results = []
+    for (name, make) in OPERATORS
+        rs = [taylor_green_run(N; collision = make(ν), u0, U, lattice, nsteps = round(Int, 0.5 / (ν * (2π / N)^2)))
+              for U in flows]
+        @printf("%-21s %s\n", name, join((@sprintf("%12.5f", r.νratio) for r in rs), "  "))
+        push!(results, (; name, flows, rs))
+    end
+    return results
+end
+
+# ## 安定性: double shear layer
+#
+# `11_regularized_collision.jl` と同じ設定(Minion & Brown 1997 の thin shear layer、
+# `κ = 80`、`δ = 0.05`、`Re = U N / ν = 30000`)。時刻 `t = 2 N / U` まで走らせ、発散したステップ数、
+# または最後の運動エネルギーの比と速度の最大値を出す。
+
+# `every` ステップごとに速度を調べ、非有限の値が出たら、そのステップ数を返す。最後まで走れば `nothing`。
+function survival(sim, nsteps; every = 100)
+    while sim.nsteps < nsteps
+        step!(sim, min(every, nsteps - sim.nsteps))
+        all(isfinite, velocity(sim)) || return sim.nsteps
+    end
+    return nothing
+end
+
+function shear_layer(N; collision, U = 0.04, κ = 80, δ = 0.05, T = Float64, backend = CPU())
+    function u0(i, j)
+        x, y = (i - 0.5) / N, (j - 0.5) / N
+        return (y <= 0.5 ? U * tanh(κ * (y - 0.25)) : U * tanh(κ * (0.75 - y)),
+                δ * U * sin(2π * (x + 0.25)))
+    end
+    return Simulation(D2Q9(), (N, N); collision, T, backend, velocity = u0)
+end
+
+# 渦度の最大値(中心差分、周期)。`U / N` で割って無次元にする
+function max_vorticity(u, N, U)
+    ω = [(u[mod1(i + 1, N), j, 2] - u[mod1(i - 1, N), j, 2]) / 2 -
+         (u[i, mod1(j + 1, N), 1] - u[i, mod1(j - 1, N), 1]) / 2 for i in 1:N, j in 1:N]
+    return maximum(abs, ω) * N / U
+end
+
+function shear_layer_report(; sizes = (64, 128, 256), Re = 30_000, Us = (0.04, 0.1), turnovers = 2)
+    println("double shear layer: Re = $(Re)、t = $(turnovers) N/U まで")
+    results = []
+    for U in Us, N in sizes, (name, make) in OPERATORS
+        ν = U * N / Re
+        sim = shear_layer(N; collision = make(ν), U)
+        e0 = sum(abs2, velocity(sim))
+        nsteps = round(Int, turnovers * N / U)
+        died = survival(sim, nsteps)
+        if died === nothing
+            u = velocity(sim)
+            @printf("U = %.2f  N = %3d  τ = %.5f  %-21s 発散せず  E/E0 = %.4f  max|u|/U = %.3f  max|ω|N/U = %.1f\n",
+                    U, N, 3ν + 0.5, name, sum(abs2, u) / e0, sqrt(maximum(sum(abs2, u; dims = 3))) / U,
+                    max_vorticity(u, N, U))
+        else
+            @printf("U = %.2f  N = %3d  τ = %.5f  %-21s %5d ステップまでに発散(予定 %d)\n", U, N, 3ν + 0.5,
+                    name, died, nsteps)
+        end
+        push!(results, (; U, N, name, nsteps, died))
+    end
+    return results
+end
+
+# ## 安定性(3次元): Taylor-Green 渦 Re = 1600
+#
+# 周期 `N` の立方領域(一辺 `2π L`、`L = N / 2π`)に
+#
+# ```math
+# u = U \sin(x/L) \cos(y/L) \cos(z/L), \quad v = -U \cos(x/L) \sin(y/L) \cos(z/L), \quad w = 0
+# ```
+#
+# を置く。`Re = U L / ν = 1600` では渦が引き伸ばされて乱流に遷移し、散逸率 `-dE/dt` は `t ≈ 9 L/U` で
+# 最大になる。解像した計算(擬スペクトル法 512³。たとえば van Rees et al., J. Comput. Phys. 230, 2794
+# (2011))での最大値は約 `0.013 U³/L`。ここでは `N = 32`、`64` の粗い格子で、最後(`t = 20 L/U`)まで
+# 走るか、運動エネルギーがどう減るかを見る。格子が粗いので、解像した計算とは合わない。
+
+function tgv3d(N; collision, U = 0.05, T = Float64, backend = CPU(), lattice = D3Q27())
+    L = N / 2π
+    x(i) = (i - 0.5) / L
+    u0(i, j, k) = (U * sin(x(i)) * cos(x(j)) * cos(x(k)), -U * cos(x(i)) * sin(x(j)) * cos(x(k)), 0.0)
+    ## 初期の圧力 p = (U²/16)(cos 2x + cos 2y)(cos 2z + 2)、ρ = 1 + 3p
+    ρ0(i, j, k) = 1 + 3 * U^2 / 16 * (cos(2x(i)) + cos(2x(j))) * (cos(2x(k)) + 2)
+    return Simulation(lattice, (N, N, N); collision, T, backend, velocity = u0, density = ρ0)
+end
+
+kinetic_energy(sim) = sum(abs2, velocity(sim)) / (2 * length(density(sim)))
+
+# 無次元時刻 `t U / L` の刻み `dt` ごとの運動エネルギー `E / U²`。発散したらそこで打ち切る。
+function tgv3d_history(N; collision, U = 0.05, tmax = 20, dt = 0.5, kwargs...)
+    sim = tgv3d(N; collision, U, kwargs...)
+    L = N / 2π
+    times, energies = [0.0], [kinetic_energy(sim) / U^2]
+    completed = true
+    for n in 1:round(Int, tmax / dt)
+        step!(sim, round(Int, n * dt * L / U) - sim.nsteps)
+        e = kinetic_energy(sim) / U^2
+        isfinite(e) || (completed = false; break)
+        push!(times, n * dt)
+        push!(energies, e)
+    end
+    return (; times, energies, completed, nsteps = sim.nsteps)
+end
+
+function tgv3d_report(; sizes = (32, 64), Re = 1600, U = 0.05, lattice = D3Q27(), tmax = 20, dt = 0.5,
+                      operators = OPERATORS)
+    println("3次元 Taylor-Green 渦: Re = $(Re)、U = $(U)、$(nameof(typeof(lattice)))、t = $(tmax) L/U まで")
+    results = []
+    for N in sizes, (name, make) in operators
+        ν = U * N / 2π / Re
+        h = tgv3d_history(N; collision = make(ν), U, lattice, tmax, dt)
+        e = h.energies
+        if h.completed
+            ## 散逸率 -dE/dt(中心差分)の最大値と、その時刻
+            ε = [-(e[i+1] - e[i-1]) / (2dt) for i in 2:length(e)-1]
+            εmax, imax = findmax(ε)
+            ## 記録した時刻のうち、tmax の 1/4、1/2、3/4、1 にいちばん近いもの
+            marks = [argmin(abs.(h.times .- s * tmax)) for s in (0.25, 0.5, 0.75, 1.0)]
+            @printf("N = %2d  τ = %.5f  %-21s 発散せず  E/E0: %s  最大散逸率 %.4f (t = %.1f)\n",
+                    N, 3ν + 0.5, name, join((@sprintf("t=%g %.3f", h.times[i], e[i] / e[1]) for i in marks), "  "),
+                    εmax, h.times[imax+1])
+        else
+            @printf("N = %2d  τ = %.5f  %-21s t = %.1f の後に発散(%d ステップまで)\n", N, 3ν + 0.5, name,
+                    h.times[end], h.nsteps)
+        end
+        push!(results, (; N, name, h...))
+    end
+    return results
+end
+
+# ## 計算コスト
+#
+# 周期領域での MLUPS(100万節点更新/秒)。ウォームアップのあと `steps` ステップを `reps` 回計って
+# 最良値を採る。CPU の値はスレッド数に強く依存し、ほかの処理が走っていると2〜3割ぶれる。
+
+function mlups(lattice, dims; collision, T = Float32, backend = CPU(), steps = 50, reps = 5)
+    sim = Simulation(lattice, dims; collision, T, backend)
+    step!(sim, 10)
+    best = minimum(@elapsed(step!(sim, steps)) for _ in 1:reps)
+    return prod(dims) * steps / best / 1e6
+end
+
+function cost_report(; backend = CPU(), T = Float32,
+                     cases = ((D2Q9(), (512, 512)), (D3Q27(), (96, 96, 96))), kwargs...)
+    println("MLUPS($(nameof(typeof(backend)))、$(T)、Juliaのスレッド数 $(Threads.nthreads()))")
+    results = []
+    for (lattice, dims) in cases
+        values = [mlups(lattice, dims; collision = make(0.05), T, backend, kwargs...) for (_, make) in OPERATORS]
+        @printf("%-6s %-12s %s\n", nameof(typeof(lattice)), join(dims, "×"),
+                join((@sprintf("%s %.0f", name, v) for ((name, _), v) in zip(OPERATORS, values)), "  "))
+        push!(results, (; lattice, dims, values))
+    end
+    return results
+end
+
+# ## 結果の読み方
+#
+# 下の出力(CPU、倍精度。コストだけ単精度)から読み取れること。
+#
+# 精度
+#
+# - Poiseuille流れ: `CentralMoment` と `Cumulant` の誤差は regularized 系とほぼ同じで、格子幅の2乗で
+#   減る(n = 10 → 18 → 34 で 4.0 倍ずつ)。ただし `τ = 7/8` で丸め誤差まで合うことはなく、
+#   n = 18 で 2e-6 程度の差が残る(これも格子幅の2乗で減る)。流速のまわりのモーメントを緩和するので、
+#   速度に依存する項が入るためと考えられるが、式では確かめていない。
+# - Taylor-Green減衰渦: 誤差は regularized 系と同程度で、N = 64 → 128 で約 3.9 倍減る。
+#   実効的な粘性は指定した値と N = 64 で 0.01% まで合う。
+#
+# Galilei 不変性
+#
+# - 一様な流れ `U = (0.1, 0)` を重ねると、BGK では実効的な粘性が 1.5% 下がる。`Cumulant` では 0.07%。
+#   `U = (0.2, 0.1)` でも BGK の 7.8% に対して 1.4%。これは2次の対角成分に入れた補正の効果で、
+#   D2Q9 でも D3Q27 でも同じ。
+# - **`CentralMoment` はこの検証では良くならない。** `U = (0.1, 0)` で 2.2% 下がり、BGK より大きい
+#   (`RecursiveRegularized` とほぼ同じ値)。この誤差は格子速度が3値であること(3次のモーメント
+#   `Σ c_x³ f` が独立でない)から来ていて、モーメントを流速のまわりで取るだけでは消えない。
+#   誤差の大きさは `4.5 U_x²` の半分(Taylor-Green 渦の散逸の半分が x 方向の法線応力による)と
+#   見積もれて、`U_x = 0.1` で 2.25%。測った値と合う。
+#
+# 安定性
+#
+# - double shear layer(Re = 30000): `CentralMoment` と `Cumulant` は、調べた6条件(U = 0.04、0.1、
+#   N = 64、128、256)すべてで最後まで走る。BGK は N = 64、128 で、TRT は6条件すべてで発散する。
+#   `Regularized` が発散する U = 0.1 の N = 128、256 でも走り切る。`RecursiveRegularized` も6条件すべてで
+#   走り切るので、この問題では3つの差は見えない。最後の運動エネルギーと渦度の最大値も3つでほぼ同じ
+#   (N = 256 では BGK とも合う)。
+# - 3次元 Taylor-Green 渦(Re = 1600、D3Q27、τ ≈ 0.5005〜0.501): BGK と TRT は N = 32 でも 64 でも
+#   途中で発散する。`Regularized`、`RecursiveRegularized`、`CentralMoment`、`Cumulant` は最後まで走る。
+# - 走り切った4つのうち、`CentralMoment` だけ散逸が大きい。N = 64 の `t = 10 L/U` での運動エネルギーは
+#   初期の 45% で、ほかの3つ(54〜55%)より低い。`Cumulant` は regularized 系とほぼ同じ値になる。
+#   `CentralMoment` は4次の central moment を平衡の値に戻すので、衝突後の4次の central Hermite
+#   モーメントに2次の非平衡成分が1次で混ざる(`Cumulant` では2次の積でしか混ざらない)。
+#   これが効いていると考えられるが、切り分けはしていない。
+# - 散逸率の最大値は、N = 64 では 0.012〜0.013 `U³/L`(`t ≈ 8.5`)。解像した計算の値(約 0.013、
+#   `t ≈ 9`)に近いが、格子が粗く数値的な散逸が混ざっているので、合っているとは言えない。
+#   N = 32 では最大値が大きく(0.014〜0.016)、時刻も早い(`t ≈ 7`)。
+# - 発散しないことと解が正しいことは別。エネルギーのスペクトルや渦の構造は調べていない。
+#
+# 計算コスト
+#
+# - CPU(単精度、下の表): `CentralMoment` と `Cumulant` は BGK の8割から同程度で、`RecursiveRegularized` より
+#   速い。CPU の値は実行ごとに2〜3割ぶれる(ほかの処理が同時に走っている)ので、順位は確かでない。
+# - Metal(`cost_report(; backend = MetalBackend(), cases = ((D2Q9(), (1024, 1024)), (D3Q27(), (128, 128, 128))))`、
+#   この出力には含めていない)で2回測った値は、D2Q9 1024² で6つの演算子すべてが 1130〜1170 MLUPS。
+#   D3Q27 128³ で BGK 280、TRT 315、`Regularized` 330、`RecursiveRegularized` 298、`CentralMoment` 267、
+#   `Cumulant` 300 MLUPS。D3Q27 の cumulant のカーネルも問題なくコンパイルでき、速度は BGK と同程度。
+
+# ## 実行
+#
+# `CUMULANT_REPORT = false` としてから読み込むと、関数の定義だけを取り込める。
+
+if !@isdefined(CUMULANT_REPORT) || CUMULANT_REPORT
+    poiseuille_results = poiseuille_report()
+    taylor_green_results = taylor_green_report()
+    galilean_results = galilean_report()
+    galilean_results_3d = galilean_report(; lattice = D3Q27())
+    shear_layer_results = shear_layer_report()
+    tgv3d_results = tgv3d_report()
+    cost_results = cost_report()
+end
+nothing   # 表示は上の出力だけにする

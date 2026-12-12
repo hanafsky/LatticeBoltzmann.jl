@@ -374,6 +374,21 @@ for (label, kw) in (("ケース1 PR #75", (; ρratio = 10, νratio = 1, Eo = 10,
     bubble_summary(label, rising_bubble(; N = 160, kw...))
 end
 
+# ### 上昇気泡の格子収束と参照値(N = 320、Metal Float32)
+#
+# 参照値は Hysing ら (2009) の表で、原典との照合は docs/references.md(PR #80)による:
+# ケース1 の y_c(3) = 1.0799〜1.0817、ケース2 は 1.1249〜1.1380。既定の形の y_c(3) は、
+# ケース1 が 1.07615(N = 160)→ 1.07829(N = 320)、ケース2 が 1.09680(N = 80)→ 1.10552(N = 160)→
+# 1.11633(N = 320)で、細かくすると参照の範囲に近づく。ただし N = 160 では PR #75 の形
+# (ケース1 1.07951、ケース2 1.11215)のほうが参照に近い。PR #75 の形のケース2 は基準で 10% 動くので、
+# その近さは基準 -1.5 の選び方にもよる。PR #75 の形の N = 320 は notebooks/18 の記録(1.123)で、
+# ここでは測り直していない。
+
+if GPU_KW !== nothing
+    bubble_summary("ケース1 新 N = 320", rising_bubble(; N = 320, ρratio = 10, νratio = 1, Eo = 10, GPU_KW...))
+    bubble_summary("ケース2 新 N = 320", rising_bubble(; N = 320, GPU_KW...))
+end
+
 # ### 安定性(上昇気泡 ケース2、N = 64)
 #
 # scripts/18_two_phase_flow.jl の6節と同じ条件。`t = 3` まで走れば「安定」。

@@ -15,10 +15,15 @@
 | 0.125 | 4.292 |
 | 0.216 | 7.442 |
 
-この表は記憶から書き、Zick & Homsy の Table 2 を転載したコード
-(https://basilisk.fr/sandbox/ghigo/src/test-stokes/spheres.c)と一致する、とコードレビューで報告を受けた。
-転載元も原論文も、自分では照合していない。φ が小さいところでは Hasimoto (1959) の
-展開 1/K = 1 − 1.7601 φ^(1/3) + φ − 1.5593 φ² と合う(φ = 0.027 で K = 2.009)。
+原論文(J. Fluid Mech. 115, 13 (1982))の表は見ていない。上の値は、Zick & Homsy の Table 2 を
+転載した Basilisk のテスト(http://basilisk.fr/src/test/spheres.c と、それを写した
+https://basilisk.fr/sandbox/ghigo/src/test-stokes/spheres.c。2つは同じ系統なので、転載としては1つ)と
+一致することを確かめた(2026-12-13)。独立の確認として、Sangani & Acrivos (1982) の展開
+1/K = 1 − 1.7601 φ^(1/3) + φ − 1.5593 φ² + 3.9799 φ^(8/3) − 3.0734 φ^(10/3)
+(係数は二次資料からの引用)は K = 2.008、2.810、4.289、7.383 を与え、φ = 0.125 までは表と 0.1% 以内、
+φ = 0.216 で 0.8% 違う(展開の打ち切りの誤差が大きくなる)。φ² までの Hasimoto (1959) の展開
+1/K = 1 − 1.7601 φ^(1/3) + φ − 1.5593 φ² は φ = 0.027 で K = 2.009 と合う。
+出典と照合の状態は `docs/references.md`。
 
 ````julia
 using LatticeBoltzmann

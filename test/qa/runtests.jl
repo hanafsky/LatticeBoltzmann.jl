@@ -226,6 +226,79 @@ const NODE_UPDATE_CASES = [
         end
     end
 
+    ## 乱流モデル。Smagorinsky は衝突演算子として節点更新にそのまま入る。WALE は節点ごとの演算子を
+    ## `local_collision` で取り出す(速度の配列を読む)
+    @testset "乱流モデル $(nameof(typeof(lat))) $(nameof(typeof(op))) $T" for (lat, op) in NODE_UPDATE_CASES,
+        T in (Float32, Float64)
+
+        D, Q = spacedim(lat), nq(lat)
+        dims = ntuple(_ -> 4, D)
+        f = rand(T, dims..., Q) ./ 100
+        flags = zeros(UInt8, dims)
+        flags[1] = 0x01
+        u = rand(T, dims..., D) ./ 10
+        ρ = ones(T, dims)
+        F = SVector{D,T}(ntuple(d -> 1e-4 * d, D))
+        I = CartesianIndex(ntuple(_ -> 2, D))
+        sm = with_precision(T, Smagorinsky(op; C = 0.17))
+        @test isbits(sm)
+        for walls in (StaticWalls(), MovingWalls(), OpenBoundaries())
+            @test_opt node_update(walls, f, flags, ρ, u, lat, sm, F, I)
+            @test_call node_update(walls, f, flags, ρ, u, lat, sm, F, I)
+            @test node_update(walls, f, flags, ρ, u, lat, sm, F, I) isa NTuple{Q,T}
+            @test (@allocated node_update(walls, f, flags, ρ, u, lat, sm, F, I)) == 0
+        end
+        ## スポンジ層と重ねた形。節点ごとの演算子は Smagorinsky のまま
+        lv = LatticeBoltzmann.LocalViscosity(sm, fill(T(2), dims))
+        @test_opt LatticeBoltzmann.local_collision(lv, I)
+        @test LatticeBoltzmann.local_collision(lv, I) isa typeof(sm)
+        @test (@allocated LatticeBoltzmann.local_collision(lv, I)) == 0
+
+        w = LatticeBoltzmann.attach_fields(with_precision(T, WALE(op; C = 0.5)), flags, u)
+        opT = with_precision(T, op)
+        for model in (w, LatticeBoltzmann.LocalViscosity(w, fill(T(2), dims)))
+            @test_opt LatticeBoltzmann.local_collision(model, I)
+            @test_call LatticeBoltzmann.local_collision(model, I)
+            @test LatticeBoltzmann.local_collision(model, I) isa typeof(opT)
+            LatticeBoltzmann.local_collision(model, I)
+            @test (@allocated LatticeBoltzmann.local_collision(model, I)) == 0
+        end
+        @test LatticeBoltzmann.eddy_viscosity(w, I) isa T
+        ## カーネルの中身ごと(節点の1ステップ)
+        for par in (Val(false), Val(true)), model in (sm, w)
+            @test_opt esoteric_step!(f, flags, ρ, u, lat, model, F, StaticWalls(), I, par)
+            esoteric_step!(f, flags, ρ, u, lat, model, F, StaticWalls(), I, par)
+            @test (@allocated esoteric_step!(f, flags, ρ, u, lat, model, F, StaticWalls(), I, par)) == 0
+        end
+    end
+
+    @testset "乱流モデルの step! のアロケーション" begin
+        allocated(sim, n) = (step!(sim, n); @allocated step!(sim, n))
+        for Model in (Smagorinsky, WALE), lat in (D2Q9(), D3Q19(), D3Q27()), T in (Float32, Float64),
+            streaming in (TwoGrid(), EsotericPull()), collision in (TRT(ν = 0.01), CENTRAL_OPERATORS[2]),
+            sponge in (nothing, sponge_layer(8, 4, 3))
+
+            lat isa D3Q19 && collision in CENTRAL_OPERATORS && continue
+            D = spacedim(lat)
+            for U in (0, 0.05)
+                sim = Simulation(lat, ntuple(_ -> 8, D); collision = Model(collision), T, streaming, sponge,
+                                 solid = (I...) -> I[end] == 1, force = ntuple(d -> d == 1 ? 1e-5 : 0, D),
+                                 wall_velocity = (I...) -> (U, ntuple(_ -> 0, D - 1)...))
+                allocated(sim, 9)
+                @test allocated(sim, 9) == 0
+            end
+            ## 開境界
+            wall(J...) = J[end] == 1 || J[end] == 8
+            sim = Simulation(lat, ntuple(_ -> 8, D); collision = Model(collision), T, streaming, sponge,
+                             solid = wall,
+                             velocity_bc = (J...) -> J[1] == 1 && !wall(J...) ?
+                                           ntuple(d -> d == 1 ? 0.01 : 0.0, D) : nothing,
+                             density_bc = (J...) -> J[1] == 8 && !wall(J...) ? 1.0 : nothing)
+            allocated(sim, 9)
+            @test allocated(sim, 9) == 0
+        end
+    end
+
     @testset "step! のアロケーション" begin
         ## 計測を関数に包み、同じ呼び出しで一度ウォームアップしてから測る
         allocated(sim, n) = (step!(sim, n); @allocated step!(sim, n))

@@ -29,7 +29,8 @@ struct EsotericPull <: AbstractStreaming end
 
 # キーワード引数
 - `collision`: 衝突演算子(必須)。`BGK(ν = 0.1)`、`TRT(ν = 0.1)`、`Regularized(ν = 0.1)`、
-  `RecursiveRegularized(ν = 0.1)`、`CentralMoment(ν = 0.1)`、`Cumulant(ν = 0.1)`
+  `RecursiveRegularized(ν = 0.1)`、`CentralMoment(ν = 0.1)`、`Cumulant(ν = 0.1)`。乱流モデルは
+  これらを包んで指定する: `Smagorinsky(TRT(ν = 1e-4))`、`WALE(TRT(ν = 1e-4))`
 - `T = Float32`: 計算の精度
 - `backend = CPU()`: KernelAbstractionsのバックエンド。`MetalBackend()` や `CUDABackend()` も渡せる
 - `streaming = TwoGrid()`: streamingの方式。`EsotericPull()` でメモリを節約できる
@@ -415,6 +416,8 @@ function _simulation(lattice::L, collision::C, streaming::S, force::SVector{D,T}
     copyto!(u, uh)
     qw = KA.allocate(backend, T, size(qwh))
     isempty(qwh) || copyto!(qw, qwh)
+    ## 速度の配列を読む演算子(WALE)に配列を持たせる。ふつうの演算子では何もしない(turbulence.jl)
+    collision = attach_fields(collision, flags, u)
     return Simulation{D,Q,T,L,typeof(collision),S,B,typeof(f),typeof(flags),typeof(ρ)}(
         lattice, collision, streaming, force, backend, f, ftmp, flags, ρ, u, qw, moving_walls,
         open_boundaries, 0)
@@ -567,6 +570,7 @@ function _step!(sim::Simulation{D,Q,T,L,C,EsotericPull}, walls, n::Int) where {D
     kernel! = esoteric_step_kernel!(sim.backend)
     nd = size(sim.flags)
     for k in 0:n-1
+        before_step!(sim, sim.nsteps + k)
         ## 偶奇は型で渡す。分岐して書くことで、どちらの呼び出しも型が確定する
         if isodd(sim.nsteps + k)
             kernel!(sim.f, sim.flags, sim.ρ, sim.u, sim.lattice, sim.collision, sim.force, walls,
@@ -587,6 +591,7 @@ function _step!(sim::Simulation{D,Q,T,L,C,TwoGrid}, ::InterpolatedWalls, n::Int)
     kernel! = stream_collide_interpolated_kernel!(sim.backend)
     nd = size(sim.flags)
     for _ in 1:n
+        before_step!(sim, sim.nsteps)
         kernel!(sim.ftmp, sim.f, sim.flags, sim.ρ, sim.u, sim.qw, sim.lattice, sim.collision,
                 sim.force;
                 ndrange = nd)
@@ -601,6 +606,7 @@ function _step!(sim::Simulation{D,Q,T,L,C,TwoGrid}, walls, n::Int) where {D,Q,T,
     kernel! = stream_collide_kernel!(sim.backend)
     nd = size(sim.flags)
     for _ in 1:n
+        before_step!(sim, sim.nsteps)
         kernel!(sim.ftmp, sim.f, sim.flags, sim.ρ, sim.u, sim.lattice, sim.collision, sim.force,
                 walls;
                 ndrange = nd)

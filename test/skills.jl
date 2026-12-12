@@ -381,25 +381,29 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                          phase = (i, j) -> wall(i, j) ? 0.0 : interface_profile(4.5 - j, 4))
                 @test all(isfinite, velocity(step!(tp, 5)))
             end,
-            "`DistributedSimulation` + 開境界" => function ()
+            "`DistributedSimulation` + `WALE`" => function ()
                 ## MPI なしで確かめられるよう、1プロセスの中で交換する LocalExchange を使う
                 dist(; collision = TRT(ν = 0.1), kw...) =
                     DistributedSimulation(D2Q9(), (16, 8); comm = LocalExchange(), halo = :all, collision, kw...)
-                @test_throws r"開境界.*対応していません" dist(; open...)
-                @test_throws r"形状と補間bounce-back" dist(; shape = circle)
-                @test_throws r"形状と補間bounce-back" dist(; grid = Grid((16, 8)))
-                @test_throws r"形状と補間bounce-back" dist(; interpolated = true)
                 @test_throws r"WALE" dist(; collision = WALE(TRT(ν = 0.1)), solid = wall)
-                @test_throws r"brinkman" dist(; solid = wall, brinkman = 0.1)
+                @test_throws r"SDF の形状" DistributedSimulation(D3Q19(), (4, 4, 4); comm = LocalExchange(),
+                                                                  collision = TRT(ν = 0.1), shape = TriangleMesh([tri]))
                 ## MPI で CPU 以外のバックエンドの行は CI では確かめられない
-                ## 表の「可」の行: EsotericPull・動く壁・sponge・force・Smagorinsky
+                ## 表の「可」の行: EsotericPull・動く壁・sponge・force・Smagorinsky・開境界・brinkman・SDF の shape
                 for kw in ((; streaming = EsotericPull(), solid = wall, force = (1e-6, 0)),
                            (; solid = wall, wall_velocity = moving_wall, collision = Smagorinsky(TRT(ν = 0.1))),
-                           (; solid = wall, sponge = sponge_layer(16, 4, 3)))
+                           (; solid = wall, sponge = sponge_layer(16, 4, 3)),
+                           (; open..., streaming = EsotericPull()),
+                           (; open..., brinkman = (i, j) -> 6 <= i <= 9 && !wall(i, j) ? 0.2 : 0.0),
+                           (; open..., shape = circle))
                     dsim = step!(dist(; kw...), 3)
                     @test isequal(gather(velocity, dsim),
                                   velocity(step!(flow(; kw...), 3)))
                 end
+                ## wall_force は1ブロックでは和の順も同じでビット一致する
+                kw = (; open..., shape = circle)
+                body = (i, j) -> !wall(i, j)
+                @test isequal(wall_force(step!(dist(; kw...), 3), body), wall_force(step!(flow(; kw...), 3), body))
             end,
             "`AnalyticVJP()`" => function ()
                 sim = adjoint_sim(; collision = Regularized(ν = 0.1), solid = wall)

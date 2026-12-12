@@ -39,12 +39,13 @@ include(joinpath(@__DIR__, "mpi", "cases.jl"))
 
     @testset "自分自身との交換 $(nameof(typeof(lat))) $(nameof(typeof(streaming))) $(case.name)" for
         lat in (D2Q9(), D3Q19(), D3Q27()), streaming in (TwoGrid(), EsotericPull()),
-        (k, case) in enumerate(distributed_cases(lat))
+        (k, case) in applicable_cases(lat, streaming)
 
         dims = distributed_dims(lat)
         ## 衝突演算子は、最初の題材ですべて、他の題材では BGK と TRT を調べる
         collisions = k == 1 ? distributed_collisions(lat) : distributed_collisions(lat)[1:2]
-        for collision in collisions, T in (k == 1 ? (Float64, Float32) : (Float64,))
+        for collision in collisions, T in (k == 1 || get(case, :float32, false) ? (Float64, Float32) : (Float64,))
+            collision_applies(case, collision) || continue
             kw = (; collision, streaming, T, case.kw...)
             ref = Simulation(lat, dims; kw...)
             dsim = DistributedSimulation(lat, dims; comm = LocalExchange(), halo = :all, kw...)
@@ -58,6 +59,10 @@ include(joinpath(@__DIR__, "mpi", "cases.jl"))
                 @test bit_equal(gather(velocity, dsim), velocity(ref))
                 @test bit_equal(gather(density, dsim), density(ref))
                 @test bit_equal_fluid(gather(post_collision, dsim), post_collision(ref), solid)
+                ## 1ブロックなので和の順も全体と同じで、力もビット一致する
+                if haskey(case, :body) && streaming isa TwoGrid
+                    @test isequal(wall_force(dsim, case.body), wall_force(ref, case.body))
+                end
             end
         end
     end
@@ -94,20 +99,63 @@ include(joinpath(@__DIR__, "mpi", "cases.jl"))
         @test bit_equal(gather(velocity, dsim), velocity(ref))
     end
 
+    @testset "逆透過率の入れ直しと開境界に接する壁" begin
+        dims = (13, 10)
+        case = only(filter(c -> c.name == "多孔度", open_cases(D2Q9())))
+        kw = (; collision = TRT(ν = 0.05), T = Float64, case.kw...)
+        ref = Simulation(D2Q9(), dims; kw...)
+        dsim = DistributedSimulation(D2Q9(), dims; comm = LocalExchange(), halo = :all, kw...)
+        α = (i, j) -> 4 <= i <= 8 && 3 <= j <= 7 ? 0.5 : 0.0
+        step!(ref, 3); step!(dsim, 3)
+        set_inverse_permeability!(ref, α)
+        set_inverse_permeability!(dsim, α)
+        step!(ref, 3); step!(dsim, 3)
+        @test bit_equal(gather(velocity, dsim), velocity(ref))
+        @test bit_equal(gather(inverse_permeability, dsim), inverse_permeability(ref))
+        ## 範囲外の値なら、どこも書き換えずに例外
+        @test_throws r"0 ≤ α < 2" set_inverse_permeability!(dsim, (i, j) -> i == 6 && j == 5 ? 2.0 : 0.0)
+        @test bit_equal(gather(inverse_permeability, dsim), inverse_permeability(ref))
+        @test_throws r"brinkman の大きさ" set_inverse_permeability!(dsim, zeros(3, 3))
+        ## 開境界に接する壁は動かせない(単一領域と同じ検査が、内部の節点で働く)
+        open = only(filter(c -> c.name == "開境界と障害物", open_cases(D2Q9())))
+        dsim = DistributedSimulation(D2Q9(), dims; comm = LocalExchange(), halo = :all,
+                                     collision = TRT(ν = 0.05), open.kw...)
+        @test_throws r"動く壁" set_wall_velocity!(dsim, (i, j) -> j == 10 ? (0.01, 0.0) : nothing)
+        @test !dsim.sim.moving_walls
+        ## 開境界から離れた障害物だけなら動かせる
+        set_wall_velocity!(dsim, (i, j) -> j in 2:9 ? (0.0, 0.01) : nothing)
+        @test dsim.sim.moving_walls
+    end
+
     @testset "引数の検査" begin
         dims = (8, 8)
         ex = LocalExchange()
-        @test_throws ArgumentError DistributedSimulation(D2Q9(), dims; comm = ex, collision = BGK(ν = 0.1),
-                                                         velocity_bc = (i, j) -> nothing)
         @test_throws ArgumentError DistributedSimulation(D2Q9(), dims; comm = ex, collision = WALE(TRT(ν = 0.1)))
+        ## 開境界の配置の誤り(内部の節点の法線が決まらない)は単一領域と同じく例外。halo では
+        ## 例外にしないので、全体の端に接する開境界の節点(halo = :all では halo にも現れる)も通る
+        wall = (i, j) -> j == 1 || j == 8
+        @test_throws r"法線が決まりません" DistributedSimulation(D2Q9(), dims; comm = ex, halo = :all,
+            collision = TRT(ν = 0.1), solid = wall, velocity_bc = (i, j) -> i == 3 && !wall(i, j) ? (0.01, 0.0) : nothing)
+        @test_throws r"force は併用できません" DistributedSimulation(D2Q9(), dims; comm = ex, halo = :all,
+            collision = TRT(ν = 0.1), solid = (i, j) -> wall(i, j) || i == 8, force = (1e-5, 0),
+            density_bc = (i, j) -> i == 1 && !wall(i, j) ? 1.0 : nothing)
+        ## メッシュの形状と、全体と寸法の違う grid・brinkman
+        tri = (LatticeBoltzmann.SVector(0.0, 0, 0), LatticeBoltzmann.SVector(1.0, 0, 0),
+               LatticeBoltzmann.SVector(0.0, 1, 0))
+        @test_throws r"SDF の形状" DistributedSimulation(D3Q19(), (4, 4, 4); comm = ex, collision = TRT(ν = 0.1),
+                                                          shape = TriangleMesh([tri]))
+        @test_throws r"全体の格子" DistributedSimulation(D2Q9(), dims; comm = ex, collision = TRT(ν = 0.1),
+                                                         shape = Sphere((4.0, 4.0), 1.5), grid = Grid((10, 8)))
+        @test_throws r"brinkman の大きさ" DistributedSimulation(D2Q9(), dims; comm = ex, collision = TRT(ν = 0.1),
+                                                              brinkman = zeros(4, 4))
+        @test_throws r"shape と一緒" DistributedSimulation(D2Q9(), dims; comm = ex, collision = TRT(ν = 0.1),
+                                                           grid = Grid(dims))
         @test_throws ArgumentError DistributedSimulation(D2Q9(), dims; comm = ex, collision = BGK(ν = 0.1),
                                                          procs = (2, 1))
         @test_throws ArgumentError DistributedSimulation(D2Q9(), dims; comm = ex, collision = BGK(ν = 0.1),
                                                          solid = falses(4, 4))
         @test_throws ArgumentError DistributedSimulation(D2Q9(), dims; comm = ex, collision = BGK(ν = 0.1),
                                                          procs = (1, 1, 1))
-        @test_throws ArgumentError DistributedSimulation(D2Q9(), dims; comm = ex, collision = BGK(ν = 0.1),
-                                                         brinkman = (i, j) -> 0.1)
         ## 倍率を精度 T に丸めると 1 になるスポンジ層は、全体の計算と同じく無いものとして扱う
         kw = (; collision = TRT(ν = 0.1), T = Float32, sponge = (i, j) -> 1 + 1e-9)
         @test !(DistributedSimulation(D2Q9(), dims; comm = ex, halo = :all, kw...).sim.collision isa

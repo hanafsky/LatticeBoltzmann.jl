@@ -119,6 +119,23 @@ function Simulation(lattice::AbstractLattice{D,Q}, dims; collision::AbstractColl
                     velocity_bc = nothing, density_bc = nothing, sponge = nothing,
                     brinkman = nothing, shape = nothing, grid = nothing,
                     interpolated::Bool = shape !== nothing) where {D,Q}
+    return build_simulation(lattice, dims, nothing; collision, T, backend, streaming, force, solid,
+                            wall_velocity, density, velocity, nonequilibrium, velocity_bc, density_bc,
+                            sponge, brinkman, shape, grid, interpolated)
+end
+
+# `Simulation` の本体。`owned` は、開境界の配置を検査する節点の範囲(`nothing` はすべての節点)。
+# 分割実行(distributed.jl)は、局所の窓のうち自分の内部の節点だけを渡す: halo の節点の隣は窓の
+# 反対側に折り返していて、そこで検査すると誤って失敗する。halo の節点の配置は、その節点を内部に
+# 持つランクが検査する。
+function build_simulation(lattice::AbstractLattice{D,Q}, dims, owned; collision::AbstractCollision,
+                          T::Type{<:AbstractFloat} = Float32, backend = CPU(),
+                          streaming::AbstractStreaming = TwoGrid(),
+                          force = ntuple(_ -> 0, Val(D)), solid = nothing, wall_velocity = nothing,
+                          density = 1, velocity = nothing, nonequilibrium::Bool = true,
+                          velocity_bc = nothing, density_bc = nothing, sponge = nothing,
+                          brinkman = nothing, shape = nothing, grid = nothing,
+                          interpolated::Bool = shape !== nothing) where {D,Q}
     length(dims) == D || throw(ArgumentError("dims の長さは格子の次元 $D と一致させてください"))
     length(force) == D || throw(ArgumentError("force の長さは格子の次元 $D と一致させてください"))
     check_collision(collision, lattice)
@@ -131,13 +148,13 @@ function Simulation(lattice::AbstractLattice{D,Q}, dims; collision::AbstractColl
         grid === nothing || throw(ArgumentError("grid は shape と一緒に指定してください"))
     else
         grid = grid === nothing ? Grid(sz) : grid
-        grid isa Grid{D} && size(grid) == sz ||
+        _isgrid(grid, Val(D)) && size(grid) == sz ||
             throw(ArgumentError("grid の節点数 $(size(grid)) が dims $sz と一致しません"))
         shape isa AbstractShape && !(shape isa AbstractShape{D}) &&
             throw(ArgumentError("shape の次元が格子の次元 $D と一致しません"))
         shape isa AbstractShape || D == 3 ||
             throw(ArgumentError("メッシュの形状は3次元の格子でだけ使えます"))
-        inshape = solid_mask(shape, grid)
+        inshape = _shape_mask(shape, grid)
         ## `solid` で与えた壁は、形状と重なっていても節点の中間にある壁として扱う
         usersolid = solid === nothing ? nothing : [Bool(_at(solid, I)) for I in CartesianIndices(sz)]
         solid = usersolid === nothing ? inshape : inshape .| usersolid
@@ -179,12 +196,13 @@ function Simulation(lattice::AbstractLattice{D,Q}, dims; collision::AbstractColl
             f[I, :] .= equilibrium(T((ρb === nothing ? _at(density, I) : ρb) - 1), vI, lattice)
         end
     end
-    open_boundaries = _set_normals!(flags, lattice)
+    owned = owned === nothing ? CartesianIndices(sz) : owned
+    open_boundaries = _set_normals!(flags, lattice, owned)
     if open_boundaries
         ## 開境界の作り直しは外力を考慮していない
         iszero(SVector{D,T}(force)) || throw(ArgumentError(
             "開境界(velocity_bc、density_bc)と外力 force は併用できません"))
-        _check_open_neighbors(flags, u, lattice)
+        _check_open_neighbors(flags, u, lattice, owned)
     end
 
     qw = if interpolated
@@ -198,7 +216,7 @@ function Simulation(lattice::AbstractLattice{D,Q}, dims; collision::AbstractColl
 
     op, F = with_precision(T, collision), SVector{D,T}(force)
     scale = _viscosity_scale(T, sponge, sz)
-    open_boundaries && _check_open_stability(flags, u, lattice, op, scale)
+    open_boundaries && _check_open_stability(flags, u, lattice, op, scale, owned)
     if scale !== nothing
         applicable(scale_viscosity, op, one(T)) || throw(ArgumentError(
             "衝突演算子 $(nameof(typeof(op))) はスポンジ層(sponge)に対応していません"))
@@ -214,11 +232,16 @@ function Simulation(lattice::AbstractLattice{D,Q}, dims; collision::AbstractColl
                        open_boundaries)
 end
 
+# `grid` に渡せる型(分割実行の窓の格子は distributed.jl で足す)と、形状の固体の節点
+_isgrid(::Grid{D}, ::Val{D}) where {D} = true
+_isgrid(grid, ::Val) = false
+_shape_mask(shape, grid::Grid) = solid_mask(shape, grid)
+
 # 補間bounce-back用の壁までの距離。方向 `q` の上流が固体である流体節点について、逆向きに形状の
 # 表面まで進む距離を求める。形状の表面が見つからないリンク(`solid` で与えた壁や、領域の端の
 # 周期をまたぐリンク)は 1/2、つまりhalfway bounce-backにする。リンクの先が `solid` で与えた
 # 壁でもあるなら、近い方の壁を取る。
-function _wall_distances(::Type{T}, shape, grid::Grid{D}, flags::Array{UInt8,D}, usersolid,
+function _wall_distances(::Type{T}, shape, grid, flags::Array{UInt8,D}, usersolid,
                          lattice::AbstractLattice{D,Q}) where {T,D,Q}
     c = velocities(lattice)
     sz = size(flags)
@@ -241,7 +264,10 @@ end
 
 # 開境界の節点に内向きの法線を書き込む。開境界の節点が1つでもあれば `true` を返す。
 # 法線は、軸方向の隣がただの流体節点である向き。ちょうど1つでなければ決められない。
-function _set_normals!(flags::Array{UInt8,D}, lattice::AbstractLattice{D,Q}) where {D,Q}
+# `owned` の外の節点(分割実行の halo)では、決まらなくても例外にせず、軸方向の向きのどれかを
+# 入れておく(カーネルが範囲外の番号を読まないように。halo の節点の計算結果は使われない)。
+function _set_normals!(flags::Array{UInt8,D}, lattice::AbstractLattice{D,Q},
+                       owned::CartesianIndices{D} = CartesianIndices(flags)) where {D,Q}
     c = velocities(lattice)
     sz = size(flags)
     found = false
@@ -251,9 +277,12 @@ function _set_normals!(flags::Array{UInt8,D}, lattice::AbstractLattice{D,Q}) whe
         found = true
         ## 隣 I + c[q] は upstream(I, -c[q]) で、領域の端は周期で折り返す
         inward = [q for q in 2:Q if sum(abs, c[q]) == 1 && flags[upstream(I, -c[q], sz)] == FLUID]
-        length(inward) == 1 || throw(ArgumentError(
-            "開境界の節点 $(Tuple(I)) の法線が決まりません: 軸方向の隣にある流体節点が " *
-            "$(length(inward)) 個です(ちょうど1個にしてください)"))
+        if length(inward) != 1
+            I in owned && throw(ArgumentError(
+                "開境界の節点 $(Tuple(I)) の法線が決まりません: 軸方向の隣にある流体節点が " *
+                "$(length(inward)) 個です(ちょうど1個にしてください)"))
+            inward = [findfirst(q -> sum(abs, c[q]) == 1, 2:Q) + 1]
+        end
         flags[I] = open_flag(kind, inward[1])
     end
     return found
@@ -263,10 +292,12 @@ end
 # - 外向き(法線と逆向きの成分を持つ方向)の隣がただの流体だと、その流体節点が領域の端の周期を
 #   越えて開境界の分布を読んでしまう。
 # - 隣の壁が動いていると、壁の補正に使う密度に、領域の外から来る意味のない分布が混ざる。
-function _check_open_neighbors(flags::Array{UInt8,D}, u, lattice::AbstractLattice{D,Q}) where {D,Q}
+# `owned` の外の節点(分割実行の halo)は調べない。
+function _check_open_neighbors(flags::Array{UInt8,D}, u, lattice::AbstractLattice{D,Q},
+                               owned::CartesianIndices{D} = CartesianIndices(flags)) where {D,Q}
     c = velocities(lattice)
     sz = size(flags)
-    for I in CartesianIndices(flags)
+    for I in owned
         t = flags[I]
         (t == FLUID || t == SOLID) && continue
         n = c[node_normal(t)]
@@ -319,9 +350,10 @@ end
 # - 密度境界: 流れの向きも大きさも計算してみるまで分からないので、開境界の節点に与えた速度
 #   (速度境界の値と、密度境界の節点の初期速度)の最大値を、どの密度境界の節点にも当てはめる。
 #   流れが入ってくる密度境界や、流速の小さい密度境界では過大な見積もりになる。
-# `scale` はスポンジ層の粘性の倍率(無ければ `nothing`)。
+# `scale` はスポンジ層の粘性の倍率(無ければ `nothing`)。`owned` の外の節点(分割実行の halo)は見ない。
 function _check_open_stability(flags::Array{UInt8,D}, u::Array{T}, lattice::AbstractLattice{D},
-                               op::AbstractCollision, scale) where {D,T}
+                               op::AbstractCollision, scale,
+                               owned::CartesianIndices{D} = CartesianIndices(flags)) where {D,T}
     limits = open_boundary_limits(op)
     ## 限界を設けていない演算子では何も調べない(`viscosity` を持たない演算子でも通る)
     isfinite(limits.inflow) || isfinite(limits.outflow) || return nothing
@@ -330,9 +362,9 @@ function _check_open_stability(flags::Array{UInt8,D}, u::Array{T}, lattice::Abst
     speed(I) = sqrt(sum(abs2, view(u, I, :)))
     at(I) = scale === nothing ? one(T) : scale[I]
     isopen(t) = t != FLUID && t != SOLID
-    umax = maximum(I -> isopen(flags[I]) ? speed(I) : zero(T), CartesianIndices(flags); init = zero(T))
+    umax = maximum(I -> isopen(flags[I]) ? speed(I) : zero(T), owned; init = zero(T))
     inflow, outflow = zero(T), zero(T)
-    for I in CartesianIndices(flags)
+    for I in owned
         t = flags[I]
         isopen(t) || continue
         if node_kind(t) == VELOCITY_BC
@@ -495,7 +527,16 @@ end
 - 開境界に接する壁は静止していなければならない。
 - 速度の配列をホストで組んで転送するので、GPUでは呼ぶたびに転送が入る。
 """
-function set_wall_velocity!(sim::Simulation{D,Q,T}, wall_velocity) where {D,Q,T}
+function set_wall_velocity!(sim::Simulation, wall_velocity)
+    u, moving = _wall_velocity_field(sim, wall_velocity, CartesianIndices(size(sim)))
+    copyto!(sim.u, u)
+    sim.moving_walls = moving
+    return sim
+end
+
+# 壁の速度を入れた速度の配列(ホスト)と、動く壁があるかを返す。書き込みはしない。
+# 開境界の配置は `owned` の節点だけ検査する(分割実行では halo を除く)。
+function _wall_velocity_field(sim::Simulation{D,Q,T}, wall_velocity, owned::CartesianIndices{D}) where {D,Q,T}
     isempty(sim.qw) || throw(ArgumentError("補間bounce-back(shape)の壁は動かせません"))
     flags = Array(sim.flags)
     u = Array(sim.u)
@@ -511,10 +552,8 @@ function set_wall_velocity!(sim::Simulation{D,Q,T}, wall_velocity) where {D,Q,T}
         moving |= !iszero(vI)
     end
     ## 検査を通ってから書き込む(失敗したら元のまま)
-    sim.open_boundaries && _check_open_neighbors(flags, u, sim.lattice)
-    copyto!(sim.u, u)
-    sim.moving_walls = moving
-    return sim
+    sim.open_boundaries && _check_open_neighbors(flags, u, sim.lattice, owned)
+    return u, moving
 end
 
 # 分布の配列の余白。
@@ -715,13 +754,15 @@ function wall_force(sim::Simulation, body)
     return _wall_force(f, flags, qw, sim.lattice, body)
 end
 
+# `nodes` は和を取る流体節点の範囲(分割実行では halo を除いた内部)。
 function _wall_force(f::Array{T}, flags::Array{UInt8,D}, qw::Array{T},
-                     lat::AbstractLattice{D,Q}, body) where {T,D,Q}
+                     lat::AbstractLattice{D,Q}, body,
+                     nodes::CartesianIndices{D} = CartesianIndices(flags)) where {T,D,Q}
     c = velocities(lat)
     sz = size(flags)
     ## 和は倍精度で取る
     F = zero(SVector{D,Float64})
-    for I in CartesianIndices(flags)
+    for I in nodes
         flags[I] == FLUID || continue
         hit = false
         for q in 2:Q

@@ -291,29 +291,30 @@ const NODE_UPDATE_CASES = [
         end
     end
 
-    @testset "JET: 二相流の節点更新 $(nameof(typeof(lat))) $T $collision $interpolation $dg 固体 = $(walls isa Val{true})" for
+    @testset "JET: 二相流の節点更新 $(nameof(typeof(lat))) $T $collision $interpolation $dg $pc 固体 = $(walls isa Val{true})" for
         lat in (D2Q9(), D3Q19(), D3Q27()), T in (Float32, Float64),
         (collision, interpolation, dg) in ((:trt, :dynamic, :log), (:bgk, :harmonic, :linear),
                                            (:regularized, :kinematic, :log), (:trt, :kinematic_harmonic, :log)),
-        walls in (Val(true), Val(false))
+        walls in (Val(true), Val(false)), pc in (:invariant, :force)
 
         D, Q = spacedim(lat), nq(lat)
         dims = ntuple(_ -> 4, D)
         tp = TwoPhase(lat, dims; density = (1000, 1), viscosity = (0.05, 0.1), surface_tension = 1e-3,
-                      width = 3, mobility = 0.05, T, collision, interpolation, density_gradient = dg,
+                      width = 3, mobility = 0.05, T, collision, interpolation, density_gradient = dg, pressure_coupling = pc,
                       gravity = ntuple(d -> 1e-6 * d, D), force = ntuple(d -> 1e-6, D),
                       velocity = ntuple(_ -> 0.02, D), solid = (I...) -> I[end] == 1,
                       phase = (I...) -> interface_profile(1 - abs(I[1] - 2.5), 3))
         prm, st = tp.parameters, tp.phase.stencil
         @test isbits(prm)
-        g, gnew, p, ρlast, u, φ, flags = tp.g, tp.gtmp, tp.p, tp.ρ, tp.phase.u, tp.phase.φ, tp.phase.flags
+        g, gnew, p, pnew, ρ = tp.g, tp.gtmp, tp.p, tp.ptmp, tp.ρ
+        u, φ, flags = tp.phase.u, tp.phase.φ, tp.phase.flags
         ## 壁に面した節点(勾配の差分が折り返しの分岐を通る)
         I = CartesianIndex(ntuple(_ -> 2, D))
-        @test_opt twophase_stream_collide!(gnew, p, ρlast, u, g, φ, flags, lat, st, walls, prm, I)
-        @test_call twophase_stream_collide!(gnew, p, ρlast, u, g, φ, flags, lat, st, walls, prm, I)
-        twophase_stream_collide!(gnew, p, ρlast, u, g, φ, flags, lat, st, walls, prm, I)
-        @test (@allocated twophase_stream_collide!(gnew, p, ρlast, u, g, φ, flags, lat, st, walls, prm, I)) == 0
-        @test all(isfinite, gnew[I, :]) && isfinite(p[I])
+        @test_opt twophase_stream_collide!(gnew, pnew, u, g, p, ρ, φ, flags, lat, st, walls, prm, I)
+        @test_call twophase_stream_collide!(gnew, pnew, u, g, p, ρ, φ, flags, lat, st, walls, prm, I)
+        twophase_stream_collide!(gnew, pnew, u, g, p, ρ, φ, flags, lat, st, walls, prm, I)
+        @test (@allocated twophase_stream_collide!(gnew, pnew, u, g, p, ρ, φ, flags, lat, st, walls, prm, I)) == 0
+        @test all(isfinite, gnew[I, :]) && isfinite(pnew[I])
     end
 
     @testset "TwoPhase の step! のアロケーション" begin

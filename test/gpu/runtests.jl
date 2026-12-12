@@ -476,7 +476,11 @@ end
         @test maximum(abs, φc .- φg) < PHASE_TOL
         @test maximum(abs, uc .- ug) < 1.0f-5
         pc, pg = pressure(cpu), pressure(gpu)
-        @test maximum(abs, pc .- pg) < 1.0f-3 * maximum(abs, pc)
+        ## 重い相の圧力は毎ステップ `P = ρ p*` で作り直す。`p*` は分布の和で、速度の項(大きさ |u|)の
+        ## 打ち消しの丸め誤差が密度比 1000 倍になって `P` に入り、次のステップに持ち越される。CPU と GPU の
+        ## 差は速度よりずっと大きい(壁のない場合で最大の圧力の 0.4〜0.8%。一様なずれではなく局所的。
+        ## 速度の差は 1e-8)
+        @test maximum(abs, pc .- pg) < 2.0f-2 * maximum(abs, pc)
         ## 滴は動いていて、総量は保存している
         @test maximum(abs, φg .- φ0) > 0.3
         @test abs(sum(Float64, φg) / sum(Float64, φ0) - 1) < 1e-5

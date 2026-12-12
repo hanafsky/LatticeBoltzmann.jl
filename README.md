@@ -9,15 +9,24 @@
 
 格子ボルツマン法(LBM)の流体ソルバーです。[KernelAbstractions.jl](https://github.com/JuliaGPU/KernelAbstractions.jl) で書かれた同じカーネルが、2次元・3次元、CPU・GPUで動きます。
 
-## 現状(Phase 2)
+## 現状(Phase 3)
 
 - 格子: D2Q9、D3Q19、D3Q27
 - 衝突演算子: BGK、TRT
 - 外力: Guoの方法による一様な体積力
-- 境界: 領域の端は周期境界。壁は固体節点で作るhalfway bounce-back(動く壁に対応)
+- 境界:
+  - 領域の端は周期境界
+  - 壁は固体節点で作るhalfway bounce-back。壁の速度は計算の途中で変えられる
+  - 曲がった壁を正しい位置に置く補間bounce-back(SDFの形状)
+  - 速度流入と密度(圧力)流出の開境界
+- 形状: 円・球・箱・半空間・円柱とその合成、STLの読み込みとボクセル化
+- CAD連携: [build123d](https://github.com/gumyr/build123d) から領域別STLと `geom.json` を書き出して読み込む([仕様](docs/geom_json.md))
+- 出力: 物体にかかる力、ParaView用の `.vti` / `.pvd`
 - バックエンド: CPUとMetalで動作を確認
 - streaming: 配列2本の `TwoGrid()`(既定)と、配列1本をその場で書き換える `EsotericPull()`
 - 単精度: 分布を重みを引いた形で持ち、Float32でも丸め誤差が流速の大きさに依らない
+
+検証の計算は `scripts/` にあり、実行結果つきの出力を `notebooks/` に置いています。
 
 ## 使い方
 
@@ -41,3 +50,33 @@ u = velocity(sim)   # 大きさ (nx, ny, 2) の Array
 ```
 
 精度は `T = Float64`(既定は `Float32`)、バックエンドは `backend = MetalBackend()`(Metal.jl を別途読み込む)のようにキーワード引数で指定します。`streaming = EsotericPull()` を渡すと、分布に使うメモリが半分になります。動く壁は `wall_velocity` に、添字を受けて速度のタプルを返す関数を渡します。
+
+### 円柱まわりの流れ
+
+曲がった壁、開境界、力の評価を組み合わせた例です。
+
+```julia
+nx, ny = 441, 84
+wall(i, j) = j == 1 || j == ny
+H = ny - 2
+profile(i, j) = (0.24 * (j - 1.5) * (H - (j - 1.5)) / H^2, 0.0)   # 放物線の流入
+
+grid = Grid((nx, ny); origin = (-0.5, -1.0))   # 節点 (i, j) の座標は (i - 1, j - 1.5)
+
+sim = Simulation(D2Q9(), (nx, ny);
+                 collision = TRT(ν = 0.04),
+                 shape = Sphere((40.0, 40.0), 10.0),      # 円柱(補間bounce-back)
+                 grid,
+                 solid = wall,
+                 velocity = profile,                       # 初期場
+                 velocity_bc = (i, j) -> i == 1 && !wall(i, j) ? profile(i, j) : nothing,
+                 density_bc = (i, j) -> i == nx && !wall(i, j) ? 1.0 : nothing)
+
+step!(sim, 50_000)
+
+body = issolid(sim) .& [abs(i - 40) <= 12 && abs(j - 40) <= 12 for i in 1:nx, j in 1:ny]
+F = wall_force(sim, body)            # 円柱にかかる力 (Fx, Fy)
+write_vti("cylinder.vti", sim; grid) # ParaViewで開ける
+```
+
+build123d で作った形状から計算する手順は `scripts/09_build123d_to_flow.jl` にあります。

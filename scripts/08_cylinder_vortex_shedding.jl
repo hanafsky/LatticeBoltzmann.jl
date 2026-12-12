@@ -74,13 +74,14 @@ function shedding_statistics(h; ncycles = 10)
     length(crossings) > ncycles || error("周期が $(length(crossings) - 1) 個しか取れていません")
     periods = diff(crossings)[end-ncycles+1:end]
     period = sum(periods) / ncycles
-    last = round(Int, crossings[end-ncycles] / h.every):round(Int, crossings[end] / h.every)
+    ## 最後の `ncycles` 周期の内側の標本だけを使う
+    last = ceil(Int, crossings[end-ncycles] / h.every):floor(Int, crossings[end] / h.every)
     return (; St = h.D / (period * h.ū), cdmax = maximum(cd[last]), cdmin = minimum(cd[last]),
             clmax = maximum(cl[last]), clmin = minimum(cl[last]),
             period_spread = (maximum(periods) - minimum(periods)) / period)
 end
 
-function shedding_report(; cases = ((10, 0.06), (20, 0.06), (20, 0.03)), kwargs...)
+function shedding_report(; cases = ((20, 0.06), (20, 0.03)), kwargs...)
     println("Schäfer-Turek 2D-2(参照範囲 C_Dmax 3.22〜3.24、C_Lmax 0.99〜1.01、St 0.295〜0.305)")
     results = []
     for (N, umax) in cases
@@ -113,4 +114,5 @@ end
 #   より安定な衝突モデル(Phase 4)が要る。
 # - 流出は密度固定で、ベンチマークのdo-nothing条件とは厳密には違う。
 
-shedding_results = shedding_report(cases = ((20, 0.06), (20, 0.03)))
+shedding_results = shedding_report()
+nothing   # 表示は上の出力だけにする

@@ -13,7 +13,8 @@
 using LatticeBoltzmann
 using Printf
 
-const REPO = dirname(@__DIR__)
+## リポジトリのルート(このスクリプトの1つ上)
+repo() = dirname(@__DIR__)
 
 # ## 1. build123d でエクスポート
 #
@@ -21,10 +22,10 @@ const REPO = dirname(@__DIR__)
 # `uv` が無ければ、同じスクリプトで作ってあるテスト用のフィクスチャを使う。
 
 function export_geometry(dir)
-    script = joinpath(REPO, "python", "examples", "channel_cylinder.py")
+    script = joinpath(repo(), "python", "examples", "channel_cylinder.py")
     if Sys.which("uv") === nothing
         @info "uv が見つからないので、フィクスチャを使う"
-        return joinpath(REPO, "test", "data", "channel_cylinder")
+        return joinpath(repo(), "test", "data", "channel_cylinder")
     end
     run(pipeline(`uv run $script $dir`; stdout = devnull))
     return dir
@@ -45,9 +46,11 @@ function build_simulation(geom; h = 0.01, Re = 20, ū = 0.04, T = Float32, backe
                      velocity = (I...) -> (ū, 0, 0),
                      velocity_bc = (I...) -> inlet[I...] ? (ū, 0, 0) : nothing,
                      density_bc = (I...) -> outlet[I...] ? 1 : nothing)
-    ## 円柱: 中心 (0.2, 0.2) のまわりの固体節点(外側の壁は含めない)
-    body = [solid[I] && hypot((LatticeBoltzmann.position(grid, I)[1:2] .- (0.2, 0.2))...) < 0.08
-            for I in CartesianIndices(solid)]
+    ## 円柱: 中心 (0.2, 0.2) のまわりの固体節点。奥行き方向の両側の壁(z < 0、z > 0.2)は含めない
+    body = map(CartesianIndices(solid)) do I
+        x = LatticeBoltzmann.position(grid, I)
+        solid[I] && hypot(x[1] - 0.2, x[2] - 0.2) < 0.08 && 0 < x[3] < 0.2
+    end
     return (; sim, grid, solid, inlet, outlet, body, D, ū, ν)
 end
 
@@ -68,7 +71,7 @@ function run_channel(; h = 0.01, nsteps = 6000, nframes = 4, outdir = mktempdir(
         @printf("step %5d  円柱にかかる力 = (%.4e, %.4e, %.4e)\n", s.sim.nsteps, F...)
     end
     pvd = write_pvd(joinpath(outdir, "channel.pvd"), files, times)
-    ## 流量の収支: 流入と流出の断面で、流れ方向の速度の和が合う
+    ## 流量の収支: 流入と流出の断面で、質量流量(密度 × 流れ方向の速度の和)が合う
     u, ρ = velocity(s.sim), density(s.sim)
     flux(mask, shift) = sum(ρ[I + shift] * u[I + shift, 1] for I in CartesianIndices(mask) if mask[I])
     e1 = CartesianIndex(1, 0, 0)
@@ -84,3 +87,4 @@ function run_channel(; h = 0.01, nsteps = 6000, nframes = 4, outdir = mktempdir(
 end
 
 channel_result = run_channel()
+nothing   # 表示は上の出力だけにする

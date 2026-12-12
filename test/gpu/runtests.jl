@@ -447,8 +447,8 @@ end
         @test shift < -0.05
     end
 
-    ## 圧力の扱いは既定の :invariant(届いた分布の圧力の部分を置き換える)と、論文の形 :force(圧力の
-    ## 補正の力と、節点の密度をその場で書き換える経路)
+    ## Pressure coupling: the default :invariant (replaces the pressure part of arriving populations) and
+    ## the paper's :force (pressure-correction force; overwrites the node density in place)
     @testset "二相流 $(nameof(typeof(lat))) $collision $pressure_coupling 固体 = $walls" for
         (lat, collision, pressure_coupling) in ((D2Q9(), :trt, :invariant), (D2Q9(), :regularized, :invariant),
                                                 (D3Q19(), :trt, :invariant), (D3Q27(), :bgk, :invariant),
@@ -480,14 +480,16 @@ end
         @test maximum(abs, φc .- φg) < PHASE_TOL
         @test maximum(abs, uc .- ug) < 1.0f-5
         pc, pg = pressure(cpu), pressure(gpu)
-        ## 重い相の圧力は `ρ c_s² p*` で、単精度では `p*` の最後の桁が密度比 1000 倍になる(単精度と倍精度の
-        ## CPU 同士でも最大の圧力の 0.2〜2.7% 違う。scripts/27 の6節)。そのため CPU と GPU の演算が1か所でも最後の桁で違うと、
-        ## 圧力の差は速度よりずっと大きく育つ(κ を GPU の速い割り算で求めたときは 0.5%)。κ は CPU と GPU で
-        ## 同じ値になる `newton_inv` で求めるので、Metal では CPU とビット単位で一致する。ここではほかの
-        ## バックエンドの演算の違いを見込んで最大の圧力の 0.1% で比べる
+        ## The heavy-phase pressure is `ρ c_s² p*`; in single precision the last bit of `p*` is amplified
+        ## by the density ratio 1000 (single vs double precision on the CPU already differ by 0.2-2.7% of the
+        ## maximum pressure; section 6 of scripts/27). Any last-bit difference between CPU and GPU arithmetic
+        ## therefore grows into a pressure difference much larger than the velocity difference (0.5% when
+        ## κ used the GPU fast division). κ is computed with `newton_inv`, which gives the same value on CPU
+        ## and GPU, so Metal matches the CPU bitwise. Here 0.1% of the maximum pressure allows for other
+        ## backends
         @test maximum(abs, pc .- pg) < 1.0f-3 * maximum(abs, pc)
-        ## Metal では演算が CPU と同じなので、ビット単位で一致する(隣の密度や圧力を読む時刻のずれや競合が
-        ## あれば崩れる)
+        ## On Metal the arithmetic matches the CPU, so the results agree bitwise (a race or a wrong read time
+        ## of neighbour densities or pressures would break this)
         BACKEND_NAME == "Metal" && @test pc == pg && φc == φg
         ## 滴は動いていて、総量は保存している
         @test maximum(abs, φg .- φ0) > 0.3

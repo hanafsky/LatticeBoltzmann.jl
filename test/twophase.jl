@@ -87,7 +87,7 @@ end
             ## 加速度: 表面張力 + 重力 + 圧力の補正 + 粘性の補正(補正を除いた速度 u0 で評価)
             a0 = (twophase_chemical_potential(prm, φ, Δφ) / ρ) * ∇φ + prm.gravity - (pl / 3) * Gp
             u0 = j + a0 / 2
-            ## 既定の regularized はトレースを ωb = 1 で緩和するので、トレースの部分の係数は 1 - 1/2
+            ## The default regularized relaxes the trace with ωb = 1, so the trace factor is 1 - 1/2
             S0 = S .- u0 * u0'
             trS0 = sum(S0[d, d] for d in 1:D) / D
             Id = [T(a == b) for a in 1:D, b in 1:D]
@@ -98,13 +98,13 @@ end
             @test all(isapprox.(sum(out[q] * c[q] for q in 1:Q), j + a; atol = 20 * eps(T)))
             Πo = [sum(out[q] * c[q][a] * c[q][b] for q in 1:Q) - (a == b) * pl / 3 - v[a] * v[b]
                   for a in 1:D, b in 1:D]
-            ## regularized(既定)はトレースを bulk_relaxation(既定 1)で緩和する
+            ## regularized (default) relaxes the trace with bulk_relaxation (default 1)
             ωb = T(1)
             tr = sum(Π[a][a] for a in 1:D) / D
             @test all(isapprox.(Πo, [(1 - ωl) * (Π[a][b] - (a == b) * tr) + (1 - ωb) * (a == b) * tr
                                      for a in 1:D, b in 1:D]; atol = 50 * eps(T)))
         end
-        ## トレースを別に緩和しない regularized(bulk_relaxation = nothing)は応力全体を 1 - ω 倍にする
+        ## regularized without a separate trace rate (bulk_relaxation = nothing) scales the whole stress by 1 - ω
         let prm = TwoPhase(D == 2 ? D2Q9() : D3Q19(), ntuple(_ -> 4, D); density = (100, 1), viscosity = (0.02, 0.2),
                            surface_tension = 0.01, width = 4, mobility = 0.02, T, bulk_relaxation = nothing).parameters
             @test prm.collision === TwoPhaseRegularized()
@@ -117,11 +117,11 @@ end
             Πo = [sum(out[q] * c[q][a] * c[q][b] for q in 1:Q) - (a == b) * pl / 3 - v[a] * v[b]
                   for a in 1:D, b in 1:D]
             @test all(isapprox.(Πo, [(1 - ω) * Π[a][b] for a in 1:D, b in 1:D]; atol = 50 * eps(T)))
-            ## トレースのない応力では bulk_relaxation によらない
+            ## A traceless stress does not depend on bulk_relaxation
             Πd = ntuple(a -> SVector{D,T}(ntuple(b -> a == b ? T(0) : T(1e-3) * (a + b), Val(D))), Val(D))
             @test all(isapprox.(twophase_collide(TwoPhaseRegularized(T(1)), gl, pl, v, ω, acc, Πd, lat),
                                 twophase_collide(TwoPhaseRegularized(), gl, pl, v, ω, acc, Πd, lat); atol = 20 * eps(T)))
-            ## BGK と TRT でもトレースだけが ωb で緩和され、0次・1次のモーメントは変わらない
+            ## BGK and TRT also relax only the trace with ωb; zeroth and first moments are unchanged
             ωb = T(0.8)
             tr = sum(Π[a][a] for a in 1:D) / D
             for (opb, op0) in ((TwoPhaseBGK(ωb), TwoPhaseBGK()),
@@ -154,7 +154,7 @@ end
         make(dg; pc = :force) = TwoPhase(D == 2 ? D2Q9() : D3Q19(), dims; density = (50, 1), viscosity = (0.1, 0.1),
                                          surface_tension = 1e-3, width = 4, mobility = 0.02, T, density_gradient = dg,
                                          pressure_coupling = pc).parameters
-        ## 圧力の補正の力 `Gp` を使うのは :force だけ。既定(:invariant)ではゼロ
+        ## Only :force uses the pressure-correction gradient `Gp`; it is zero for the default (:invariant)
         prm, prmlin = make(:log), make(:linear)
         @test all(iszero, twophase_derivatives(T[T(0.3) + T(0.02) * J[1] for J in CartesianIndices(dims)], flags, st,
                                                I, Val(true), make(:log; pc = :invariant))[4])
@@ -280,10 +280,10 @@ end
         @test_throws ArgumentError TwoPhase(D2Q9(), (8, 6); kw..., pressure_coupling = :exact)
         @test_throws ArgumentError TwoPhase(D2Q9(), (8, 6); kw..., bulk_relaxation = 2)
         @test_throws ArgumentError TwoPhase(D2Q9(), (8, 6); kw..., bulk_relaxation = 0)
-        @test_throws ArgumentError TwoPhase(D2Q9(), (8, 6); kw..., bulk_relaxation = prevfloat(2.0))   ## Float32 で 2
+        @test_throws ArgumentError TwoPhase(D2Q9(), (8, 6); kw..., bulk_relaxation = prevfloat(2.0))   ## 2 in Float32
         @test TwoPhase(D2Q9(), (8, 6); kw..., bulk_relaxation = nothing).parameters.collision === TwoPhaseRegularized()
         @test tp.parameters.coupling === LatticeBoltzmann.InvariantPressure()
-        ## bulk_relaxation = :auto(既定): 置き換える扱いで密度が違うときだけ 1
+        ## bulk_relaxation = :auto (default): 1 only for replacing couplings with different densities
         @test tp.parameters.collision === (kw.density[1] != kw.density[2] ? TwoPhaseRegularized(1.0f0) :
                                            TwoPhaseRegularized())
         @test TwoPhase(D2Q9(), (8, 6); kw..., density = (10, 1)).parameters.collision === TwoPhaseRegularized(1.0f0)
@@ -343,7 +343,7 @@ end
         step!(tp, 6000)
         φ, p, u = scalar(tp), pressure(tp), tp_speed(tp)
         @test all(isfinite, u)
-        ## 内外の圧力差は σ/R。W = 4 では差分の誤差で 1.5〜9% 小さい
+        ## Pressure jump σ/R; with W = 4 it is 1.5-9% smaller because of the difference error
         Δp = p[N÷2, N÷2] - p[1, 1]
         @test -0.12 < Δp / (1e-3 / R) - 1 < -0.01
         ## 圧力は各相の中で一様
@@ -459,9 +459,10 @@ end
         @test rise(4) < -1e-5
     end
 
-    @testset "届いた分布の圧力の部分の置き換え" begin
-        ## twophase_pull: 圧力の部分を除いた分布(送り手 K。上流が固体なら自分の反対向き)に
-        ## w_q [P_I/ρ_I' + κ (P_K - P_I)] を足す。P = p* ρ は前のステップ、密度 ρ' は新しい時刻
+    @testset "replacing the pressure part of arriving populations" begin
+        ## twophase_pull: add w_q [P_I/ρ_I' + κ (P_K - P_I)] to the pressure-free population (sender K; the
+        ## opposite direction of the node itself if upstream is solid). P = p* ρ from the previous step,
+        ## densities ρ' at the new time
         lat = D2Q9()
         c, w = velocities(lat), weights(lat, Float64)
         for (pc, κf) in ((:invariant, (ρI, ρK) -> 2 / (ρI + ρK)), (:sender, (ρI, ρK) -> 1 / ρK),
@@ -472,14 +473,14 @@ end
             g = [sin(1.0 * k) for k in 1:length(tp.g)]
             g = reshape(g, size(tp.g))
             P = reshape([0.01 * cos(0.7 * k) for k in 1:30], 5, 6)
-            ρold = fill(NaN, 5, 6)   ## 置き換える扱いは前のステップの密度を使わない
+            ρold = fill(NaN, 5, 6)   ## replacing couplings do not use the previous density
             φnew = reshape([abs(cos(0.45 * k)) for k in 1:30], 5, 6)
-            for I in (CartesianIndex(3, 4), CartesianIndex(2, 2))   ## 内部と、壁に接した節点
+            for I in (CartesianIndex(3, 4), CartesianIndex(2, 2))   ## interior node and a node next to the wall
                 ρI = twophase_density(prm, φnew[I])
-                ## 隣の密度は差分の経路から受け取る(差分の格子と流体の格子が同じとき)。φ から求めた値と比べる
+                ## Neighbour densities come from the derivative stencil (same lattice); compare with values from φ
                 ρn = twophase_derivatives(φnew, flags, lat, I, Val(true), prm)[5]
                 gl = LatticeBoltzmann.twophase_pull(prm.coupling, g, P, ρold, ρn, φnew, flags, ρI, lat, lat, I, prm)
-                ## 差分の格子が違う(D2Q5 の差分)ときは φ を読む経路
+                ## With a different stencil (D2Q5) the densities are read from φ
                 gl5 = LatticeBoltzmann.twophase_pull(prm.coupling, g, P, ρold, ntuple(_ -> NaN, 5), φnew, flags, ρI,
                                                      lat, D2Q5(), I, prm)
                 PI = P[I]
@@ -496,8 +497,8 @@ end
         end
     end
 
-    @testset "圧力の基準(issue #76)" begin
-        ## 圧力に一様な定数 p₀ を足しても、速度と界面は丸め誤差しか変わらない(既定の :invariant)
+    @testset "pressure gauge (issue #76)" begin
+        ## Adding a uniform constant p₀ to the pressure changes velocity and interface only by roundoff (default :invariant)
         W = 4
         flat(p0; ρ = (1000, 1), kw...) = TwoPhase(D2Q9(), (48, 4); density = ρ, viscosity = (0.1, 0.1),
                                                   surface_tension = 1e-3, width = W, mobility = 0.02, T = Float64,
@@ -509,20 +510,20 @@ end
         step!(b, 3000)
         @test maximum(abs, velocity(a) .- velocity(b)) < 1e-15
         @test maximum(abs, scalar(a) .- scalar(b)) < 1e-12
-        ## 足した定数は各相でそのまま残る(重い相と軽い相で同じ)
+        ## The added constant stays in both phases (the same in the heavy and the light phase)
         Δp = pressure(b) .- pressure(a)
         @test all(x -> isapprox(x, 1e-2; rtol = 1e-10), Δp)
-        ## 分布は圧力の部分を除いて持つ: 一様な基準の差は分布に現れない
+        ## Populations exclude the pressure part: a uniform gauge difference does not show up in them
         @test maximum(abs, Array(a.g) .- Array(b.g)) < 1e-15
-        ## 論文の形(:force)は基準に依存する: 重い相の圧力が軽い相の定数倍に落ち着く
+        ## The paper's form (:force) depends on the gauge: the heavy-phase pressure settles to a multiple of the light-phase one
         c, d = flat(0.0; pressure_coupling = :force), flat(1e-2; pressure_coupling = :force)
         step!(c, 3000)
         step!(d, 3000)
         Δf = pressure(d) .- pressure(c)
         @test Δf[24, 2] / Δf[1, 2] < 0.5
         @test maximum(abs, velocity(c) .- velocity(d)) > 1e-9
-        ## 動く界面: 並進する密度比 1000 の滴(節点の密度が変わる)。壁と重力のある領域で、
-        ## 静水圧の基準を変えても同じ
+        ## Moving interface: a translating density-ratio-1000 droplet (node densities change), with walls and
+        ## gravity; changing the hydrostatic gauge gives the same result
         drop(p0; kw...) = TwoPhase(D2Q9(), (32, 34); density = (1000, 1), viscosity = (0.02, 0.1),
                                    surface_tension = 1e-3, width = 4, mobility = 0.02, T = Float64,
                                    velocity = (0.04, 0), gravity = (0, -1e-6), solid = (i, j) -> j == 1 || j == 34,
@@ -534,10 +535,10 @@ end
             step!(f, 800)
             @test all(isfinite, velocity(e))
             @test maximum(abs, velocity(e) .- velocity(f)) < 1e-13
-            ## φ は、ほぼゼロの遠方で phase field の鋭くする項(∇φ/|∇φ|)が丸め誤差を拡大する
+            ## Far away, where φ is almost zero, the sharpening term (∇φ/|∇φ|) amplifies roundoff in φ
             @test maximum(abs, scalar(e) .- scalar(f)) < 1e-7
         end
-        ## 3次元。D3Q27 は差分の格子(D3Q19)と型が違うので、隣の密度を φ から求め直す経路を通る
+        ## 3D. D3Q27 differs from its stencil (D3Q19), so neighbour densities are recomputed from φ
         drop3(lat, p0; kw...) = TwoPhase(lat, (14, 14, 16); density = (1000, 1), viscosity = (0.02, 0.1),
                                          surface_tension = 1e-3, width = 4, mobility = 0.02, T = Float64,
                                          velocity = (0.03, 0, 0), gravity = (0, 0, -1e-6),
@@ -554,7 +555,7 @@ end
             @test maximum(abs, velocity(e) .- velocity(f)) < 1e-13
             @test maximum(abs, scalar(e) .- scalar(f)) < 1e-7
         end
-        ## 単精度でも、差は単精度の丸め誤差の大きさ
+        ## In single precision the difference is of single-precision roundoff size
         g32, h32 = drop(0.0; T = Float32), drop(0.05; T = Float32)
         step!(g32, 800)
         step!(h32, 800)

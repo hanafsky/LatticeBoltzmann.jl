@@ -209,7 +209,7 @@ end
                                  ::StaticWalls, I::CartesianIndex{D}) where {D,Q}
     fl = pull(f, flags, lat, I)
     δρ, v = moments(fl, lat, F)
-    fo = collide(op, fl, δρ, v, lat, F)
+    fo = collide(local_collision(op, I), fl, δρ, v, lat, F)
     fluid = @inbounds(flags[I]) == FLUID
     store!(fnew, I, ntuple(q -> ifelse(fluid, fo[q], zero(fo[q])), Val(Q)))
     return nothing
@@ -220,7 +220,7 @@ end
     if @inbounds(flags[I]) == FLUID
         fl = pull(f, flags, u, lat, I)
         δρ, v = moments(fl, lat, F)
-        store!(fnew, I, collide(op, fl, δρ, v, lat, F))
+        store!(fnew, I, collide(local_collision(op, I), fl, δρ, v, lat, F))
     end
     return nothing
 end
@@ -230,7 +230,7 @@ end
     t = @inbounds flags[I]
     if t != SOLID
         fl, δρ, v = node_state(pull(f, flags, u, lat, I), t, ρ, u, lat, F, I)
-        store!(fnew, I, collide(op, fl, δρ, v, lat, F))
+        store!(fnew, I, collide(local_collision(op, I), fl, δρ, v, lat, F))
     end
     return nothing
 end
@@ -241,7 +241,7 @@ end
     t = @inbounds flags[I]
     if t != SOLID
         fl, δρ, v = node_state(pull_interpolated(f, flags, qw, lat, I), t, ρ, u, lat, F, I)
-        store!(fnew, I, collide(op, fl, δρ, v, lat, F))
+        store!(fnew, I, collide(local_collision(op, I), fl, δρ, v, lat, F))
     end
     return nothing
 end

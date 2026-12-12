@@ -138,6 +138,29 @@ end
         @test dρ < RTOL
     end
 
+    @testset "スポンジ層 $(nameof(typeof(lat))) $(nameof(typeof(op))) $(nameof(typeof(streaming)))" for
+        lat in (D2Q9(), D3Q19()), op in (BGK(ν = 0.004), TRT(ν = 0.004, Λ = 1 / 100), Regularized(ν = 0.004)),
+        streaming in (TwoGrid(), EsotericPull())
+
+        ## 緩和時間が 1/2 に近い開境界の流路。流出の手前で粘性を上げる(倍率の配列がGPUに載る)
+        D = spacedim(lat)
+        nx, n = 48, 22
+        dims = ntuple(d -> d == 1 ? nx : d == D ? n : 4, D)
+        wall(I...) = I[D] == 1 || I[D] == n
+        y(I) = (I[D] - 1.5f0) / (n - 2)
+        profile(I...) = ntuple(d -> d == 1 ? 0.24f0 * y(I) * (1 - y(I)) : 0.0f0, D)
+        cpu, gpu = both(lat, dims; nsteps = 1501, collision = op, streaming, solid = wall,
+                        sponge = sponge_layer(nx, 12, 5), velocity = profile,
+                        velocity_bc = (I...) -> I[1] == 1 && !wall(I...) ? profile(I...) : nothing,
+                        density_bc = (I...) -> I[1] == nx && !wall(I...) ? 1.0f0 : nothing)
+        @test cpu.collision isa LatticeBoltzmann.LocalViscosity
+        @test !(gpu.collision.scale isa Array)
+        @test all(isfinite, velocity(gpu))
+        du, dρ = compare(cpu, gpu)
+        @test du < RTOL
+        @test dρ < RTOL
+    end
+
     @testset "補間bounce-backと力 $(nameof(typeof(lat)))" for lat in (D2Q9(), D3Q19())
         ## 格子に沿わない位置に置いた円柱・球。壁距離の配列がGPUに載る
         D = spacedim(lat)

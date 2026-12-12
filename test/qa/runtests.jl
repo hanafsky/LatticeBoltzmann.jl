@@ -112,6 +112,33 @@ end
         end
     end
 
+    @testset "スポンジ層 $(nameof(typeof(lat))) $(nameof(typeof(op))) $T" for lat in (D2Q9(), D3Q19()),
+        op in (BGK(τ = 0.8), TRT(τ = 0.8), Regularized(τ = 0.8), RecursiveRegularized(τ = 0.8)),
+        T in (Float32, Float64)
+
+        D = spacedim(lat)
+        dims = ntuple(_ -> 8, D)
+        I = CartesianIndex(ntuple(_ -> 2, D))
+        lv = LatticeBoltzmann.LocalViscosity(with_precision(T, op), fill(T(2), dims))
+        ## 節点ごとの演算子は元と同じ型で、取り出しにアロケーションが無い
+        @test_opt LatticeBoltzmann.local_collision(lv, I)
+        @test_call LatticeBoltzmann.local_collision(lv, I)
+        @test LatticeBoltzmann.local_collision(lv, I) isa typeof(lv.op)
+        @test (@allocated LatticeBoltzmann.local_collision(lv, I)) == 0
+        ## 開境界と組み合わせた step!
+        allocated(sim, n) = (step!(sim, n); @allocated step!(sim, n))
+        wall(J...) = J[end] == 1 || J[end] == 8
+        for streaming in (TwoGrid(), EsotericPull())
+            sim = Simulation(lat, dims; collision = op, T, streaming, solid = wall,
+                             sponge = sponge_layer(8, 4, 3),
+                             velocity_bc = (J...) -> J[1] == 1 && !wall(J...) ?
+                                           ntuple(d -> d == 1 ? 0.01 : 0.0, D) : nothing,
+                             density_bc = (J...) -> J[1] == 8 && !wall(J...) ? 1.0 : nothing)
+            allocated(sim, 9)
+            @test allocated(sim, 9) == 0
+        end
+    end
+
     @testset "step! のアロケーション" begin
         ## 計測を関数に包み、同じ呼び出しで一度ウォームアップしてから測る
         allocated(sim, n) = (step!(sim, n); @allocated step!(sim, n))

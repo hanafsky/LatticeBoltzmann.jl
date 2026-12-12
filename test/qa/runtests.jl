@@ -6,6 +6,7 @@ using LatticeBoltzmann
 using LatticeBoltzmann: pull, moments, collide, with_precision, SVector, StaticWalls, MovingWalls
 using LatticeBoltzmann: esoteric_step!, OpenBoundaries, open_flag
 using LatticeBoltzmann: scalar_stream_collide!, scalar_macroscopic!
+using LatticeBoltzmann: phase_stream_collide!, phase_pull_sum!
 using Test
 using JET
 using Aqua
@@ -105,6 +106,65 @@ end
                 sim = Simulation(fluid, dims; collision = TRT(ν = 0.1), T, solid, streaming,
                                  force = ntuple(d -> d == 1 ? 1e-5 : 0, D))
                 coupled = ScalarField(sim; κ = 0.1, Λ, initial = (I...) -> I[1] / 8)
+                step!(sim)
+                allocated(coupled, sim)
+                @test allocated(coupled, sim) == 0
+            end
+        end
+    end
+
+    @testset "JET: phase field の節点更新 $(nameof(typeof(lat))) $T 固体 = $(walls isa Val{true})" for
+        lat in (D2Q9(), D2Q5(), D3Q19(), D3Q7(), D3Q27()), T in (Float32, Float64),
+        walls in (Val(false), Val(true))
+
+        D, Q = spacedim(lat), nq(lat)
+        stencil = D == 2 ? D2Q9() : lat isa D3Q27 ? D3Q27() : D3Q19()
+        dims = ntuple(_ -> 4, D)
+        g = rand(T, dims..., Q)
+        gnew = similar(g)
+        flags = zeros(UInt8, dims)
+        ## 固体のある形は、軸方向の隣と斜めの隣が固体の節点(折り返しの分岐を通る節点)で調べる
+        if walls isa Val{true}
+            flags[CartesianIndex(ntuple(d -> d == 1 ? 3 : 2, D))] = 0x01
+            flags[CartesianIndex(ntuple(d -> d <= 2 ? 3 : 2, D))] = 0x01
+        end
+        u = rand(T, dims..., D) ./ 10
+        φ = rand(T, dims)
+        ωs, ωa, a = T(0.7), T(1.6), T(0.05)
+        I = CartesianIndex(ntuple(_ -> 2, D))
+
+        @test_opt phase_pull_sum!(φ, g, flags, lat, I)
+        @test_call phase_pull_sum!(φ, g, flags, lat, I)
+        phase_pull_sum!(φ, g, flags, lat, I)
+        @test (@allocated phase_pull_sum!(φ, g, flags, lat, I)) == 0
+        @test_opt phase_stream_collide!(gnew, g, φ, flags, u, lat, stencil, walls, ωs, ωa, a, I)
+        @test_call phase_stream_collide!(gnew, g, φ, flags, u, lat, stencil, walls, ωs, ωa, a, I)
+        phase_stream_collide!(gnew, g, φ, flags, u, lat, stencil, walls, ωs, ωa, a, I)
+        @test (@allocated phase_stream_collide!(gnew, g, φ, flags, u, lat, stencil, walls, ωs, ωa, a, I)) == 0
+    end
+
+    @testset "PhaseField の step! のアロケーション" begin
+        allocated(args...) = (step!(args...); @allocated step!(args...))
+        for lat in (D2Q9(), D2Q5(), D3Q19(), D3Q7()), T in (Float32, Float64), Λ in (nothing, 1 / 12),
+            solid in (nothing, (I...) -> I[end] == 1)
+
+            D = spacedim(lat)
+            dims = ntuple(_ -> 8, D)
+            phase = PhaseField(lat, dims; mobility = 0.05, width = 3, Λ, T, solid,
+                               velocity = ntuple(_ -> 0.02, D),
+                               initial = (I...) -> interface_profile(2 - abs(I[1] - 4.5), 3))
+            @test phase.walls === Val(solid !== nothing)
+            allocated(phase, 9)
+            @test allocated(phase, 9) == 0
+            ## 速度場を配列で渡す形
+            allocated(phase, phase.u, 3)
+            @test allocated(phase, phase.u, 3) == 0
+            ## 流体の計算から速度を受け取る形
+            for streaming in (TwoGrid(), EsotericPull())
+                sim = Simulation(D == 2 ? D2Q9() : D3Q19(), dims; collision = TRT(ν = 0.1), T, solid, streaming,
+                                 force = ntuple(d -> d == 1 ? 1e-5 : 0, D))
+                coupled = PhaseField(sim; mobility = 0.05, width = 3, Λ, lattice = lat,
+                                     initial = (I...) -> interface_profile(2 - abs(I[1] - 4.5), 3))
                 step!(sim)
                 allocated(coupled, sim)
                 @test allocated(coupled, sim) == 0

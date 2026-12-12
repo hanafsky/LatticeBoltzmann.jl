@@ -17,6 +17,7 @@ export BGK, TRT, Regularized, RecursiveRegularized, viscosity
 export Simulation, step!, macroscopic!, density, velocity, issolid, wall_force, set_wall_velocity!
 export TwoGrid, EsotericPull
 export ScalarField, scalar, diffusivity
+export PhaseField, mobility, interface_width, interface_profile
 export CPU
 
 include("lattices.jl")
@@ -27,6 +28,7 @@ include("esoteric.jl")
 include("geometry/grid.jl")
 include("simulation.jl")
 include("scalar.jl")
+include("phasefield.jl")
 include("geometry/sdf.jl")
 include("geometry/stl.jl")
 include("geometry/cad.jl")

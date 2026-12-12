@@ -26,6 +26,7 @@
 - streaming: 配列2本の `TwoGrid()`(既定)と、配列1本をその場で書き換える `EsotericPull()`
 - 単精度: 分布を重みを引いた形で持ち、Float32でも丸め誤差が流速の大きさに依らない
 - スカラーの移流拡散: 流体とは別の分布(D2Q5、D3Q7)で温度や濃度を運ぶ `ScalarField`。流体から速度を受け取る一方向の連成
+- phase field: conservative Allen-Cahn 方程式で界面を運ぶ `PhaseField`(界面の輸送だけ。表面張力など流体への反作用は未実装)
 
 検証の計算は `scripts/` にあり、実行結果つきの出力を `notebooks/` に置いています。
 

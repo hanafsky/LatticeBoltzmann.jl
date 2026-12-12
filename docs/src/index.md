@@ -30,7 +30,8 @@ kernels run in two and three dimensions, on the CPU and on GPUs.
 
 - [Getting started](@ref) runs a first simulation.
 - The Manual explains each part of the package.
-- The [API reference](@ref) lists the docstrings that are not covered in the Manual.
+- The [API reference](@ref) lists the docstrings that are not covered in the Manual,
+  and [Internals](@ref) the docstrings of names that are not exported.
 
 The validation runs live in the `scripts/` folder of the repository, and their outputs
 (in Japanese) in `notebooks/`.

@@ -26,6 +26,9 @@ makedocs(;
             "Adjoint and optimization" => "manual/adjoint_optimization.md",
         ],
         "API reference" => "api.md",
+        # Kept on its own page: together with the API reference it went over the
+        # HTML size warning threshold of Documenter.
+        "Internals" => "internals.md",
     ],
     # Report docstrings of exported names that are not included on any page, but do
     # not fail the build on them yet: most docstrings are still being translated (#93).

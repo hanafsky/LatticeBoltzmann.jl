@@ -36,14 +36,5 @@ Private = false
 ## Agent skills
 
 The package ships Agent Skills for AI coding agents. `LatticeBoltzmann.install_skills`
-copies them into a project; it is not exported, and its docstring is listed under
-Internals below.
-
-## Internals
-
-These names are not exported and may change without notice.
-
-```@autodocs
-Modules = [LatticeBoltzmann]
-Public = false
-```
+copies them into a project; it is not exported, and its docstring is listed in
+[Internals](@ref).

@@ -63,10 +63,22 @@ end
     wall_correction(fl, f, flags, u, lattice, I)
 
 動く壁の運動量の補正。`fl` は壁を静止とみなして集めた分布(halfway bounce-back済み)で、
-上流が固体の方向に `6 w_q ρ (c_q · u_w)` を加える。壁の速度は固体節点の `u` に入っている。
+上流が固体の方向に `6 w_q ρ_w (c_q · u_w)` を加える。壁の速度は固体節点の `u` に入っている。
 
-密度 `ρ` には `fl` の和(補正前の、この節点に入ってくる分布の和)を使う。隣の節点を
-読まずに求まるので、配列をその場で書き換えるstreamingでも同じ値になる。
+壁の密度 `ρ_w` には基準の密度 1(重みを引いた形の基準と同じ)を使い、節点の密度は使わない
+(issue #83、scripts/25_cavity_instability.jl)。節点の密度(この節点に入ってくる分布の和)を
+使うと、補正に密度の偏差に比例する項 `6 w_q δρ (c_q · u_w)` が加わり、
+
+- lid-driven cavity で、1ステップごとに符号が変わり、x 方向にも1節点ごとに符号が変わる縞状のモード(固有値が -1 に近い)が
+  これに押されて成長し、数万〜数十万ステップで発散した。
+- 隣りあう壁の節点の斜めのリンクの補正が全体で打ち消し合わなくなり、壁の速度が場所によって
+  違うと(cavity の隅を止める、滑らかな速度分布)質量が増減した。
+
+基準の密度を使えば、補正の和は壁の速度だけで決まる。平らな壁が一様な速度で接線方向に動くなら
+節点ごとに和がゼロになる。速度が場所によって違うと節点ごとにはゼロにならないが、壁に沿って足すと
+隣どうしで打ち消し合い、動く区間の両端の項だけが残る(両端で壁の速度がそろっていればゼロ)。
+節点の密度を使う場合との差は O(δρ u_w) で、圧縮性の誤差と同じ程度。初期密度を 1 から大きく
+離すと(例えば `density = 2`)、密度 ρ0 の流体には速度 `u_w/ρ0` の壁として働く。
 """
 @inline function wall_correction(fl::NTuple{Q,T}, flags, u::AbstractArray{T},
                                  lat::AbstractLattice{D,Q}, I::CartesianIndex{D}) where {T,D,Q}
@@ -75,7 +87,6 @@ end
     c = velocities(lat)
     w = weights(lat, T)
     sz = size(flags)
-    ρ = 1 + tuplesum(fl)
     return ntuple(Val(Q)) do q
         @inline
         J = upstream(I, c[q], sz)
@@ -83,7 +94,7 @@ end
             fl[q]
         else
             cu = sdot(c[q], node_velocity(u, J, T))
-            cu == 0 ? fl[q] : fl[q] + 6 * w[q] * ρ * cu
+            cu == 0 ? fl[q] : fl[q] + 6 * w[q] * cu
         end
     end
 end

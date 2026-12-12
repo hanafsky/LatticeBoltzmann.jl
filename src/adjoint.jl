@@ -299,7 +299,7 @@ end
     c = velocities(lat)
     s = 1 / (1 + b.α / 2)
     a = b.α * s
-    n = sum(ntuple(q -> fl[q] * c[q], Val(Q))) + G / 2
+    n = tuplesum(ntuple(q -> fl[q] * c[q], Val(Q))) + G / 2
     λ0, gω, F̄ = collision_vjp(vjp, b.op, fl, lat, G - a * n, λ)
     ## F = G - a n、n = Σ c h + G/2、da/dα = s²
     n̄ = -a * F̄
@@ -364,7 +364,7 @@ enzyme_open_vjp(op, fl, t, ub, δρb, lat, F, λ) = throw(ArgumentError(
     cn = normal_components(c, node_normal(t))
     a = ntuple(q -> ifelse(cn[q] == 0, one(T), ifelse(cn[q] < 0, T(2), zero(T))), Val(Q))
     ## 順方向(open_boundary と同じ)
-    S = sum(ntuple(q -> a[q] * fl[q], Val(Q)))
+    S = tuplesum(ntuple(q -> a[q] * fl[q], Val(Q)))
     isvelocity = node_kind(t) == VELOCITY_BC
     nu = sdot(n, ub)
     δρ = isvelocity ? (S + nu) / (1 - nu) : δρb
@@ -373,10 +373,12 @@ enzyme_open_vjp(op, fl, t, ub, δρb, lat, F, λ) = throw(ArgumentError(
     vv = sdot(v, v)
     feq = equilibrium(δρ, v, lat)
     fneq = ntuple(q -> ifelse(cn[q] > 0, fl[opposite(q)] - feq[opposite(q)], fl[q] - feq[q]), Val(Q))
-    Π = ntuple(d -> sum(ntuple(q -> (fneq[q] * c[q][d]) * SVector{D,T}(c[q]), Val(Q))), Val(D))
+    Π = ntuple(d -> tuplesum(ntuple(q -> (fneq[q] * c[q][d]) * SVector{D,T}(c[q]), Val(Q))), Val(D))
     ## 逆伝播。Π̄ = (1 - ω) Σ_q λ_q (9/2) w_q (c_q c_q - I/3)
     Π̄ = ntuple(Val(D)) do d
-        sum(ntuple(Val(Q)) do q
+        @inline
+        tuplesum(ntuple(Val(Q)) do q
+            @inline
             cq = SVector{D,T}(c[q])
             e = SVector{D,T}(ntuple(b -> b == d ? one(T) : zero(T), Val(D)))
             ((1 - ω) * λ[q] * w[q] * T(9) / 2) * (cq[d] * cq - e / 3)
@@ -385,17 +387,19 @@ enzyme_open_vjp(op, fl, t, ub, δρb, lat, F, λ) = throw(ArgumentError(
     ## ḡ_q = c_q·Π̄·c_q。方向の反転について対称なので、h_r と heq_r が受け取るのは a_r ḡ_r
     ḡ = ntuple(q -> sum(ntuple(d -> c[q][d] * sdot(c[q], Π̄[d]), Val(D))), Val(Q))
     ēq = ntuple(q -> λ[q] - a[q] * ḡ[q], Val(Q))
-    δρ̄ = sum(ntuple(Val(Q)) do q
+    δρ̄ = tuplesum(ntuple(Val(Q)) do q
+        @inline
         cv = sdot(c[q], v)
         ēq[q] * w[q] * (1 + 3 * cv + T(9) / 2 * cv * cv - T(3) / 2 * vv)
     end)
-    v̄ = sum(ntuple(Val(Q)) do q
+    v̄ = tuplesum(ntuple(Val(Q)) do q
+        @inline
         cq = SVector{D,T}(c[q])
         (ēq[q] * w[q] * ρ) * (3 * cq + 9 * sdot(cq, v) * cq - 3 * v)
     end)
     S̄ = isvelocity ? δρ̄ / (1 - nu) : -sdot(v̄, n) / (1 + δρb)
     λin = ntuple(q -> a[q] * (ḡ[q] + S̄), Val(Q))
-    ω̄ = -sum(ntuple(q -> λ[q] * stress_projection(Π, lat, q), Val(Q)))
+    ω̄ = -tuplesum(ntuple(q -> λ[q] * stress_projection(Π, lat, q), Val(Q)))
     return λin, _shear_sensitivity(op, ω̄)
 end
 

@@ -22,7 +22,8 @@ metadata:
 4. 温度・濃度・界面を運ぶなら [references/coupled-fields.md](references/coupled-fields.md)。
    表面張力や密度差が流体に効く気液二相流は `TwoPhase`(実験的。`Simulation` とは別の型)。
    限界が多いので、先に [references/two-phase.md](references/two-phase.md) を読む。
-   勾配(最適化・感度解析)が要るなら [references/adjoint.md](references/adjoint.md)。
+   勾配(最適化・感度解析)が要るなら [references/adjoint.md](references/adjoint.md)(長い展開や 3D でメモリが
+   足りなければ `checkpoints = :auto`)。
    多孔質(`brinkman`)やトポロジー最適化は [references/topology.md](references/topology.md)。
    少数のパラメータで決まる物体の形状最適化(`FourierShape`、`ShapeDesign`)は
    [references/shape-optimization.md](references/shape-optimization.md)。
@@ -90,6 +91,8 @@ metadata:
 | 随伴 + 開境界(`velocity_bc` / `density_bc`)、`brinkman`、補間 bounce-back(`shape`) | 可 |
 | 随伴 + 開境界 + 外力(`force` を差し替えた評価) | 不可 |
 | `steady_adjoint` + 速度境界にしかつながらない流体領域 | 不可 |
+| 随伴 + `checkpoints`(`:auto`・整数・`BinomialCheckpoints(s)`。長い展開・3D のメモリ対策) | 可。結果は全保存とビット一致(references/adjoint.md) |
+| 複数時刻の `VelocityMisfit(targets, times)` + `time = :mean`・`steady_adjoint`・`objective_value` | 不可 |
 | 随伴 + `AnalyticVJP()` + BGK・TRT 以外 | 不可(`EnzymeVJP()` と `using Enzyme` を使う) |
 | `TwoPhase` + 開境界・`shape`(補間 bounce-back)・動く壁・`EsotericPull`・`sponge`・`D2Q5()` / `D3Q7()` | 不可 |
 | `TwoPhase` と固体節点の壁(`solid`)、`gravity`、`force`、GPU | 可。壁は halfway、接触角 90°(references/two-phase.md) |

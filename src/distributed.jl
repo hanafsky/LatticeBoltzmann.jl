@@ -586,6 +586,7 @@ end
 
 壁から戻ってくる分布に halo の分布を使うので、先に halo を交換する(次の `step!` の結果は変わらない)。
 和の順が全体の計算と違うので、結果は丸め誤差の範囲で `wall_force(sim, body)` と違う。
+単一領域と同じく、`streaming = TwoGrid()` で壁が静止している計算でだけ使える。
 """
 function wall_force(dsim::DistributedSimulation{D}, body) where {D}
     sim, dec = dsim.sim, dsim.decomposition

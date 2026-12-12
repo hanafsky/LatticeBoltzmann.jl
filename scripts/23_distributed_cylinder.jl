@@ -9,7 +9,8 @@
 # - 力(`wall_force`)はランクごとの和を足し合わせるので、加算の順が変わり、丸め誤差の範囲で違う。
 #
 # 1プロセスで `include` すると、`LocalExchange()`(自分自身との交換、分割数 1)で短く確かめる。
-# 分割数 2、3、4 の比較は `mpiexec` で起動したときだけ走る:
+# 分割数 2、3、4 の比較は、スクリプトとして起動したとき(ふつうは `mpiexec` で。環境変数
+# `LBM_RUN_MPI=1` で `include` したときも)だけ走る:
 #
 # ```
 # mpiexec -n 4 julia -t 1 --project=scripts scripts/23_distributed_cylinder.jl
@@ -146,7 +147,8 @@ function compare_ranks(lat, case, nsteps; nchecks = 4)
         u, ρ = gather(velocity, dsim), gather(density, dsim)
         if rank == 0
             same = isequal(u, velocity(ref)) && isequal(ρ, density(ref))
-            rel = maximum(maximum(abs, F[k] - refF[k]) / maximum(abs, refF[k]) for k in 1:nchecks)
+            rel = maximum(maximum(abs, F[k] - refF[k]) / max(maximum(abs, refF[k]), floatmin(Float64))
+                          for k in 1:nchecks)
             push!(results, (; procs, same, rel, cd = F[end][1] / case.scale, cl = F[end][2] / case.scale, t))
         end
     end
@@ -158,7 +160,7 @@ function report_ranks()
     n = MPI.Comm_size(MPI.COMM_WORLD)
     c2 = cylinder_2d(10)
     c3 = cylinder_3d(10)
-    for (name, lat, case, nsteps) in (("2D-1 N = 10, Float64", D2Q9(), c2, round(Int, 3 * c2.dims[1] / c2.ū)),
+    for (name, lat, case, nsteps) in (("2D-1 N = 10, Float64", D2Q9(), c2, 4 * (round(Int, 3 * c2.dims[1] / c2.ū) ÷ 4)),
                                       ("3D N = 10, Float32", D3Q19(), c3, 1200))
         r = compare_ranks(lat, case, nsteps)
         rank == 0 || continue
@@ -170,7 +172,7 @@ function report_ranks()
     end
 end
 
-# `mpiexec` で起動したときだけ走る(`include` では走らない)
+# スクリプトとして起動したとき(または LBM_RUN_MPI=1)だけ走る(ふつうの `include` では走らない)
 if RUN_MPI
     MPI.Init()
     report_ranks()
@@ -179,7 +181,7 @@ end
 # ## 記録(複数ランク)
 #
 # Apple M2、1ランク1スレッドで `mpiexec -n 2`、`3`、`4` を走らせた出力(2026-12-13)。2D-1 は流入から
-# 流出まで3回通過するぶん(16575 ステップ)、3次元版は 1200 ステップ(定常には達していない)。
+# 流出まで約3回通過するぶん(16572 ステップ)、3次元版は 1200 ステップ(定常には達していない)。
 #
 # | 題材 | ランク数 | 分割数 | 場のビット一致 | 力の相対差の最大 |
 # |---|---|---|---|---|

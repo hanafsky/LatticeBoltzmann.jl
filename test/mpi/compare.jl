@@ -76,8 +76,43 @@ function compare(lat, streaming, case, collision, T, procs)
     return ok
 end
 
+# 1つのランクだけで検査に失敗しても、すべてのランクが例外を投げ(集団通信で止まらない)、
+# どのランクも書き換えないこと
+function collective_failures()
+    ok = true
+    dims = distributed_dims(D2Q9())
+    nx, n = dims
+    procs = (nranks, 1)
+    ## 構築: 開境界の節点の法線が決まらない(最後のランクの内部の節点だけ)
+    wall = (i, j) -> j == 1 || j == n
+    bad_bc = (i, j) -> i == nx - 1 && !wall(i, j) ? 1.0 : nothing
+    threw = try
+        DistributedSimulation(D2Q9(), dims; procs, collision = TRT(ν = 0.05), solid = wall, density_bc = bad_bc)
+        false
+    catch e
+        e isa ArgumentError
+    end
+    ok &= MPI.Allreduce(threw, &, comm)
+    ## 逆透過率の入れ直し: 範囲外の値は最初のランクの内部の節点だけ
+    dsim = DistributedSimulation(D2Q9(), dims; procs, collision = TRT(ν = 0.05), T = Float64, solid = wall,
+                                 brinkman = 0.1)
+    before = local_field(inverse_permeability, dsim)
+    threw = try
+        set_inverse_permeability!(dsim, (i, j) -> i == 1 && j == 3 ? 2.0 : 0.3)
+        false
+    catch e
+        e isa ArgumentError
+    end
+    ok &= MPI.Allreduce(threw && local_field(inverse_permeability, dsim) == before, &, comm)
+    return ok
+end
+
 let total = 0, failed = 0
     t0 = time()
+    ok = collective_failures()
+    total += 1
+    failed += !ok
+    rank == 0 && !ok && println("不一致: 1つのランクだけの検査の失敗が、すべてのランクの例外にならない")
     for lat in (D2Q9(), D3Q19(), D3Q27()), streaming in (TwoGrid(), EsotericPull()),
         (k, case) in applicable_cases(lat, streaming)
 

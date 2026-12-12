@@ -19,6 +19,15 @@ include(joinpath(@__DIR__, "cases.jl"))
 # LBM_MPI_FULL=1 ですべての組、それ以外は少ない組(CI 用)
 const FULL = get(ENV, "LBM_MPI_FULL", "1") == "1"
 
+# CI の少ない組で調べる開境界の題材(issue #78)。コア数の少ない macOS の CI でも4ランクの時間に収まるよう、
+# D2Q9 は TwoGrid のすべてと EsotericPull の1つ、D3Q19 は TwoGrid の2つ、D3Q27 は調べない
+function in_ci_subset(lat, streaming, case)
+    case.name in map(c -> c.name, open_cases(lat)) || return true
+    lat isa D2Q9 && return streaming isa TwoGrid || case.name == "開境界と障害物"
+    lat isa D3Q19 && return streaming isa TwoGrid && case.name in ("開境界と障害物", "開境界と補間bounce-back")
+    return false
+end
+
 # 試す分割数。寸法を超える分割数は除く
 function procs_choices(lat)
     D = spacedim(lat)
@@ -98,7 +107,7 @@ function collective_failures()
                                  brinkman = 0.1)
     before = local_field(inverse_permeability, dsim)
     threw = try
-        set_inverse_permeability!(dsim, (i, j) -> i == 1 && j == 3 ? 2.0 : 0.3)
+        set_inverse_permeability!(dsim, (i, j) -> i == 3 && j == 3 ? 2.0 : 0.3)
         false
     catch e
         e isa ArgumentError
@@ -116,6 +125,7 @@ let total = 0, failed = 0
     for lat in (D2Q9(), D3Q19(), D3Q27()), streaming in (TwoGrid(), EsotericPull()),
         (k, case) in applicable_cases(lat, streaming)
 
+        FULL || in_ci_subset(lat, streaming, case) || continue
         collisions = !FULL ? (TRT(ν = 0.05),) :
                      k == 1 ? distributed_collisions(lat) : distributed_collisions(lat)[1:2]
         types = FULL && (k == 1 || get(case, :float32, false)) ? (Float64, Float32) : (Float64,)

@@ -1,0 +1,90 @@
+{
+  "format": "lbm-geom",
+  "format_version": 1,
+  "name": "channel_cylinder",
+  "unit": "m",
+  "unit_to_m": 1.0,
+  "interior": "fluid",
+  "bbox": {
+    "min": [0.0, 0.0, 0.0],
+    "max": [2.2, 0.41, 0.2]
+  },
+  "volume": {
+    "cad": 0.17882920367320512,
+    "mesh": 0.17883181149042002
+  },
+  "area": {
+    "cad": 2.8951238898038474,
+    "mesh": 2.8951239368625457
+  },
+  "mesh": {
+    "n_vertices": 134,
+    "n_triangles": 268,
+    "watertight": true
+  },
+  "tessellation": {
+    "linear_tolerance": 0.001,
+    "angular_tolerance": 0.2,
+    "relative": false
+  },
+  "regions": [
+    {
+      "name": "inlet",
+      "kind": "inlet",
+      "file": "inlet.stl",
+      "n_faces": 1,
+      "n_triangles": 2,
+      "area": {
+        "cad": 0.082,
+        "mesh": 0.08200000050663947
+      },
+      "bbox": {
+        "min": [0.0, 0.0, 0.0],
+        "max": [0.0, 0.41, 0.2]
+      },
+      "plane": {
+        "point": [0.0, 0.0, 0.0],
+        "normal": [-1.0, 0.0, 0.0]
+      }
+    },
+    {
+      "name": "outlet",
+      "kind": "outlet",
+      "file": "outlet.stl",
+      "n_faces": 1,
+      "n_triangles": 2,
+      "area": {
+        "cad": 0.082,
+        "mesh": 0.08200000050663947
+      },
+      "bbox": {
+        "min": [2.2, 0.0, 0.0],
+        "max": [2.2, 0.41, 0.2]
+      },
+      "plane": {
+        "point": [2.2, 0.0, 0.0],
+        "normal": [1.0, 0.0, 0.0]
+      }
+    },
+    {
+      "name": "wall",
+      "kind": "wall",
+      "file": "wall.stl",
+      "n_faces": 5,
+      "n_triangles": 264,
+      "area": {
+        "cad": 2.7311238898038472,
+        "mesh": 2.7311239358492667
+      },
+      "bbox": {
+        "min": [0.0, 0.0, 0.0],
+        "max": [2.2, 0.41, 0.2]
+      }
+    }
+  ],
+  "generator": {
+    "name": "lbm_export.py",
+    "build123d": "0.14.0",
+    "ocp": "8.0.1.1.0"
+  }
+}

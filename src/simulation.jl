@@ -35,6 +35,10 @@ struct EsotericPull <: AbstractStreaming end
 - `force`: 一様な体積力。長さ `D` のタプルやベクトル
 - `solid`: 固体節点。`Bool` の配列か、添字 `(i, j[, k])` を受けて `Bool` を返す関数
 - `wall_velocity`: 固体節点の壁の速度。添字を受けて長さ `D` のタプルを返す関数
+- `velocity_bc`: 速度を与える開境界。添字を受けて、境界の節点なら速度のタプル、
+  そうでなければ `nothing` を返す関数
+- `density_bc`: 密度を与える開境界。添字を受けて、境界の節点なら密度、そうでなければ
+  `nothing` を返す関数。圧力は `p = (ρ - 1) / 3`
 - `density = 1`: 初期密度。数か、添字を受ける関数
 - `velocity`: 初期速度。添字を受けて長さ `D` のタプルを返す関数
 - `nonequilibrium = true`: 初期速度の勾配から分布の非平衡部分を与えるか
@@ -46,6 +50,13 @@ struct EsotericPull <: AbstractStreaming end
 時刻 `n` の場を返す。`nonequilibrium = true`(既定)では、初期速度の勾配(中心差分)から
 分布の非平衡部分も与えるので、初期のせん断応力が初期速度場と整合する。`false` では
 平衡分布だけで始める。
+
+開境界(`velocity_bc`、`density_bc`)の節点は流体として扱われ、毎ステップ、与えた値に合うように
+分布が作り直される(regularized境界条件)。開境界の節点は平らな面に並べ、面の片側だけが
+流体になるようにする: 軸方向の隣に、ただの流体節点がちょうど1つ必要で、その向きが内向きの
+法線になる。流入と流出を領域の両端に置けば、端の周期的なつながりは開境界で断ち切られる。
+開境界は外力 `force` と併用できず、開境界に接する壁は静止していなければならない。
+開境界の節点には初期場の非平衡部分を与えない。
 
 壁が動くかどうかは構築時の `wall_velocity` で決まる。構築後に `sim.u` を書き換えて
 壁を動かすことはできない。
@@ -66,6 +77,8 @@ mutable struct Simulation{D,Q,T<:AbstractFloat,L<:AbstractLattice{D,Q},C<:Abstra
     const u::AF
     ## 動く壁があるか。構築時の壁の速度から決まり、カーネルの形を選ぶ(kernels.jl)。
     const moving_walls::Bool
+    ## 開境界の節点があるか。あれば一般形のカーネルを使う
+    const open_boundaries::Bool
     nsteps::Int
 end
 
@@ -77,7 +90,8 @@ function Simulation(lattice::AbstractLattice{D,Q}, dims; collision::AbstractColl
                     T::Type{<:AbstractFloat} = Float32, backend = CPU(),
                     streaming::AbstractStreaming = TwoGrid(),
                     force = ntuple(_ -> 0, Val(D)), solid = nothing, wall_velocity = nothing,
-                    density = 1, velocity = nothing, nonequilibrium::Bool = true) where {D,Q}
+                    density = 1, velocity = nothing, nonequilibrium::Bool = true,
+                    velocity_bc = nothing, density_bc = nothing) where {D,Q}
     length(dims) == D || throw(ArgumentError("dims の長さは格子の次元 $D と一致させてください"))
     length(force) == D || throw(ArgumentError("force の長さは格子の次元 $D と一致させてください"))
     sz = ntuple(d -> Int(dims[d]), Val(D))
@@ -90,9 +104,18 @@ function Simulation(lattice::AbstractLattice{D,Q}, dims; collision::AbstractColl
     moving_walls = false
     for I in CartesianIndices(sz)
         issolid = solid !== nothing && _at(solid, I)
-        ρ[I] = issolid ? one(T) : T(_at(density, I))
+        ub = issolid || velocity_bc === nothing ? nothing : velocity_bc(Tuple(I)...)
+        ρb = issolid || density_bc === nothing ? nothing : density_bc(Tuple(I)...)
+        ub === nothing || ρb === nothing ||
+            throw(ArgumentError("節点 $(Tuple(I)) に velocity_bc と density_bc の両方が指定されています"))
+        ## 開境界の種別だけ先に入れ、法線は全節点の種別が決まってから求める
+        ub === nothing || (flags[I] = VELOCITY_BC)
+        ρb === nothing || (flags[I] = DENSITY_BC)
+        ρ[I] = issolid ? one(T) : T(ρb === nothing ? _at(density, I) : ρb)
         v = if issolid
             wall_velocity === nothing ? nothing : wall_velocity(Tuple(I)...)
+        elseif ub !== nothing
+            ub
         else
             velocity === nothing ? nothing : velocity(Tuple(I)...)
         end
@@ -104,13 +127,67 @@ function Simulation(lattice::AbstractLattice{D,Q}, dims; collision::AbstractColl
             f[I, :] .= zero(T)
         else
             ## 分布は重みを引いた形で持つ(collision.jl)。偏差は与えられた型のまま引いてから丸める。
-            f[I, :] .= equilibrium(T(_at(density, I) - 1), vI, lattice)
+            f[I, :] .= equilibrium(T((ρb === nothing ? _at(density, I) : ρb) - 1), vI, lattice)
         end
+    end
+    open_boundaries = _set_normals!(flags, lattice)
+    if open_boundaries
+        ## 開境界の作り直しは外力を考慮していない
+        iszero(SVector{D,T}(force)) || throw(ArgumentError(
+            "開境界(velocity_bc、density_bc)と外力 force は併用できません"))
+        _check_open_neighbors(flags, u, lattice)
     end
 
     op, F = with_precision(T, collision), SVector{D,T}(force)
     _to_postcollision!(f, u, flags, lattice, op, F, nonequilibrium && velocity !== nothing)
-    return _simulation(lattice, op, streaming, F, backend, f, flags, ρ, u, moving_walls)
+    return _simulation(lattice, op, streaming, F, backend, f, flags, ρ, u, moving_walls,
+                       open_boundaries)
+end
+
+# 開境界の節点に内向きの法線を書き込む。開境界の節点が1つでもあれば `true` を返す。
+# 法線は、軸方向の隣がただの流体節点である向き。ちょうど1つでなければ決められない。
+function _set_normals!(flags::Array{UInt8,D}, lattice::AbstractLattice{D,Q}) where {D,Q}
+    c = velocities(lattice)
+    sz = size(flags)
+    found = false
+    for I in CartesianIndices(flags)
+        kind = flags[I]
+        (kind == VELOCITY_BC || kind == DENSITY_BC) || continue
+        found = true
+        ## 隣 I + c[q] は upstream(I, -c[q]) で、領域の端は周期で折り返す
+        inward = [q for q in 2:Q if sum(abs, c[q]) == 1 && flags[upstream(I, -c[q], sz)] == FLUID]
+        length(inward) == 1 || throw(ArgumentError(
+            "開境界の節点 $(Tuple(I)) の法線が決まりません: 軸方向の隣にある流体節点が " *
+            "$(length(inward)) 個です(ちょうど1個にしてください)"))
+        flags[I] = open_flag(kind, inward[1])
+    end
+    return found
+end
+
+# 開境界の節点のまわりの配置を検査する。
+# - 外向き(法線と逆向きの成分を持つ方向)の隣がただの流体だと、その流体節点が領域の端の周期を
+#   越えて開境界の分布を読んでしまう。
+# - 隣の壁が動いていると、壁の補正に使う密度に、領域の外から来る意味のない分布が混ざる。
+function _check_open_neighbors(flags::Array{UInt8,D}, u, lattice::AbstractLattice{D,Q}) where {D,Q}
+    c = velocities(lattice)
+    sz = size(flags)
+    for I in CartesianIndices(flags)
+        t = flags[I]
+        (t == FLUID || t == SOLID) && continue
+        n = c[node_normal(t)]
+        for q in 2:Q
+            J = upstream(I, -c[q], sz)
+            if sdot(c[q], n) < 0 && flags[J] == FLUID
+                throw(ArgumentError("開境界の節点 $(Tuple(I)) の外側 $(Tuple(J)) が流体です。" *
+                                    "開境界の面の片側だけが流体になるようにしてください"))
+            end
+            if flags[J] == SOLID && !iszero(view(u, J, :))
+                throw(ArgumentError("開境界の節点 $(Tuple(I)) に動く壁 $(Tuple(J)) が接しています。" *
+                                    "開境界に接する壁は静止させてください"))
+            end
+        end
+    end
+    return nothing
 end
 
 # 節点 `I` での速度の勾配 `g[a] = ∂u/∂x_a` を中心差分で求める。領域の端は周期で折り返す。
@@ -120,7 +197,7 @@ function _velocity_gradient(u::Array{T}, flags::Array{UInt8,D}, I::CartesianInde
     return ntuple(Val(D)) do a
         e = SVector{D,Int}(ntuple(d -> Int(d == a), Val(D)))
         Ip, Im = upstream(I, -e, sz), upstream(I, e, sz)
-        if flags[Ip] == FLUID && flags[Im] == FLUID
+        if flags[Ip] != SOLID && flags[Im] != SOLID
             (node_velocity(u, Ip, T) - node_velocity(u, Im, T)) / 2
         else
             zero(SVector{D,T})
@@ -155,7 +232,8 @@ end
 # 関数バリア: ここから先は型が確定している。
 function _simulation(lattice::L, collision::C, streaming::S, force::SVector{D,T}, backend::B,
                      fh::Array{T}, flagsh::Array{UInt8,D}, ρh::Array{T,D},
-                     uh::Array{T}, moving_walls::Bool) where {D,Q,T,L<:AbstractLattice{D,Q},C,S,B}
+                     uh::Array{T}, moving_walls::Bool,
+                     open_boundaries::Bool) where {D,Q,T,L<:AbstractLattice{D,Q},C,S,B}
     fh = _layout(streaming, fh, lattice)
     f = KA.allocate(backend, T, size(fh))
     ftmp = KA.allocate(backend, T, _scratch_size(streaming, size(fh)))
@@ -168,7 +246,8 @@ function _simulation(lattice::L, collision::C, streaming::S, force::SVector{D,T}
     copyto!(ρ, ρh)
     copyto!(u, uh)
     return Simulation{D,Q,T,L,C,S,B,typeof(f),typeof(flags),typeof(ρ)}(
-        lattice, collision, streaming, force, backend, f, ftmp, flags, ρ, u, moving_walls, 0)
+        lattice, collision, streaming, force, backend, f, ftmp, flags, ρ, u, moving_walls,
+        open_boundaries, 0)
 end
 
 Base.size(sim::Simulation) = size(sim.flags)
@@ -188,7 +267,13 @@ end
 function step!(sim::Simulation, n::Integer = 1)
     n >= 0 || throw(ArgumentError("ステップ数は0以上にしてください: $n"))
     ## 壁の扱いは型で選ぶ。ここで分けておけば、その先は型が確定している。
-    sim.moving_walls ? _step!(sim, MovingWalls(), Int(n)) : _step!(sim, StaticWalls(), Int(n))
+    if sim.open_boundaries
+        _step!(sim, OpenBoundaries(), Int(n))
+    elseif sim.moving_walls
+        _step!(sim, MovingWalls(), Int(n))
+    else
+        _step!(sim, StaticWalls(), Int(n))
+    end
     return sim
 end
 
@@ -204,10 +289,12 @@ function _step!(sim::Simulation{D,Q,T,L,C,EsotericPull}, walls, n::Int) where {D
     for k in 0:n-1
         ## 偶奇は型で渡す。分岐して書くことで、どちらの呼び出しも型が確定する
         if isodd(sim.nsteps + k)
-            kernel!(sim.f, sim.flags, sim.u, sim.lattice, sim.collision, sim.force, walls, Val(true);
+            kernel!(sim.f, sim.flags, sim.ρ, sim.u, sim.lattice, sim.collision, sim.force, walls,
+                    Val(true);
                     ndrange = nd)
         else
-            kernel!(sim.f, sim.flags, sim.u, sim.lattice, sim.collision, sim.force, walls, Val(false);
+            kernel!(sim.f, sim.flags, sim.ρ, sim.u, sim.lattice, sim.collision, sim.force, walls,
+                    Val(false);
                     ndrange = nd)
         end
     end
@@ -220,7 +307,8 @@ function _step!(sim::Simulation{D,Q,T,L,C,TwoGrid}, walls, n::Int) where {D,Q,T,
     kernel! = stream_collide_kernel!(sim.backend)
     nd = size(sim.flags)
     for _ in 1:n
-        kernel!(sim.ftmp, sim.f, sim.flags, sim.u, sim.lattice, sim.collision, sim.force, walls;
+        kernel!(sim.ftmp, sim.f, sim.flags, sim.ρ, sim.u, sim.lattice, sim.collision, sim.force,
+                walls;
                 ndrange = nd)
         sim.f, sim.ftmp = sim.ftmp, sim.f
     end

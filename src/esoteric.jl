@@ -39,13 +39,13 @@
             J = upstream(I, c[q], sz)
             K = iseven(q) ? I : J
             r = iseven(q) ? q + 1 : q - 1
-            swap = P ⊻ (@inbounds(flags[J]) != FLUID)
+            swap = P ⊻ (@inbounds(flags[J]) == SOLID)
             @inbounds f[K, ifelse(swap, r, q)]
         end
     end
 end
 
-@inline esoteric_pull(::MovingWalls, f, flags, u, lat, I, par::Val) =
+@inline esoteric_pull(::Union{MovingWalls,OpenBoundaries}, f, flags, u, lat, I, par::Val) =
     wall_correction(esoteric_pull(StaticWalls(), f, flags, u, lat, I, par), flags, u, lat, I)
 
 """
@@ -97,7 +97,7 @@ end
 end
 
 """
-    esoteric_step!(f, flags, u, lattice, op, F, walls, I, Val(P))
+    esoteric_step!(f, flags, ρ, u, lattice, op, F, walls, I, Val(P))
 
 節点 `I` の1ステップ。`f` をその場で書き換える。
 
@@ -106,7 +106,7 @@ end
 固体節点の書き込みだけを自分専用のスロットに逃がす。固体節点が読む場所は、このステップで
 他の節点が書かない場所に限られる(test/runtests.jl が全節点の読み書きを記録して確かめている)。
 """
-@inline function esoteric_step!(f, flags, u, lat::AbstractLattice{D,Q}, op, F,
+@inline function esoteric_step!(f, flags, ρ, u, lat::AbstractLattice{D,Q}, op, F,
                                 walls::StaticWalls, I::CartesianIndex{D}, par::Val) where {D,Q}
     fl = esoteric_pull(walls, f, flags, u, lat, I, par)
     δρ, v = moments(fl, lat, F)
@@ -115,7 +115,7 @@ end
     return nothing
 end
 
-@inline function esoteric_step!(f, flags, u, lat::AbstractLattice{D,Q}, op, F,
+@inline function esoteric_step!(f, flags, ρ, u, lat::AbstractLattice{D,Q}, op, F,
                                 walls::MovingWalls, I::CartesianIndex{D}, par::Val) where {D,Q}
     if @inbounds(flags[I]) == FLUID
         fl = esoteric_pull(walls, f, flags, u, lat, I, par)
@@ -125,19 +125,28 @@ end
     return nothing
 end
 
-@inline function esoteric_macroscopic!(ρ, u, f, flags, lat, F, I, par::Val)
-    if @inbounds(flags[I]) == FLUID
-        δρ, v = moments(esoteric_own(f, flags, lat, I, par), lat, -F)
-        @inbounds ρ[I] = 1 + δρ
-        store_velocity!(u, I, v)
+@inline function esoteric_step!(f, flags, ρ, u, lat::AbstractLattice{D,Q}, op, F,
+                                walls::OpenBoundaries, I::CartesianIndex{D}, par::Val) where {D,Q}
+    t = @inbounds flags[I]
+    if t != SOLID
+        fl, δρ, v = node_state(esoteric_pull(walls, f, flags, u, lat, I, par), t, ρ, u, lat, F, I)
+        esoteric_store!(f, flags, lat, I, collide(op, fl, δρ, v, lat, F), par, true)
     end
     return nothing
 end
 
-@kernel inbounds = true function esoteric_step_kernel!(f, @Const(flags), @Const(u), lat, op, F,
-                                                       walls, par)
+@inline function esoteric_macroscopic!(ρ, u, f, flags, lat, F, I, par::Val)
+    t = @inbounds flags[I]
+    if t != SOLID
+        write_macroscopic!(ρ, u, t, I, moments(esoteric_own(f, flags, lat, I, par), lat, -F)...)
+    end
+    return nothing
+end
+
+@kernel inbounds = true function esoteric_step_kernel!(f, @Const(flags), @Const(ρ), @Const(u), lat,
+                                                       op, F, walls, par)
     I = @index(Global, Cartesian)
-    esoteric_step!(f, flags, u, lat, op, F, walls, I, par)
+    esoteric_step!(f, flags, ρ, u, lat, op, F, walls, I, par)
 end
 
 @kernel inbounds = true function esoteric_macroscopic_kernel!(ρ, u, @Const(f), @Const(flags), lat, F,

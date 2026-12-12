@@ -5,6 +5,12 @@
 
 const FLUID = 0x00
 const SOLID = 0x01
+# 開境界の節点。下位2ビットが種別で、その上に内向きの法線(流体側を向く格子速度の番号)を持つ。
+const VELOCITY_BC = 0x02   # 速度を与える。値は `u` に入っている
+const DENSITY_BC = 0x03    # 密度(圧力)を与える。値は `ρ` に入っている
+@inline node_kind(t::UInt8) = t & 0x03
+@inline node_normal(t::UInt8) = Int(t >> 2)
+@inline open_flag(kind::UInt8, normal::Integer) = kind | (UInt8(normal) << 2)
 
 # 上流の節点。領域の端は周期的につなぐ(周期でない境界は固体節点で作る)。
 @inline function upstream(I::CartesianIndex{D}, c::SVector{D,Int}, sz::NTuple{D,Int}) where {D}
@@ -30,6 +36,8 @@ end
 # 壁がすべて静止している計算(大半の計算)には、分岐のない専用の形を使う。
 struct StaticWalls end
 struct MovingWalls end
+# 開境界(速度・密度を与える節点)がある計算。動く壁も扱う一般形。
+struct OpenBoundaries end
 
 """
     pull(f, flags, lattice, I)
@@ -43,7 +51,7 @@ struct MovingWalls end
     sz = size(flags)
     return ntuple(Val(Q)) do q
         J = upstream(I, c[q], sz)
-        @inbounds ifelse(flags[J] == FLUID, f[J, q], f[I, opposite(q)])
+        @inbounds ifelse(flags[J] != SOLID, f[J, q], f[I, opposite(q)])
     end
 end
 
@@ -66,7 +74,7 @@ end
     ρ = 1 + sum(fl)
     return ntuple(Val(Q)) do q
         J = upstream(I, c[q], sz)
-        @inbounds if flags[J] == FLUID
+        @inbounds if flags[J] != SOLID
             fl[q]
         else
             cu = sdot(c[q], node_velocity(u, J, T))
@@ -84,6 +92,7 @@ end
 
 @inline pull(::StaticWalls, f, flags, u, lat, I) = pull(f, flags, lat, I)
 @inline pull(::MovingWalls, f, flags, u, lat, I) = pull(f, flags, u, lat, I)
+@inline pull(::OpenBoundaries, f, flags, u, lat, I) = pull(f, flags, u, lat, I)
 
 # 書き込みは `for q in 1:Q` で回さず展開する。ループのままだとQ=19では展開されずに残り、
 # タプルがスタックに置かれ、節点のループがベクトル化されなくなる。
@@ -98,7 +107,64 @@ end
 end
 
 """
-    stream_collide!(fnew, f, flags, u, lattice, op, F, walls, I)
+    open_boundary(fl, t, ub, δρb, lattice)
+
+開境界の節点で、入ってくる分布 `fl` を作り直し、密度の偏差と速度と合わせて返す。
+`t` は節点のフラグ、`ub` と `δρb` は与えられた速度と密度の偏差(種別に応じて片方だけ使う)。
+
+内向きの法線を `n` とすると、`c·n > 0` の方向の分布は領域の外から来るはずのもので、
+集めた値には意味がない。残りの分布から次のように閉じる(regularized境界条件、
+Latt & Chopard, Phys. Rev. E 77, 056703 (2008))。
+
+1. 質量の関係 `ρ (1 - u·n) = Σ_{c·n=0} f + 2 Σ_{c·n<0} f` から、速度境界なら密度を、
+   密度境界なら法線方向の速度を求める(密度境界では接線方向の速度をゼロとする)。
+2. 外から来る方向の非平衡部分を、逆向きの方向の非平衡部分で置き換えて(bounce-back)、
+   非平衡の応力 `Π = Σ c c f^neq` を求める。
+3. 全方向の分布を `f^eq + (9/2) w (c c - I/3) : Π` で作り直す。
+
+節点の中だけで閉じていて、次元にも格子にもstreamingの方式にもよらない。
+外力 `F` は考慮していない。
+"""
+@inline function open_boundary(fl::NTuple{Q,T}, t::UInt8, ub::SVector{D,T}, δρb::T,
+                               lat::AbstractLattice{D,Q}) where {D,Q,T}
+    c = velocities(lat)
+    w = weights(lat, T)
+    n = SVector{D,T}(@inbounds c[node_normal(t)])
+    cn = normal_components(c, node_normal(t))
+    S = sum(ntuple(q -> ifelse(cn[q] == 0, fl[q], ifelse(cn[q] < 0, 2 * fl[q], zero(T))), Val(Q)))
+    isvelocity = node_kind(t) == VELOCITY_BC
+    δρ = isvelocity ? (S + sdot(n, ub)) / (1 - sdot(n, ub)) : δρb
+    ## 1 に近い数どうしの引き算を避けた形(単精度での桁落ちを防ぐ)
+    v = isvelocity ? ub : (δρb - S) / (1 + δρb) * n
+    feq = equilibrium(δρ, v, lat)
+    fneq = ntuple(q -> ifelse(cn[q] > 0, fl[opposite(q)] - feq[opposite(q)], fl[q] - feq[q]), Val(Q))
+    ## 応力の各行 Π[a, :] と、そのトレース
+    Π = ntuple(a -> sum(ntuple(q -> (fneq[q] * c[q][a]) * SVector{D,T}(c[q]), Val(Q))), Val(D))
+    trΠ = sum(ntuple(a -> Π[a][a], Val(D)))
+    freg = ntuple(Val(Q)) do q
+        cΠc = sum(ntuple(a -> c[q][a] * sdot(c[q], Π[a]), Val(D)))
+        feq[q] + w[q] * T(9) / 2 * (cΠc - trΠ / 3)
+    end
+    return freg, δρ, v
+end
+
+# 各格子速度の、法線(格子速度 `k` 番)方向の成分。格子速度の組を引数の型で受けるのは、
+# 格子を抽象型のまま解析する静的解析(JET)が、別々の格子の速度どうしの内積を疑わないようにするため。
+@inline normal_components(c::Tuple, k::Int) = map(cq -> sdot(cq, @inbounds(c[k])), c)
+
+# 節点の種別に応じて、衝突に渡す分布と巨視量を決める。
+@inline function node_state(fl::NTuple{Q,T}, t::UInt8, ρ, u::AbstractArray{T}, lat::AbstractLattice{D,Q}, F,
+                            I::CartesianIndex{D}) where {D,Q,T}
+    if t == FLUID
+        δρ, v = moments(fl, lat, F)
+        return fl, δρ, v
+    else
+        return open_boundary(fl, t, node_velocity(u, I, T), @inbounds(ρ[I]) - 1, lat)
+    end
+end
+
+"""
+    stream_collide!(fnew, f, flags, ρ, u, lattice, op, F, walls, I)
 
 節点 `I` の1ステップ(pullと衝突)。カーネルの中身で、バックエンドを知らない。
 
@@ -106,7 +172,7 @@ end
 (重みを引いた形ではゼロ)を書くので、固体節点の中身は書き込まない場合と変わらない。固体節点の分布は
 どこからも読まれない。
 """
-@inline function stream_collide!(fnew, f, flags, u, lat::AbstractLattice{D,Q}, op, F,
+@inline function stream_collide!(fnew, f, flags, ρ, u, lat::AbstractLattice{D,Q}, op, F,
                                  ::StaticWalls, I::CartesianIndex{D}) where {D,Q}
     fl = pull(f, flags, lat, I)
     δρ, v = moments(fl, lat, F)
@@ -116,7 +182,7 @@ end
     return nothing
 end
 
-@inline function stream_collide!(fnew, f, flags, u, lat::AbstractLattice{D,Q}, op, F,
+@inline function stream_collide!(fnew, f, flags, ρ, u, lat::AbstractLattice{D,Q}, op, F,
                                  ::MovingWalls, I::CartesianIndex{D}) where {D,Q}
     if @inbounds(flags[I]) == FLUID
         fl = pull(f, flags, u, lat, I)
@@ -126,18 +192,34 @@ end
     return nothing
 end
 
-# 流体節点の密度と速度を書き出す。固体節点の `u`(壁の速度)には触れない。
+@inline function stream_collide!(fnew, f, flags, ρ, u, lat::AbstractLattice{D,Q}, op, F,
+                                 ::OpenBoundaries, I::CartesianIndex{D}) where {D,Q}
+    t = @inbounds flags[I]
+    if t != SOLID
+        fl, δρ, v = node_state(pull(f, flags, u, lat, I), t, ρ, u, lat, F, I)
+        store!(fnew, I, collide(op, fl, δρ, v, lat, F))
+    end
+    return nothing
+end
+
+# 流体節点の密度と速度を書き出す。固体節点の `u`(壁の速度)には触れない。開境界の節点では、
+# 与えられた値(速度境界の `u`、密度境界の `ρ`)を上書きしない。
 #
 # `f` が持つのは衝突後の分布。衝突は質量を変えず、運動量を `F` だけ増やす。Guo forcingの速度は
 # 衝突前の運動量に `F/2` を足したものなので、衝突後の運動量から `F/2` を引けば同じ値になる。
 # したがって隣を読まずにその節点だけで、同じ時刻の密度と速度が求まる。
 @inline function macroscopic!(ρ, u, f, flags, lat::AbstractLattice{D,Q}, F, I) where {D,Q}
-    if @inbounds(flags[I]) == FLUID
+    t = @inbounds flags[I]
+    if t != SOLID
         fl = ntuple(q -> @inbounds(f[I, q]), Val(Q))
-        δρ, v = moments(fl, lat, -F)
-        @inbounds ρ[I] = 1 + δρ
-        store_velocity!(u, I, v)
+        write_macroscopic!(ρ, u, t, I, moments(fl, lat, -F)...)
     end
+    return nothing
+end
+
+@inline function write_macroscopic!(ρ, u, t::UInt8, I, δρ, v)
+    node_kind(t) == DENSITY_BC || (@inbounds ρ[I] = 1 + δρ)
+    node_kind(t) == VELOCITY_BC || store_velocity!(u, I, v)
     return nothing
 end
 
@@ -145,10 +227,10 @@ end
 # クロージャの中には `inbounds = true` が届かず、境界検査の分岐が残る。
 
 # streamingと衝突を融合した二格子pullの1ステップ。
-@kernel inbounds = true function stream_collide_kernel!(fnew, @Const(f), @Const(flags), @Const(u),
-                                                        lat, op, F, walls)
+@kernel inbounds = true function stream_collide_kernel!(fnew, @Const(f), @Const(flags), @Const(ρ),
+                                                        @Const(u), lat, op, F, walls)
     I = @index(Global, Cartesian)
-    stream_collide!(fnew, f, flags, u, lat, op, F, walls, I)
+    stream_collide!(fnew, f, flags, ρ, u, lat, op, F, walls, I)
 end
 
 @kernel inbounds = true function macroscopic_kernel!(ρ, u, @Const(f), @Const(flags), lat, F)

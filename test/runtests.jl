@@ -1,6 +1,6 @@
 using LatticeBoltzmann
 using LatticeBoltzmann: equilibrium, moments, collide, with_precision
-using LatticeBoltzmann: esoteric_step!, StaticWalls, MovingWalls, SVector
+using LatticeBoltzmann: esoteric_step!, StaticWalls, MovingWalls, OpenBoundaries, open_flag, SVector
 using Test
 
 # 旧実装のテストはタグ v0.1.0 にある。
@@ -201,7 +201,7 @@ end
     end
 
     @testset "EsotericPull の読み書きは節点間で重ならない $(nameof(typeof(lat))) $(nameof(typeof(walls))) P = $P" for
-        lat in LATTICES, walls in (StaticWalls(), MovingWalls()), P in (false, true)
+        lat in LATTICES, walls in (StaticWalls(), MovingWalls(), OpenBoundaries()), P in (false, true)
 
         ## 節点を1つずつ処理し、分布の配列のどこを読み書きしたかを記録する。並列に実行しても
         ## 安全であるためには、ある節点が書く場所を、別の節点が読んでも書いてもいけない
@@ -214,17 +214,23 @@ end
         end
         u = zeros(dims..., D)
         u[flags .== 0x01, 1] .= 0.05
+        ρ = ones(dims)
+        if walls isa OpenBoundaries
+            ## 速度境界と密度境界の節点を1つずつ置く(法線は格子速度2番)
+            flags[CartesianIndex(ntuple(d -> d == D ? 2 : 1, D))] = open_flag(0x02, 2)
+            flags[CartesianIndex(ntuple(d -> d == D ? 3 : 1, D))] = open_flag(0x03, 2)
+        end
         f = Recording(0.01 .* rand(dims..., Q))
         op, F = with_precision(Float64, TRT(τ = 0.8)), zero(SVector{D,Float64})
         readers, writers = Dict{NTuple{D + 1,Int},Vector{Int}}(), Dict{NTuple{D + 1,Int},Vector{Int}}()
         for (node, I) in enumerate(CartesianIndices(dims))
             empty!(f.reads)
             empty!(f.writes)
-            esoteric_step!(f, flags, u, lat, op, F, walls, I, Val(P))
+            esoteric_step!(f, flags, ρ, u, lat, op, F, walls, I, Val(P))
             if flags[I] == 0x01
                 ## 固体節点は、書くとしても自分の静止方向のスロットだけ
                 @test all(==((Tuple(I)..., 1)), f.writes)
-                walls isa MovingWalls && @test isempty(f.reads) && isempty(f.writes)
+                walls isa StaticWalls || @test isempty(f.reads) && isempty(f.writes)
             else
                 @test length(f.reads) == Q && allunique(f.reads)
                 @test length(f.writes) == Q && allunique(f.writes)
@@ -272,3 +278,7 @@ end
 end
 
 include("validation.jl")
+include("open_boundaries.jl")
+include("geometry_sdf.jl")
+include("geometry_stl.jl")
+include("geometry_fixture.jl")

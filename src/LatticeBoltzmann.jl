@@ -23,5 +23,8 @@ include("collision.jl")
 include("kernels.jl")
 include("esoteric.jl")
 include("simulation.jl")
+include("geometry/grid.jl")
+include("geometry/sdf.jl")
+include("geometry/stl.jl")
 
 end

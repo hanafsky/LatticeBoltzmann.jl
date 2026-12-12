@@ -4,16 +4,15 @@
 
 using LatticeBoltzmann
 using LatticeBoltzmann: pull, moments, collide, with_precision, SVector, StaticWalls, MovingWalls
-using LatticeBoltzmann: esoteric_step!
+using LatticeBoltzmann: esoteric_step!, OpenBoundaries, open_flag
 using Test
 using JET
 using Aqua
 
 # カーネルの中身(節点1つ分の更新)。`@kernel` の殻を除いた普通の関数として調べる。
 # 壁が静止している場合と動く場合で pull の形が違うので、両方を調べる。
-function node_update(walls, f, flags, u, lat, op, F, I)
-    fl = pull(walls, f, flags, u, lat, I)
-    δρ, v = moments(fl, lat, F)
+function node_update(walls, f, flags, ρ, u, lat, op, F, I)
+    fl, δρ, v = LatticeBoltzmann.node_state(pull(walls, f, flags, u, lat, I), flags[I], ρ, u, lat, F, I)
     return collide(op, fl, δρ, v, lat, F)
 end
 
@@ -28,7 +27,7 @@ end
 
     @testset "JET: 節点更新 $(nameof(typeof(lat))) $(nameof(typeof(op))) $T $(nameof(typeof(walls)))" for
         lat in (D2Q9(), D3Q19(), D3Q27()), op in (BGK(τ = 0.8), TRT(τ = 0.8)),
-        T in (Float32, Float64), walls in (StaticWalls(), MovingWalls())
+        T in (Float32, Float64), walls in (StaticWalls(), MovingWalls(), OpenBoundaries())
 
         D, Q = spacedim(lat), nq(lat)
         dims = ntuple(_ -> 4, D)
@@ -36,24 +35,27 @@ end
         flags = zeros(UInt8, dims)
         flags[1] = 0x01
         u = zeros(T, dims..., D)
+        ρ = ones(T, dims)
         F = zero(SVector{D,T})
         opT = with_precision(T, op)
         I = CartesianIndex(ntuple(_ -> 2, D))
+        ## 開境界の経路は、開境界の節点そのもので確かめる
+        walls isa OpenBoundaries && (flags[I] = open_flag(0x02, 2))
 
         ## 型が確定していて動的ディスパッチが無いこと
-        @test_opt node_update(walls, f, flags, u, lat, opT, F, I)
-        @test_call node_update(walls, f, flags, u, lat, opT, F, I)
+        @test_opt node_update(walls, f, flags, ρ, u, lat, opT, F, I)
+        @test_call node_update(walls, f, flags, ρ, u, lat, opT, F, I)
         ## 精度が保たれ、アロケーションが無いこと
-        @test node_update(walls, f, flags, u, lat, opT, F, I) isa NTuple{Q,T}
-        node_update(walls, f, flags, u, lat, opT, F, I)
-        @test (@allocated node_update(walls, f, flags, u, lat, opT, F, I)) == 0
+        @test node_update(walls, f, flags, ρ, u, lat, opT, F, I) isa NTuple{Q,T}
+        node_update(walls, f, flags, ρ, u, lat, opT, F, I)
+        @test (@allocated node_update(walls, f, flags, ρ, u, lat, opT, F, I)) == 0
 
         ## 配列をその場で書き換えるstreaming。偶数ステップと奇数ステップは別の関数になる
         for par in (Val(false), Val(true))
-            @test_opt esoteric_step!(f, flags, u, lat, opT, F, walls, I, par)
-            @test_call esoteric_step!(f, flags, u, lat, opT, F, walls, I, par)
-            esoteric_step!(f, flags, u, lat, opT, F, walls, I, par)
-            @test (@allocated esoteric_step!(f, flags, u, lat, opT, F, walls, I, par)) == 0
+            @test_opt esoteric_step!(f, flags, ρ, u, lat, opT, F, walls, I, par)
+            @test_call esoteric_step!(f, flags, ρ, u, lat, opT, F, walls, I, par)
+            esoteric_step!(f, flags, ρ, u, lat, opT, F, walls, I, par)
+            @test (@allocated esoteric_step!(f, flags, ρ, u, lat, opT, F, walls, I, par)) == 0
         end
     end
 

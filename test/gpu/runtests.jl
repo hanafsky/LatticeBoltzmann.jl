@@ -86,6 +86,25 @@ end
         @test issolid(gpu) == issolid(cpu)
     end
 
+    @testset "開境界 $(nameof(typeof(lat))) $(nameof(typeof(streaming)))" for
+        lat in (D2Q9(), D3Q19(), D3Q27()), streaming in (TwoGrid(), EsotericPull())
+
+        ## 速度流入と密度流出のある流路
+        D = spacedim(lat)
+        nx, n = 24, 12
+        dims = ntuple(d -> d == 1 ? nx : d == D ? n : 4, D)
+        wall(I...) = I[D] == 1 || I[D] == n
+        y(I) = (I[D] - 1.5f0) / (n - 2)
+        cpu, gpu = both(lat, dims; nsteps = 501, collision = TRT(τ = 0.8), streaming, solid = wall,
+                        velocity_bc = (I...) -> I[1] == 1 && !wall(I...) ?
+                                      ntuple(d -> d == 1 ? 0.08f0 * y(I) * (1 - y(I)) : 0.0f0, D) : nothing,
+                        density_bc = (I...) -> I[1] == nx && !wall(I...) ? 1.0f0 : nothing)
+        @test cpu.open_boundaries && gpu.open_boundaries
+        du, dρ = compare(cpu, gpu)
+        @test du < RTOL
+        @test dρ < RTOL
+    end
+
     @testset "Float64 を扱えないバックエンドではエラーになる" begin
         if BACKEND_NAME == "Metal"
             @test_throws Exception step!(Simulation(D2Q9(), (8, 8); collision = BGK(ν = 0.1),

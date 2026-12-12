@@ -515,9 +515,16 @@ function _check_adjoint(sim::Simulation)
     sim.open_boundaries && throw(ArgumentError("随伴は開境界(velocity_bc、density_bc)に対応していません"))
     sim.moving_walls && throw(ArgumentError("随伴は動く壁に対応していません"))
     sim.collision isa LocalViscosity && throw(ArgumentError("随伴はスポンジ層(sponge)に対応していません"))
+    _check_adjoint_collision(sim.collision)
     sim.f isa Array || throw(ArgumentError("随伴は CPU の Array でだけ使えます(GPUは未対応)"))
     return nothing
 end
+
+# 乱流モデルでは、緩和率が分布(Smagorinsky)や隣の節点の速度(WALE)に依存する。WALE は節点の中で
+# 閉じた VJP では表せず、Smagorinsky も随伴では検証していないので、どちらも受け付けない
+_check_adjoint_collision(::AbstractCollision) = nothing
+_check_adjoint_collision(::AbstractTurbulenceModel) =
+    throw(ArgumentError("随伴は乱流モデル(Smagorinsky、WALE)に対応していません"))
 
 function _check_vjp(vjp::AbstractVJP, op::AbstractCollision)
     vjp isa AnalyticVJP && !(op isa Union{BGK,TRT}) && throw(ArgumentError(
@@ -555,6 +562,7 @@ end
 
 function _parameters(sim::Simulation{D,Q,T}, collision, force) where {D,Q,T}
     collision isa LocalViscosity && throw(ArgumentError("随伴はスポンジ層(sponge)に対応していません"))
+    _check_adjoint_collision(collision)
     ## 差し替えた衝突演算子も、構築時と同じく格子に合うかを調べる
     check_collision(collision, sim.lattice)
     length(force) == D || throw(ArgumentError("force の長さは格子の次元 $D と一致させてください"))

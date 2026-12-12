@@ -17,6 +17,7 @@ export D2Q9, D3Q19, D3Q27, D2Q5, D3Q7, velocities, weights, opposite, nq, spaced
 export BGK, TRT, Regularized, RecursiveRegularized, CentralMoment, Cumulant, viscosity
 export Simulation, step!, macroscopic!, density, velocity, issolid, wall_force, set_wall_velocity!
 export sponge_layer
+export Smagorinsky, WALE, eddy_viscosity
 export TwoGrid, EsotericPull
 export ScalarField, scalar, diffusivity
 export PhaseField, mobility, interface_width, interface_profile
@@ -35,6 +36,7 @@ include("kernels.jl")
 include("esoteric.jl")
 include("geometry/grid.jl")
 include("simulation.jl")
+include("turbulence.jl")
 include("scalar.jl")
 include("phasefield.jl")
 include("adjoint.jl")

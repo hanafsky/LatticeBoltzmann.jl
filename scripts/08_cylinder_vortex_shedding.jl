@@ -19,9 +19,10 @@ using Printf
 #
 # チャネル 2.2 × 0.41、円柱の直径 0.1、中心 (0.2, 0.2)。流入は放物線で平均流速 Ū。
 # 円柱が流路の中心から少しずれているので、対称性が破れて渦放出が自然に始まる。
+# `sponge` には、流れ方向の節点数 `nx` と直径 `N` を受けてスポンジ層(粘性の倍率の関数)を返す関数を渡す。
 
 function shedding_setup(N; Re = 100, umax = 0.06, T = Float64, backend = CPU(), interpolated = true,
-                        collision = ν -> TRT(ν = ν))
+                        collision = ν -> TRT(ν = ν), sponge = nothing)
     N % 10 == 0 || throw(ArgumentError("N は10の倍数にしてください"))
     D = N
     H = 41 * (N ÷ 10)
@@ -38,7 +39,7 @@ function shedding_setup(N; Re = 100, umax = 0.06, T = Float64, backend = CPU(), 
     profile(i, j) = (4umax * (j - 1.5) * (H - (j - 1.5)) / H^2, 0.0)
     sim = Simulation(D2Q9(), (nx, ny); collision = collision(ν), T, backend, grid, shape,
                      interpolated, solid = wall, velocity_bc = inflow, density_bc = outflow,
-                     velocity = profile)
+                     velocity = profile, sponge = sponge === nothing ? nothing : sponge(nx, N))
     body = [i in 1.4N:2.6N+2 && j in 1.4N:2.6N+2 for i in 1:nx, j in 1:ny] .& issolid(sim)
     return (; sim, body, ū, D, ν, nx)
 end
@@ -116,11 +117,14 @@ end
 # - 抗力係数の最大値は FEATFLOW の 3.2200 より約2%大きい。流入速度を半分にすると
 #   3.274 → 3.253 に下がるので、定常の 2D-1 と同じく圧縮性の誤差が含まれるとみている。
 # - 揚力の最大と最小の大きさが違うのは、円柱が流路の中心からずれているため。
-# - N = 10(円柱の直径が10格子)は、BGKでもTRT(Λ = 1/12、3/16、1/4)でも発散した。
-#   緩和時間は τ ≈ 0.512 と 1/2 に近い。`11_regularized_collision.jl` で調べると、
-#   `Regularized` と `RecursiveRegularized` でも発散する。円柱を取り除いた開境界だけの流路も
-#   同じ緩和時間で発散し、開境界をやめて流れ方向に周期的にすると円柱があっても発散しない。
-#   この緩和時間では開境界のある流路そのものが不安定で、衝突演算子を替えても直らない。
+# - N = 10(円柱の直径が10格子、緩和時間 τ ≈ 0.512)は、そのままでは BGK でも TRT でも
+#   `Regularized` 系でも発散する。円柱は関係がなく、開境界での流速と動粘性係数の比 |u|/ν が
+#   開境界の安定限界を超えているため(`14_open_boundary_stability.jl`)。開境界の近くで粘性を上げる層を
+#   `sponge` で置くと完走する。BGK なら流出の手前だけでよい
+#   (`shedding_setup(10; collision = ν -> BGK(ν = ν), sponge = (nx, N) -> sponge_layer(nx, 2N, 5))`)。
+#   既定の TRT(Λ = 3/16)では流入側にも層が要る。ただし N = 10 の値は演算子によって大きくばらつき
+#   (C_Dmax 3.10〜3.54、C_Lmax 0.66〜1.02、St 0.294〜0.306)、解像が足りていない。
+#   N = 20 に同じ流出の層を置いても、値は 3.2737、0.9404、0.3015 とほとんど変わらない。
 # - 流出は密度固定で、ベンチマークのdo-nothing条件とは厳密には違う。
 
 # 他のスクリプトからここの関数だけを使うときは、`include` の前に `SHEDDING_REPORT = false` を

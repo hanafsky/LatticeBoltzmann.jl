@@ -19,6 +19,7 @@
   - 壁は固体節点で作るhalfway bounce-back。壁の速度は計算の途中で変えられる
   - 曲がった壁を正しい位置に置く補間bounce-back(SDFの形状、STL・CADのメッシュ)
   - 速度流入と密度(圧力)流出の開境界
+  - スポンジ層(開境界の近くで粘性を上げる層。緩和時間が 1/2 に近い計算の流出を安定にする)
 - 形状: 円・球・箱・半空間・円柱とその合成、STLの読み込みとボクセル化
 - CAD連携: [build123d](https://github.com/gumyr/build123d) から領域別STLと `geom.json` を書き出して読み込む([仕様](docs/geom_json.md))
 - 出力: 物体にかかる力、ParaView用の `.vti` / `.pvd`

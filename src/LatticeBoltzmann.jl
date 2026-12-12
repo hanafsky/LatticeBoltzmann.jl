@@ -14,7 +14,7 @@ const KA = KernelAbstractions
 
 export D2Q9, D3Q19, D3Q27, velocities, weights, opposite, nq, spacedim
 export BGK, TRT, viscosity
-export Simulation, step!, macroscopic!, density, velocity, issolid, wall_force
+export Simulation, step!, macroscopic!, density, velocity, issolid, wall_force, set_wall_velocity!
 export TwoGrid, EsotericPull
 export CPU
 

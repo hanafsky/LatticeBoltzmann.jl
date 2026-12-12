@@ -105,6 +105,41 @@ end
         @test dρ < RTOL
     end
 
+    @testset "補間bounce-backと力 $(nameof(typeof(lat)))" for lat in (D2Q9(), D3Q19())
+        ## 格子に沿わない位置に置いた円柱・球。壁距離の配列がGPUに載る
+        D = spacedim(lat)
+        dims = D == 2 ? (40, 32) : (32, 24, 24)
+        shape = D == 2 ? Sphere((14.3, 16.2), 4.6) : Sphere((10.3, 12.2, 12.4), 4.6)
+        cpu, gpu = both(lat, dims; nsteps = 500, collision = TRT(ν = 0.05), shape,
+                        force = ntuple(d -> d == 1 ? 1e-5 : 0, D))
+        @test !isempty(gpu.qw) && !(gpu.qw isa Array)
+        du, dρ = compare(cpu, gpu)
+        @test du < RTOL
+        @test dρ < RTOL
+        body = issolid(cpu)
+        Fc, Fg = wall_force(cpu, body), wall_force(gpu, body)
+        @test Fc[1] > 0
+        @test maximum(abs, Fc .- Fg) < 1e-4 * abs(Fc[1])
+    end
+
+    @testset "壁の速度の変更 $(nameof(typeof(streaming)))" for streaming in (TwoGrid(), EsotericPull())
+        ## 静止壁で進めてから動かし、向きを変え、止める
+        n, U = 18, 0.05f0
+        sims = map((CPU(), GPU)) do backend
+            Simulation(D2Q9(), (4, n); T = Float32, backend, collision = TRT(τ = 0.8), streaming,
+                       solid = (i, j) -> j == 1 || j == n)
+        end
+        for (nsteps, v) in ((5, U), (200, -U / 2), (201, 0.0f0))
+            foreach(s -> step!(s, nsteps), sims)
+            foreach(s -> set_wall_velocity!(s, (i, j) -> j == n ? (v, 0) : nothing), sims)
+            @test sims[1].moving_walls == sims[2].moving_walls == (v != 0)
+        end
+        foreach(s -> step!(s, 50), sims)
+        du, dρ = compare(sims...)
+        @test du < RTOL
+        @test dρ < RTOL
+    end
+
     @testset "Float64 を扱えないバックエンドではエラーになる" begin
         if BACKEND_NAME == "Metal"
             @test_throws Exception step!(Simulation(D2Q9(), (8, 8); collision = BGK(ν = 0.1),

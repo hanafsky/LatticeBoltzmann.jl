@@ -62,8 +62,9 @@ struct EsotericPull <: AbstractStreaming end
 開境界は外力 `force` と併用できず、開境界に接する壁は静止していなければならない。
 開境界の節点には初期場の非平衡部分を与えない。
 
-壁が動くかどうかは構築時の `wall_velocity` で決まる。構築後に `sim.u` を書き換えて
-壁を動かすことはできない。
+構築後に壁の速度を変えるには [`set_wall_velocity!`](@ref) を使う。`sim.u` を直接書き換えると、
+カーネルの選び直しと開境界の検査が行われない(静止壁だけの計算は、壁の速度を読まない
+カーネルで進める)。
 """
 mutable struct Simulation{D,Q,T<:AbstractFloat,L<:AbstractLattice{D,Q},C<:AbstractCollision,
                           S<:AbstractStreaming,B,
@@ -82,8 +83,9 @@ mutable struct Simulation{D,Q,T<:AbstractFloat,L<:AbstractLattice{D,Q},C<:Abstra
     ## 壁までの距離(補間bounce-back用)。`qw[I, q]` は、方向 `q` の上流が固体のときの、`I` から
     ## 壁までの距離を1リンクの長さで割った値。使わないときは長さ0
     const qw::AF
-    ## 動く壁があるか。構築時の壁の速度から決まり、カーネルの形を選ぶ(kernels.jl)。
-    const moving_walls::Bool
+    ## 動く壁があるか。壁の速度から決まり、カーネルの形を選ぶ(kernels.jl)。
+    ## `set_wall_velocity!` で変わる。
+    moving_walls::Bool
     ## 開境界の節点があるか。あれば一般形のカーネルを使う
     const open_boundaries::Bool
     nsteps::Int
@@ -341,6 +343,50 @@ function step!(sim::Simulation, n::Integer = 1)
     else
         _step!(sim, StaticWalls(), Int(n))
     end
+    return sim
+end
+
+"""
+    set_wall_velocity!(sim, wall_velocity)
+
+固体節点の壁の速度を入れ直す。`wall_velocity` は構築時と同じく、添字を受けて長さ `D` の
+タプル(または静止を表す `nothing`)を返す関数。すべての固体節点について呼ばれる。
+
+ステップの合間に呼べば、時間変化する壁(振動する板、加速する蓋など)を扱える。
+静止していた壁を動かすことも、その逆もできる。
+
+```julia
+for n in 1:1000
+    ## 時刻 n-1 から n へ進むステップなので、中間の時刻の速度を与える
+    set_wall_velocity!(sim, (i, j) -> j == ny ? (U * sin(ω * (n - 0.5)), 0) : nothing)
+    step!(sim)
+end
+```
+
+制約:
+- 補間bounce-back(`shape`)の壁は動かせない。
+- 開境界に接する壁は静止していなければならない。
+- 速度の配列をホストで組んで転送するので、GPUでは呼ぶたびに転送が入る。
+"""
+function set_wall_velocity!(sim::Simulation{D,Q,T}, wall_velocity) where {D,Q,T}
+    isempty(sim.qw) || throw(ArgumentError("補間bounce-back(shape)の壁は動かせません"))
+    flags = Array(sim.flags)
+    u = Array(sim.u)
+    moving = false
+    for I in CartesianIndices(flags)
+        flags[I] == SOLID || continue
+        v = wall_velocity(Tuple(I)...)
+        vI = v === nothing ? zero(SVector{D,T}) : SVector{D,T}(v)
+        all(isfinite, vI) || throw(ArgumentError("壁の速度が有限ではありません: 節点 $(Tuple(I))"))
+        for d in 1:D
+            u[I, d] = vI[d]
+        end
+        moving |= !iszero(vI)
+    end
+    ## 検査を通ってから書き込む(失敗したら元のまま)
+    sim.open_boundaries && _check_open_neighbors(flags, u, sim.lattice)
+    copyto!(sim.u, u)
+    sim.moving_walls = moving
     return sim
 end
 

@@ -6,6 +6,7 @@ module LatticeBoltzmannEnzymeExt
 
 using LatticeBoltzmann
 using LatticeBoltzmann: AbstractCollision, AbstractLattice, SVector, node_collide, relaxation_rates
+using LatticeBoltzmann: open_node_collide
 using Enzyme: Enzyme, Active, Const, Reverse
 
 # λ との内積。これのスカラー値の勾配がVJPになる。
@@ -18,6 +19,18 @@ using Enzyme: Enzyme, Active, Const, Reverse
     dop, dfl, dF = Enzyme.autodiff(Reverse, contracted, Active, Active(op), Active(fl), Active(F),
                                    Const(λ), Const(lat))[1]
     return dfl, relaxation_rates(dop), dF
+end
+
+# 開境界の節点の更新(分布の作り直しと衝突)との内積。フラグと与えた値は定数として渡す。
+@inline contracted_open(op, fl, λ, t, ub, δρb, lat, F) =
+    sum(map(*, λ, open_node_collide(op, fl, t, ub, δρb, lat, F)))
+
+@inline function LatticeBoltzmann.enzyme_open_vjp(op::AbstractCollision, fl::NTuple{Q,T}, t::UInt8,
+                                                  ub::SVector{D,T}, δρb::T, lat::AbstractLattice{D,Q},
+                                                  F::SVector{D,T}, λ::NTuple{Q,T}) where {D,Q,T}
+    dop, dfl = Enzyme.autodiff(Reverse, contracted_open, Active, Active(op), Active(fl), Const(λ),
+                               Const(t), Const(ub), Const(δρb), Const(lat), Const(F))[1]
+    return dfl, relaxation_rates(dop)
 end
 
 end

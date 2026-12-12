@@ -64,6 +64,31 @@ end
         end
     end
 
+    @testset "多孔度 $(nameof(typeof(lat))) $(nameof(typeof(streaming)))" for lat in (D2Q9(), D3Q19()),
+        streaming in (TwoGrid(), EsotericPull())
+
+        ## 流路の一部を多孔質にして体積力で流す(順方向だけ。随伴はCPUのみ)
+        D = spacedim(lat)
+        dims = ntuple(d -> d == 1 ? 24 : 12, D)
+        kw = (; nsteps = 801, collision = TRT(ν = 0.1), streaming, force = ntuple(d -> d == 1 ? 1e-5 : 0, D),
+              solid = (I...) -> I[end] == 1 || I[end] == 12,
+              brinkman = (I...) -> 8 <= I[1] <= 14 ? 0.5f0 * (1 + sinpi(I[end] / 6)) / 2 : 0.0f0)
+        cpu, gpu = both(lat, dims; kw...)
+        @test gpu.collision isa Brinkman && !(gpu.collision.α isa Array)
+        du, dρ = compare(cpu, gpu)
+        @test du < RTOL
+        @test dρ < RTOL
+        ## 逆透過率の出し入れ
+        @test inverse_permeability(gpu) == inverse_permeability(cpu)
+        set_inverse_permeability!(gpu, 0.1)
+        set_inverse_permeability!(cpu, 0.1)
+        step!(cpu, 100)
+        step!(gpu, 100)
+        du, dρ = compare(cpu, gpu)
+        @test du < RTOL
+        @test dρ < RTOL
+    end
+
     @testset "Taylor-Green $(nameof(typeof(op)))" for op in (BGK(ν = 0.05), TRT(ν = 0.05))
         ## 壁のない周期領域で、一様でない初期場から
         N, u0 = 64, 0.02

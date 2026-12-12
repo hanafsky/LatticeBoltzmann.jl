@@ -44,7 +44,7 @@ metadata:
 7. **気液二相流(`TwoPhase`)**: 既定の `:regularized` と `:dynamic`、界面幅 4〜5、移動度 0.02〜0.1、
    動粘性係数 0.002 以上に戻す。重力があるなら初期の `pressure` に静水圧を入れる。密度が違い粘性が
    小さい速い流れ(流速 0.05 以上)で発散するなら、既定で入る体積粘性(`bulk_relaxation = :auto` → 1)
-   が原因のことがある。`:trt` なら `:regularized` にし、流速を下げる(notebooks/26)。
+   が原因のことがある。`:trt` なら `:regularized` にし、流速を下げる(notebooks/27)。
    `bulk_relaxation = nothing` にすると、密度が違うとき界面の音波が増幅するので勧めない。
 
 発散を止めることと解が正しいことは別。走り切ったら、渦度の最大値や総エネルギーを
@@ -70,7 +70,7 @@ metadata:
 - **乱流モデル**: Smagorinsky は層流のせん断流でも渦粘性を出して放物線からずらす。層流で使わない
   (要るなら WALE)。
 - **気液二相流(`TwoPhase`)**: 既定の設定では、結果は圧力の基準(初期の `pressure` に足す定数)に
-  よらない(issue #76、notebooks/26)。基準で結果が変わるなら `pressure_coupling = :force` や
+  よらない(issue #76、notebooks/27)。基準で結果が変わるなら `pressure_coupling = :force` や
   `bulk_relaxation = nothing`(PR #75 までの形)を渡していないか確かめる。単精度で基準が圧力の変化
   よりずっと大きいと、圧力の差の引き算で桁が落ちる(基準を変化と同じ桁にする)。Laplace 則の圧力差は
   界面幅 4 で数% 小さい。層状のせん断流れは `interpolation = :harmonic` にする。詳細は

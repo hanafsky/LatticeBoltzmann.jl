@@ -33,6 +33,7 @@
 - 気液二相流: `PhaseField` と圧力・速度ベースの流体LBE(表面張力、重力、密度比 1000 まで)を連成する `TwoPhase`。二格子・周期境界・halfway bounce-back の壁(中立濡れ)だけ。**実験的**: 密度比が大きいと結果が圧力の基準(定数の足し方)に依存する(#76。初期圧力の決め方は docstring)
 - 離散随伴(最適化の土台): 目的関数(運動エネルギー、流量、物体にかかる力)の、初期状態・外力・粘性についての勾配。非定常は `adjoint_gradient`、定常は `steady_adjoint`、差分との照合は `gradient_check`。CPUの `TwoGrid()`、静止壁、周期境界、開境界(速度流入・密度流出)。BGKとTRTは本体だけで動き、ほかの衝突演算子は `using Enzyme`(パッケージ拡張)で動く
 - トポロジー最適化: 設計変数から逆透過率への写像(密度フィルタ、Heaviside射影、Borrvall-Peterssonの補間)と感度の連鎖 `TopologyDesign`、逆透過率についての感度、制約1本のMMA、定常流れの最適化ループ `topology_optimize!`。pipe bend と double pipe を再現(`scripts/20_topology_optimization.jl`)
+- MPI(`using MPI` でパッケージ拡張が有効になる): `DistributedSimulation` で全体の格子を直交するブロックに分け、面を横切る分布だけを隣のランクと交換する。CPU の `TwoGrid()` と `EsotericPull()`、静止壁・動く壁、外力、スポンジ層、Smagorinsky。全体を1つの `Simulation` で進めた計算とビット単位で一致する(`scripts/21_mpi_halo_exchange.jl`)。開境界、補間bounce-back、WALE、多孔度(`brinkman`)、GPU はまだ
 
 検証の計算は `scripts/` にあり、実行結果つきの出力を `notebooks/` に置いています。
 
@@ -55,6 +56,24 @@ step!(sim, 10_000)
 
 u = velocity(sim)   # 大きさ (nx, ny, 2) の Array
 ρ = density(sim)    # 大きさ (nx, ny) の Array
+```
+
+複数のプロセスで分けて進めるには、同じ引数を `DistributedSimulation` に渡し、`mpiexec` で起動します(`mpiexec` は MPI.jl が同梱するもの、`MPI.mpiexec()` が返すコマンドを使います)。関数は全体の添字で呼ばれます。
+
+```julia
+# poiseuille_mpi.jl
+using MPI, LatticeBoltzmann
+MPI.Init()
+
+nx, ny = 64, 18
+sim = DistributedSimulation(D2Q9(), (nx, ny); collision = TRT(ν = 0.1), force = (1e-5, 0),
+                            solid = (i, j) -> j == 1 || j == ny)
+step!(sim, 10_000)
+u = gather(velocity, sim)   # ランク 0 では全体の配列、他のランクでは nothing
+```
+
+```
+mpiexec -n 4 julia -t 1 --project poiseuille_mpi.jl
 ```
 
 精度は `T = Float64`(既定は `Float32`)、バックエンドは `backend = MetalBackend()`(Metal.jl を別途読み込む)のようにキーワード引数で指定します。`streaming = EsotericPull()` を渡すと、分布に使うメモリが半分になります。動く壁は `wall_velocity` に、添字を受けて速度のタプルを返す関数を渡します。
@@ -94,8 +113,8 @@ build123d で作った形状から計算する手順は `scripts/09_build123d_to
 AI エージェント(Claude Code、Codex など)向けの Agent Skills を `skills/` に同梱しています。パッケージと同じバージョンで配布されます。スキルの `scripts/` の例はテストで実行し、文章中のコード例は構文と、呼んでいる関数・キーワード引数が実在するかを検査しているので、API とずれると CI が落ちます。
 
 - `latticeboltzmann-quickstart`: 最小の計算の組み方、`Simulation` の主な引数、格子単位、CPU / GPU の切り替え
-- `latticeboltzmann-simulation-setup`: 格子・衝突演算子・境界・形状・スカラー場・phase field・気液二相流(`TwoPhase`)・随伴・多孔度とトポロジー最適化の選び方と、併用できない組み合わせ。実行できる例(`scripts/`)つき
-- `latticeboltzmann-troubleshooting`: 発散、結果のずれ、速度、GPU のエラーの切り分け
+- `latticeboltzmann-simulation-setup`: 格子・衝突演算子・境界・形状・スカラー場・phase field・気液二相流(`TwoPhase`)・随伴・多孔度とトポロジー最適化・MPI での分割実行の選び方と、併用できない組み合わせ。実行できる例(`scripts/`)つき
+- `latticeboltzmann-troubleshooting`: 発散、結果のずれ、速度、GPU のエラー、拡張や `mpiexec` の環境の問題の切り分け
 
 使うプロジェクトで、次を明示的に実行するとコピーされます。`using LatticeBoltzmann` しただけでは何も書き込みません。
 

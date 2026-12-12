@@ -91,5 +91,8 @@ function _viscosity_scale(::Type{T}, sponge, sz::NTuple{D,Int}) where {T,D}
             throw(ArgumentError("sponge(粘性の倍率)は正の有限の値にしてください: 節点 $(Tuple(I)) で $s"))
         scale[I] = s
     end
-    return all(isone, scale) ? nothing : scale
+    return all(isone, scale) && !_keep_unit_scale(sponge) ? nothing : scale
 end
+
+# 倍率がすべて 1 でも配列を残すか。分割した計算(distributed.jl)の印だけが `true` を返す。
+_keep_unit_scale(sponge) = false

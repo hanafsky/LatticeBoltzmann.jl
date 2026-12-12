@@ -103,7 +103,7 @@ end
 
 # スキルの文章に出てくる、LatticeBoltzmann 以外の名前(ほかのパッケージ、記号、変数)
 const KNOWN_NAMES = Set(Symbol.([
-    "MetalBackend", "CUDABackend", "Metal", "CUDA", "Enzyme", "Revise", "Pkg", "JSON",
+    "MetalBackend", "CUDABackend", "Metal", "CUDA", "Enzyme", "MPI", "Revise", "Pkg", "JSON",
     "T", "D", "Q", "N", "H", "L", "U", "F", "I", "Re", "Pe", "W", "M", "C", "C_D", "Fx", "Fy",
     "Λ", "ν", "τ", "κ", "φ", "ρ", "ū", "ω", "ωb", "ωh", "Π",
 ]))
@@ -379,6 +379,26 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                 tp = two(; solid = wall, gravity = (0, -1e-6), force = (1e-6, 0), T = Float64,
                          phase = (i, j) -> wall(i, j) ? 0.0 : interface_profile(4.5 - j, 4))
                 @test all(isfinite, velocity(step!(tp, 5)))
+            end,
+            "`DistributedSimulation` + 開境界" => function ()
+                ## MPI なしで確かめられるよう、1プロセスの中で交換する LocalExchange を使う
+                dist(; collision = TRT(ν = 0.1), kw...) =
+                    DistributedSimulation(D2Q9(), (16, 8); comm = LocalExchange(), halo = :all, collision, kw...)
+                @test_throws r"開境界.*対応していません" dist(; open...)
+                @test_throws r"形状と補間bounce-back" dist(; shape = circle)
+                @test_throws r"形状と補間bounce-back" dist(; grid = Grid((16, 8)))
+                @test_throws r"形状と補間bounce-back" dist(; interpolated = true)
+                @test_throws r"WALE" dist(; collision = WALE(TRT(ν = 0.1)), solid = wall)
+                @test_throws r"brinkman" dist(; solid = wall, brinkman = 0.1)
+                ## MPI で CPU 以外のバックエンドの行は CI では確かめられない
+                ## 表の「可」の行: EsotericPull・動く壁・sponge・force・Smagorinsky
+                for kw in ((; streaming = EsotericPull(), solid = wall, force = (1e-6, 0)),
+                           (; solid = wall, wall_velocity = moving_wall, collision = Smagorinsky(TRT(ν = 0.1))),
+                           (; solid = wall, sponge = sponge_layer(16, 4, 3)))
+                    dsim = step!(dist(; kw...), 3)
+                    @test isequal(gather(velocity, dsim),
+                                  velocity(step!(flow(; kw...), 3)))
+                end
             end,
             "`AnalyticVJP()`" => function ()
                 sim = adjoint_sim(; collision = Regularized(ν = 0.1), solid = wall)

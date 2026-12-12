@@ -78,3 +78,4 @@ jump = p[32, 32] - p[1, 1]   # ≈ σ/R(R = 16)。W = 4 では数%小さい
 (`shape`、`interpolated`)、動く壁(`wall_velocity`)、`EsotericPull()`、スポンジ層(`sponge`)、
 `D2Q5()` / `D3Q7()`。`Simulation` の衝突演算子(`TRT(ν = …)` など)や乱流モデルも渡せない
 (`collision` は `:regularized`、`:trt`、`:bgk` の記号)。
+MPI での分割(`DistributedSimulation`)は `Simulation` を分けるもので、`TwoPhase` は分割できない。

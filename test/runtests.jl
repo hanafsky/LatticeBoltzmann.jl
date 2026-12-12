@@ -350,3 +350,17 @@ include("adjoint.jl")
 include("porosity.jl")
 include("topology.jl")
 include("skills.jl")
+
+# MPI は弱い依存。読み込めれば領域分割と halo 交換(パッケージ拡張 LatticeBoltzmannMPIExt)を調べる。
+# `Pkg.test` では `[extras]` から入る。CI では読み込めなければ失敗にする。
+const HAS_MPI = try
+    @eval using MPI
+    true
+catch
+    false
+end
+if HAS_MPI
+    include("mpi.jl")
+elseif get(ENV, "CI", "false") == "true"
+    @test HAS_MPI
+end

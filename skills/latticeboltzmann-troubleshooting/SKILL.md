@@ -1,6 +1,6 @@
 ---
 name: latticeboltzmann-troubleshooting
-description: LatticeBoltzmann.jl の計算がおかしいときの切り分け。発散(NaN)、結果が解析解や参照値と合わない、気液二相流(TwoPhase、two-phase)の発散と圧力の基準、遅い(MLUPS)、GPU(Metal / CUDA)のコンパイルエラー、ArgumentError、Enzyme の拡張が読み込まれない。Use when a LatticeBoltzmann.jl / LBM simulation diverges, gives wrong results, runs slowly or fails to compile on GPU.
+description: LatticeBoltzmann.jl の計算がおかしいときの切り分け。発散(NaN)、結果が解析解や参照値と合わない、気液二相流(TwoPhase、two-phase)の発散と圧力の基準、遅い(MLUPS)、GPU(Metal / CUDA)のコンパイルエラー、ArgumentError、Enzyme や MPI の拡張が読み込まれない、mpiexec が起動しない。Use when a LatticeBoltzmann.jl / LBM simulation diverges, gives wrong results, runs slowly or fails to compile on GPU.
 metadata:
   compat: "LatticeBoltzmann 0.1"
 ---
@@ -102,6 +102,7 @@ metadata:
   外力との併用と、速度境界にしかつながらない流体領域の `steady_adjoint` は不可。
 - `brinkman` の範囲(`0 ≤ α < 2`、開境界の節点で 0)、`brinkman` と乱流モデルの併用。
 - `TwoPhase` に開境界・`shape`・動く壁・`EsotericPull`・`sponge` を渡した(どれも未対応)。
+- `DistributedSimulation` の対象外(開境界、`shape`、`WALE`、`brinkman`、MPI での GPU)。
 
 併用の制約の全体は `latticeboltzmann-simulation-setup` の表。
 
@@ -109,8 +110,15 @@ metadata:
 
 - **`EnzymeVJP を使うには Enzyme を読み込んでください`**: `using Enzyme` を先に。読み込んでも
   `Base.get_extension(LatticeBoltzmann, :LatticeBoltzmannEnzymeExt) === nothing` なら、環境の
-  Manifest が古い。利用者に `] resolve`(または `] instantiate`)を頼む。パッケージ拡張は Enzyme だけ
-  (MPI などの拡張は無い)。
+  Manifest が古い。利用者に `] resolve`(または `] instantiate`)を頼む。
+- **`通信の相手がありません`(`DistributedSimulation`)**: MPI の拡張が有効になっていない。`using MPI` を
+  先に。読み込んでも `Base.get_extension(LatticeBoltzmann, :LatticeBoltzmannMPIExt) === nothing` なら、
+  Manifest の LatticeBoltzmann の項が MPI の拡張を知らない(MPI の拡張が入る前に作った Manifest)。
+  利用者に `] resolve` を頼む。拡張は Enzyme と MPI の2つ。
+- **シェルから `mpiexec` を起動すると共有ライブラリ(dylib)が見つからない**: MPI.jl が同梱する
+  `mpiexec` は、ライブラリの検索パスを環境変数で渡す前提になっている。パスを直接書いて起動せず、
+  Julia の中で `MPI.mpiexec()` が返すコマンド(環境変数つき)で起動する(例は
+  latticeboltzmann-simulation-setup/references/distributed.md)。1ランク1スレッド(`-t 1`)にする。
 - **LatticeBoltzmann 自体を開発していて、ソースの編集が反映されない(Revise)**: 編集直後は反映が遅れることがある。
   テストの前に `Revise.revise()` を呼ぶ。ファイルを新しく `include` に足したときや構造体の定義を
   変えたときは Julia を再起動する。

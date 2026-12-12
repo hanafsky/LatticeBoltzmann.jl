@@ -452,6 +452,21 @@ const NODE_UPDATE_CASES = [
         end
     end
 
+    @testset "領域分割した計算(1プロセスでの交換)" begin
+        allocated(dsim, n) = (step!(dsim, n); @allocated step!(dsim, n))
+        for lat in (D2Q9(), D3Q19()), T in (Float32, Float64), streaming in (TwoGrid(), EsotericPull())
+            D = spacedim(lat)
+            dsim = DistributedSimulation(lat, ntuple(_ -> 6, D); comm = LocalExchange(), halo = :all,
+                                         collision = TRT(ν = 0.1), T, streaming, solid = (I...) -> I[end] == 1)
+            ## カーネルの起動(KernelAbstractions の内側)は調べない
+            @test_opt target_modules = (LatticeBoltzmann,) LatticeBoltzmann.exchange_halos!(dsim)
+            @test_call target_modules = (LatticeBoltzmann,) LatticeBoltzmann.exchange_halos!(dsim)
+            @test_opt target_modules = (LatticeBoltzmann,) step!(dsim, 3)
+            allocated(dsim, 3)
+            @test allocated(dsim, 3) == 0
+        end
+    end
+
     @testset "step! のアロケーション" begin
         ## 計測を関数に包み、同じ呼び出しで一度ウォームアップしてから測る
         allocated(sim, n) = (step!(sim, n); @allocated step!(sim, n))

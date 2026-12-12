@@ -14,7 +14,7 @@ const KA = KernelAbstractions
 
 export D2Q9, D3Q19, D3Q27, velocities, weights, opposite, nq, spacedim
 export BGK, TRT, viscosity
-export Simulation, step!, macroscopic!, density, velocity, issolid
+export Simulation, step!, macroscopic!, density, velocity, issolid, wall_force
 export TwoGrid, EsotericPull
 export CPU
 
@@ -22,9 +22,11 @@ include("lattices.jl")
 include("collision.jl")
 include("kernels.jl")
 include("esoteric.jl")
-include("simulation.jl")
 include("geometry/grid.jl")
+include("simulation.jl")
 include("geometry/sdf.jl")
 include("geometry/stl.jl")
+include("geometry/cad.jl")
+include("vtk.jl")
 
 end

@@ -38,6 +38,8 @@ struct StaticWalls end
 struct MovingWalls end
 # 開境界(速度・密度を与える節点)がある計算。動く壁も扱う一般形。
 struct OpenBoundaries end
+# 壁までの距離を使う補間bounce-back。壁は静止。開境界も扱う。
+struct InterpolatedWalls end
 
 """
     pull(f, flags, lattice, I)
@@ -104,6 +106,42 @@ end
 @inline function store_velocity!(u, I, v::SVector{D}) where {D}
     ntuple(d -> (@inbounds u[I, d] = v[d]; nothing), Val(D))
     return nothing
+end
+
+"""
+    pull_interpolated(f, flags, qw, lattice, I)
+
+節点 `I` に入ってくる分布を集める。上流が固体の方向は、壁までの距離を使う線形の補間bounce-back
+(Bouzidi, Firdaouss & Lallemand, Phys. Fluids 13, 3452 (2001))で与える。
+
+入ってくる方向を `q`、その逆(壁へ向かう方向)を `o` とし、`I` から壁までの距離を1リンクの
+長さで割ったものを `d = qw[I, q]` とする(0 < d ≤ 1)。衝突後の分布 `f` から
+
+- `d < 1/2`: `2d f[I, o] + (1 - 2d) f[I + c_q, o]`(壁から遠い側の隣を使う)
+- `d ≥ 1/2`: `(f[I, o] + (2d - 1) f[I, q]) / 2d`
+
+`d = 1/2` ではどちらもhalfway bounce-backに一致する。`d < 1/2` で遠い側の隣が固体なら
+halfway bounce-backにする。重みの和が1なので、重みを引いた分布のままで成り立つ。
+"""
+@inline function pull_interpolated(f::AbstractArray{T}, flags, qw, lat::AbstractLattice{D,Q},
+                                   I::CartesianIndex{D}) where {T,D,Q}
+    c = velocities(lat)
+    sz = size(flags)
+    return ntuple(Val(Q)) do q
+        J = upstream(I, c[q], sz)
+        @inbounds if flags[J] != SOLID
+            f[J, q]
+        else
+            o = opposite(q)
+            d = qw[I, q]
+            if d < T(0.5)
+                K = upstream(I, -c[q], sz)
+                flags[K] != SOLID ? 2d * f[I, o] + (1 - 2d) * f[K, o] : f[I, o]
+            else
+                (f[I, o] + (2d - 1) * f[I, q]) / (2d)
+            end
+        end
+    end
 end
 
 """
@@ -202,6 +240,17 @@ end
     return nothing
 end
 
+# 補間bounce-backの1ステップ。固体でない節点だけを更新する。
+@inline function stream_collide_interpolated!(fnew, f, flags, ρ, u, qw, lat::AbstractLattice{D,Q},
+                                              op, F, I::CartesianIndex{D}) where {D,Q}
+    t = @inbounds flags[I]
+    if t != SOLID
+        fl, δρ, v = node_state(pull_interpolated(f, flags, qw, lat, I), t, ρ, u, lat, F, I)
+        store!(fnew, I, collide(op, fl, δρ, v, lat, F))
+    end
+    return nothing
+end
+
 # 流体節点の密度と速度を書き出す。固体節点の `u`(壁の速度)には触れない。開境界の節点では、
 # 与えられた値(速度境界の `u`、密度境界の `ρ`)を上書きしない。
 #
@@ -236,4 +285,11 @@ end
 @kernel inbounds = true function macroscopic_kernel!(ρ, u, @Const(f), @Const(flags), lat, F)
     I = @index(Global, Cartesian)
     macroscopic!(ρ, u, f, flags, lat, F, I)
+end
+
+@kernel inbounds = true function stream_collide_interpolated_kernel!(fnew, @Const(f), @Const(flags),
+                                                                     @Const(ρ), @Const(u), @Const(qw),
+                                                                     lat, op, F)
+    I = @index(Global, Cartesian)
+    stream_collide_interpolated!(fnew, f, flags, ρ, u, qw, lat, op, F, I)
 end

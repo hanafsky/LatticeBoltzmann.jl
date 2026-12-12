@@ -20,10 +20,12 @@ function Grid(dims; origin = ntuple(_ -> 0.0, length(dims)), spacing = 1.0)
     D = length(dims)
     length(origin) == D || throw(ArgumentError("origin の長さは dims と同じ $D にしてください"))
     T = float(promote_type(typeof(spacing), map(typeof, Tuple(origin))...))
+    isfinite(spacing) && spacing > 0 || throw(ArgumentError("spacing は正の有限の数にしてください: $spacing"))
     return Grid{D,T}(ntuple(d -> Int(dims[d]), D), SVector{D,T}(Tuple(origin)), T(spacing))
 end
 
 Base.size(g::Grid) = g.dims
+Base.size(g::Grid, d::Integer) = g.dims[d]
 
 """
     position(grid, I)

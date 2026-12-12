@@ -39,6 +39,10 @@ struct EsotericPull <: AbstractStreaming end
   そうでなければ `nothing` を返す関数
 - `density_bc`: 密度を与える開境界。添字を受けて、境界の節点なら密度、そうでなければ
   `nothing` を返す関数。圧力は `p = (ρ - 1) / 3`
+- `shape`: 形状(`Sphere`、`Box` などとその合成)。内側が固体になり、`solid` と両方あれば和を取る
+- `grid = Grid(dims)`: `shape` の座標と節点の対応
+- `interpolated`: 壁までの距離を使う補間bounce-back(線形Bouzidi)にするか。`shape` があれば
+  既定で `true`。曲がった壁や斜めの壁の位置が、節点の中間に限られなくなる
 - `density = 1`: 初期密度。数か、添字を受ける関数
 - `velocity`: 初期速度。添字を受けて長さ `D` のタプルを返す関数
 - `nonequilibrium = true`: 初期速度の勾配から分布の非平衡部分を与えるか
@@ -75,6 +79,9 @@ mutable struct Simulation{D,Q,T<:AbstractFloat,L<:AbstractLattice{D,Q},C<:Abstra
     const flags::AG
     const ρ::AR
     const u::AF
+    ## 壁までの距離(補間bounce-back用)。`qw[I, q]` は、方向 `q` の上流が固体のときの、`I` から
+    ## 壁までの距離を1リンクの長さで割った値。使わないときは長さ0
+    const qw::AF
     ## 動く壁があるか。構築時の壁の速度から決まり、カーネルの形を選ぶ(kernels.jl)。
     const moving_walls::Bool
     ## 開境界の節点があるか。あれば一般形のカーネルを使う
@@ -91,10 +98,33 @@ function Simulation(lattice::AbstractLattice{D,Q}, dims; collision::AbstractColl
                     streaming::AbstractStreaming = TwoGrid(),
                     force = ntuple(_ -> 0, Val(D)), solid = nothing, wall_velocity = nothing,
                     density = 1, velocity = nothing, nonequilibrium::Bool = true,
-                    velocity_bc = nothing, density_bc = nothing) where {D,Q}
+                    velocity_bc = nothing, density_bc = nothing,
+                    shape = nothing, grid = nothing,
+                    interpolated::Bool = shape isa AbstractShape) where {D,Q}
     length(dims) == D || throw(ArgumentError("dims の長さは格子の次元 $D と一致させてください"))
     length(force) == D || throw(ArgumentError("force の長さは格子の次元 $D と一致させてください"))
     sz = ntuple(d -> Int(dims[d]), Val(D))
+
+    ## 形状(SDF)から固体の節点を決める。`solid` と両方あれば和を取る
+    if shape === nothing
+        interpolated && throw(ArgumentError("interpolated = true には shape が必要です"))
+        grid === nothing || throw(ArgumentError("grid は shape と一緒に指定してください"))
+    else
+        grid = grid === nothing ? Grid(sz) : grid
+        grid isa Grid{D} && size(grid) == sz ||
+            throw(ArgumentError("grid の節点数 $(size(grid)) が dims $sz と一致しません"))
+        shape isa AbstractShape && !(shape isa AbstractShape{D}) &&
+            throw(ArgumentError("shape の次元が格子の次元 $D と一致しません"))
+        interpolated && !(shape isa AbstractShape) && throw(ArgumentError(
+            "補間bounce-backは SDF の形状(Sphere、Box など)でだけ使えます。" *
+            "メッシュには interpolated = false を指定してください"))
+        inshape = solid_mask(shape, grid)
+        ## `solid` で与えた壁は、形状と重なっていても節点の中間にある壁として扱う
+        usersolid = solid === nothing ? nothing : [Bool(_at(solid, I)) for I in CartesianIndices(sz)]
+        solid = usersolid === nothing ? inshape : inshape .| usersolid
+    end
+    solid isa AbstractArray && size(solid) != sz &&
+        throw(ArgumentError("solid の大きさ $(size(solid)) が dims $sz と一致しません"))
 
     ## 初期場はホスト側で組み立ててからバックエンドに送る
     flags = fill(FLUID, sz)
@@ -138,10 +168,42 @@ function Simulation(lattice::AbstractLattice{D,Q}, dims; collision::AbstractColl
         _check_open_neighbors(flags, u, lattice)
     end
 
+    qw = if interpolated
+        moving_walls && throw(ArgumentError("補間bounce-back(shape)と動く壁は併用できません"))
+        streaming isa TwoGrid || throw(ArgumentError(
+            "補間bounce-back(shape)は streaming = TwoGrid() でだけ使えます"))
+        _wall_distances(T, shape, grid, flags, usersolid, lattice)
+    else
+        Array{T}(undef, ntuple(_ -> 0, Val(D + 1)))
+    end
+
     op, F = with_precision(T, collision), SVector{D,T}(force)
     _to_postcollision!(f, u, flags, lattice, op, F, nonequilibrium && velocity !== nothing)
-    return _simulation(lattice, op, streaming, F, backend, f, flags, ρ, u, moving_walls,
+    return _simulation(lattice, op, streaming, F, backend, f, flags, ρ, u, qw, moving_walls,
                        open_boundaries)
+end
+
+# 補間bounce-back用の壁までの距離。方向 `q` の上流が固体である流体節点について、逆向きに形状の
+# 表面まで進む距離を求める。形状の表面が見つからないリンク(`solid` で与えた壁や、領域の端の
+# 周期をまたぐリンク)は 1/2、つまりhalfway bounce-backにする。リンクの先が `solid` で与えた
+# 壁でもあるなら、近い方の壁を取る。
+function _wall_distances(::Type{T}, shape, grid::Grid{D}, flags::Array{UInt8,D}, usersolid,
+                         lattice::AbstractLattice{D,Q}) where {T,D,Q}
+    c = velocities(lattice)
+    sz = size(flags)
+    qw = fill(T(0.5), sz..., Q)
+    for I in CartesianIndices(flags)
+        flags[I] == SOLID && continue
+        x = position(grid, I)
+        for q in 2:Q
+            J = upstream(I, c[q], sz)
+            flags[J] == SOLID || continue
+            d = wall_distance(shape, x, -c[q], grid.spacing)
+            d <= 1 || continue
+            qw[I, q] = usersolid !== nothing && usersolid[J] ? T(min(d, 0.5)) : T(d)
+        end
+    end
+    return qw
 end
 
 # 開境界の節点に内向きの法線を書き込む。開境界の節点が1つでもあれば `true` を返す。
@@ -232,7 +294,7 @@ end
 # 関数バリア: ここから先は型が確定している。
 function _simulation(lattice::L, collision::C, streaming::S, force::SVector{D,T}, backend::B,
                      fh::Array{T}, flagsh::Array{UInt8,D}, ρh::Array{T,D},
-                     uh::Array{T}, moving_walls::Bool,
+                     uh::Array{T}, qwh::Array{T}, moving_walls::Bool,
                      open_boundaries::Bool) where {D,Q,T,L<:AbstractLattice{D,Q},C,S,B}
     fh = _layout(streaming, fh, lattice)
     f = KA.allocate(backend, T, size(fh))
@@ -245,8 +307,10 @@ function _simulation(lattice::L, collision::C, streaming::S, force::SVector{D,T}
     copyto!(flags, flagsh)
     copyto!(ρ, ρh)
     copyto!(u, uh)
+    qw = KA.allocate(backend, T, size(qwh))
+    isempty(qwh) || copyto!(qw, qwh)
     return Simulation{D,Q,T,L,C,S,B,typeof(f),typeof(flags),typeof(ρ)}(
-        lattice, collision, streaming, force, backend, f, ftmp, flags, ρ, u, moving_walls,
+        lattice, collision, streaming, force, backend, f, ftmp, flags, ρ, u, qw, moving_walls,
         open_boundaries, 0)
 end
 
@@ -267,7 +331,9 @@ end
 function step!(sim::Simulation, n::Integer = 1)
     n >= 0 || throw(ArgumentError("ステップ数は0以上にしてください: $n"))
     ## 壁の扱いは型で選ぶ。ここで分けておけば、その先は型が確定している。
-    if sim.open_boundaries
+    if !isempty(sim.qw)
+        _step!(sim, InterpolatedWalls(), Int(n))
+    elseif sim.open_boundaries
         _step!(sim, OpenBoundaries(), Int(n))
     elseif sim.moving_walls
         _step!(sim, MovingWalls(), Int(n))
@@ -297,6 +363,20 @@ function _step!(sim::Simulation{D,Q,T,L,C,EsotericPull}, walls, n::Int) where {D
                     Val(false);
                     ndrange = nd)
         end
+    end
+    KA.synchronize(sim.backend)
+    sim.nsteps += n
+    return nothing
+end
+
+function _step!(sim::Simulation{D,Q,T,L,C,TwoGrid}, ::InterpolatedWalls, n::Int) where {D,Q,T,L,C}
+    kernel! = stream_collide_interpolated_kernel!(sim.backend)
+    nd = size(sim.flags)
+    for _ in 1:n
+        kernel!(sim.ftmp, sim.f, sim.flags, sim.ρ, sim.u, sim.qw, sim.lattice, sim.collision,
+                sim.force;
+                ndrange = nd)
+        sim.f, sim.ftmp = sim.ftmp, sim.f
     end
     KA.synchronize(sim.backend)
     sim.nsteps += n
@@ -361,3 +441,64 @@ velocity(sim::Simulation) = Array(macroscopic!(sim).u)
 固体節点を示す `Bool` 配列をホストの `Array` で返す。
 """
 issolid(sim::Simulation) = Array(sim.flags) .== SOLID
+
+"""
+    wall_force(sim, body)
+
+流体が物体に及ぼす力(格子単位、1ステップあたりの運動量)。`body` は物体の固体節点を選ぶ
+`Bool` の配列か、添字を受ける関数。
+
+momentum exchange法(Ladd, J. Fluid Mech. 271, 285 (1994))による。流体節点 `x` から物体へ
+向かうリンク `o` ごとに、壁へ向かう衝突後の分布と、壁から戻ってくる分布(逆向き `q`)の和が
+壁に渡る運動量になる:
+
+    F = Σ c_o (f*_o(x) + f_q(x, 次のステップ))
+
+戻ってくる分布は、ステップと同じ壁の扱い(halfway、または補間bounce-back)で求める。
+現在の状態から次の1ステップの間の力にあたる。分布は重みを引いた形のまま足す: 流体に囲まれた
+閉じた物体では重みの寄与は打ち消し合うので結果は変わらず、単精度での桁落ちが減る。
+閉じていない選び方(片側の壁だけ、他の固体に接する物体)では、基準の圧力(密度1)を
+差し引いた力になる。
+
+開境界の節点から出るリンクは数えない(そこでは壁から戻る分布が使われない)。物体は開境界から
+離して選ぶ。
+
+壁が静止していて、`streaming = TwoGrid()` の計算でだけ使える。分布をホストに写して計算する。
+"""
+function wall_force(sim::Simulation, body)
+    sim.streaming isa TwoGrid ||
+        throw(ArgumentError("wall_force は streaming = TwoGrid() の計算でだけ使えます"))
+    sim.moving_walls && throw(ArgumentError("wall_force は壁が静止している計算でだけ使えます"))
+    f, flags, qw = Array(sim.f), Array(sim.flags), Array(sim.qw)
+    if body isa AbstractArray
+        size(body) == size(flags) ||
+            throw(ArgumentError("body の大きさ $(size(body)) が計算領域 $(size(flags)) と一致しません"))
+        body = Array(body)
+    end
+    return _wall_force(f, flags, qw, sim.lattice, body)
+end
+
+function _wall_force(f::Array{T}, flags::Array{UInt8,D}, qw::Array{T},
+                     lat::AbstractLattice{D,Q}, body) where {T,D,Q}
+    c = velocities(lat)
+    sz = size(flags)
+    ## 和は倍精度で取る
+    F = zero(SVector{D,Float64})
+    for I in CartesianIndices(flags)
+        flags[I] == FLUID || continue
+        hit = false
+        for q in 2:Q
+            J = upstream(I, c[q], sz)
+            hit |= flags[J] == SOLID && _at(body, J)
+        end
+        hit || continue
+        fl = isempty(qw) ? pull(f, flags, lat, I) : pull_interpolated(f, flags, qw, lat, I)
+        for q in 2:Q
+            J = upstream(I, c[q], sz)
+            (flags[J] == SOLID && _at(body, J)) || continue
+            o = opposite(q)
+            F += (Float64(f[I, o]) + Float64(fl[q])) * SVector{D,Float64}(c[o])
+        end
+    end
+    return F
+end

@@ -183,6 +183,7 @@ function _scalar_distribution(::Type{T}, lattice::AbstractLattice{D,Q}, flags::A
         flags[I] == SOLID && continue
         geq = scalar_equilibrium(T(φ[I]), T(φ[I] + reference), node_velocity(u, I, T), lattice)
         ∇φ = SVector{D,Float64}(ntuple(Val(D)) do a
+            @inline
             e = SVector{D,Int}(ntuple(d -> Int(d == a), Val(D)))
             Ip, Im = upstream(I, -e, sz), upstream(I, e, sz)
             nonequilibrium && flags[Ip] != SOLID && flags[Im] != SOLID ? (φ[Ip] - φ[Im]) / 2 : 0.0
@@ -276,6 +277,7 @@ end
     w = weights(lat, T)
     k = inv_cs2(lat, T)
     return ntuple(Val(Q)) do q
+        @inline
         qb = opposite(q)
         ns = (gl[q] + gl[qb]) / 2 - w[q] * δφ
         na = (gl[q] - gl[qb]) / 2 - w[q] * (φ * k * sdot(c[q], u))
@@ -289,7 +291,7 @@ end
 @inline function scalar_stream_collide!(gnew, g, flags, u::AbstractArray{T}, lat::AbstractLattice{D,Q},
                                         ωs::T, ωa::T, φ₀::T, I::CartesianIndex{D}) where {D,Q,T}
     gl = pull(g, flags, lat, I)
-    δφ = sum(gl)
+    δφ = tuplesum(gl)
     go = scalar_collide(gl, δφ, φ₀ + δφ, node_velocity(u, I, T), lat, ωs, ωa)
     fluid = @inbounds(flags[I]) != SOLID
     store!(gnew, I, ntuple(q -> ifelse(fluid, go[q], zero(T)), Val(Q)))
@@ -299,7 +301,7 @@ end
 # `φ` を書き出す。衝突は `φ` を変えないので、衝突後の分布の和がその時刻の `φ - φ₀` になる。
 # 固体節点の分布はゼロなので、固体節点には `φ₀` が入る。
 @inline function scalar_macroscopic!(φ, g, φ₀, ::AbstractLattice{D,Q}, I::CartesianIndex{D}) where {D,Q}
-    @inbounds φ[I] = φ₀ + sum(ntuple(q -> @inbounds(g[I, q]), Val(Q)))
+    @inbounds φ[I] = φ₀ + tuplesum(ntuple(q -> @inbounds(g[I, q]), Val(Q)))
     return nothing
 end
 

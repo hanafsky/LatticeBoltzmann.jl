@@ -360,6 +360,7 @@ end
 function _velocity_gradient(u::Array{T}, flags::Array{UInt8,D}, I::CartesianIndex{D}) where {T,D}
     sz = size(flags)
     return ntuple(Val(D)) do a
+        @inline
         e = SVector{D,Int}(ntuple(d -> Int(d == a), Val(D)))
         Ip, Im = upstream(I, -e, sz), upstream(I, e, sz)
         if flags[Ip] != SOLID && flags[Im] != SOLID

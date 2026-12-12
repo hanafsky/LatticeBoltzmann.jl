@@ -30,8 +30,9 @@
 - 単精度: 分布を重みを引いた形で持ち、Float32でも丸め誤差が流速の大きさに依らない
 - スカラーの移流拡散: 流体とは別の分布(D2Q5、D3Q7)で温度や濃度を運ぶ `ScalarField`。流体から速度を受け取る一方向の連成
 - phase field: conservative Allen-Cahn 方程式で界面を運ぶ `PhaseField`(界面の輸送だけ。表面張力など流体への反作用は未実装)
-- 離散随伴(最適化の土台): 目的関数(運動エネルギー、流量、物体にかかる力)の、初期状態・外力・粘性についての勾配。非定常は `adjoint_gradient`、定常は `steady_adjoint`、差分との照合は `gradient_check`。CPUの `TwoGrid()`、静止壁、周期境界、開境界(速度流入・密度流出)。BGKとTRTは本体だけで動き、ほかの衝突演算子は `using Enzyme`(パッケージ拡張)で動く
+- 離散随伴(最適化の土台): 目的関数(運動エネルギー、流量、物体にかかる力)の、初期状態・外力・粘性についての勾配。非定常は `adjoint_gradient`、定常は `steady_adjoint`、差分との照合は `gradient_check`。CPUの `TwoGrid()`、静止壁、周期境界、開境界(速度流入・密度流出)、補間bounce-back(壁までの距離についての感度も求める)。BGKとTRTは本体だけで動き、ほかの衝突演算子は `using Enzyme`(パッケージ拡張)で動く
 - トポロジー最適化: 設計変数から逆透過率への写像(密度フィルタ、Heaviside射影、Borrvall-Peterssonの補間)と感度の連鎖 `TopologyDesign`、逆透過率についての感度、制約1本のMMA、定常流れの最適化ループ `topology_optimize!`。pipe bend と double pipe を再現(`scripts/20_topology_optimization.jl`)
+- 形状最適化: 少数パラメータの形(面積を保つ Fourier の星形 `FourierShape`)を、SDF から平滑な多孔度へ写す経路(`ShapeDesign`、物体の力 `BrinkmanForce`)と、SDF から壁までの距離を経て補間bounce-backに渡す経路(補間bounce-backの随伴、`wall_distance_gradient`)の2通りで最適化する。チャネル内の物体の抗力を面積一定で 24〜26% 減らした(`scripts/22_shape_optimization.jl`)
 
 検証の計算は `scripts/` にあり、実行結果つきの出力を `notebooks/` に置いています。
 

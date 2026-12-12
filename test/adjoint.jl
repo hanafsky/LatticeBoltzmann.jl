@@ -437,9 +437,9 @@ end
                           density_bc = (i, j) -> i == 8 ? 1.0 : nothing)
         @test adjoint_gradient(open, obj, 2).value isa Float64
         @test_throws ArgumentError adjoint_gradient(open, obj, 2; force = (1e-5, 0.0))
-        @test_throws ArgumentError adjoint_gradient(
-            Simulation(D2Q9(), (8, 8); collision = TRT(ν = 0.1), T = Float64,
-                       shape = HalfSpace((0.0, 1.3), (0.0, 1.0))), obj, 2)
+        ## 補間bounce-back(shape)は扱える(test/shape.jl)
+        @test adjoint_gradient(Simulation(D2Q9(), (8, 8); collision = TRT(ν = 0.1), T = Float64,
+                                          shape = HalfSpace((0.0, 1.3), (0.0, 1.0))), obj, 2).value isa Float64
         @test_throws ArgumentError adjoint_gradient(
             Simulation(D2Q9(), (8, 8); sponge = (i, j) -> i > 6 ? 2.0 : 1.0, kwargs...), obj, 2)
         sim = Simulation(D2Q9(), (8, 8); kwargs...)

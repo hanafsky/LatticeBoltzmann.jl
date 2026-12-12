@@ -16,7 +16,11 @@
 # (`velocity_bc`、`density_bc`)の節点では、衝突の前に分布を作り直す(kernels.jl の `open_boundary`)。
 # これも節点の中で閉じた写像なので、`C` をその合成に置き換えるだけでよい。
 #
-# 対象は CPU の `Array`、`TwoGrid`、静止壁、周期境界、開境界。補間bounce-back、動く壁、
+# 補間bounce-back(`shape`)では、streaming `P` が壁までの距離 `qw` に依存する線形写像になる。
+# その転置(`adjoint_stream_interpolated!`)を手で書き、`qw` についての感度 `(∂P/∂qw)ᵀ μ` も求める
+# (issue #51)。固体節点の配置は固定したまま、距離だけを動かしたときの感度。
+#
+# 対象は CPU の `Array`、`TwoGrid`、静止壁、周期境界、開境界、補間bounce-back。動く壁、
 # `EsotericPull`、スポンジ層は扱わない。
 
 # ---------------------------------------------------------------------------------------
@@ -463,6 +467,42 @@ end
 end
 
 """
+    InterpolatedAdjoint(qw)
+
+随伴での壁の扱い: 壁までの距離 `qw`(`sim.qw` と同じ形)を使う補間bounce-back。開境界も扱う。
+順方向の `InterpolatedWalls` に対応する。
+"""
+struct InterpolatedAdjoint{A}
+    qw::A
+end
+
+# カーネルに渡すとき、中の配列をデバイス側の表現に直す
+Adapt.adapt_structure(to, w::InterpolatedAdjoint) = InterpolatedAdjoint(Adapt.adapt(to, w.qw))
+
+@inline function adjoint_collide!(μ, gω, gF, gα, λ, f::AbstractArray{T}, flags, ρ, u,
+                                  lat::AbstractLattice{D,Q}, op, F, vjp, walls::InterpolatedAdjoint,
+                                  I::CartesianIndex{D}) where {T,D,Q}
+    t = @inbounds flags[I]
+    λl = ntuple(q -> @inbounds(λ[I, q]), Val(Q))
+    if t == FLUID
+        λin, dω, dF, dα = node_vjp(vjp, local_collision(op, I), pull_interpolated(f, flags, walls.qw, lat, I),
+                                   lat, F, λl)
+        store!(μ, I, λin)
+        accumulate!(gω, I, dω)
+        accumulate!(gF, I, Tuple(dF))
+        accumulate_brinkman!(gα, op, I, dα)
+    elseif t != SOLID
+        λin, dω = open_collision_vjp(vjp, base_collision(op), pull_interpolated(f, flags, walls.qw, lat, I), t,
+                                     node_velocity(u, I, T), @inbounds(ρ[I]) - 1, lat, F, λl)
+        store!(μ, I, λin)
+        accumulate!(gω, I, dω)
+    else
+        store!(μ, I, map(zero, λl))
+    end
+    return nothing
+end
+
+"""
     adjoint_stream!(λ, μ, flags, lattice, I)
 
 streaming(pullとhalfway bounce-back)の転置 `λ = Pᵀ μ` の、節点 `I` の分。
@@ -489,6 +529,106 @@ streaming(pullとhalfway bounce-back)の転置 `λ = Pᵀ μ` の、節点 `I` �
         end
     end)
     return nothing
+end
+
+"""
+    adjoint_stream_interpolated!(λ, μ, flags, qw, lattice, I)
+
+補間bounce-back([`pull_interpolated`](@ref))の転置 `λ = Pᵀ μ` の、節点 `I` の分。
+
+順方向で `f[I, p]` を読むのは次の4通り(`p̄` は `p` の逆向き、`d` は壁までの距離)。
+
+1. 下流の節点 `N = I + c_p` の方向 `p`(`I` が固体でなければ。ふつうの streaming)
+2. `I` 自身の方向 `p̄`(`p̄` の上流 `N` が固体のとき)。`d = qw[I, p̄]` が 1/2 未満なら重み `2d`
+   (遠い側の隣 `I - c_p` が固体なら 1)、1/2 以上なら `1/2d`
+3. `N` の方向 `p̄`(`N` の `p̄` の上流 `I + 2c_p` が固体で、`d = qw[N, p̄] < 1/2`、`I` が固体でないとき)。
+   `N` から見て `I` が遠い側の隣で、重みは `1 - 2d`
+4. `I` 自身の方向 `p`(`p` の上流 `I - c_p` が固体で、`d = qw[I, p] ≥ 1/2` のとき)。重み `(2d - 1)/2d`
+
+読まれた側に集める形なので、節点どうしで書き込みが重ならない。`qw` がすべて 1/2 なら
+[`adjoint_stream!`](@ref) と同じになる。
+"""
+@inline function adjoint_stream_interpolated!(λ, μ::AbstractArray{T}, flags, qw, lat::AbstractLattice{D,Q},
+                                              I::CartesianIndex{D}) where {T,D,Q}
+    c = velocities(lat)
+    sz = size(flags)
+    open_here = @inbounds(flags[I]) != SOLID
+    store!(λ, I, ntuple(Val(Q)) do p
+        @inline
+        pb = opposite(p)
+        N = upstream(I, -c[p], sz)       # I + c_p
+        B = upstream(I, c[p], sz)        # I - c_p
+        NN = upstream(N, -c[p], sz)      # I + 2c_p
+        @inbounds begin
+            ## 1. ふつうの streaming
+            a = ifelse(open_here, μ[N, p], zero(T))
+            ## 2. 自分の逆方向の補間
+            solidN = flags[N] == SOLID
+            d2 = qw[I, pb]
+            w2 = ifelse(d2 < T(0.5), ifelse(flags[B] != SOLID, 2 * d2, one(T)), 1 / (2 * d2))
+            a += ifelse(solidN, w2 * μ[I, pb], zero(T))
+            ## 3. 下流の節点の補間の、遠い側の隣
+            d3 = qw[N, pb]
+            use3 = open_here & !solidN & (flags[NN] == SOLID) & (d3 < T(0.5))
+            a += ifelse(use3, (1 - 2 * d3) * μ[N, pb], zero(T))
+            ## 4. 自分の同じ方向の補間
+            d4 = qw[I, p]
+            use4 = (flags[B] == SOLID) & (d4 >= T(0.5))
+            a += ifelse(use4, (2 * d4 - 1) / (2 * d4) * μ[I, p], zero(T))
+        end
+        a
+    end)
+    return nothing
+end
+
+"""
+    interpolation_derivative(f, flags, qw, lattice, I, q)
+
+補間bounce-backで節点 `I` に入ってくる方向 `q` の分布([`pull_interpolated`](@ref))の、壁までの距離
+`d = qw[I, q]` についての導関数。`q` の上流が固体でなければ 0。`o` を `q` の逆向きとして
+
+- `d < 1/2`: `2 (f[I, o] - f[I + c_q, o])`(遠い側の隣が固体なら 0)
+- `d ≥ 1/2`: `(f[I, q] - f[I, o]) / 2d²`
+
+`d = 1/2` で導関数は不連続(値は連続)。
+"""
+@inline function interpolation_derivative(f::AbstractArray{T}, flags, qw, lat::AbstractLattice{D,Q},
+                                          I::CartesianIndex{D}, q::Int) where {T,D,Q}
+    c = velocities(lat)
+    sz = size(flags)
+    J = upstream(I, c[q], sz)
+    @inbounds begin
+        flags[J] == SOLID || return zero(T)
+        o = opposite(q)
+        d = qw[I, q]
+        if d < T(0.5)
+            K = upstream(I, -c[q], sz)
+            return flags[K] != SOLID ? 2 * (f[I, o] - f[K, o]) : zero(T)
+        else
+            return (f[I, q] - f[I, o]) / (2 * d * d)
+        end
+    end
+end
+
+# 壁までの距離についての感度 `(∂P/∂qw)ᵀ μ` の、節点 `I` の分を `gq` に足す。固体節点では μ = 0。
+@inline function adjoint_wall_distance!(gq, μ, f, flags, qw, lat::AbstractLattice{D,Q},
+                                        I::CartesianIndex{D}) where {D,Q}
+    @inbounds flags[I] == SOLID && return nothing
+    for q in 2:Q
+        @inbounds gq[I, q] += μ[I, q] * interpolation_derivative(f, flags, qw, lat, I, q)
+    end
+    return nothing
+end
+
+@kernel inbounds = true function adjoint_stream_interpolated_kernel!(λ, @Const(μ), @Const(flags), @Const(qw), lat)
+    I = @index(Global, Cartesian)
+    adjoint_stream_interpolated!(λ, μ, flags, qw, lat, I)
+end
+
+@kernel inbounds = true function adjoint_wall_distance_kernel!(gq, @Const(μ), @Const(f), @Const(flags),
+                                                               @Const(qw), lat)
+    I = @index(Global, Cartesian)
+    adjoint_wall_distance!(gq, μ, f, flags, qw, lat, I)
 end
 
 @kernel inbounds = true function adjoint_collide_kernel!(μ, gω, gF, gα, @Const(λ), @Const(f),
@@ -528,7 +668,8 @@ end
     AbstractObjective
 
 状態(衝突後の分布)から決まるスカラーの目的関数。[`KineticEnergy`](@ref)、[`FlowRate`](@ref)、
-[`BrinkmanDissipation`](@ref)、[`LinearObjective`](@ref)(壁にかかる力は
+[`BrinkmanDissipation`](@ref)、[`BrinkmanForce`](@ref)、[`LinearObjective`](@ref)、
+[`InterpolatedWallForce`](@ref)(壁にかかる力は
 [`wall_force_objective`](@ref)、平均圧力は [`pressure_objective`](@ref))。
 
 節点ごとの和で書ける目的関数を足すには、節点の分布 `hl`(衝突後、重みを引いた形)について
@@ -579,6 +720,20 @@ end
 BrinkmanDissipation(; region = nothing) = BrinkmanDissipation(region)
 
 """
+    BrinkmanForce(direction; region = nothing)
+
+多孔質の物体が流体から受ける力の `direction` 成分 `Σ α ρ u_d`(抵抗力 `-α ρ u` の反作用の和)。
+多孔質(`brinkman`)で表した物体の抗力で、鋭い壁の物体の momentum exchange([`wall_force`](@ref))に
+あたる。`region` は [`KineticEnergy`](@ref) と同じ(物体のまわりだけを選べば、その物体の力)。
+多孔度を指定していない計算ではゼロ。
+"""
+struct BrinkmanForce{R} <: AbstractObjective
+    direction::Int
+    region::R
+end
+BrinkmanForce(direction::Integer; region = nothing) = BrinkmanForce(Int(direction), region)
+
+"""
     LinearObjective(weights)
 
 分布の1次式 `Σ weights[I, q] h[I, q]`(流体節点についての和)。`weights` は `(格子寸法..., Q)` の配列。
@@ -589,13 +744,36 @@ struct LinearObjective{A<:AbstractArray} <: AbstractObjective
 end
 
 """
-    wall_force_objective(sim, body, direction)
+    wall_force_objective(sim, body, direction; wall_distance = sim.qw)
 
-物体 `body` にかかる力([`wall_force`](@ref))の `direction` 成分を表す [`LinearObjective`](@ref)。
-halfway bounce-backでは、壁へ向かう衝突後の分布がそのまま戻ってくるので、力は分布の1次式
-`Σ 2 c_o h[I, o]`(物体へ向かうリンクについての和)になる。
+物体 `body` にかかる力([`wall_force`](@ref))の `direction` 成分を表す目的関数。
+
+halfway bounce-backでは [`LinearObjective`](@ref): 壁へ向かう衝突後の分布がそのまま戻ってくるので、
+力は分布の1次式 `Σ 2 c_o h[I, o]`(物体へ向かうリンクについての和)になる。
+
+補間bounce-back(`shape`)の計算では [`InterpolatedWallForce`](@ref): 戻ってくる分布が壁までの距離
+`qw` による補間なので、力は分布の1次式だが、係数が `qw` に依存する。`wall_distance` に `qw` を
+差し替えた配列を渡すと、その距離での力になる(随伴に渡す `wall_distance` と同じものを渡す)。
 """
-function wall_force_objective(sim::Simulation{D,Q,T}, body, direction::Integer) where {D,Q,T}
+function wall_force_objective end
+
+"""
+    InterpolatedWallForce
+
+補間bounce-backの計算で、物体にかかる力([`wall_force`](@ref))の1成分を表す目的関数。
+[`wall_force_objective`](@ref) で作る。フィールドは方向 `direction`、物体の固体節点 `body`
+(`Bool` の配列)、壁までの距離 `qw`。
+
+分布についての勾配に加えて、`qw` についての陽な勾配(戻ってくる分布の補間の係数を通る分)を
+随伴の `wall_distance_field` に足す。
+"""
+struct InterpolatedWallForce{M<:AbstractArray{Bool},A<:AbstractArray} <: AbstractObjective
+    direction::Int
+    body::M
+    qw::A
+end
+function wall_force_objective(sim::Simulation{D,Q,T}, body, direction::Integer;
+                              wall_distance = nothing) where {D,Q,T}
     _check_adjoint(sim)
     1 <= direction <= D || throw(ArgumentError("direction は 1 から $D の範囲で指定してください"))
     flags = sim.flags
@@ -603,6 +781,12 @@ function wall_force_objective(sim::Simulation{D,Q,T}, body, direction::Integer) 
         size(body) == size(flags) ||
             throw(ArgumentError("body の大きさ $(size(body)) が計算領域 $(size(flags)) と一致しません"))
     end
+    if !isempty(sim.qw)
+        mask = Bool[flags[I] == SOLID && Bool(_at(body, I)) for I in CartesianIndices(flags)]
+        return InterpolatedWallForce(Int(direction), mask, _wall_distance_array(sim, wall_distance))
+    end
+    wall_distance === nothing ||
+        throw(ArgumentError("wall_distance は補間bounce-back(shape)の計算でだけ指定できます"))
     c = velocities(sim.lattice)
     sz = size(flags)
     weights = zeros(T, sz..., Q)
@@ -738,13 +922,36 @@ end
            (2 * s * s + 2 * b.α * s * s * s) * node_objective(KineticEnergy(), fl, lat, F)
 end
 
+# 多孔度の無い節点では、物体の力はゼロ。
+@inline node_objective(::BrinkmanForce, fl::NTuple{Q,T}, lat::AbstractLattice{D,Q},
+                       F::SVector{D,T}) where {D,Q,T} = zero(T)
+@inline node_objective_gradient(::BrinkmanForce, fl::NTuple{Q,T}, lat::AbstractLattice{D,Q},
+                                F::SVector{D,T}) where {D,Q,T} = map(zero, fl), zero(F)
+
+# α ρ u_d = α s j_d(j = Σ c h - F/2 は補正前の運動量、s = 1/(1 - α/2))
+@inline function node_value(obj::BrinkmanForce, fl::NTuple{Q,T}, lat::AbstractLattice{D,Q},
+                            F::SVector{D,T}, b::BrinkmanNode{C,T}) where {C,D,Q,T}
+    s = brinkman_velocity_factor(b.α)
+    return (b.α * s) * node_objective(FlowRate(obj.direction), fl, lat, F)
+end
+
+@inline function node_gradient(obj::BrinkmanForce, fl::NTuple{Q,T}, lat::AbstractLattice{D,Q},
+                               F::SVector{D,T}, b::BrinkmanNode{C,T}) where {C,D,Q,T}
+    s = brinkman_velocity_factor(b.α)
+    a = b.α * s
+    flow = FlowRate(obj.direction)
+    df, dF = node_objective_gradient(flow, fl, lat, F)
+    ## d(α s)/dα = s + α s²/2 = s²
+    return map(x -> a * x, df), a * dF, s * s * node_objective(flow, fl, lat, F)
+end
+
 """
     supports_brinkman(obj)
 
 目的関数 `obj` が多孔度(`brinkman`)つきの計算で使えるか。
 """
 supports_brinkman(::AbstractObjective) = false
-supports_brinkman(::Union{KineticEnergy,FlowRate,BrinkmanDissipation,LinearObjective}) = true
+supports_brinkman(::Union{KineticEnergy,FlowRate,BrinkmanDissipation,BrinkmanForce,LinearObjective}) = true
 
 # 目的関数の値。和は倍精度で取る。
 function _objective(obj::AbstractObjective, f::Array{T}, flags::Array{UInt8,D},
@@ -796,6 +1003,61 @@ function _add_objective_gradient!(g::Array{T}, gα::Array{T}, obj::LinearObjecti
     return zero(SVector{D,Float64})
 end
 
+_objective(obj::InterpolatedWallForce, f::Array{T}, flags::Array{UInt8,D}, lat::AbstractLattice{D,Q},
+           F::SVector{D,T}, op) where {T,D,Q} = _wall_force(f, flags, obj.qw, lat, obj.body)[obj.direction]
+
+# 力 `Σ c_o (f[I, o] + fl_q)`(`fl_q` は補間bounce-backで戻ってくる分布)の、分布についての勾配。
+function _add_objective_gradient!(g::Array{T}, gα::Array{T}, obj::InterpolatedWallForce, f::Array{T},
+                                  flags::Array{UInt8,D}, lat::AbstractLattice{D,Q}, F::SVector{D,T},
+                                  op, a::Real) where {T,D,Q}
+    c = velocities(lat)
+    sz = size(flags)
+    qw = obj.qw
+    for I in CartesianIndices(flags)
+        flags[I] == FLUID || continue
+        for q in 2:Q
+            J = upstream(I, c[q], sz)
+            (flags[J] == SOLID && obj.body[J]) || continue
+            o = opposite(q)
+            w = T(a) * T(c[o][obj.direction])
+            d = qw[I, q]
+            g[I, o] += w
+            if d < T(0.5)
+                K = upstream(I, -c[q], sz)
+                if flags[K] != SOLID
+                    g[I, o] += w * 2d
+                    g[K, o] += w * (1 - 2d)
+                else
+                    g[I, o] += w
+                end
+            else
+                g[I, o] += w / 2d
+                g[I, q] += w * (2d - 1) / 2d
+            end
+        end
+    end
+    return zero(SVector{D,Float64})
+end
+
+# 目的関数の、壁までの距離についての陽な勾配 `a ∂J/∂qw` を `gq` に足す。ほとんどの目的関数は依存しない。
+_add_objective_wall_gradient!(gq, obj::AbstractObjective, f, flags, lat, a) = nothing
+
+function _add_objective_wall_gradient!(gq::Array{T}, obj::InterpolatedWallForce, f::Array{T},
+                                       flags::Array{UInt8,D}, lat::AbstractLattice{D,Q}, a::Real) where {T,D,Q}
+    c = velocities(lat)
+    sz = size(flags)
+    for I in CartesianIndices(flags)
+        flags[I] == FLUID || continue
+        for q in 2:Q
+            J = upstream(I, c[q], sz)
+            (flags[J] == SOLID && obj.body[J]) || continue
+            w = T(a) * T(c[opposite(q)][obj.direction])
+            gq[I, q] += w * interpolation_derivative(f, flags, obj.qw, lat, I, q)
+        end
+    end
+    return nothing
+end
+
 # ---------------------------------------------------------------------------------------
 # 順方向の計算(sim を書き換えずに、自前の配列で進める)
 # ---------------------------------------------------------------------------------------
@@ -803,7 +1065,6 @@ end
 function _check_adjoint(sim::Simulation)
     sim.streaming isa TwoGrid ||
         throw(ArgumentError("随伴は streaming = TwoGrid() の計算でだけ使えます"))
-    isempty(sim.qw) || throw(ArgumentError("随伴は補間bounce-back(shape)に対応していません"))
     sim.moving_walls && throw(ArgumentError("随伴は動く壁に対応していません"))
     has_sponge(sim.collision) && throw(ArgumentError("随伴はスポンジ層(sponge)に対応していません"))
     _check_adjoint_collision(base_collision(sim.collision))
@@ -831,10 +1092,39 @@ function _check_objective(obj::FlowRate, sim::Simulation{D}) where {D}
     1 <= obj.direction <= D || throw(ArgumentError("FlowRate の方向は 1 から $D の範囲で指定してください"))
     return nothing
 end
+function _check_objective(obj::BrinkmanForce, sim::Simulation{D}) where {D}
+    1 <= obj.direction <= D || throw(ArgumentError("BrinkmanForce の方向は 1 から $D の範囲で指定してください"))
+    return nothing
+end
 function _check_objective(obj::LinearObjective, sim::Simulation{D,Q}) where {D,Q}
     size(obj.weights) == (size(sim.flags)..., Q) || throw(ArgumentError(
         "LinearObjective の weights の大きさ $(size(obj.weights)) が (格子寸法..., Q) と一致しません"))
     return nothing
+end
+function _check_objective(obj::InterpolatedWallForce, sim::Simulation{D,Q}) where {D,Q}
+    isempty(sim.qw) && throw(ArgumentError(
+        "InterpolatedWallForce は補間bounce-back(shape)の計算でだけ使えます"))
+    size(obj.qw) == size(sim.qw) && size(obj.body) == size(sim.flags) || throw(ArgumentError(
+        "InterpolatedWallForce の大きさが計算と一致しません"))
+    1 <= obj.direction <= D || throw(ArgumentError("direction は 1 から $D の範囲で指定してください"))
+    return nothing
+end
+
+# 目的関数が使う壁までの距離が、流れの計算に使う距離と同じかを確かめる。
+_check_wall_distance(obj::AbstractObjective, qw) = nothing
+_check_wall_distance(obj::InterpolatedWallForce, qw) = obj.qw == qw || throw(ArgumentError(
+    "目的関数の壁までの距離が、流れの計算に使う距離と違います。wall_force_objective に同じ " *
+    "wall_distance を渡してください"))
+
+# 補間bounce-backの壁までの距離。差し替えるなら `sim.qw` と同じ形で、値は (0, 1]。
+function _wall_distance_array(sim::Simulation{D,Q,T}, wall_distance) where {D,Q,T}
+    wall_distance === nothing && return Array(sim.qw)
+    isempty(sim.qw) && throw(ArgumentError("wall_distance は補間bounce-back(shape)の計算でだけ指定できます"))
+    size(wall_distance) == size(sim.qw) || throw(ArgumentError(
+        "wall_distance の大きさ $(size(wall_distance)) が (格子寸法..., Q) = $(size(sim.qw)) と一致しません"))
+    all(d -> isfinite(d) && 0 < d <= 1, wall_distance) || throw(ArgumentError(
+        "wall_distance(壁までの距離)は 0 < d ≤ 1 の範囲で指定してください"))
+    return Array{T}(wall_distance)
 end
 
 # 多孔質の節点では速度の求め方が変わるので、それを知っている目的関数だけを通す。
@@ -881,9 +1171,12 @@ function _parameters(sim::Simulation{D,Q,T}, collision, force, brinkman) where {
 end
 
 # 1ステップ。開境界のカーネルは固体節点に書かないので、`fnew` はゼロで埋めた配列を渡す。
-function _forward_step!(fnew::Array{T}, f::Array{T}, sim::Simulation, op, F) where {T}
+function _forward_step!(fnew::Array{T}, f::Array{T}, sim::Simulation, op, F, qw = sim.qw) where {T}
     kernel! = stream_collide_kernel!(sim.backend)
-    if sim.open_boundaries
+    if !isempty(qw)
+        stream_collide_interpolated_kernel!(sim.backend)(fnew, f, sim.flags, sim.ρ, sim.u, qw, sim.lattice,
+                                                         op, F; ndrange = size(sim.flags))
+    elseif sim.open_boundaries
         kernel!(fnew, f, sim.flags, sim.ρ, sim.u, sim.lattice, op, F, OpenBoundaries();
                 ndrange = size(sim.flags))
     else
@@ -914,35 +1207,40 @@ end
 function objective_value(sim::Simulation, obj::AbstractObjective)
     _check_adjoint(sim)
     _check_objective(obj, sim, sim.collision)
+    _check_wall_distance(obj, Array(sim.qw))
     return _objective(obj, _state(sim), sim.flags, sim.lattice, sim.force, sim.collision)
 end
 
 """
     forward_objective(sim, objective, nsteps; time = :final, initial = 現在の状態,
-                      collision = sim.collision, force = sim.force, brinkman = sim の逆透過率)
+                      collision = sim.collision, force = sim.force, brinkman = sim の逆透過率,
+                      wall_distance = sim.qw)
 
 `nsteps` ステップ進めたときの目的関数の値。`sim` は書き換えない(自前の配列で進める)。
 
 `initial`(`(格子寸法..., Q)` の衝突後の分布)、`collision`、`force`、`brinkman`(節点ごとの逆透過率。
-`Simulation` の `brinkman` と同じ形)を差し替えて評価できるので、[`adjoint_gradient`](@ref) の勾配を
+`Simulation` の `brinkman` と同じ形)、`wall_distance`(補間bounce-backの壁までの距離。`sim.qw` と
+同じ形で、値は `0 < d ≤ 1`。固体節点の配置は変えない)を差し替えて評価できるので、[`adjoint_gradient`](@ref) の勾配を
 差分で確かめるのに使う([`gradient_check`](@ref))。`time` は [`adjoint_gradient`](@ref) と同じ。
 """
 function forward_objective(sim::Simulation, obj::AbstractObjective, nsteps::Integer;
                            time::Symbol = :final, initial = nothing,
                            collision::AbstractCollision = sim.collision, force = sim.force,
-                           brinkman = nothing)
+                           brinkman = nothing, wall_distance = nothing)
     _check_adjoint(sim)
     nsteps >= 0 || throw(ArgumentError("ステップ数は0以上にしてください: $nsteps"))
     op, F = _parameters(sim, collision, force, brinkman)
     _check_objective(obj, sim, op)
-    return _forward_objective(sim, obj, Int(nsteps), time, _initial_state(sim, initial), op, F)
+    qw = _wall_distance_array(sim, wall_distance)
+    _check_wall_distance(obj, qw)
+    return _forward_objective(sim, obj, Int(nsteps), time, _initial_state(sim, initial), op, F, qw)
 end
 
-function _forward_objective(sim::Simulation, obj, nsteps::Int, time::Symbol, f::Array, op, F)
+function _forward_objective(sim::Simulation, obj, nsteps::Int, time::Symbol, f::Array, op, F, qw)
     fnew = zero(f)
     J = _time_weight(time, 0, nsteps) * _objective(obj, f, sim.flags, sim.lattice, F, op)
     for n in 1:nsteps
-        _forward_step!(fnew, f, sim, op, F)
+        _forward_step!(fnew, f, sim, op, F, qw)
         f, fnew = fnew, f
         a = _time_weight(time, n, nsteps)
         a == 0 || (J += a * _objective(obj, f, sim.flags, sim.lattice, F, op))
@@ -956,7 +1254,7 @@ end
 
 """
     AdjointWorkspace(sim; collision = sim.collision, force = sim.force, brinkman = sim の逆透過率,
-                     vjp = default_vjp(collision))
+                     wall_distance = sim.qw, vjp = default_vjp(collision))
 
 随伴sweepの作業配列。
 
@@ -964,6 +1262,8 @@ end
 - `relaxation_field`: 節点ごとの緩和率についての感度の累積(`(格子寸法..., 緩和率の数)`)
 - `force_field`: 節点ごとの外力についての感度の累積(`(格子寸法..., D)`)
 - `brinkman_field`: 節点ごとの逆透過率についての感度の累積(格子寸法。多孔度の無い計算では長さ0)
+- `wall_distance_field`: リンクごとの壁までの距離 `qw[I, q]` についての感度の累積(`(格子寸法..., Q)`。
+  補間bounce-backでない計算では長さ0)
 
 [`adjoint_step!`](@ref) で1ステップずつ逆向きに進める。
 """
@@ -974,7 +1274,7 @@ mutable struct AdjointWorkspace{T,D,L<:AbstractLattice{D},C<:AbstractCollision,V
     const force::SVector{D,T}
     const vjp::V
     const backend::B
-    ## 順方向のカーネルと同じ壁の扱い(`StaticWalls()` か `OpenBoundaries()`)
+    ## 順方向のカーネルと同じ壁の扱い(`StaticWalls()`、`OpenBoundaries()`、`InterpolatedAdjoint`)
     const walls::W
     const flags::Array{UInt8,D}
     ## 開境界の節点に与えた密度と速度(`sim.ρ`、`sim.u`)
@@ -988,21 +1288,25 @@ mutable struct AdjointWorkspace{T,D,L<:AbstractLattice{D},C<:AbstractCollision,V
     const relaxation_field::A
     const force_field::A
     const brinkman_field::Array{T,D}
+    ## 補間bounce-backの壁までの距離と、それについての感度(使わないときは長さ0)
+    const qw::A
+    const wall_distance_field::A
 end
 
 function AdjointWorkspace(sim::Simulation{D,Q,T}; collision::AbstractCollision = sim.collision,
-                          force = sim.force, brinkman = nothing,
+                          force = sim.force, brinkman = nothing, wall_distance = nothing,
                           vjp::AbstractVJP = default_vjp(collision)) where {D,Q,T}
     _check_adjoint(sim)
     op, F = _parameters(sim, collision, force, brinkman)
     _check_vjp(vjp, op)
     sz = size(sim.flags)
     P = length(relaxation_rates(op))
-    walls = sim.open_boundaries ? OpenBoundaries() : StaticWalls()
+    qw = _wall_distance_array(sim, wall_distance)
+    walls = !isempty(qw) ? InterpolatedAdjoint(qw) : sim.open_boundaries ? OpenBoundaries() : StaticWalls()
     gα = zeros(T, op isa Brinkman ? sz : ntuple(_ -> 0, Val(D)))
     return AdjointWorkspace(sim.lattice, op, F, vjp, sim.backend, walls, sim.flags, sim.ρ, sim.u,
                             zeros(T, sz..., Q), zeros(T, sz..., Q), zeros(T, sz..., Q),
-                            zeros(T, sz..., P), zeros(T, sz..., D), gα)
+                            zeros(T, sz..., P), zeros(T, sz..., D), gα, qw, zeros(T, size(qw)))
 end
 
 # 衝突の転置: `ws.λ` に掛けて `ws.μ` に書き、パラメータの感度を足し込む。
@@ -1027,6 +1331,8 @@ end
 随伴を1ステップ逆向きに進める: `λ ← Pᵀ C'(P f)ᵀ λ`。`f` は、順方向でそのステップの入力だった
 状態(衝突後の分布、`(格子寸法..., Q)` 以上の大きさの `Array`)。緩和率、外力、逆透過率についての
 感度 `(∂C/∂θ)ᵀ λ` を `ws.relaxation_field`、`ws.force_field`、`ws.brinkman_field` に足し込む。
+補間bounce-backの計算では、壁までの距離についての感度 `(∂P/∂qw)ᵀ C'ᵀ λ` を `ws.wall_distance_field` に
+足し込む。
 
 目的関数の寄与 `∂J/∂f` は含まないので、呼び出し側が `ws.λ` に足す。
 """
@@ -1034,10 +1340,24 @@ function adjoint_step!(ws::AdjointWorkspace{T}, f::Array{T}) where {T}
     all(size(f) .>= size(ws.λ)) ||
         throw(ArgumentError("f の大きさ $(size(f)) が随伴変数の大きさ $(size(ws.λ)) より小さい"))
     _adjoint_collide!(ws, f)
-    adjoint_stream_kernel!(ws.backend)(ws.λnext, ws.μ, ws.flags, ws.lattice; ndrange = size(ws.flags))
+    if ws.walls isa InterpolatedAdjoint
+        _adjoint_wall_distance!(ws, f)
+        adjoint_stream_interpolated_kernel!(ws.backend)(ws.λnext, ws.μ, ws.flags, ws.qw, ws.lattice;
+                                                        ndrange = size(ws.flags))
+    else
+        adjoint_stream_kernel!(ws.backend)(ws.λnext, ws.μ, ws.flags, ws.lattice; ndrange = size(ws.flags))
+    end
     KA.synchronize(ws.backend)
     ws.λ, ws.λnext = ws.λnext, ws.λ
     return ws
+end
+
+# 壁までの距離についての感度を足し込む(`ws.μ` は衝突の転置を掛けたあと)。
+function _adjoint_wall_distance!(ws::AdjointWorkspace{T}, f::Array{T}) where {T}
+    adjoint_wall_distance_kernel!(ws.backend)(ws.wall_distance_field, ws.μ, f, ws.flags, ws.qw, ws.lattice;
+                                              ndrange = size(ws.flags))
+    KA.synchronize(ws.backend)
+    return nothing
 end
 
 _sum_components(A::Array{T}, ::Val{N}) where {T,N} =
@@ -1049,13 +1369,13 @@ function _sensitivities(ws::AdjointWorkspace{T,D}, dF::SVector{D,Float64}) where
     force = SVector{D,Float64}(_sum_components(ws.force_field, Val(D))) + dF
     return (; force, force_field = ws.force_field, relaxation, relaxation_field = ws.relaxation_field,
             viscosity = Float64(viscosity_gradient(ws.collision, relaxation)),
-            brinkman_field = ws.brinkman_field)
+            brinkman_field = ws.brinkman_field, wall_distance_field = ws.wall_distance_field)
 end
 
 """
     adjoint_gradient(sim, objective, nsteps; time = :final, vjp = default_vjp(collision),
                      initial = 現在の状態, collision = sim.collision, force = sim.force,
-                     brinkman = sim の逆透過率)
+                     brinkman = sim の逆透過率, wall_distance = sim.qw)
 
 `sim` の現在の状態から `nsteps` ステップ進めたときの目的関数 `J` と、その勾配を離散随伴で求める。
 `sim` は書き換えない。
@@ -1074,6 +1394,9 @@ end
 - `viscosity`: 動粘性係数 `ν` についての勾配([`viscosity_gradient`](@ref))
 - `brinkman_field`: 節点ごとの逆透過率 `α` についての勾配(格子寸法)。目的関数の `α` への陽な依存も
   含む。多孔度(`brinkman`)の無い計算では長さ0の配列
+- `wall_distance_field`: 補間bounce-back(`shape`)の、リンクごとの壁までの距離 `qw[I, q]` についての
+  勾配(`(格子寸法..., Q)`)。固体節点の配置は固定したまま距離だけを動かしたときのもので、目的関数の
+  `qw` への陽な依存([`InterpolatedWallForce`](@ref))も含む。補間bounce-backでない計算では長さ0の配列
 
 パラメータについての勾配は、初期状態 `f^0` を固定したときのもの(`Simulation` の構築は
 外力と緩和率に応じて `f^0` を変えるが、その分は含まない)。
@@ -1088,11 +1411,12 @@ end
 function adjoint_gradient(sim::Simulation{D,Q,T}, obj::AbstractObjective, nsteps::Integer;
                           time::Symbol = :final, initial = nothing,
                           collision::AbstractCollision = sim.collision, force = sim.force,
-                          brinkman = nothing,
+                          brinkman = nothing, wall_distance = nothing,
                           vjp::AbstractVJP = default_vjp(collision)) where {D,Q,T}
     nsteps >= 0 || throw(ArgumentError("ステップ数は0以上にしてください: $nsteps"))
-    ws = AdjointWorkspace(sim; vjp, collision, force, brinkman)
+    ws = AdjointWorkspace(sim; vjp, collision, force, brinkman, wall_distance)
     _check_objective(obj, sim, ws.collision)
+    _check_wall_distance(obj, ws.qw)
     N = Int(nsteps)
     _time_weight(time, 0, N)
     return _adjoint_gradient(ws, sim, obj, N, time, _initial_state(sim, initial))
@@ -1106,19 +1430,22 @@ function _adjoint_gradient(ws::AdjointWorkspace{T,D}, sim::Simulation, obj, N::I
     states[1] = f0
     J = 0.0
     for n in 1:N
-        states[n+1] = _forward_step!(zero(f0), states[n], sim, op, F)
+        states[n+1] = _forward_step!(zero(f0), states[n], sim, op, F, ws.qw)
         a = _time_weight(time, n, N)
         a == 0 || (J += a * _objective(obj, states[n+1], flags, lat, F, op))
     end
     N == 0 && (J = _objective(obj, f0, flags, lat, F, op))
     ## 逆方向: λ^N = a_N ∂j/∂f(f^N)、λ^n = Pᵀ C'ᵀ λ^{n+1} + a_n ∂j/∂f(f^n)
-    gα = ws.brinkman_field
-    dF = _add_objective_gradient!(ws.λ, gα, obj, states[N+1], flags, lat, F, op,
-                                  N == 0 ? 1.0 : _time_weight(time, N, N))
+    gα, gq = ws.brinkman_field, ws.wall_distance_field
+    aN = N == 0 ? 1.0 : _time_weight(time, N, N)
+    dF = _add_objective_gradient!(ws.λ, gα, obj, states[N+1], flags, lat, F, op, aN)
+    _add_objective_wall_gradient!(gq, obj, states[N+1], flags, lat, aN)
     for n in N-1:-1:0
         adjoint_step!(ws, states[n+1])
         a = _time_weight(time, n, N)
-        a == 0 || (dF += _add_objective_gradient!(ws.λ, gα, obj, states[n+1], flags, lat, F, op, a))
+        a == 0 && continue
+        dF += _add_objective_gradient!(ws.λ, gα, obj, states[n+1], flags, lat, F, op, a)
+        _add_objective_wall_gradient!(gq, obj, states[n+1], flags, lat, a)
     end
     return (; value = J, initial = ws.λ, _sensitivities(ws, dF)...)
 end
@@ -1219,7 +1546,9 @@ _maxdiff(A, B) = mapreduce((a, b) -> abs(a - b), max, A, B; init = zero(eltype(A
   勾配は「全質量を固定したときの定常状態」の勾配になる。流体が壁で分かれていれば、質量は
   連結成分ごとに保存するので、平均も連結成分ごとに引く。密度を与える境界(`density_bc`)につながる
   成分では、境界から質量が出入りしてこの固有値が無いので、平均を引かない。速度を与える境界にしか
-  つながらない成分は、密度の基準が決まらないので扱えない(`ArgumentError`)。
+  つながらない成分は、密度の基準が決まらないので扱えない(`ArgumentError`)。補間bounce-back
+  (`shape`)の計算は質量を厳密には保存しないので、すべての流体が密度を与える境界につながっている
+  必要がある(そうでなければ `ArgumentError`)。
 - 固有値 -1: 節点の偶奇で符号を変えた運動量 `Σ (-1)^{i+n} ρu_x` は、streaming と halfway
   bounce-back で保存する(格子ボルツマン法の staggered invariant)。この成分は反復で符号を
   変えるだけで減衰しないので、`check` 回ごとに続けた2回の反復の平均を取って落とす
@@ -1232,7 +1561,8 @@ _maxdiff(A, B) = mapreduce((a, b) -> abs(a - b), max, A, B; init = zero(eltype(A
 反復の収束の速さは順方向の定常状態への収束と同じ(反復の行列が順方向のヤコビアンの転置)。
 
 戻り値は [`adjoint_gradient`](@ref) の `force`、`force_field`、`relaxation`、`relaxation_field`、
-`viscosity`、`brinkman_field`、`value` に加えて
+`viscosity`、`brinkman_field`、`wall_distance_field`、`value` に加えて(壁までの距離は `sim.qw` を使う。
+差し替えるときは `sim.qw` を書き換えてから定常状態を求め直す)
 
 - `adjoint`: 随伴変数 `λ`
 - `iterations`、`converged`、`residual`: 反復回数、収束したか、最後の反復での相対変化
@@ -1245,6 +1575,7 @@ function steady_adjoint(sim::Simulation{D,Q,T}, obj::AbstractObjective; tol::Rea
     check >= 1 || throw(ArgumentError("check は1以上にしてください: $check"))
     ws = AdjointWorkspace(sim; vjp)
     _check_objective(obj, sim, ws.collision)
+    _check_wall_distance(obj, ws.qw)
     if initial !== nothing
         size(initial) == size(ws.λ) || throw(ArgumentError(
             "initial の大きさ $(size(initial)) が (格子寸法..., Q) と一致しません"))
@@ -1257,12 +1588,16 @@ end
 function _steady_adjoint(ws::AdjointWorkspace{T,D}, sim::Simulation, obj, tol::Float64, maxiter::Int,
                          check::Int, f::Array{T}, warm::Bool) where {T,D}
     lat, flags, op, F = ws.lattice, ws.flags, ws.collision, ws.force
-    forward_residual = Float64(_maxdiff(_forward_step!(zero(f), f, sim, op, F), f))
+    forward_residual = Float64(_maxdiff(_forward_step!(zero(f), f, sim, op, F, ws.qw), f))
     g = zeros(T, size(f))
     dF = _add_objective_gradient!(g, ws.brinkman_field, obj, f, flags, lat, F, op, 1.0)
     ## 目的関数の逆透過率への陽な依存。反復のあとで感度に足す
     explicit = copy(ws.brinkman_field)
     labels, ncomponents = _closed_components(flags, lat)
+    ## 補間bounce-backは質量を厳密には保存しないので、一様な λ を引く扱いが成り立たない
+    ws.walls isa InterpolatedAdjoint && any(!=(0), labels) && throw(ArgumentError(
+        "steady_adjoint は、補間bounce-back(shape)の計算では、密度を与える境界(density_bc)に" *
+        "つながらない流体の領域を扱えません"))
     warm || (ws.λ .= g)
     _remove_mean!(ws.λ, labels, ncomponents)
     previous = copy(ws.λ)
@@ -1287,7 +1622,10 @@ function _steady_adjoint(ws::AdjointWorkspace{T,D}, sim::Simulation, obj, tol::F
     fill!(ws.relaxation_field, zero(T))
     fill!(ws.force_field, zero(T))
     fill!(ws.brinkman_field, zero(T))
+    fill!(ws.wall_distance_field, zero(T))
     _adjoint_collide!(ws, f)
+    ws.walls isa InterpolatedAdjoint && _adjoint_wall_distance!(ws, f)
+    _add_objective_wall_gradient!(ws.wall_distance_field, obj, f, flags, lat, 1.0)
     ws.brinkman_field .+= explicit
     isfinite(residual) || iterations == 0 || throw(ErrorException("随伴の反復が発散しました($iterations 反復)"))
     return (; value = _objective(obj, f, flags, lat, F, op), _sensitivities(ws, dF)..., adjoint = ws.λ,

@@ -27,7 +27,7 @@ export AnalyticVJP, EnzymeVJP, collision_vjp, relaxation_rates, viscosity_gradie
 export KineticEnergy, FlowRate, LinearObjective, wall_force_objective, objective_value
 export forward_objective, adjoint_gradient, steady_adjoint, AdjointWorkspace, adjoint_step!
 export Brinkman, BrinkmanNode, inverse_permeability, set_inverse_permeability!
-export BrinkmanDissipation, pressure_objective
+export BrinkmanDissipation, BrinkmanForce, InterpolatedWallForce, pressure_objective
 export heaviside_projection, heaviside_projection_derivative
 export brinkman_interpolation, brinkman_interpolation_derivative
 export DensityFilter, filter_density, filter_density_transpose
@@ -54,6 +54,7 @@ include("geometry/sdf.jl")
 include("geometry/stl.jl")
 include("geometry/cad.jl")
 include("geometry/links.jl")
+include("shape.jl")
 include("vtk.jl")
 
 end

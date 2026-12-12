@@ -18,6 +18,10 @@ export Simulation, step!, macroscopic!, density, velocity, issolid, wall_force, 
 export TwoGrid, EsotericPull
 export ScalarField, scalar, diffusivity
 export CPU
+export gradient_check, GradientCheck
+export AnalyticVJP, EnzymeVJP, collision_vjp, relaxation_rates, viscosity_gradient
+export KineticEnergy, FlowRate, LinearObjective, wall_force_objective, objective_value
+export forward_objective, adjoint_gradient, steady_adjoint, AdjointWorkspace, adjoint_step!
 
 include("lattices.jl")
 include("collision.jl")
@@ -27,6 +31,7 @@ include("esoteric.jl")
 include("geometry/grid.jl")
 include("simulation.jl")
 include("scalar.jl")
+include("adjoint.jl")
 include("geometry/sdf.jl")
 include("geometry/stl.jl")
 include("geometry/cad.jl")

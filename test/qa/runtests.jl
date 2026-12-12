@@ -6,6 +6,7 @@ using LatticeBoltzmann
 using LatticeBoltzmann: pull, moments, collide, with_precision, SVector, StaticWalls, MovingWalls
 using LatticeBoltzmann: esoteric_step!, OpenBoundaries, open_flag
 using LatticeBoltzmann: scalar_stream_collide!, scalar_macroscopic!
+using LatticeBoltzmann: adjoint_collide!, adjoint_stream!
 using Test
 using JET
 using Aqua
@@ -83,6 +84,44 @@ end
         @test_call scalar_macroscopic!(φ, g, φ₀, lat, I)
         scalar_macroscopic!(φ, g, φ₀, lat, I)
         @test (@allocated scalar_macroscopic!(φ, g, φ₀, lat, I)) == 0
+    end
+
+    # 随伴の節点演算(手書きのVJP)。Enzyme 版は本体のテスト(test/adjoint.jl)で調べる。
+    @testset "JET: 随伴の節点演算 $(nameof(typeof(lat))) $(nameof(typeof(op))) $T" for
+        lat in (D2Q9(), D3Q19(), D3Q27()), op in (BGK(τ = 0.8), TRT(τ = 0.8)), T in (Float32, Float64)
+
+        D, Q = spacedim(lat), nq(lat)
+        dims = ntuple(_ -> 4, D)
+        f = rand(T, dims..., Q) ./ 10
+        λ, μ = rand(T, dims..., Q), zeros(T, dims..., Q)
+        flags = zeros(UInt8, dims)
+        flags[1] = 0x01
+        opT = with_precision(T, op)
+        gω, gF = zeros(T, dims..., length(relaxation_rates(opT))), zeros(T, dims..., D)
+        F = SVector{D,T}(ntuple(d -> T(0.01) * d, D))
+        I = CartesianIndex(ntuple(_ -> 2, D))
+        vjp = AnalyticVJP()
+
+        @test_opt adjoint_collide!(μ, gω, gF, λ, f, flags, lat, opT, F, vjp, I)
+        @test_call adjoint_collide!(μ, gω, gF, λ, f, flags, lat, opT, F, vjp, I)
+        adjoint_collide!(μ, gω, gF, λ, f, flags, lat, opT, F, vjp, I)
+        @test (@allocated adjoint_collide!(μ, gω, gF, λ, f, flags, lat, opT, F, vjp, I)) == 0
+        @test_opt adjoint_stream!(λ, μ, flags, lat, I)
+        @test_call adjoint_stream!(λ, μ, flags, lat, I)
+        adjoint_stream!(λ, μ, flags, lat, I)
+        @test (@allocated adjoint_stream!(λ, μ, flags, lat, I)) == 0
+    end
+
+    @testset "随伴の1ステップのアロケーション" begin
+        allocated(ws, f) = (adjoint_step!(ws, f); @allocated adjoint_step!(ws, f))
+        for lat in (D2Q9(), D3Q19()), T in (Float32, Float64), collision in (BGK(ν = 0.1), TRT(ν = 0.1))
+            D = spacedim(lat)
+            sim = Simulation(lat, ntuple(_ -> 8, D); collision, T, solid = (I...) -> I[end] == 1,
+                             force = ntuple(d -> d == 1 ? 1e-5 : 0, D))
+            ws = AdjointWorkspace(sim)
+            ## 最初の数回は、カーネルの初回実行に伴うアロケーションが混ざることがある
+            @test minimum(allocated(ws, sim.f) for _ in 1:3) == 0
+        end
     end
 
     @testset "ScalarField の step! のアロケーション" begin

@@ -372,6 +372,41 @@ end
         @test shift < -0.05
     end
 
+    @testset "二相流 $(nameof(typeof(lat))) $collision 固体 = $walls" for
+        (lat, collision) in ((D2Q9(), :trt), (D2Q9(), :regularized), (D3Q19(), :trt), (D3Q27(), :bgk)),
+        walls in (false, true)
+
+        ## 密度比 1000 の滴が、重力と初期速度のある流体の中を動く。固体のある場合は床と天井がある
+        D = spacedim(lat)
+        dims = ntuple(d -> d == D ? 34 : 28, D)
+        runs = map((CPU(), GPU)) do backend
+            tp = TwoPhase(lat, dims; density = (1000, 1), viscosity = (0.05, 0.1), surface_tension = 2.0f-3,
+                          width = 4, mobility = 0.02, T = Float32, backend, collision,
+                          gravity = ntuple(d -> d == D ? -2.0f-6 : 0, D),
+                          force = ntuple(d -> d == D ? 2.0f-6 : 0, D),
+                          velocity = ntuple(d -> d == 1 ? 0.02f0 : 0, D),
+                          solid = walls ? (I...) -> I[end] == 1 || I[end] == 34 : nothing,
+                          phase = (I...) -> interface_profile(7 - sqrt(sum(abs2, I .- 14.5f0)), 4))
+            φ0 = scalar(tp)
+            step!(tp, 300)
+            tp, φ0
+        end
+        (cpu, φ0), (gpu, _) = runs
+        @test !(gpu.g isa Array)
+        @test cpu.phase.walls === gpu.phase.walls === Val(walls)
+        φc, φg = scalar(cpu), scalar(gpu)
+        uc, ug = velocity(cpu), velocity(gpu)
+        @test φg isa Array{Float32,D} && ug isa Array{Float32,D + 1}
+        @test all(isfinite, ug)
+        @test maximum(abs, φc .- φg) < PHASE_TOL
+        @test maximum(abs, uc .- ug) < 1.0f-5
+        pc, pg = pressure(cpu), pressure(gpu)
+        @test maximum(abs, pc .- pg) < 1.0f-3 * maximum(abs, pc)
+        ## 滴は動いていて、総量は保存している
+        @test maximum(abs, φg .- φ0) > 0.3
+        @test abs(sum(Float64, φg) / sum(Float64, φ0) - 1) < 1e-5
+    end
+
     @testset "Float64 を扱えないバックエンドではエラーになる" begin
         if BACKEND_NAME == "Metal"
             @test_throws Exception step!(Simulation(D2Q9(), (8, 8); collision = BGK(ν = 0.1),

@@ -20,6 +20,7 @@ export sponge_layer
 export TwoGrid, EsotericPull
 export ScalarField, scalar, diffusivity
 export PhaseField, mobility, interface_width, interface_profile
+export TwoPhase, pressure, surface_tension
 export CPU
 
 include("lattices.jl")
@@ -33,6 +34,7 @@ include("geometry/grid.jl")
 include("simulation.jl")
 include("scalar.jl")
 include("phasefield.jl")
+include("twophase.jl")
 include("geometry/sdf.jl")
 include("geometry/stl.jl")
 include("geometry/cad.jl")

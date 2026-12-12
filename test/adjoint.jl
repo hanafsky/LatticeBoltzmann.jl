@@ -15,6 +15,21 @@ end
 pseudo(seed, dims...) =
     reshape([2 * mod(sin(seed + 12.9898 * k) * 43758.5453, 1) - 1 for k in 1:prod(dims)], dims)
 
+# VJP のアロケーション。戻り値のタプルを呼び出し側に返すと、Julia 1.10 では計測の側で箱詰めされて
+# 数えられてしまうので、型の確定した関数の中で繰り返してスカラーにまとめる。
+function vjp_loop(vjp, op, fl, lat, F, λ, n)
+    s = zero(eltype(fl))
+    for _ in 1:n
+        λin, gω, gF = collision_vjp(vjp, op, fl, lat, F, λ)
+        s += λin[1] + gω[1] + gF[1]
+    end
+    return s
+end
+function vjp_allocated(vjp::V, op::O, fl::A, lat::L, F::S, λ::A) where {V,O,A,L,S}
+    vjp_loop(vjp, op, fl, lat, F, λ, 1)
+    return @allocated vjp_loop(vjp, op, fl, lat, F, λ, 100)
+end
+
 # 緩和率を差し替えた演算子。
 with_rates(op, rates) = typeof(op)(rates...)
 
@@ -107,7 +122,6 @@ end
         end
         ## 型が保たれ、アロケーションが無い
         fl, F, λ = local_state(lat, 1)
-        vjp_allocated(args...) = @allocated collision_vjp(args...)
         vjp_allocated(AnalyticVJP(), op, fl, lat, F, λ)
         @test vjp_allocated(AnalyticVJP(), op, fl, lat, F, λ) == 0
         op32 = LatticeBoltzmann.with_precision(Float32, op)
@@ -349,7 +363,6 @@ end
             ## 型が確定していて、アロケーションが無い
             fl, F, λ = local_state(lat, 1)
             @test (@inferred collision_vjp(EnzymeVJP(), op, fl, lat, F, λ)) isa Tuple
-            vjp_allocated(args...) = @allocated collision_vjp(args...)
             vjp_allocated(EnzymeVJP(), op, fl, lat, F, λ)
             @test vjp_allocated(EnzymeVJP(), op, fl, lat, F, λ) == 0
         end

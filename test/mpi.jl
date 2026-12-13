@@ -70,8 +70,9 @@ include(joinpath(@__DIR__, "mpi", "cases.jl"))
     @testset "step! のアロケーション $(nameof(typeof(streaming)))" for streaming in (TwoGrid(), EsotericPull())
         dsim = DistributedSimulation(D3Q19(), (6, 5, 4); comm = LocalExchange(), halo = :all,
                                      collision = TRT(ν = 0.05), streaming, solid = (I...) -> I[end] == 1)
-        allocated(dsim, n) = (step!(dsim, n); @allocated step!(dsim, n))
-        allocated(dsim, 3)
+        ## Warm up, then take the minimum of a few measurements: the kernel launches allocate lazily
+        ## at calls that depend on timing (see `min_allocated` in test/qa/runtests.jl)
+        allocated(dsim, n) = (step!(dsim, n); step!(dsim, n); minimum(@allocated(step!(dsim, n)) for _ in 1:5))
         ## Julia 1.10 ではカーネルの起動に小さなアロケーションが残る(本体の step! のゼロアロケーションも
         ## QA(Julia 1.12)でだけ調べている)ので、新しい Julia でだけ調べる
         if VERSION >= v"1.11"

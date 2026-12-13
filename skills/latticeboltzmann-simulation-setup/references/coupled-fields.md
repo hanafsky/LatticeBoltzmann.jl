@@ -120,6 +120,56 @@ end
 - Not with open boundaries or the adjoint. A linear friction `-γ ρ u` is `brinkman = γ` (`0 ≤ γ < 2`).
 - Validation (Kolmogorov flow, second order; bitwise checks): `scripts/29_force_field_validation.jl`.
 
+## Poisson equation (electric potential)
+
+`PoissonSolver` solves `-ε ∇²ψ = f` on the nodes of the flow (same solid nodes, halfway walls,
+periodic edges, lattice units). Conjugate gradients with a Jacobi preconditioner, KernelAbstractions
+kernels (GPU as is), no allocation per solve on the CPU.
+
+```julia
+nx, ny = 64, 34
+wall(i, j) = j == 1 || j == ny
+sim = Simulation(D2Q9(), (nx, ny); collision = TRT(ν = 0.1), solid = wall,
+                 force = zeros(Float32, nx, ny, 2))
+cation = ScalarField(sim; κ = 0.05, initial = 1.0)
+anion = ScalarField(sim; κ = 0.05, initial = 1.0)
+poisson = PoissonSolver(sim; ε = 1.0, wall_flux = -1e-4)   # surface charge on the walls
+ψ, E = zeros(Float32, nx, ny), zeros(Float32, nx, ny, 2)
+for n in 1:100
+    ## (the ions only diffuse and follow the flow here: their electromigration is issue #105)
+    ρe = scalar(cation) .- scalar(anion)
+    stats = solve_poisson!(poisson, ψ, ρe)    # ψ on entry is the initial guess (warm start)
+    electric_field!(E, poisson, ψ)            # E = -∇ψ, shape (dims..., D)
+    set_force!(sim, ρe .* E)
+    step!(sim)
+    step!(cation, sim)
+    step!(anion, sim)
+end
+```
+
+- Forms: `PoissonSolver(dims; ε, T, backend, solid, wall_value, wall_flux, shape, grid)`,
+  `PoissonSolver(sim; ε, wall_value, wall_flux, interpolated)`, `PoissonSolver(field; ε, …)`.
+  `wall_value` / `wall_flux` are given as for `ScalarField` (function of the indices on solid nodes
+  returning `nothing` for none, array, or number). Change them with `set_wall_value!` / `set_wall_flux!`.
+- `wall_value`: fixed potential at the halfway wall (second order; a uniform `f` between flat walls
+  gives the exact parabola plus `f/(8ε)`). `wall_flux`: `j = -ε ∂ψ/∂n` into the fluid, the surface
+  charge. Solid nodes without either: zero flux (uncharged insulator).
+- `solve_poisson!(solver, ψ, f; tol, maxiter)` returns `(; iterations, residual, converged, background)`;
+  not converging is no error. Defaults `tol = 1e-10` (Float64), `1e-7` (Float32); the error of `ψ`
+  can be 100-1000 times `tol` when the walls carry most of the right side.
+- No fixed value in a connected part of the fluid (periodic box, only charged walls): the mean of the
+  source plus the wall fluxes over that part is removed (uniform neutralizing background, returned
+  as `background`; in the example above the wall charge alone gives a nonzero one) and
+  `ψ` has zero mean there. Two such parts: `ArgumentError`.
+- Curved walls: staircase walls make `ψ` first order and the field wrong by O(1) at nodes next to the wall.
+  `shape` (or a `Simulation` built with `shape`) uses the wall distances for `wall_value`: `ψ` second
+  order, the field first order next to the wall. `wall_flux` counts every staircase face with unit area
+  (total charge too large by about 4/π on a circle).
+- Iterations from scratch grow linearly with the size (about 3N in 2D, 4N in 3D for a box of side N
+  at `tol = 1e-10`); warm starts from the previous `ψ` save 25-75%. Uniform `ε` only, no MPI
+  (`DistributedSimulation` throws). A uniform applied field is not periodic as a potential: add it to the field array.
+- Validation and timings: `scripts/37_poisson.jl` in the repository; manual page "Poisson equation".
+
 ## PhaseField(界面の輸送、conservative Allen-Cahn)
 
 `φ = 0` と `φ = 1` が2つの相、界面は幅 `width` の tanh 形。初期値は `interface_profile(d, width)`

@@ -43,6 +43,7 @@ export TopologyDesign, filtered_density, physical_density, design_gradient
 export volume_fraction, volume_gradient
 export MMA, mma_update!, steady_state!, topology_optimize!
 export UnitConverter, to_lattice, to_physical, scalar_parameters
+export PoissonSolver, solve_poisson!, electric_field!
 
 include("lattices.jl")
 include("collision.jl")
@@ -70,6 +71,7 @@ include("geometry/links.jl")
 include("shape.jl")
 # 形状(geometry/)と多孔度(porosity.jl)の型を使うので、それらの後に読む
 include("distributed.jl")
+include("poisson.jl")
 include("vtk.jl")
 include("skills.jl")
 

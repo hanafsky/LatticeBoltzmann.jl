@@ -33,6 +33,7 @@ makedocs(;
             "Adjoint and optimization" => "manual/adjoint_optimization.md",
             "Physical units" => "manual/units.md",
             "Poisson equation" => "manual/poisson.md",
+            "Electrokinetics (Nernst–Planck–Poisson)" => "manual/electrokinetics.md",
         ],
         "API reference" => "api.md",
         # Kept on its own page: together with the API reference it went over the

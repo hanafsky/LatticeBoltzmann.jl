@@ -1,22 +1,22 @@
-# 分割実行(MPI、`DistributedSimulation`)
+# Distributed runs (MPI, `DistributedSimulation`)
 
-全体の格子を直交するブロックに分け、複数のプロセス(MPI のランク)で進める。各ランクは自分の
-ブロックに1層の halo を足した `Simulation` を持ち、各ステップの前に、面を横切る分布だけを隣の
-ランクと交換する。全体を1つの `Simulation` で進めた計算と**ビット単位で一致する**(`TwoGrid()` と
-`EsotericPull()` の両方。2、3、4、8 ランクで確かめた記録が notebooks/21 にある)。
+The global lattice is split into rectangular blocks, which several processes (MPI ranks) advance. Each rank holds a `Simulation` for its
+block plus one halo layer. Before each step, it exchanges with the neighbouring ranks only the distributions that cross a face.
+The result **matches bit for bit** a simulation that advances the whole lattice as one `Simulation` (for both `TwoGrid()` and
+`EsotericPull()`; notebooks/21 records checks with 2, 3, 4 and 8 ranks).
 
-## 有効にする
+## Enabling it
 
-MPI.jl は LatticeBoltzmann の依存ではない(弱い依存)。利用者の環境に MPI.jl を入れてもらい、
-`using MPI` するとパッケージ拡張 LatticeBoltzmannMPIExt が有効になる。読み込まれたかは
-`Base.get_extension(LatticeBoltzmann, :LatticeBoltzmannMPIExt) !== nothing` で確かめる。
+MPI.jl is not a dependency of LatticeBoltzmann (it is a weak dependency). Ask the user to install MPI.jl in their environment.
+`using MPI` then enables the package extension LatticeBoltzmannMPIExt. Check that it is loaded with
+`Base.get_extension(LatticeBoltzmann, :LatticeBoltzmannMPIExt) !== nothing`.
 
-## 作り方
+## Construction
 
-引数は `Simulation` とほぼ同じ。`solid`・`velocity`・`density`・`wall_velocity`・`sponge`・`velocity_bc`・
-`density_bc`・`brinkman` の関数は**全体の添字**で呼ばれる。配列で与えるなら全体の寸法の配列を各ランクに
-渡す。`shape` と `grid` も全体のもの(`grid` は節点数 `dims` の `Grid`、省略すると `Grid(dims)`)を
-そのまま渡す。窓の節点の座標は、全体の格子での座標から求める(原点と間隔によらず単一領域と同じ値)。
+The arguments are almost the same as for `Simulation`. The functions given to `solid`, `velocity`, `density`, `wall_velocity`, `sponge`, `velocity_bc`,
+`density_bc` and `brinkman` are called with **global indices**. If you give arrays, pass arrays of the global dims to every
+rank. Pass `shape` and `grid` for the whole domain as they are (`grid` is a `Grid` with `dims` nodes; if omitted, `Grid(dims)`).
+The coordinates of the nodes in a local window are computed from their coordinates in the global lattice (the same values as in a single domain, whatever the origin and spacing).
 
 ```julia
 # channel_mpi.jl
@@ -27,29 +27,29 @@ nx, ny = 256, 64
 wall(i, j) = j == 1 || j == ny
 dsim = DistributedSimulation(D2Q9(), (nx, ny); collision = TRT(ν = 0.05), force = (1e-6, 0),
                              solid = wall, T = Float32)
-step!(dsim, 1000)                 # すべてのランクで同じ回数呼ぶ
-u = gather(velocity, dsim)        # ランク 0 では全体の配列、他のランクでは nothing
+step!(dsim, 1000)                 # call the same number of times on every rank
+u = gather(velocity, dsim)        # the global array on rank 0, nothing on the other ranks
 ```
 
-起動は MPI.jl が同梱する `mpiexec` で行う。Julia の中で `MPI.mpiexec()` が返すコマンドを使う
-(ライブラリの検索パスなどの環境変数もそのコマンドに入っている)。1ランク1スレッドにする:
+Launch it with the `mpiexec` that MPI.jl provides. Use the command that `MPI.mpiexec()` returns inside Julia
+(it also carries environment variables such as the library search path). Use one thread per rank:
 
 ```julia
 using MPI
 run(`$(MPI.mpiexec()) -n 4 $(Base.julia_cmd()) -t 1 --project channel_mpi.jl`)
 ```
 
-主なキーワード引数:
+Main keyword arguments:
 
-| 引数 | 意味 |
+| Argument | Meaning |
 |---|---|
-| `comm` | 既定は `MPI.COMM_WORLD`(`using MPI` したとき)。`LocalExchange()` は1プロセスの中での交換 |
-| `procs` | 各軸の分割数のタプル。既定は `MPI.Dims_create`。積がランク数と一致すること |
-| `halo` | `:split`(既定。分割する軸だけ)か `:all`(すべての軸。分割数 1 の軸は自分自身と交換) |
+| `comm` | Default `MPI.COMM_WORLD` (after `using MPI`). `LocalExchange()` exchanges within one process |
+| `procs` | Tuple of the number of blocks along each axis. Default from `MPI.Dims_create`. The product must equal the number of ranks |
+| `halo` | `:split` (default; only the split axes) or `:all` (all axes; an axis with 1 block exchanges with itself) |
 
-`T`、`backend`、`streaming`、`force`、`nonequilibrium`、`interpolated` は `Simulation` と同じ。
+`T`, `backend`, `streaming`, `force`, `nonequilibrium` and `interpolated` are the same as for `Simulation`.
 
-開境界と形状のある例(scripts/07 の Schäfer-Turek 2D-1 を分割したもの。全体は notebooks/23):
+An example with open boundaries and a shape (the Schäfer-Turek 2D-1 case of scripts/07, distributed; the single-domain version is in notebooks/23):
 
 ```julia
 using MPI, LatticeBoltzmann
@@ -63,63 +63,63 @@ dsim = DistributedSimulation(D2Q9(), (nx, ny); collision = TRT(ν = 2umax / 3 * 
                              velocity_bc = (i, j) -> i == 1 && !wall(i, j) ? (prof(j), 0.0) : nothing,
                              density_bc = (i, j) -> i == nx && !wall(i, j) ? 1.0 : nothing)
 step!(dsim, 10_000)
-F = wall_force(dsim, (i, j) -> 14 <= i <= 28 && !wall(i, j))   # すべてのランクで呼ぶ。どのランクも同じ値
+F = wall_force(dsim, (i, j) -> 14 <= i <= 28 && !wall(i, j))   # call on every rank; every rank gets the same value
 ```
 
-## 結果の取り出し
+## Getting the results
 
-- `gather(velocity, dsim)`、`gather(density, dsim)`、`gather(issolid, dsim)`: ランク 0(`root`)に
-  全体の配列を集める。すべてのランクで呼ぶ。全体の要素数が MPI の上限(`typemax(Cint)`、約 21 億)を
-  超えると `ArgumentError`。
-- `local_field(velocity, dsim)`: このランクの内部(halo を除く)だけ。全体の添字での範囲は
-  `dsim.decomposition` の `lo` と `n`。大きな計算ではこちらでランクごとに書き出す。
-- `set_wall_velocity!(dsim, f)`: 壁の速度の入れ直し(`f` は全体の添字で呼ばれる)。すべてのランクで呼ぶ。
+- `gather(velocity, dsim)`, `gather(density, dsim)`, `gather(issolid, dsim)`: collect the global array on rank 0 (`root`).
+  Call them on every rank. If the total number of elements exceeds the MPI limit (`typemax(Cint)`, about 2.1 billion),
+  they throw an `ArgumentError`.
+- `local_field(velocity, dsim)`: only the interior of this rank (without the halo). Its range in global indices is
+  `lo` and `n` of `dsim.decomposition`. For large simulations, use this to write the output rank by rank.
+- `set_wall_velocity!(dsim, f)`: replace the wall velocity (`f` is called with global indices). Call it on every rank.
 - `set_force!(dsim, F)`: replace the body force. A per-node force (at construction or here) is a function of
   the global indices or an array of the global shape `(dims..., D)`. Call it on every rank.
-- `set_inverse_permeability!(dsim, α)`: 逆透過率の入れ直し(数、全体の添字の関数、全体の寸法の配列)。
-  すべてのランクで呼ぶ。範囲外の値があれば、どのランクも書き換えずに例外になる。
-- `wall_force(dsim, body)`: 物体にかかる力。`body` は全体の寸法の `Bool` 配列か全体の添字の関数。
-  すべてのランクで呼び、どのランクも同じ値を受け取る(各ランクの内部の流体節点の和を MPI の Allreduce で足す)。
-  和の順が変わるので単一領域の値とは丸め誤差だけ違う(倍精度の相対差で 1e-15 程度。notebooks/23)。
-  先に halo を交換するので、呼んでも次の `step!` の結果は変わらない。単一領域と同じく `TwoGrid()` で
-  壁が静止している計算だけ。
+- `set_inverse_permeability!(dsim, α)`: replace the inverse permeability (a number, a function of the global indices, or an array of the global dims).
+  Call it on every rank. If any value is out of range, no rank changes anything and an exception is thrown.
+- `wall_force(dsim, body)`: the force on the body. `body` is a `Bool` array of the global dims or a function of the global indices.
+  Call it on every rank; every rank receives the same value (the sums over the interior fluid nodes of each rank are added with MPI Allreduce).
+  The order of summation changes, so it differs from the single-domain value by rounding error only (relative difference of about 1e-15 in double precision; notebooks/23).
+  It exchanges the halo first, so calling it does not change the result of the next `step!`. As in a single domain, it is only available
+  with `TwoGrid()` and stationary walls.
 
-## MPI なしで確かめる
+## Checking without MPI
 
-`comm = LocalExchange()` と `halo = :all` にすると、全体を1ブロックのまま、周期の折り返しを halo の
-交換(自分自身との交換)で置き換えた計算になる。MPI が無くても走り、`gather` は全体の配列を返す。
-新しい設定で分割が効くかを、まずこれで単一領域と比べる(scripts/distributed_local_exchange.jl)。
+With `comm = LocalExchange()` and `halo = :all`, the whole lattice stays one block, and the periodic wrap-around is replaced by a halo
+exchange (an exchange with itself). This runs without MPI, and `gather` returns the global array.
+For a new setup, first compare this with a single domain to check that the decomposition works (scripts/distributed_local_exchange.jl).
 
-## 使えるもの、使えないもの
+## Supported and not supported
 
-使える: `TwoGrid()` と `EsotericPull()`、静止壁と動く壁(halfway bounce-back)、一様な `force` と per-node `force`(global indices)、
-`sponge`、開境界(`velocity_bc` / `density_bc`)、`brinkman`、SDF の形状(`Sphere`、`Box`、`Cylinder`
-などとその合成)と補間 bounce-back、`wall_force`、`BGK`・`TRT`・`Regularized`・`RecursiveRegularized`・
-`CentralMoment`・`Cumulant`、`Smagorinsky`、CPU。場はどれも単一領域とビット一致する(2D と 3D、
-分割する軸が開境界に垂直でも平行でも。2〜4 ランクで確かめた記録が notebooks/23)。
+Supported: `TwoGrid()` and `EsotericPull()`, stationary and moving walls (halfway bounce-back), a uniform `force` and a per-node `force` (global indices),
+`sponge`, open boundaries (`velocity_bc` / `density_bc`), `brinkman`, SDF shapes (`Sphere`, `Box`, `Cylinder`
+and others, and their combinations) with interpolated bounce-back, `wall_force`, `BGK`, `TRT`, `Regularized`, `RecursiveRegularized`,
+`CentralMoment`, `Cumulant`, `Smagorinsky`, CPU. All fields match a single domain bit for bit (2D and 3D,
+whether the split axis is normal or parallel to the open boundary; notebooks/23 records checks with 2–4 ranks).
 
-開境界の置き方の制約(法線が決まること、外側が流体でないこと、外力と併用しないこと)は単一領域と
-同じ。違反は、その節点を内部に持つランクで `ArgumentError` になり、すべてのランクで例外になる。
-メッセージの節点の添字はそのランクの窓の添字(halo を含む)。開境界の安定限界の警告は、各ランクが
-自分の内部の節点だけで判定する(単一領域より出にくいことがある)。
+The placement constraints for open boundaries (a well-defined normal, no fluid outside, no body force) are the same as in a
+single domain. A violation throws an `ArgumentError` on the rank that holds that node in its interior, and an exception on all ranks.
+The node indices in the message are indices in that rank's window (including the halo). The stability-limit warning for open boundaries
+is decided by each rank from its own interior nodes only (so it can appear less often than in a single domain).
 
-`ArgumentError` になる:
+These throw an `ArgumentError`:
 
-- `WALE`(隣の節点の速度の交換が要る)
-- メッシュと CAD の形状(`TriangleMesh`、`read_geometry`。ボクセル化を窓ごとに組めない)
-- ほかの上に挙げていない引数
-- MPI での実行で CPU 以外のバックエンド(GPU は未対応)
+- `WALE` (it needs an exchange of the velocities of neighbouring nodes)
+- Mesh and CAD shapes (`TriangleMesh`, `read_geometry`; the voxelization cannot be built window by window)
+- Any other argument not listed above
+- A backend other than CPU when running with MPI (GPU is not supported)
 
-## 速さの目安
+## Rough speed
 
-Apple M2、1ランク1スレッド、Float32、TRT、全体の格子を固定してランク数を変えた記録(notebooks/21)。
-同じマシンで他の計算が走っている負荷のある状態(ロードアベレージ 7〜8)での目安で、2回の計測の範囲:
+Records on an Apple M2, one thread per rank, Float32, TRT, with a fixed global lattice and a varying number of ranks (notebooks/21).
+These are rough numbers under load, with other computations running on the same machine (load average 7–8); the range over two measurements:
 
-| 格子 | 1 ランク | 2 ランク | 4 ランク |
+| Lattice | 1 rank | 2 ranks | 4 ranks |
 |---|---|---|---|
-| D2Q9 1024² | 58〜70 MLUPS | 112〜154 | 169〜178 |
-| D3Q19 128³ | 25〜26 MLUPS | 19 | 34 |
+| D2Q9 1024² | 58–70 MLUPS | 112–154 | 169–178 |
+| D3Q19 128³ | 25–26 MLUPS | 19 | 34 |
 
-halo の交換が1ステップに占める割合は 2 ランクで 2〜11%、4 ランクで 15〜26%。D3Q19 の 2 ランクは
-1ランクより遅かった(原因は切り分けていない)。halo の層も計算するので、1ランクあたりの節点が
-少ない(細い)分割ほど無駄が増える。
+The halo exchange takes 2–11% of a step with 2 ranks and 15–26% with 4 ranks. D3Q19 with 2 ranks was
+slower than with 1 rank (the cause has not been isolated). The halo layers are also computed, so the fewer nodes per rank
+(the thinner the blocks), the more work is wasted.

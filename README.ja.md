@@ -250,7 +250,7 @@ LatticeBoltzmann.install_skills(joinpath(pwd(), ".agents", "skills"))  # Codex a
   バージョンを記録します。
 - コピーするのは `latticeboltzmann-` で始まるフォルダだけで、中のスクリプトは実行しません。
 
-スキルの文書は今は主に日本語です(英語化を進めています)。
+スキルの文書は英語です。
 
 ## ドキュメント
 

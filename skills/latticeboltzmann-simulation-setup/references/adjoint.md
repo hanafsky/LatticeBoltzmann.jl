@@ -1,134 +1,136 @@
-# 離散随伴(勾配、感度解析)
+# Discrete adjoint (gradients, sensitivity analysis)
 
-目的関数の、初期状態・一様な外力・緩和率(動粘性係数)・節点ごとの逆透過率(`brinkman`)・衝突演算子の
-スカラー(`TRT` の `Λ`、`Smagorinsky` 定数 `C`)についての勾配を離散随伴で求める。これを使うトポロジー
-最適化は references/topology.md、観測した速度場からのパラメータの同定は下の「パラメータの同定」。
+The discrete adjoint gives the gradient of an objective with respect to the initial state, the uniform force,
+the relaxation rates (kinematic viscosity), the per-node inverse permeability (`brinkman`) and the scalars of the
+collision operator (`Λ` of `TRT`, the `Smagorinsky` constant `C`). Topology optimization built on it is in
+references/topology.md. Identifying parameters from an observed velocity field is in "Parameter identification" below.
 
-## 使える条件
+## Supported setups
 
-CPU の `Array`、`streaming = TwoGrid()`、静止壁、周期境界、開境界(`velocity_bc` / `density_bc`)、
-`brinkman`、補間 bounce-back(`shape`)、`Smagorinsky`。`sponge` と `WALE`(隣の節点の速度を読む)は不可。
-動く壁・`EsotericPull`・GPU もすべて `ArgumentError`(GPU は `sim.f isa Array` の検査で止まる。GPU での随伴は
-試していない)。補間 bounce-back では、リンクごとの壁までの距離 `qw` についての感度 `wall_distance_field` も
-返す(物体の力は `wall_force_objective` が `InterpolatedWallForce` を返す。形状のパラメータへの連鎖は
-references/shape-optimization.md)。補間 bounce-back の `steady_adjoint` は、
-密度を与える境界につながらない流体があると `ArgumentError`(補間は質量を厳密には保存しない)。
+CPU `Array`, `streaming = TwoGrid()`, stationary walls, periodic boundaries, open boundaries (`velocity_bc` / `density_bc`),
+`brinkman`, interpolated bounce-back (`shape`), `Smagorinsky`. `sponge` and `WALE` (reads the velocity of neighbouring nodes) are not supported.
+Moving walls, `EsotericPull` and GPU all give `ArgumentError` (GPU is stopped by the check `sim.f isa Array`. The adjoint on GPU has
+not been tried). With interpolated bounce-back, the adjoint also returns `wall_distance_field`, the sensitivity with respect to the
+per-link wall distance `qw` (for the force on the body, `wall_force_objective` returns `InterpolatedWallForce`. The chain rule to the
+shape parameters is in references/shape-optimization.md). With interpolated bounce-back, `steady_adjoint` gives
+`ArgumentError` if some fluid is not connected to a density boundary (interpolation does not conserve mass exactly).
 
-開境界のある計算の注意:
+Notes for simulations with open boundaries:
 
-- 与えた速度と密度についての勾配は求めない。
-- 外力は掛けられないので、`force` を差し替えて評価すると `ArgumentError`。戻り値の `force` と
-  `force_field` は「開境界でない流体節点に力を足したら」という仮の感度で、差分で確かめられるのは
-  `relaxation`、`viscosity`、`brinkman_field`。
-- `steady_adjoint` は、速度を与える境界にしかつながらない(密度を与える境界につながらない)流体領域を
-  扱えない(密度の基準が決まらないので `ArgumentError`)。流出は `density_bc` にする。
+- No gradient is computed with respect to the prescribed velocity and density.
+- A body force cannot be applied, so evaluating with a replaced `force` gives `ArgumentError`. The returned `force` and
+  `force_field` are a hypothetical sensitivity "if a force were added at the fluid nodes that are not open-boundary nodes".
+  The ones you can check with finite differences are `relaxation`, `viscosity` and `brinkman_field`.
+- `steady_adjoint` cannot handle a fluid region that is connected only to velocity boundaries (not to a density boundary)
+  (the density reference is undetermined, so `ArgumentError`). Use `density_bc` for the outflow.
 
-衝突演算子の VJP(衝突のヤコビアンの転置):
+VJP of the collision operator (transpose of the collision Jacobian):
 
-- `BGK`、`TRT`: 既定の `AnalyticVJP()`(手書き)。追加の依存なし。多孔質の節点と開境界の節点の
-  手書きの VJP もある(Enzyme 版と 1e-15 台で一致。notebooks/20)。
-- `Regularized`、`RecursiveRegularized`、`CentralMoment`、`Cumulant`、`Smagorinsky`(中の演算子が BGK・TRT
-  でも): `EnzymeVJP()` が既定で、
-  `using Enzyme`(パッケージ拡張 LatticeBoltzmannEnzymeExt)が要る。読み込んでいないと
-  `ArgumentError`。Enzyme は LatticeBoltzmann の依存ではないので、利用者の環境に入れてもらう。
+- `BGK`, `TRT`: the default `AnalyticVJP()` (hand-written). No extra dependency. There are also hand-written VJPs for
+  porous nodes and open-boundary nodes (they agree with the Enzyme version to about 1e-15. notebooks/20).
+- `Regularized`, `RecursiveRegularized`, `CentralMoment`, `Cumulant`, `Smagorinsky` (even if the inner operator is BGK or TRT):
+  `EnzymeVJP()` is the default, and
+  `using Enzyme` (package extension LatticeBoltzmannEnzymeExt) is required. Without it you get
+  `ArgumentError`. Enzyme is not a dependency of LatticeBoltzmann, so the user must add it to their environment.
 
-## 関数
+## Functions
 
-| 関数 | 用途 |
+| Function | Purpose |
 |---|---|
-| `adjoint_gradient(sim, obj, nsteps; time = :final, checkpoints = :all)` | 非定常。`nsteps` 後(`:mean` なら平均)の目的関数と勾配。`checkpoints` は下の「メモリ」 |
-| `steady_adjoint(sim, obj; tol = 1e-10, initial)` | 定常。`sim` を定常状態まで進めてから呼ぶ。`initial` に前回の `adjoint` を渡すと反復が減る |
-| `forward_objective(sim, obj, nsteps; force, collision, initial, brinkman)` | 差し替えて順方向に評価(差分の確認用) |
-| `steady_state!(sim; tol = 1e-10)` | 定常状態まで進める(`steady_adjoint` の前に) |
-| `objective_value(sim, obj)` | 現在の状態での値 |
-| `gradient_check(J, θ, g)` | 勾配 `g` を中心差分と比べる。`minimum(c.relative_error)` を見る |
+| `adjoint_gradient(sim, obj, nsteps; time = :final, checkpoints = :all)` | Unsteady. Objective after `nsteps` (time average if `:mean`) and its gradient. For `checkpoints` see "Memory" below |
+| `steady_adjoint(sim, obj; tol = 1e-10, initial)` | Steady. Call it after running `sim` to the steady state. Passing the previous `adjoint` as `initial` reduces the iterations |
+| `forward_objective(sim, obj, nsteps; force, collision, initial, brinkman)` | Forward evaluation with replaced parameters (for finite-difference checks) |
+| `steady_state!(sim; tol = 1e-10)` | Run to the steady state (before `steady_adjoint`) |
+| `objective_value(sim, obj)` | Value at the current state |
+| `gradient_check(J, θ, g)` | Compare the gradient `g` with central differences. Look at `minimum(c.relative_error)` |
 
-目的関数: `KineticEnergy(; region)`、`FlowRate(direction; region)`、`LinearObjective(weights)`、
-`wall_force_objective(sim, body, direction)`(物体にかかる力の成分)、`pressure_objective(sim, region)`
-(`region` の流体節点の平均圧力。流入のすぐ内側の列を選べば、流出を基準にした圧力損失)、
-`BrinkmanDissipation(; region)`(多孔質の抵抗による散逸)、`VelocityMisfit(target; region)`(観測した速度場
-`target`(`velocity(sim)` と同じ形)との2乗誤差 `Σ|u - target|²/2`。`brinkman` とも併用できる(速度は `velocity(sim)` と同じく補正する)。複数の時刻の観測は
-`VelocityMisfit(targets, times)`(`targets[k]` が `times[k]` ステップ後の速度場。`time = :mean` とは併用不可、
-`objective_value`・`steady_adjoint` には使えない))。
+Objectives: `KineticEnergy(; region)`, `FlowRate(direction; region)`, `LinearObjective(weights)`,
+`wall_force_objective(sim, body, direction)` (a component of the force on the body), `pressure_objective(sim, region)`
+(mean pressure over the fluid nodes of `region`. Choosing the column just inside the inflow gives the pressure drop relative to the outflow),
+`BrinkmanDissipation(; region)` (dissipation by the porous drag), `VelocityMisfit(target; region)` (squared error `Σ|u - target|²/2`
+against an observed velocity field `target` (same shape as `velocity(sim)`). Can be combined with `brinkman` (the velocity is corrected as in `velocity(sim)`). For observations at several times use
+`VelocityMisfit(targets, times)` (`targets[k]` is the velocity field after `times[k]` steps. Cannot be combined with `time = :mean`,
+and cannot be used with `objective_value` or `steady_adjoint`)).
 
-戻り値(NamedTuple)の主なフィールド: `value`、`force`(一様な外力)、`viscosity`(`ν`。TRT は `Λ` 固定、
-`Smagorinsky` は `C` 固定)、`relaxation`(`relaxation_rates(op)` の並び。`Smagorinsky` では末尾が `C`)、`force_field`・`relaxation_field`(節点ごと)、
-`brinkman_field`(節点ごとの逆透過率についての勾配。`brinkman` の無い計算では長さ0)、
-`initial`(`adjoint_gradient` だけ)。`steady_adjoint` はさらに `adjoint`(随伴変数 λ)、`converged`、`iterations`、
-`residual`、`forward_residual`(定常からのずれ。勾配の誤差の目安)。
+Main fields of the return value (NamedTuple): `value`, `force` (uniform force), `viscosity` (`ν`. TRT keeps `Λ` fixed,
+`Smagorinsky` keeps `C` fixed), `relaxation` (in the order of `relaxation_rates(op)`. For `Smagorinsky` the last entry is `C`), `force_field` and `relaxation_field` (per node),
+`brinkman_field` (gradient with respect to the per-node inverse permeability. Length 0 in a simulation without `brinkman`),
+`initial` (`adjoint_gradient` only). `steady_adjoint` also returns `adjoint` (the adjoint variable λ), `converged`, `iterations`,
+`residual` and `forward_residual` (distance from the steady state. A guide to the gradient error).
 
-衝突演算子のスカラーについての勾配は `relaxation` から換算する(`op` は `collision` に渡した演算子):
+Convert gradients with respect to the collision operator scalars from `relaxation` (`op` is the operator passed to `collision`):
 
-| スカラー | 演算子 | 勾配 |
+| Scalar | Operator | Gradient |
 |---|---|---|
-| `ν` | `BGK`・`TRT`(`Λ` 固定)・`Smagorinsky`(`C` 固定)ほか | `r.viscosity`(= `viscosity_gradient(op, r.relaxation)`) |
-| `Λ`(`ν` 固定) | `TRT`、`Smagorinsky(TRT)` | `magic_parameter_gradient(op, r.relaxation)` |
+| `ν` | `BGK`, `TRT` (`Λ` fixed), `Smagorinsky` (`C` fixed) and others | `r.viscosity` (= `viscosity_gradient(op, r.relaxation)`) |
+| `Λ` (`ν` fixed) | `TRT`, `Smagorinsky(TRT)` | `magic_parameter_gradient(op, r.relaxation)` |
 | `C` | `Smagorinsky` | `smagorinsky_gradient(op, r.relaxation)` |
 
-## メモリ(checkpointing)
+## Memory (checkpointing)
 
-`adjoint_gradient` は逆向きに進むのに順方向の状態 `f⁰ … f^N` を使う。持ち方は `checkpoints` で選ぶ。状態1つは
-`格子点数 × Q × 8` バイト(倍精度)。
+`adjoint_gradient` uses the forward states `f⁰ … f^N` while going backwards. Choose how to store them with `checkpoints`. One state is
+`number of nodes × Q × 8` bytes (double precision).
 
-| `checkpoints` | 同時に持つ状態 | 順方向のステップ数 |
+| `checkpoints` | States held at once | Forward steps |
 |---|---|---|
-| `:all`(既定) | `N + 1` 個 | `N` |
-| 整数 `k` | `⌈N/k⌉ + k` 個程度 | `2N - ⌈N/k⌉` |
-| `:auto` | `2√N` 個程度(`k = round(√N)`) | 約 `2N` |
-| `BinomialCheckpoints(s)` | `s + 2` 個以下 | `binomial(s + t, s) ≥ N` となる最小の `t` について約 `t N` |
+| `:all` (default) | `N + 1` | `N` |
+| integer `k` | about `⌈N/k⌉ + k` | `2N - ⌈N/k⌉` |
+| `:auto` | about `2√N` (`k = round(√N)`) | about `2N` |
+| `BinomialCheckpoints(s)` | at most `s + 2` | about `t N`, for the smallest `t` with `binomial(s + t, s) ≥ N` |
 
-- 順方向は決定的なので、どの持ち方でも結果は全保存とビット単位で同じ(テストで `==` を確かめている)。
-- 実際に持った量は戻り値の `checkpointing`(`stored_states`、`stored_bytes`、`forward_steps`、
-  `recomputed_steps`)で分かる。
-- 目安: 2D 256² × 1000 ステップで全保存 4.7 GB。3D 128³ × 100 ステップは全保存 32 GB で、`:auto` なら
-  20 個 = 6.4 GB。`k ≥ N` は全保存と同じメモリで計算し直しが増えるだけ。
-- `steady_adjoint` は履歴を持たないので関係しない。
+- The forward run is deterministic, so every storage scheme matches full storage bit for bit (the tests check `==`).
+- The amount actually stored is in the `checkpointing` field of the return value (`stored_states`, `stored_bytes`, `forward_steps`,
+  `recomputed_steps`).
+- Rough sizes: 2D 256² × 1000 steps needs 4.7 GB with full storage. 3D 128³ × 100 steps needs 32 GB with full storage, and with `:auto`
+  20 states = 6.4 GB. `k ≥ N` uses the same memory as full storage and only adds recomputation.
+- `steady_adjoint` keeps no history, so this does not apply to it.
 
-## 手順
+## Procedure
 
-1. 小さな寸法・`T = Float64` で組む。
-2. 勾配を求め、`gradient_check` で差分と比べる。正しい勾配なら刻み幅を振ると誤差が底を打つ。
-3. `steady_adjoint` では `converged` と `forward_residual` を確かめる。壁の無い周期領域のように
-   運動量も保存する場合は扱えない。
+1. Build with small dims and `T = Float64`.
+2. Compute the gradient and compare it with finite differences using `gradient_check`. For a correct gradient, the error bottoms out as you vary the step size.
+3. With `steady_adjoint`, check `converged` and `forward_residual`. Cases that also conserve momentum, such as a periodic
+   domain without walls, cannot be handled.
 
-例: scripts/adjoint_gradient.jl(TRT、非定常と定常、差分との比較)。
+Example: scripts/adjoint_gradient.jl (TRT, unsteady and steady, comparison with finite differences).
 
-## パラメータの同定
+## Parameter identification
 
-観測した速度場から、衝突演算子のスカラー1個を勾配法で同定する(notebooks/24)。
+Identify one scalar of the collision operator from an observed velocity field by a gradient method (notebooks/24).
 
 ```julia
 sim = Simulation(D2Q9(), dims; collision = BGK(ν = ν0), T = Float64, velocity = u0,
-                 nonequilibrium = false)            # 初期分布をパラメータによらないものにする
-obj = VelocityMisfit(u_obs)                         # N ステップ後の観測
+                 nonequilibrium = false)            # make the initial distributions independent of the parameter
+obj = VelocityMisfit(u_obs)                         # observation after N steps
 op = Smagorinsky(BGK(ν = ν0); C = c)
-r = adjoint_gradient(sim, obj, N; collision = op)   # 初期状態を固定した勾配
+r = adjoint_gradient(sim, obj, N; collision = op)   # gradient with the initial state fixed
 dJdC = smagorinsky_gradient(op, r.relaxation)
-J(c) = forward_objective(sim, obj, N; collision = Smagorinsky(BGK(ν = ν0); C = c))  # 差分での確認
+J(c) = forward_objective(sim, obj, N; collision = Smagorinsky(BGK(ν = ν0); C = c))  # finite-difference check
 ```
 
-- 勾配は初期状態 `f⁰` を固定したもの。`nonequilibrium = true`(既定)の `Simulation` は粘性から初期分布の
-  非平衡部分を作るので、真値の `Simulation` を別に作って観測を取ると、同じ `f⁰` から出発した計算では
-  観測に届かない。`nonequilibrium = false` にして同じ初期場から観測を作る(scripts/24 の `final_velocity` は、
-  演算子を差し替えて同じ `f⁰` から進めた終端の速度場を返す)。
-- 正のスカラーは `log x` を動かす。Adam は `β₁ = 0.5`、`β₂ = 0.9`、歩幅 `0.1 × 0.97^(k-1)` で、Taylor-Green 渦の
-  `ν` と double shear layer の `C` が 100 回で丸め誤差の水準まで戻った。既定の `β₁ = 0.9`、`β₂ = 0.999` では
-  最適値のまわりで振動するか、行き過ぎたあと停滞して、真値から数%ずれたまま止まった。
-- `C` の感度は渦粘性と分子粘性の比で決まる。`ν_t/ν` が 0.01〜0.1 の条件では観測がほとんど `C` に依存しない
-  ので、先に `C` を 10% 変えたときの速度場の変化を測る。
-- `Smagorinsky` の随伴は `adjoint_gradient`(非定常)で、周期・壁・開境界・補間 bounce-back のある計算の `C` の
-  勾配を差分で確かめてある。`steady_adjoint` との組み合わせは未確認。
-- 展開を長くすると(double shear layer の 3200 ステップ)勾配は正しいままだが、目的関数に局所的な極小が
-  現れ、真値の2倍から始めた同定が別の極小に落ちた。
+- The gradient keeps the initial state `f⁰` fixed. A `Simulation` with `nonequilibrium = true` (default) builds the
+  non-equilibrium part of the initial distributions from the viscosity. So if you build a separate `Simulation` with the true value to take
+  the observation, a run started from the same `f⁰` cannot reach the observation. Set `nonequilibrium = false` and make the observation
+  from the same initial field (`final_velocity` in scripts/24 replaces the operator and returns the final velocity field
+  of a run from the same `f⁰`).
+- For a positive scalar, move `log x`. With Adam `β₁ = 0.5`, `β₂ = 0.9` and step size `0.1 × 0.97^(k-1)`, `ν` of the Taylor-Green vortex
+  and `C` of the double shear layer recovered to the level of rounding error in 100 iterations. With the default `β₁ = 0.9`, `β₂ = 0.999`
+  it either oscillated around the optimum or stalled after overshooting, and stopped a few % away from the true value.
+- The sensitivity to `C` is set by the ratio of eddy viscosity to molecular viscosity. When `ν_t/ν` is 0.01 to 0.1 the observation barely
+  depends on `C`, so first measure how much the velocity field changes when `C` is changed by 10%.
+- The `Smagorinsky` adjoint has been checked against finite differences for the gradient in `C` with `adjoint_gradient` (unsteady), in simulations with
+  periodic boundaries, walls, open boundaries and interpolated bounce-back. The combination with `steady_adjoint` has not been checked.
+- With a longer unroll (3200 steps of the double shear layer) the gradient stays correct, but the objective develops local minima,
+  and an identification started from twice the true value fell into a different minimum.
 
-## 記録(notebooks/17、Apple M2、倍精度)
+## Record (notebooks/17, Apple M2, double precision)
 
-- 16×12 の障害物つき流路、40ステップで、6つの演算子すべての勾配が中心差分と相対誤差 1e-9 以下。
-- 随伴の1ステップは、手書き VJP で順方向の約3〜7倍。Enzyme の VJP は D2Q9 で約10倍、D3Q19 で約35〜50倍。
-- `adjoint_gradient` は既定で順方向の状態を全ステップ保存する(メモリは `(nsteps + 1) ×` 分布の配列。
-  2D 64² × 1000 ステップで 282 MB。notebooks/24)。長い非定常や 3D では `checkpoints = :auto` か
-  `BinomialCheckpoints(s)`(上の「メモリ」、notebooks/26)。
-- notebooks/24: 10〜100 ステップの展開を通した勾配が中心差分と相対誤差 1e-8 以下(多くは 1e-10 前後)。
-  2D(D2Q9)で `ν`(BGK・TRT・Smagorinsky(BGK))、`Λ`(TRT)、`C`(Smagorinsky(BGK)・Smagorinsky(TRT))、
-  3D(D3Q19、10・30 ステップ)で `ν`(BGK)と `C`(Smagorinsky(BGK))。再同定は `ν`(BGK)と `C`(Smagorinsky(BGK))。随伴1回は順方向の 5.5〜10 倍(Smagorinsky の
-  Enzyme 版で約9倍)。
+- 16×12 channel with an obstacle, 40 steps: the gradients of all six operators agree with central differences to relative error 1e-9 or less.
+- One adjoint step costs about 3 to 7 times a forward step with the hand-written VJP. The Enzyme VJP costs about 10 times on D2Q9 and about 35 to 50 times on D3Q19.
+- By default `adjoint_gradient` stores the forward state of every step (memory is `(nsteps + 1) ×` the distribution array.
+  2D 64² × 1000 steps needs 282 MB. notebooks/24). For long unsteady runs or 3D use `checkpoints = :auto` or
+  `BinomialCheckpoints(s)` ("Memory" above, notebooks/26).
+- notebooks/24: gradients through unrolls of 10 to 100 steps agree with central differences to relative error 1e-8 or less (mostly around 1e-10).
+  In 2D (D2Q9): `ν` (BGK, TRT, Smagorinsky(BGK)), `Λ` (TRT), `C` (Smagorinsky(BGK), Smagorinsky(TRT)).
+  In 3D (D3Q19, 10 and 30 steps): `ν` (BGK) and `C` (Smagorinsky(BGK)). Re-identification for `ν` (BGK) and `C` (Smagorinsky(BGK)). One adjoint run costs 5.5 to 10 times the forward run (about 9 times for the
+  Enzyme version of Smagorinsky).

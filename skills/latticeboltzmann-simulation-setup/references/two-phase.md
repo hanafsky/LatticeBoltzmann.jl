@@ -1,90 +1,93 @@
-# 気液二相流(TwoPhase)
+# Gas-liquid two-phase flow (TwoPhase)
 
-`TwoPhase` は、界面を運ぶ `PhaseField`(conservative Allen-Cahn)と、圧力・速度ベースの流体 LBE
-(Fakhari ら, Phys. Rev. E 96, 053301 (2017))を組にした型。表面張力、重力、密度差・粘性差が流体に
-効く。`Simulation` とは別の型で、`Simulation` の引数(衝突演算子、開境界、`shape` など)は使えない。
-**実験的な機能**。数値の出どころは notebooks/18(scripts/18_two_phase_flow.jl)と notebooks/27
-(scripts/27_two_phase_pressure_gauge.jl。圧力の基準の対策と、それによる変化)。
+`TwoPhase` pairs a `PhaseField` that carries the interface (conservative Allen-Cahn) with a pressure- and velocity-based
+flow LBE (Fakhari et al., Phys. Rev. E 96, 053301 (2017)). Surface tension, gravity, and differences in density and
+viscosity act on the flow. It is a separate type from `Simulation`; the arguments of `Simulation` (collision operators,
+open boundaries, `shape`, etc.) cannot be used. **Experimental feature.** The numbers come from notebooks/18
+(scripts/18_two_phase_flow.jl) and notebooks/27 (scripts/27_two_phase_pressure_gauge.jl: the fix for the pressure
+gauge, and the changes it caused).
 
-## 先に知っておく限界
+## Limitations to know first
 
-- **圧力の基準**: 初期の `pressure` に定数を足しても、速度と `φ` は丸め誤差の範囲で変わらない
-  (issue #76 の対策。既定の `pressure_coupling = :invariant` と `bulk_relaxation = :auto`)。静止した
-  平らな界面(密度比 1000)で速度の差は 1e-15 以下、密度比 1000 の上昇気泡で基準を -1.5〜+2(領域の
-  幅ぶんの静水圧が単位)と変えたときの時刻 3 の重心の高さの差は 1e-5 以下(notebooks/27)。
-  `pressure_coupling = :force` は PR #75 までの形(論文の形)で、基準に依存する(密度比 1000 で重心の
-  高さが約 10% 変わる)。比較のためだけに残してある。
-  単精度では基準を流れの中の圧力の変化と同じ桁にする(`|p₀|` が変化よりずっと大きいと、圧力の差の
-  引き算で桁が落ちる)。単精度の重い相の圧力は、倍精度と比べて最大の圧力の 1% 程度の丸め誤差を持つ。
-- **体積粘性の副作用**: 両相の密度が違うと、既定で応力のトレースを緩和率 1 で緩和する
-  (`bulk_relaxation = :auto` → 1。基準によらない扱いの安定性に要る)。これは粘性が小さく流れが速いと
-  発散しやすくする。壁の間の Poiseuille 流れ(一様な粘性、放物線の速度から開始)で走った最大流速の上限は、`:regularized` で動粘性係数 0.002 なら
-  0.15、0.001 なら 0.1、0.0003 なら 0.05。**`:trt` は大きく悪くなり**、0.002 以下では 0.02 でも発散、
-  0.01 で 0.05(体積粘性なしならどれも 0.2 まで走る)。両相の密度が同じなら体積粘性は入らない。
-- **初期の圧力**: 重力があるときは静水圧を `pressure` に渡す(既定のゼロのままだと動き出しに音波が
-  出る)。基準(どこをゼロにするか)は自由。
-- **発散した条件**: 密度比 1000 の上昇気泡(気泡の直径 32 格子)では、PR #75 の形で発散した
-  `collision = :bgk`、`M = 0.002`、`W = 3`、液体の動粘性係数 0.0005 / 0.00016 が、既定の形では
-  走った(notebooks/27)。PR #75 の形での記録(notebooks/18、既定の形では測り直していない): 一様流に
-  乗せた液滴で、`:bgk` は両相の動粘性係数 0.01 が発散し、両相 0.001 は発散しないが速度が壊れた。
-- **Laplace 則の圧力差が小さく出る**: `W = 4` で密度比 1 は約 -7%、10 は -2〜-3%、1000 は -0.5〜-2%(既定の形。PR #75 の形では -1〜-3%)。
-  密度比 1 では `W` を 5 / 6 / 8 にすると -4.6 / -3.1 / -1.2%。
-- **`interpolation = :dynamic`(既定)は、界面に沿うせん断の流れで1次収束**。層状の二相 Poiseuille
-  (流路幅 64、粘性係数の比 100)の誤差は `:dynamic` で 0.33、`:harmonic` で 0.025。
-- **3次元の動く界面は検証していない**(3次元は静止した液滴と、CPU と Metal の一致だけ)。
-- **接触角は 90° だけ**(中立濡れ)。運動量は保存形ではない(`φ` の総量は保存する)。
-- 上昇気泡(Hysing ら 2009)の参照値は原典の表で確認した(docs/references.md)。既定の形の重心の高さ(t = 3)は、
-  ケース1 が N = 160 で 1.0762、N = 320 で 1.0783(参照 1.0799〜1.0817)、ケース2 が N = 160 で 1.1055、
-  N = 320 で 1.1163(参照 1.1249〜1.1380)で、どちらも参照の範囲のわずかに下(notebooks/27)。
-  PR #75 の形(`pressure_coupling = :force`)はケース1 が N = 160 で 0.7% 以内、ケース2 が N = 320 で 1.123
-  だったが、ケース2 は圧力の基準で 10% 動く(notebooks/18)。
-  Rayleigh-Taylor は文献の値が図だけなので、数値では比べていない(notebooks/18)。
+- **Pressure gauge**: adding a constant to the initial `pressure` leaves the velocity and `φ` unchanged to rounding
+  error (the fix for issue #76; the defaults `pressure_coupling = :invariant` and `bulk_relaxation = :auto`). For a
+  static flat interface (density ratio 1000) the velocity difference is below 1e-15. For the density-ratio-1000
+  rising bubble, changing the gauge from -1.5 to +2 (in units of the hydrostatic pressure over the width of the
+  domain) changed the centroid height at time 3 by less than 1e-5 (notebooks/27).
+  `pressure_coupling = :force` is the form up to PR #75 (the paper's form) and depends on the gauge (at density
+  ratio 1000 the centroid height changes by about 10%). It is kept only for comparison.
+  In single precision, keep the gauge of the same order as the pressure variations in the flow (when `|p₀|` is much
+  larger than the variations, subtracting nearly equal pressures loses digits). In single precision the
+  heavy-phase pressure has a rounding error of about 1% of the maximum pressure, compared with double precision.
+- **Side effect of bulk viscosity**: when the densities of the two phases differ, the trace of the stress is relaxed
+  with rate 1 by default (`bulk_relaxation = :auto` → 1; needed for the stability of the gauge-independent
+  treatment). This makes flows with low viscosity and high velocity diverge more easily. In a Poiseuille flow between walls (uniform viscosity, started from the parabolic velocity) the highest peak velocity that ran with `:regularized` was
+  0.15 at kinematic viscosity 0.002, 0.1 at 0.001 and 0.05 at 0.0003. **`:trt` is much worse**: at 0.002 or below it
+  diverges even at 0.02, and at 0.01 it runs up to 0.05 (without bulk viscosity all of them run up to 0.2). When the two densities are equal, no bulk viscosity is added.
+- **Initial pressure**: with gravity, pass the hydrostatic pressure as `pressure` (leaving the default zero sends out
+  sound waves at the start). The gauge (where the zero is) is free.
+- **Conditions that diverged**: in the density-ratio-1000 rising bubble (bubble diameter 32 lattice units),
+  `collision = :bgk`, `M = 0.002`, `W = 3` and a liquid kinematic viscosity of 0.0005 / 0.00016 diverged with the PR #75 form but
+  ran with the default form (notebooks/27). Records with the PR #75 form (notebooks/18; not measured again with the default form): for a droplet
+  carried by a uniform flow, `:bgk` diverged with kinematic viscosity 0.01 in both phases, and with 0.001 in both phases it did not diverge but the velocity broke down.
+- **The Laplace pressure jump comes out too small**: at `W = 4`, about -7% at density ratio 1, -2 to -3% at 10, and -0.5 to -2% at 1000 (default form; -1 to -3% with the PR #75 form).
+  At density ratio 1, `W` of 5 / 6 / 8 gives -4.6 / -3.1 / -1.2%.
+- **`interpolation = :dynamic` (default) converges at first order in shear flows along the interface**. In a layered two-phase Poiseuille flow
+  (channel width 64, viscosity ratio 100) the error is 0.33 with `:dynamic` and 0.025 with `:harmonic`.
+- **Moving interfaces in 3D are not validated** (in 3D only a static droplet, and agreement between CPU and Metal).
+- **Contact angle 90° only** (neutral wetting). Momentum is not in conservative form (the total of `φ` is conserved).
+- The reference values of the rising bubble (Hysing et al. 2009) were checked against the tables of the original paper (docs/references.md). The centroid height (t = 3) with the default form is
+  1.0762 at N = 160 and 1.0783 at N = 320 for case 1 (reference 1.0799–1.0817), and 1.1055 at N = 160 and
+  1.1163 at N = 320 for case 2 (reference 1.1249–1.1380); both are slightly below the reference range (notebooks/27).
+  With the PR #75 form (`pressure_coupling = :force`), case 1 was within 0.7% at N = 160 and case 2 gave 1.123 at N = 320,
+  but case 2 moves by 10% with the pressure gauge (notebooks/18).
+  Rayleigh-Taylor is not compared numerically, because the literature gives its values only as figures (notebooks/18).
 
-## 作り方
+## Construction
 
-`φ = 1` が1つ目の相、`φ = 0` が2つ目の相。`density` と `viscosity`(動粘性係数)は
-(1つ目, 2つ目)の順。
+`φ = 1` is the first phase and `φ = 0` the second. `density` and `viscosity` (kinematic viscosity) are given in the order
+(first, second).
 
 ```julia
 N, W = 64, 4
 tp = TwoPhase(D2Q9(), (N, N); density = (10, 1), viscosity = (0.1, 0.1),
               surface_tension = 1e-3, width = W, mobility = 0.02, T = Float64,
               phase = (i, j) -> interface_profile(16 - hypot(i - 32.5, j - 32.5), W))
-step!(tp, 6000)              # 界面と流体が一緒に進む
-p = pressure(tp)             # 圧力。scalar(tp) が φ、velocity(tp)、density(tp)
-jump = p[32, 32] - p[1, 1]   # ≈ σ/R(R = 16)。W = 4 では数%小さい
+step!(tp, 6000)              # the interface and the flow advance together
+p = pressure(tp)             # pressure; scalar(tp) is φ, also velocity(tp), density(tp)
+jump = p[32, 32] - p[1, 1]   # ≈ σ/R (R = 16); a few % smaller at W = 4
 ```
 
-- 格子は `D2Q9()`、`D3Q19()`、`D3Q27()`。界面の初期値は `interface_profile` で tanh 形にする。
-- `solid` で固体節点(halfway bounce-back、滑りなし)。領域の端は周期。
-- `gravity = (0, -g)` は体積力 `ρ g`。`force` は密度によらない一様な体積力(圧力勾配で駆動する流れ)。
-- `pressure` は初期の圧力(数、配列、添字を受ける関数)。重力があるときは静水圧を入れる(上の限界)。
-- `velocity` は初期速度。`backend`、`T` は `Simulation` と同じ(既定は Float32)。
-- `surface_tension(tp)`、`mobility(tp)`、`interface_width(tp)` で設定値を読める。`tp.phase` は中の
-  `PhaseField`(読むだけにする。`step!(tp.phase)` で界面だけを進めない)。
+- Lattices: `D2Q9()`, `D3Q19()`, `D3Q27()`. Give the initial interface the tanh profile with `interface_profile`.
+- `solid` gives solid nodes (halfway bounce-back, no slip). The edges of the domain are periodic.
+- `gravity = (0, -g)` is the body force `ρ g`. `force` is a uniform body force independent of the density (flows driven by a pressure gradient).
+- `pressure` is the initial pressure (a number, an array, or a function of the indices). With gravity, give the hydrostatic pressure (limitations above).
+- `velocity` is the initial velocity. `backend` and `T` as in `Simulation` (default Float32).
+- Read the settings with `surface_tension(tp)`, `mobility(tp)`, `interface_width(tp)`. `tp.phase` is the inner
+  `PhaseField` (read only; do not advance the interface alone with `step!(tp.phase)`).
 
-例: scripts/two_phase_droplet.jl。
+Example: scripts/two_phase_droplet.jl.
 
-## 設定の指針
+## Parameter guidelines
 
-- 界面幅 `W = 4`〜`5`、移動度 `M = 0.02`〜`0.1`。
-- 流速 `|u| ≲ 0.1`。重力のある流れは代表速度 √(g L) を 0.005〜0.04 にする。密度が違い粘性が
-  小さい(0.002 以下)なら、流速は 0.05 程度までにする(上の「体積粘性の副作用」)。
-- 動粘性係数は両相とも 0.002 程度まで。
-- 表面張力は 1e-4〜1e-2 を確かめてある。静止した液滴に残る流れ(spurious current)は、粘性係数 ×
-  流速 ÷ 表面張力の形で 2e-4(密度比 1)〜8e-4(密度比 1000)。
-- `collision` は既定の `:regularized`。`:trt` は密度が違う速い流れで発散しやすい(上の限界)。
-- `interpolation`(界面の中の粘性の決め方)は既定の `:dynamic`。界面に沿うせん断が主な定常の流れ
-  (層状の流れ)だけ `:harmonic`。`:harmonic` は動く界面で速度の誤差が大きい(密度比 1000 の並進で
-  流速の 6e-3 倍。`:dynamic` は 1e-5 倍以下)。
-- 密度比は 1〜1000 を確かめてある。単精度でも走る。
-- 速さは単相の `Simulation` の 1/5 前後(notebooks/18)。既定の形は PR #75 の形より、Metal で D2Q9 が
-  約 1 割、D3Q19 が約 35% 遅い(notebooks/27。隣の圧力も読むため)。
+- Interface width `W = 4`–`5`, mobility `M = 0.02`–`0.1`.
+- Velocity `|u| ≲ 0.1`. For flows with gravity, make the characteristic velocity √(g L) 0.005–0.04. When the densities differ and the
+  viscosity is low (0.002 or below), keep the velocity up to about 0.05 ("Side effect of bulk viscosity" above).
+- Kinematic viscosity down to about 0.002 in both phases.
+- Surface tension from 1e-4 to 1e-2 was checked. The flow left around a static droplet (spurious current), as dynamic viscosity ×
+  velocity ÷ surface tension, is 2e-4 (density ratio 1) to 8e-4 (density ratio 1000).
+- `collision`: the default `:regularized`. `:trt` diverges easily in fast flows with different densities (limitations above).
+- `interpolation` (how the viscosity inside the interface is set): the default `:dynamic`. Use `:harmonic` only for steady flows dominated by shear
+  along the interface (layered flows). `:harmonic` gives large velocity errors with moving interfaces (6e-3 times the
+  velocity in a translation at density ratio 1000; `:dynamic` 1e-5 times or less).
+- Density ratios from 1 to 1000 were checked. It also runs in single precision.
+- Speed is about 1/5 of a single-phase `Simulation` (notebooks/18). On Metal the default form is slower than the PR #75 form,
+  by about 10% for D2Q9 and about 35% for D3Q19 (notebooks/27; it also reads the pressure of the neighbours).
 
-## 対応していない組み合わせ
+## Unsupported combinations
 
-どれも構築時に `ArgumentError`: 開境界(`velocity_bc` / `density_bc`)、補間 bounce-back
-(`shape`、`interpolated`)、動く壁(`wall_velocity`)、`EsotericPull()`、スポンジ層(`sponge`)、
-`D2Q5()` / `D3Q7()`。`Simulation` の衝突演算子(`TRT(ν = …)` など)や乱流モデルも渡せない
-(`collision` は `:regularized`、`:trt`、`:bgk` の記号)。
-MPI での分割(`DistributedSimulation`)は `Simulation` を分けるもので、`TwoPhase` は分割できない。
+All of these throw an `ArgumentError` at construction: open boundaries (`velocity_bc` / `density_bc`), interpolated bounce-back
+(`shape`, `interpolated`), moving walls (`wall_velocity`), `EsotericPull()`, sponge layers (`sponge`),
+`D2Q5()` / `D3Q7()`. Collision operators of `Simulation` (`TRT(ν = …)` etc.) and turbulence models cannot be passed either
+(`collision` is one of the symbols `:regularized`, `:trt`, `:bgk`).
+MPI decomposition (`DistributedSimulation`) splits a `Simulation`; `TwoPhase` cannot be split.

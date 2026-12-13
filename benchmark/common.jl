@@ -57,18 +57,18 @@ end
 """
     sample_stats(times, work)
 
-Summary of repeated timings `times` (seconds) of a fixed amount of `work` (node updates). Returns
-the rates (million node updates per second) at the median, best (shortest) and worst sample, the
-quartiles, the relative spread `(q3 - q1) / median` and the raw sample times.
+Summary of repeated timings `times` (seconds, in the order measured) of a fixed amount of `work`
+(node updates). Every sample is converted to a rate (million node updates per second) first, and
+the statistics are those of the rates: median, best, worst, quartiles and the relative spread
+`(q3 - q1) / median`. The raw times are returned unsorted.
 """
 function sample_stats(times, work)
-    t = sort(collect(Float64, times))
-    rate(x) = work / x / 1e6
-    med = _quantile_sorted(t, 0.5)
-    q1, q3 = _quantile_sorted(t, 0.25), _quantile_sorted(t, 0.75)
-    return (; median = rate(med), best = rate(t[1]), worst = rate(t[end]),
-            q1 = rate(q3), q3 = rate(q1),            # a longer time is a lower rate
-            spread = (q3 - q1) / med, nsamples = length(t), times = t)
+    t = collect(Float64, times)
+    r = sort(work ./ t ./ 1e6)
+    med = _quantile_sorted(r, 0.5)
+    q1, q3 = _quantile_sorted(r, 0.25), _quantile_sorted(r, 0.75)
+    return (; median = med, best = r[end], worst = r[1], q1, q3, spread = (q3 - q1) / med,
+            nsamples = length(t), times = t)
 end
 
 # ## Memory per node and memory traffic
@@ -85,11 +85,12 @@ allocated_bytes(sim) = sum(a -> length(a) * sizeof(eltype(a)), (sim.f, sim.ftmp,
 """
     nominal_traffic(lattice, T)
 
-Bytes moved to or from memory per node update by the fused stream-and-collide kernel, counting each
-array element once: `Q` distributions read and `Q` written (both streaming patterns), plus the
-one-byte node flag. Density and velocity are neither read nor written by the kernel for periodic and
-static-wall domains. This is a lower bound: it ignores write-allocate traffic on CPUs and any
-re-reads that miss the cache.
+Nominal bytes moved per node update by the fused stream-and-collide kernel: the node's `Q`
+distributions read once and written once (both streaming patterns), plus its one-byte flag.
+Density and velocity are neither read nor written by the kernel for periodic and static-wall
+domains. This is an idealized count of the data, not of the load and store instructions or of the
+actual DRAM traffic, which also include write-allocate reads on CPUs and re-reads that miss the
+cache.
 """
 nominal_traffic(lattice, ::Type{T}) where {T} = 2 * nq(lattice) * sizeof(T) + 1
 
@@ -176,6 +177,19 @@ function _gpu_info()
     return info
 end
 
+# Physical cores (and performance / efficiency cores on Apple silicon), as reported by the OS.
+function _cpu_cores()
+    if Sys.isapple()
+        sysctl(k) = _try(() -> parse(Int, _cmd(`sysctl -n $k`)))
+        return Dict("physical" => sysctl("hw.physicalcpu"), "performance" => sysctl("hw.perflevel0.physicalcpu"),
+                    "efficiency" => sysctl("hw.perflevel1.physicalcpu"))
+    elseif Sys.islinux()
+        ## sockets, cores per socket, threads per core, NUMA nodes
+        return Dict("lscpu" => _cmd(pipeline(`lscpu`, `grep -E "^(Socket|Core|Thread|NUMA node\(s\))"`)))
+    end
+    return nothing
+end
+
 """
     environment(; note = get(ENV, "LBM_BENCH_NOTE", ""))
 
@@ -197,6 +211,7 @@ function environment(; note = get(ENV, "LBM_BENCH_NOTE", ""))
         "machine" => Sys.MACHINE,
         "cpu" => isempty(cpu) ? nothing : cpu[1].model,
         "cpu_threads_logical" => Sys.CPU_THREADS,
+        "cpu_cores" => _cpu_cores(),
         "memory_bytes" => Int(Sys.total_memory()),
         "julia" => string(VERSION),
         "julia_threads_default" => Threads.nthreads(:default),

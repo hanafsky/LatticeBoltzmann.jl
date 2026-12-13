@@ -39,16 +39,21 @@ These apply to every measurement in this document.
    backend before it returns; codes that launch work asynchronously (JAX, PyTorch, CUDA) must be
    synchronized explicitly (`block_until_ready`, `torch.cuda.synchronize`, ...).
 4. **Warm-up.** Before the first timed sample, untimed steps run to compile the kernels and touch
-   all memory (`warmup = 10` steps for speed; one step for the accuracy cases, whose runs are long).
+   all memory (`warmup = 10` steps for speed). The accuracy cases compile the kernels and the
+   diagnostics on a small copy of the case first, so that the measured run starts from its initial
+   state and every one of its steps is timed.
 5. **Repetition and statistics.** Speed cases are measured in `rounds` interleaved rounds (every
-   case once per round, in the same order) of `samples` samples each, by default 3 × 5 = 15
-   samples. Interleaving spreads slow drifts of the machine over all cases instead of penalizing
-   the cases measured last. Report the **median and the best** sample, and the quartiles. The
-   relative spread `(q3 − q1) / median` is in the result file; if it is above 10 %, find the cause
-   (usually other load) and measure again rather than publishing. Accuracy runs are long and are
-   run once; repeat a run whose time looks out of line.
+   case once per round; every other round in reverse order) of `samples` samples each, by default
+   3 × 5 = 15 samples. Interleaving spreads slow drifts of the machine (other load, heating) over
+   all cases instead of penalizing the cases measured last. Every sample is converted to MLUPS, and
+   the statistics are those of the per-sample MLUPS: report the **median and the best**, and the
+   quartiles. The relative spread `(q3 − q1) / median` is in the result file; if it is above 10 %,
+   find the cause (usually other load) and measure again rather than publishing. The raw sample
+   times are kept in the order measured, with their round. Accuracy runs are long and are run once;
+   repeat a run whose time looks out of line.
 6. **Samples long enough.** A speed sample should take at least 0.1 s; increase the steps per
-   sample otherwise. The defaults give 0.1–0.5 s on the machines measured so far.
+   sample otherwise (`mlups.jl` prints a warning). The defaults give 0.1–0.5 s on the machines
+   measured so far.
 7. **No tuning for the benchmark.** Use the package as a user would, with the defaults of a
    release (or a recorded commit). Settings that differ from the defaults are recorded.
 8. **Record everything.** Every published number comes from a result file, with its environment
@@ -72,29 +77,35 @@ be converted).
 | Boundaries | Primary: fully periodic box (no boundary work, the pure kernel). Secondary: `:walls`, solid first and last layers in every direction but `x` (channel or square duct, halfway bounce-back on static walls). |
 | Initial state | A small shear wave `u_x = 0.01 sin(2π y / n_y)` rather than a fluid at rest, so that the kernel does not run on exact zeros. ν = 0.05. |
 | Steps per sample | CPU: 50 (D2Q9) and 20 (D3Q19). GPUs: 5 times as many. |
-| Warm-up, statistics | 10 steps; 3 rounds × 5 samples; median, best, quartiles. |
+| Warm-up, statistics | 10 steps; 3 rounds × 5 samples (every other round in reverse order); median, best and quartiles of the per-sample MLUPS. |
 | CPU threads | `julia -t auto` (all logical cores) for the headline number; a sweep over 1, 2, 4, ... threads for scaling. The thread count is in the result file. |
 
 ### Memory traffic and bandwidth
 
 The fused stream-and-collide kernel reads `Q` distributions and writes `Q` per node and step, and
 reads the one-byte node flag. For periodic and static-wall domains it neither reads nor writes
-density or velocity. The nominal traffic per node update is therefore
+density or velocity. The nominal traffic per node update (the data of one node, counted once) is
+therefore
 
     B = 2 Q s + 1 bytes      (s = 4 for Float32, 8 for Float64)
 
 for both streaming patterns: 73 B (D2Q9, Float32), 145 B (D2Q9, Float64), 153 B (D3Q19, Float32),
-305 B (D3Q19, Float64). This is a lower bound. It counts each array element once and ignores
-write-allocate traffic on CPUs (a write to a line that is not in the cache first reads it, which
-adds up to `Q s` per node for `TwoGrid`) and cache misses on the neighbour reads.
+305 B (D3Q19, Float64). This is an idealized count of the data, not of the load and store
+instructions the kernel issues (the halfway bounce-back selects between two candidate values) nor
+of the actual DRAM traffic. The real traffic is higher by the write-allocate reads on CPUs (a write
+to a line that is not in the cache first reads it, up to `Q s` more per node for `TwoGrid`) and by
+neighbour reads that miss the cache. Next to solid nodes the count is not exact either. Use it as
+the common yardstick it is, not as a measured quantity.
 
 The effective bandwidth is `B × MLUPS × 10⁶` bytes/s. It is compared with a ceiling measured on
 the same machine just before the cases: a plain copy between two 256 MiB arrays on the same
 backend, timed both with a KernelAbstractions kernel (same programming model as the solver) and
 with `copyto!`, counting the read and the write. The result file has both and uses the larger best
-value as the ceiling for `fraction_of_copy`. A fraction near 1 means the kernel is limited by
-memory bandwidth; a much lower fraction means it is limited by something else (arithmetic, latency,
-occupancy) and can still be improved.
+value as the ceiling for `fraction_of_copy`. The fraction is a guide, not a diagnosis. A fraction
+near 1 is consistent with a kernel limited by memory bandwidth; a much lower fraction suggests that
+something else (arithmetic, latency, occupancy, irregular access) limits it. A copy and an LBM
+kernel differ in access pattern and cache use, so the fraction can even exceed 1. Establishing the
+actual limit needs hardware counters or a profiler.
 
 Other codes count the traffic differently (some include the flags, some count only the
 distributions, FluidX3D-style compressed storage moves fewer bytes per node). Compare bandwidths
@@ -120,7 +131,7 @@ are used. The status words are those of `docs/references.md`.
 | TGV Re = 1600 | dissipation rate ε = −dE/dt (units U³/L) at t = 4, 6, 8, 9, 10, 12, 16: 0.0021, 0.0055, 0.0104, 0.0129, 0.0113, 0.0084, 0.0036; maximum 0.012858 at t = 8.97; E(10)/E(0) = 0.596 | HiOCFD reference data `spectral_Re1600_512.gdiag` (pseudo-spectral, 512³) | official data, checked on copies (the original host no longer serves the file; three third-party copies agree) |
 
 The repository contains only the values above, not the full reference curve (2000 rows). The
-tabulated ε values have four significant digits, so differences below about 5 × 10⁻⁵ are not
+tabulated ε values are given to four decimal places, so differences below about 5 × 10⁻⁵ are not
 resolved. A comparison with the full curve needs the reference file; its licence has not been
 checked, so it is not committed. Obtain it from one of the copies listed in `docs/references.md`
 if needed.
@@ -137,15 +148,17 @@ if needed.
 - **Resolutions** N = 10, 20, 40, and 80 on GPUs.
 - **Inflow speed.** Two series. (A) Fixed Mach number: `umax = 0.06` at every N (τ grows with N).
   The error then levels off at the compressibility error of `umax = 0.06`: C_D is 1.3 % high at
-  N = 40, and halving `umax` at N = 20 lowers it by about 1 % (`scripts/07_cylinder_drag.jl`). (B) Fixed τ: `umax = 0.6 / N` (τ = 0.56 at every N), for
-  which the error keeps decreasing but the number of steps grows as N³. Series A is the primary
-  one; B shows what converged accuracy costs.
+  N = 40, and halving `umax` at N = 20 lowers it by about 1 % (`scripts/07_cylinder_drag.jl`).
+  (B) Fixed τ: `umax = 0.6 / N` (τ = 0.56 at every N), for which the error keeps decreasing, but
+  the steps per flow-through grow as N² and the node updates per flow-through as N⁴. Series A is
+  the primary one; B shows what converged accuracy costs.
 - **Stopping rule.** Run in chunks of one flow-through time (`nx / Ū` steps) and stop when C_D
   changes by less than 10⁻⁴ (relative) over one chunk, after at least 3 and at most 40 chunks.
-  The forces are evaluated once per chunk (timed separately). Runs that hit the maximum are
-  marked `converged = false`.
-- **Error.** Relative error of C_D (primary) and of C_L. C_L is small (0.0106), so its relative
-  error is large and sensitive; it is reported but not used for the ranking.
+  The forces are evaluated once per chunk (timed separately). Runs that do not meet the rule
+  within the maximum are marked `converged = false`.
+- **Error.** Relative error of C_D (primary) and of C_L, stored with their sign; plots and rankings
+  use the absolute value. C_L is small (0.0106), so its relative error is large and sensitive; it
+  is reported but not used for the ranking.
 - **Known systematic differences.** The benchmark prescribes a do-nothing outflow; this code fixes
   the density at the outflow, which is not exactly the same condition. Other codes have their own
   outflow and inflow conditions; record them.
@@ -160,17 +173,20 @@ if needed.
   codes without D3Q27 and is reported as such. BGK diverges at N = 32 and 64 on D3Q27 and runs at
   N = 128 (`scripts/19_turbulence_models.jl`). **A diverged run is a result**: it is kept in the
   result file (`completed = false`, with the time reached) and shown in the tables, not dropped.
-  A run counts as diverged when the kinetic energy becomes non-finite or grows above its initial
-  value.
+  A run counts as diverged when the kinetic energy becomes non-finite or grows more than 1 % above
+  its initial value (it can stay finite after blowing up).
 - **Resolutions** N = 64 and 128 on the CPU (Float64); N = 64, 128, 192 and 256 on GPUs (Float32,
-  and Float64 on CUDA where it fits; `EsotericPull` if `TwoGrid` does not fit).
-- **Diagnostics.** The kinetic energy `E = ⟨|u|²⟩ / 2U²` every `Δt = 0.25`; ε by central
-  differences.
+  and Float64 on CUDA where it fits; `streaming = EsotericPull()` if `TwoGrid` does not fit, which
+  halves the memory of the distributions; recorded in the result).
+- **Diagnostics.** The kinetic energy `E = ⟨|u|²⟩ / 2U²` about every `Δt = 0.25`. The samples
+  fall on whole steps, so the exact time of each sample (`steps × U / L`) is recorded and used:
+  ε is the difference quotient of consecutive samples, placed at their mid-time, and linearly
+  interpolated to the reference times (likewise E at t = 10).
 - **Error.** The maximum absolute difference of ε from the reference at the seven tabulated times
   (primary, units U³/L; also divided by the peak 0.012858), the relative error of the peak value,
   the error of the peak time (resolved only to Δt = 0.25) and the error of E(10)/E(0). Absolute
-  rather than relative errors, because the tabulated values have four digits and ε(4) = 0.0021 has a
-  rounding floor of about 2 %.
+  rather than relative errors, because the tabulated values have four decimal places and
+  ε(4) = 0.0021 has a rounding floor of about 2 %. Diverged runs have no errors.
 - **Not compared.** Energy spectra, enstrophy-based dissipation and vortex structures (no checked
   reference for them in the repository).
 
@@ -189,7 +205,9 @@ if needed.
   out of memory can disturb it.
 - Other codes: report their own figure the same way (allocated device memory / nodes, from the
   device's memory query before and after constructing the simulation), and the largest cube that
-  runs.
+  runs. The difference of free memory includes memory pools and workspace that a code reserves, so
+  it is not the same quantity as the array sizes above; record which one was measured. The largest
+  cube that runs is the comparable figure.
 
 ## 4. Environment record
 
@@ -198,7 +216,7 @@ Every result file contains an `environment` object. The scripts fill in everythi
 | Field | Content |
 |---|---|
 | `date_utc`, `git_commit`, `git_dirty` | when, and which code (a dirty tree is allowed only for development runs) |
-| `os`, `arch`, `machine`, `cpu`, `cpu_threads_logical`, `memory_bytes` | machine |
+| `os`, `arch`, `machine`, `cpu`, `cpu_threads_logical`, `cpu_cores`, `memory_bytes` | machine (`cpu_cores`: physical, performance and efficiency cores on macOS; sockets, cores, threads per core and NUMA nodes from `lscpu` on Linux) |
 | `julia`, `julia_threads_default`, `julia_threads_interactive` | Julia and its threads |
 | `ka_cpu_backend`, `ka_cpu_workers` | the KernelAbstractions CPU backend (POCL) and its worker count |
 | `packages` | versions of LatticeBoltzmann, KernelAbstractions, JSON |
@@ -229,6 +247,21 @@ the same fields, plus the code's name, version (release or commit), licence, bui
 4. Use only the public interface and documented examples or benchmark scripts of the other code.
    Its code is not copied into this repository. Its licence and version are recorded.
 5. Before installing or building another code, ask the user (issues #113–#115).
+6. The same amount of work per step. Per-step output, computing and storing density and velocity
+   every step, force evaluation and other diagnostics are switched off for speed runs in every
+   code, unless the code cannot do without them (then it is written down).
+7. The same synchronization. Time a block of many steps and synchronize once at its end, as
+   `step!(sim, n)` does; do not synchronize after every step in one code and not in another.
+8. The same arithmetic. Record compiler flags and settings that change the arithmetic: fast-math,
+   FMA contraction, TF32 or other reduced-precision matrix modes (PyTorch, JAX), mixed precision,
+   compressed storage. Comparisons are made at the same storage and arithmetic precision; other
+   settings are reported as separate rows.
+9. The same hardware resources. CPU comparisons use the same number of cores (physical cores,
+   not hyper-threads, unless stated), with the thread or rank placement recorded; on Apple silicon,
+   note whether efficiency cores are used. GPU runs note the clock or power limits if they were
+   changed and run after the GPU has warmed up.
+10. Failed runs. Diverged or not converged runs are shown in the tables but have no place in the
+    ranking: a run that stopped early is not "fast".
 
 ### Codes
 

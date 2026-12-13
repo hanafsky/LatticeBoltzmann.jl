@@ -28,8 +28,8 @@ const CYLINDER_CL = 0.010618948146
 # 3D Taylor–Green vortex, Re = 1600. HiOCFD reference data `spectral_Re1600_512.gdiag`
 # (pseudo-spectral, 512^3). Status: "official data, checked on copies" (the original host no longer
 # serves the file; three third-party copies agree). Dissipation rate -dE/dt in units of U^3/L, as
-# tabulated (4 significant digits) in docs/references.md.
-const TGV_TIMES = (4.0, 6.0, 8.0, 9.0, 10.0, 12.0, 16.0)
+# tabulated in docs/references.md.
+const TGV_TIMES = (4.0, 6.0, 8.0, 9.0, 10.0, 12.0, 16.0)   # values given to 4 decimal places
 const TGV_EPSILON = (0.0021, 0.0055, 0.0104, 0.0129, 0.0113, 0.0084, 0.0036)
 const TGV_EPSILON_MAX = 0.012858
 const TGV_T_MAX = 8.97
@@ -71,14 +71,20 @@ end
     measure_cylinder(N; tol = 1e-4, min_flowthroughs = 3, max_flowthroughs = 40, kwargs...)
 
 Run 2D-1 until the drag coefficient changes by less than `tol` (relative) over one flow-through
-time (`nx / ū` steps), but at least `min_flowthroughs` and at most `max_flowthroughs`. Returns the
-coefficients, their errors against the reference, the number of steps, the time spent in `step!`
-and in the force evaluations, and whether the stopping rule was met.
+time (`nx / ū` steps), but at least `min_flowthroughs` and at most `max_flowthroughs` chunks.
+Returns the coefficients, their signed relative errors against the reference, the number of steps,
+the time spent in `step!` and in the force evaluations, and whether the stopping rule was met.
+
+The kernels and the force evaluation are compiled beforehand on a small copy of the case (N = 10),
+so the measured run is timed from its first step.
 """
 function measure_cylinder(N; tol = 1e-4, min_flowthroughs = 3, max_flowthroughs = 40, kwargs...)
+    w = cylinder_2d1(10; kwargs...)                 # warm-up: same types, small grid
+    step!(w.sim, 2)
+    wall_force(w.sim, w.body)
+    w = nothing
     c = cylinder_2d1(N; kwargs...)
     chunk = round(Int, c.nx / c.ū)                  # steps per flow-through
-    step!(c.sim, 1)                                 # compile outside the timing (one step)
     tstep, tdiag = 0.0, 0.0
     coeffs() = (F = wall_force(c.sim, c.body); (2F[1] / (c.ū^2 * c.D), 2F[2] / (c.ū^2 * c.D)))
     cd, cl = NaN, NaN
@@ -100,8 +106,9 @@ function measure_cylinder(N; tol = 1e-4, min_flowthroughs = 3, max_flowthroughs 
         end
     end
     nodes = c.nx * c.ny
-    steps = c.sim.nsteps - 1
+    steps = c.sim.nsteps
     return (; N, nx = c.nx, ny = c.ny, nodes, fluid_nodes = count(!, issolid(c.sim)), tau = 3c.ν + 0.5,
+            collision_parameters = string(c.sim.collision),
             cd, cl, cd_error = (cd - CYLINDER_CD) / CYLINDER_CD, cl_error = (cl - CYLINDER_CL) / CYLINDER_CL,
             flowthroughs = nft, steps, converged, last_change = change, step_s = tstep, diagnostics_s = tdiag,
             mlups = nodes * steps / tstep / 1e6)
@@ -136,7 +143,7 @@ function run_cylinder(; io = stdout, Ns = (10, 20, 40), umax = 0.06, T = Float64
         row["umax"] = u
         row["T"] = string(T)
         row["backend"] = backend_name(backend)
-        row["collision"] = collision === nothing ? "TRT" : string(nameof(typeof(collision(0.1))))
+        row["collision"] = first(split(r.collision_parameters, '{'))
         push!(rows, row)
         GC.gc()
     end
@@ -154,91 +161,111 @@ end
 # ## 3D Taylor–Green vortex, Re = 1600
 
 """
-    tgv_simulation(N; collision, U = 0.05, lattice = D3Q27(), T = Float64, backend = CPU())
+    tgv_simulation(N; collision, U = 0.05, lattice = D3Q27(), T = Float64, backend = CPU(),
+                   streaming = TwoGrid())
 
 Periodic cube of `N^3` nodes, `L = N / 2π`, initial velocity `U sin x cos y cos z, -U cos x sin y cos z, 0`
 and the matching pressure (as in `scripts/15_cumulant_collision.jl`).
 """
-function tgv_simulation(N; collision, U = 0.05, lattice = D3Q27(), T = Float64, backend = CPU())
+function tgv_simulation(N; collision, U = 0.05, lattice = D3Q27(), T = Float64, backend = CPU(),
+                        streaming = TwoGrid())
     L = N / 2π
     x(i) = (i - 0.5) / L
     u0(i, j, k) = (U * sin(x(i)) * cos(x(j)) * cos(x(k)), -U * cos(x(i)) * sin(x(j)) * cos(x(k)), 0.0)
     ρ0(i, j, k) = 1 + 3 * U^2 / 16 * (cos(2x(i)) + cos(2x(j))) * (cos(2x(k)) + 2)
-    return Simulation(lattice, (N, N, N); collision, T, backend, velocity = u0, density = ρ0)
+    return Simulation(lattice, (N, N, N); collision, T, backend, streaming, velocity = u0, density = ρ0)
+end
+
+# Linear interpolation of the samples `(x, y)` (x increasing) at `x0`; NaN outside the range.
+function _interpolate(x, y, x0)
+    k = searchsortedlast(x, x0)
+    (k == 0 || k == length(x) && x0 > x[end]) && return NaN
+    k == length(x) && return y[end]
+    return y[k] + (x0 - x[k]) / (x[k+1] - x[k]) * (y[k+1] - y[k])
 end
 
 """
     measure_tgv(N; collision = ν -> BGK(; ν), Re = 1600, U = 0.05, tmax = 20, dt = 0.25, kwargs...)
 
 Run the Taylor–Green vortex to `t = tmax` (in units of `L/U`), recording the kinetic energy
-`E = ⟨|u|²⟩ / (2U²)` every `dt`, and compare the dissipation rate `ε = -dE/dt` (central
-differences) with the reference at the tabulated times. A run whose energy becomes non-finite or
-grows above its initial value has diverged; it is returned with `completed = false` and no errors.
+`E = ⟨|u|²⟩ / (2U²)` about every `dt` (the nearest whole step; the times recorded are the exact
+times of the steps). The dissipation rate `ε = -dE/dt` is taken by differences between consecutive
+samples, placed at their mid-times, and linearly interpolated to the reference times.
+
+A run whose energy becomes non-finite or grows more than 1 % above its initial value has diverged.
+It is returned with `completed = false` and without errors; `steps` and `step_s` then include the
+chunk in which the divergence was detected.
+
+The kernels and the energy evaluation are compiled beforehand on a small copy of the case
+(N = 8), so the measured run is timed from its first step.
 """
 function measure_tgv(N; collision = ν -> BGK(; ν), Re = 1600, U = 0.05, tmax = 20, dt = 0.25, kwargs...)
+    energy(sim, n) = sum(abs2, Float64.(velocity(sim))) / (2 * n^3 * U^2)
+    w = tgv_simulation(8; collision = collision(U * 8 / 2π / Re), U, kwargs...)   # warm-up
+    step!(w, 2)                                      # two steps: both parities of EsotericPull
+    energy(w, 8)
+    w = nothing
     L = N / 2π
     ν = U * L / Re
-    op = collision(ν)
-    sim = tgv_simulation(N; collision = op, U, kwargs...)
-    energy() = sum(abs2, Float64.(velocity(sim))) / (2 * N^3 * U^2)
-    step!(sim, 1)                                    # compile outside the timing (one step)
+    sim = tgv_simulation(N; collision = collision(ν), U, kwargs...)
     tstep, tdiag = 0.0, 0.0
-    times, energies = [0.0], [energy()]
-    for n in 1:round(Int, tmax / dt)
+    times, energies = [0.0], [energy(sim, N)]
+    nchunks = round(Int, tmax / dt)
+    for n in 1:nchunks
         t0 = time_ns()
         step!(sim, round(Int, n * dt * L / U) - sim.nsteps)
         tstep += (time_ns() - t0) / 1e9
         t0 = time_ns()
-        e = energy()
+        e = energy(sim, N)
         tdiag += (time_ns() - t0) / 1e9
         ## the energy can only decay; growth means the run has blown up (it may stay finite)
         (isfinite(e) && e <= 1.01 * energies[1]) || break
-        push!(times, n * dt)
+        push!(times, sim.nsteps * U / L)
         push!(energies, e)
     end
-    completed = times[end] ≈ tmax
-    steps = sim.nsteps - 1
-    ε = [-(energies[i+1] - energies[i-1]) / (times[i+1] - times[i-1]) for i in 2:length(times)-1]
-    tε = times[2:end-1]
-    at(t) = (k = findfirst(s -> isapprox(s, t), tε); k === nothing ? NaN : ε[k])
-    εmarks = [at(t) for t in TGV_TIMES]
+    completed = length(times) == nchunks + 1
+    steps = sim.nsteps
+    ε = [-(energies[i+1] - energies[i]) / (times[i+1] - times[i]) for i in 1:length(times)-1]
+    tε = [(times[i+1] + times[i]) / 2 for i in 1:length(times)-1]
+    nan(x) = completed ? x : NaN
+    εmarks = [nan(_interpolate(tε, ε, t)) for t in TGV_TIMES]
     errs = εmarks .- collect(TGV_EPSILON)
     εmax, imax = isempty(ε) ? (NaN, 0) : findmax(ε)
-    k10 = findfirst(s -> isapprox(s, 10.0), times)
-    E10 = k10 === nothing ? NaN : energies[k10] / energies[1]
-    usable = completed && all(isfinite, εmarks)
+    E10 = nan(_interpolate(times, energies, 10.0) / energies[1])
     return (; N, nodes = N^3, tau = 3ν + 0.5, lattice = string(nameof(typeof(sim.lattice))),
-            collision = string(nameof(typeof(op))), completed, t_reached = times[end],
+            collision = string(nameof(typeof(sim.collision))), collision_parameters = string(sim.collision),
+            streaming = string(nameof(typeof(sim.streaming))), completed, t_reached = times[end],
             epsilon_at_marks = εmarks, epsilon_error = errs,
-            max_abs_error = usable ? maximum(abs, errs) : NaN,
-            max_abs_error_rel_peak = usable ? maximum(abs, errs) / TGV_EPSILON_MAX : NaN,
-            epsilon_max = εmax, t_epsilon_max = imax == 0 ? NaN : tε[imax],
-            peak_error = usable ? (εmax - TGV_EPSILON_MAX) / TGV_EPSILON_MAX : NaN,
-            peak_time_error = usable ? tε[imax] - TGV_T_MAX : NaN, E10, E10_error = usable ? E10 - TGV_E10 : NaN,
+            max_abs_error = maximum(abs, errs), max_abs_error_rel_peak = maximum(abs, errs) / TGV_EPSILON_MAX,
+            epsilon_max = nan(εmax), t_epsilon_max = imax == 0 ? NaN : nan(tε[imax]),
+            peak_error = nan((εmax - TGV_EPSILON_MAX) / TGV_EPSILON_MAX),
+            peak_time_error = imax == 0 ? NaN : nan(tε[imax] - TGV_T_MAX), E10, E10_error = E10 - TGV_E10,
             steps, step_s = tstep, diagnostics_s = tdiag, mlups = N^3 * steps / tstep / 1e6,
             times, energies)
 end
 
 """
     run_tgv(; Ns = (64, 128), collisions = (("BGK", ν -> BGK(; ν)), ("Cumulant", ν -> Cumulant(; ν))),
-            lattice = D3Q27(), T = Float64, backend = CPU(), tmax = 20,
+            lattice = D3Q27(), T = Float64, backend = CPU(), streaming = TwoGrid(), tmax = 20,
             output = default_result_path("tgv1600"), note = "")
 
 Run the Taylor–Green vortex for every resolution and operator, print a table and write a JSON
 file (`output = nothing` writes none). Diverged runs are kept as rows with `completed = false`.
 """
 function run_tgv(; io = stdout, Ns = (64, 128), collisions = (("BGK", ν -> BGK(; ν)), ("Cumulant", ν -> Cumulant(; ν))),
-                 lattice = D3Q27(), T = Float64, backend = CPU(), U = 0.05, tmax = 20, dt = 0.25,
+                 lattice = D3Q27(), T = Float64, backend = CPU(), streaming = TwoGrid(), U = 0.05, tmax = 20,
+                 dt = 0.25,
                  output = default_result_path("tgv1600"), note = get(ENV, "LBM_BENCH_NOTE", ""))
     env = environment(; note)
     print_environment(io, env)
-    @printf(io, "\n3D Taylor–Green vortex Re = 1600, %s, %s, %s, U = %g (reference peak ε = %.5f at t = %.2f)\n",
-            nameof(typeof(lattice)), T, backend_name(backend), U, TGV_EPSILON_MAX, TGV_T_MAX)
+    @printf(io, "\n3D Taylor–Green vortex Re = 1600, %s, %s, %s, %s, U = %g (reference peak ε = %.5f at t = %.2f)\n",
+            nameof(typeof(lattice)), T, backend_name(backend), nameof(typeof(streaming)), U, TGV_EPSILON_MAX,
+            TGV_T_MAX)
     @printf(io, "%4s %-10s %8s %11s %9s %9s %8s %9s %8s\n", "N", "operator", "max|Δε|", "/peak ε", "peak ε",
             "at t", "E(10)", "step [s]", "MLUPS")
     rows = Dict{String,Any}[]
     for N in Ns, (name, make) in collisions
-        r = measure_tgv(N; collision = make, U, tmax, dt, lattice, T, backend)
+        r = measure_tgv(N; collision = make, U, tmax, dt, lattice, T, backend, streaming)
         if r.completed
             @printf(io, "%4d %-10s %8.5f %10.1f%% %9.5f %9.2f %8.3f %9.1f %8.1f\n", N, name, r.max_abs_error,
                     100r.max_abs_error_rel_peak, r.epsilon_max, r.t_epsilon_max, r.E10, r.step_s, r.mlups)

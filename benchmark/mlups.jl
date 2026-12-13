@@ -14,9 +14,9 @@
 # - Construction of the `Simulation` and post-processing are not timed. Only `step!` is timed;
 #   it synchronizes the device before it returns, so GPU times include the wait.
 # - A warm-up (compilation, first touch of the memory) runs before the first timed sample.
-# - Cases are measured in `rounds` interleaved rounds of `samples` samples each, so that slow
-#   drifts of the machine's load spread over all cases. The median and the best sample are both
-#   reported, with the quartiles.
+# - Cases are measured in `rounds` interleaved rounds of `samples` samples each (every other round
+#   in reverse order), so that slow drifts of the machine's load spread over all cases. Each sample
+#   is converted to MLUPS; the median and the best are both reported, with the quartiles.
 # - On the CPU the numbers depend strongly on `julia -t N` (KernelAbstractions runs CPU kernels on
 #   Julia's default thread pool). The thread count is recorded in the result file.
 
@@ -70,10 +70,12 @@ function measure_mlups(lattice, dims; collision, T = Float32, backend = CPU(), s
     step!(sim, warmup)
     times = time_steps!(sim, steps, samples)
     ## a diverged run has no meaningful speed (checked outside the timing)
-    isfinite(sum(density(sim))) || error("the simulation diverged: $sim")
+    ρ, u = density(sim), velocity(sim)
+    (all(isfinite, ρ) && all(isfinite, u) && minimum(ρ) > 0 && maximum(abs, u) < 0.1) ||
+        error("the simulation diverged: $sim")
     stats = sample_stats(times, prod(dims) * steps)
     return (; stats..., bytes_per_node = allocated_bytes(sim) / prod(dims),
-            traffic_per_update = nominal_traffic(lattice, T))
+            traffic_per_update = nominal_traffic(lattice, T), collision = string(sim.collision))
 end
 
 # Default cases: (lattice, dims, steps per sample on the CPU).
@@ -98,7 +100,8 @@ default_collisions() = (BGK(ν = 0.05), TRT(ν = 0.05))
 
 Measure every combination of backend, case, collision operator, element type, streaming pattern
 and boundary, print a table and write a JSON file to `output` (`nothing` writes no file). Returns
-the rows. Cases are visited `rounds` times in turn, `samples` samples per visit; GPU cases run
+the rows. Cases are visited `rounds` times in turn (every other round in reverse order), `samples`
+samples per visit; GPU cases run
 `gpu_step_factor` times as many steps per sample. The copy bandwidth of each backend is measured
 once at the start with arrays of `copy_bytes` bytes.
 """
@@ -123,15 +126,22 @@ function run_mlups(; io = stdout, rounds = 3, samples = 5, warmup = 10, cases = 
                for (name, backend, Ts) in backends for (lat, dims, steps) in cases for op in collisions
                for T in Ts for streaming in streamings for boundary in boundaries]
     times = [Float64[] for _ in configs]
+    sample_round = [Int[] for _ in configs]
     extra = Vector{Any}(undef, length(configs))
     loads = [Float64[] for _ in configs]
-    for round in 1:rounds, (k, c) in enumerate(configs)
-        push!(loads[k], Sys.loadavg()[1])
-        m = measure_mlups(c.lat, c.dims; collision = c.op, c.T, c.backend, c.streaming, c.boundary, warmup,
-                          c.steps, samples)
-        append!(times[k], m.times)
-        extra[k] = m
-        GC.gc()                            # free the previous case before building the next one
+    for round in 1:rounds
+        ## every other round in reverse order, so that no case is always measured first or last
+        order = isodd(round) ? eachindex(configs) : reverse(eachindex(configs))
+        for k in order
+            c = configs[k]
+            push!(loads[k], Sys.loadavg()[1])
+            m = measure_mlups(c.lat, c.dims; collision = c.op, c.T, c.backend, c.streaming, c.boundary, warmup,
+                              c.steps, samples)
+            append!(times[k], m.times)
+            append!(sample_round[k], fill(round, length(m.times)))
+            extra[k] = m
+            GC.gc()                        # free the previous case before building the next one
+        end
     end
 
     @printf(io, "\n%-6s %-6s %-13s %-4s %-8s %-13s %-9s %9s %9s %7s %8s %6s\n", "backend", "lattice", "dims",
@@ -148,13 +158,15 @@ function run_mlups(; io = stdout, rounds = 3, samples = 5, warmup = 10, cases = 
         maxnodes = mem === nothing ? nothing : floor(Int, mem / bpn)
         row = Dict{String,Any}(
             "backend" => c.name, "lattice" => string(nameof(typeof(c.lat))), "dims" => collect(c.dims),
-            "nodes" => prod(c.dims), "collision" => string(nameof(typeof(c.op))), "T" => string(c.T),
+            "nodes" => prod(c.dims), "collision" => string(nameof(typeof(c.op))),
+            "collision_parameters" => extra[k].collision, "T" => string(c.T),
             "streaming" => string(nameof(typeof(c.streaming))), "boundary" => string(c.boundary),
             "steps_per_sample" => c.steps, "warmup_steps" => warmup, "rounds" => rounds,
             "samples_per_round" => samples,
             "mlups" => Dict("median" => s.median, "best" => s.best, "worst" => s.worst, "q1" => s.q1,
                             "q3" => s.q3, "spread" => s.spread, "nsamples" => s.nsamples),
-            "sample_times_s" => s.times, "loadavg_1min_per_round" => loads[k],
+            "sample_times_s" => s.times, "sample_round" => sample_round[k],
+            "loadavg_1min_per_round" => loads[k],
             "traffic_bytes_per_update" => traffic,
             "bandwidth_GBps" => Dict("median" => gbs_med, "best" => gbs_best),
             "fraction_of_copy" => Dict("median" => gbs_med / ceiling, "best" => gbs_best / ceiling),
@@ -162,9 +174,11 @@ function run_mlups(; io = stdout, rounds = 3, samples = 5, warmup = 10, cases = 
             "max_nodes_estimate" => maxnodes,
             "max_edge_estimate" => maxnodes === nothing ? nothing : floor(Int, maxnodes^(1 / length(c.dims))))
         push!(rows, row)
+        short = sort(s.times)[(end + 1) ÷ 2] < 0.1
         @printf(io, "%-6s %-6s %-13s %-4s %-8s %-13s %-9s %9.1f %9.1f %6.1f%% %8.1f %5.0f%%\n", c.name,
                 row["lattice"], join(c.dims, "x"), row["collision"], string(c.T), row["streaming"],
                 row["boundary"], s.median, s.best, 100s.spread, gbs_med, 100gbs_med / ceiling)
+        short && println(io, "  warning: samples shorter than 0.1 s; increase the steps (PROTOCOL.md, section 0)")
     end
     if output !== nothing
         settings = Dict{String,Any}("rounds" => rounds, "samples" => samples, "warmup" => warmup,

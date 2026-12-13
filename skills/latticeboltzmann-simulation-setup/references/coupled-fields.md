@@ -202,21 +202,22 @@ u, c = velocity(sim), scalar(cation)
 - Without flow: `NernstPlanckPoisson((cation => 1, anion => -1), poisson)` (ions built with
   `ScalarField(D2Q5(), dims; …)`, solver with `PoissonSolver(cation; …)`).
 - Order of a step: couplings from time n (ρ_e, E, u), ions and flow advanced explicitly, then ψ solved
-  for the new concentrations (warm start). Steady states do not depend on the one-step lag. Needs
-  `poisson_interval × D / λ_D² ≲ 1`.
+  for the new concentrations (warm start; with `poisson_interval = k`, only every k-th step). First
+  order in time; steady states do not depend on it. Needs `poisson_interval × D / λ_D² ≲ 1`.
 - Keywords: `applied_field` (uniform E₀, not periodic as a potential), `body_force` (uniform, added to
   ρ_e E), `poisson_interval = 1`, `tol`, `max_velocity = 0.1`, `check_interval = 10`.
 - Warns once when `|u + u_m|` exceeds `max_velocity` (`sys.max_speed`): near a wall of potential ζ,
-  `u_m ≈ 2 D sinh(zζ/2V_T)/λ_D`. Fix: more nodes per Debye length, smaller `κ`, weaker field.
-- Choose `c₀` small (osmotic pressure `e c₀ V_T (cosh ζ - 1)` ≪ 1/3), then `ε = 2 λ_D² e c₀ / V_T`.
+  `|u_m| ≈ 2 D |sinh(zζ/2V_T)|/λ_D`. Fix: more nodes per Debye length, smaller `κ`, weaker field.
+- Choose `c₀` small (osmotic pressure `2 e c₀ V_T (cosh(zζ/V_T) - 1)` ≪ 1/3), then
+  `ε = 2 λ_D² e z² c₀ / V_T` (symmetric z:z electrolyte).
 - Ion walls without a condition: zero total flux, so each species and the charge are conserved to
   rounding. Ion `wall_value` = reservoir. Charged walls with `wall_flux` only: start neutral and watch
   `sys.poisson_stats.background` (should stay 0).
 - Accuracy (scripts/40, 41 in the repository): ψ error 1.4% at λ_D = 4 nodes (ζ = 2 k_BT/e), second
   order, mostly the Poisson wall discretization. Electroosmotic velocity within 0.4% of
   `-(εE₀/μ)(ζ - ψ)` at λ_D = 4; Helmholtz–Smoluchowski `u_HS = -εζE₀/μ` in the thin-layer limit.
-- Cost: the Poisson solve dominates (about 20× a flow step in Float32 on a CPU at 128 × 66);
-  `poisson_interval = 10` cut it to about 3.5×.
+- Cost: the Poisson solve dominates (15-20× the uncoupled flow + ions step in Float32 on a CPU at
+  128 × 66); `poisson_interval = 10` cut it to 2.5-3.5×.
 - Not with `DistributedSimulation`, the adjoint, or open boundaries (per-node force).
 - Manual page "Electrokinetics (Nernst–Planck–Poisson)" also shows the same loop written from the parts.
 

@@ -108,7 +108,8 @@ function eo_flow(λ; Hλ = 12, ζ = 1.0, E₀ = 0.05, κ = 0.05, ν = 1 / 6, c�
         change = maximum(abs, u .- uold) / maximum(abs, u)
         uold = u
         quiet || @printf("  %8d steps  change %.2e\n", steps, change)
-        (change < 1e-9 || !isfinite(change)) && break
+        isfinite(change) || error("diverged after $steps steps")
+        change < 1e-9 && break
     end
     μ = ν    ## ρ ≈ 1
     ψ = potential(sys)[1, 2:n-1]
@@ -245,9 +246,9 @@ timing()
 ````
 
 ````
-流れ + 2 イオン(連成なし)          中央値 0.092 ms/step  最良 0.090 ms/step
-NernstPlanckPoisson, interval 1    中央値 1.936 ms/step  最良 1.934 ms/step
-NernstPlanckPoisson, interval 10   中央値 0.327 ms/step  最良 0.324 ms/step
+流れ + 2 イオン(連成なし)          中央値 0.162 ms/step  最良 0.159 ms/step
+NernstPlanckPoisson, interval 1    中央値 2.392 ms/step  最良 2.348 ms/step
+NernstPlanckPoisson, interval 10   中央値 0.407 ms/step  最良 0.404 ms/step
 
 ````
 

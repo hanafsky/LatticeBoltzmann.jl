@@ -20,7 +20,7 @@
 #  4. `ρ_e^{n+1}` and, every `poisson_interval` steps, `ψ^{n+1}` (warm start) and `E^{n+1}`
 #
 # Solving at the end of the step keeps `potential(sys)` and `electric_field(sys)` consistent with the
-# concentrations returned by `scalar(field)` after any number of steps.
+# concentrations returned by `scalar(field)` (with `poisson_interval > 1`, only after the steps that solve).
 
 """
     NernstPlanckPoisson(sim, ions, poisson; thermal_voltage = 1, charge = 1, kwargs...)
@@ -68,8 +68,10 @@ diffusive plus migrative), which conserves every species and the charge to round
 # Time stepping
 At every step the couplings are taken from the state at time `n`: `ρ_e^n`, the field `E^n`, and the
 flow velocity `u^n` (`velocity(sim)`); then the species and the flow are advanced to `n + 1`, and
-`ψ^{n+1}` is solved for the new concentrations (warm start from `ψ^n`). The coupling is explicit, so
-the electromigration lags the concentrations by one step; steady states do not depend on the lag.
+`ψ^{n+1}` is solved for the new concentrations (warm start from `ψ^n`). The coupling is explicit:
+the concentrations reached within a step do not act on the migration of that step (first order in
+time), and steady states do not depend on it. With `poisson_interval = k > 1`, `ψ` and `E` are those
+of the last step that solved (every `k`-th), while `ρ_e` and the force are refreshed every step.
 The charge relaxes on the Debye time `λ_D² / D`; the explicit coupling needs
 `poisson_interval × D / λ_D² ≲ 1`, which a Debye layer resolved by a few nodes satisfies by far.
 
@@ -77,8 +79,9 @@ The charge relaxes on the Debye time `λ_D² / D`; the explicit coupling needs
 The equilibrium of the ions is linear in the velocity, so the error of the scheme grows with
 `|u + u_m|² / c_s²` (the diffusivity along the velocity is `D (1 - |u|²/c_s²)`), and the
 equilibrium turns negative at `|u| > c_s²` (1/3 for D2Q5). In a Debye layer
-`|u_m| ≈ z D |∇ψ| / V_T` reaches `2 D sinh(z ζ / 2V_T) / λ_D` at a wall of potential `ζ`: resolve the
-layer with more nodes or lower `D` in lattice units (a longer time step) if the warning appears.
+`|u_m| = |z| D |∇ψ| / V_T` reaches `(2 D / λ_D) |sinh(z ζ / 2V_T)|` at a wall of potential `ζ` (a
+symmetric electrolyte): resolve the layer with more nodes or lower `D` in lattice units (a shorter
+time step) if the warning appears.
 
 # Example
 Electroosmotic flow between charged plates (fixed wall potential `ζ`, applied field along x):
@@ -121,9 +124,11 @@ mutable struct NernstPlanckPoisson{D,T<:AbstractFloat,N,S<:Union{Nothing,Simulat
     const tol::Union{Nothing,Float64}
     const max_velocity::Float64
     const check_interval::Int
-    ## Largest |u + u_m| over the species at the last check (lattice units), and whether it warned
+    ## Largest |u + u_m| over the species at the last check (lattice units), and whether the velocity
+    ## check and the Poisson solve have warned (once each per system)
     max_speed::Float64
     warned::Bool
+    warned_poisson::Bool
     ## Result of the last `solve_poisson!`
     poisson_stats::NamedTuple
     nsteps::Int
@@ -142,7 +147,7 @@ function _uniform_vector(::Type{T}, ::Val{D}, x, name) where {T,D}
     x === nothing && return zero(SVector{D,T})
     x isa Union{Tuple,AbstractVector} && length(x) == D ||
         throw(ArgumentError("$name must be a tuple of length $D (the lattice dimension), got $x"))
-    v = SVector{D,T}(x)
+    v = SVector{D,T}(x isa AbstractVector ? Array(x) : x)   # (a device vector is copied, not indexed)
     all(isfinite, v) || throw(ArgumentError("$name must be finite in precision $T: $x"))
     return v
 end
@@ -165,11 +170,13 @@ function NernstPlanckPoisson(sim::Union{Nothing,Simulation}, ions, poisson::Pois
     e = T(_positive_number(charge, "charge"))
     isfinite(VT) && isfinite(e) && VT > 0 && e > 0 ||
         throw(ArgumentError("thermal_voltage and charge must be representable in precision $T"))
-    z = map(p -> (isfinite(p.second) || throw(ArgumentError("the valences must be finite")); T(p.second)), pairs)
+    z = map(p -> T(p.second), pairs)
+    all(isfinite, z) || throw(ArgumentError("the valences must be finite in precision $T"))
     poisson_interval >= 1 || throw(ArgumentError("poisson_interval must be at least 1: $poisson_interval"))
     check_interval >= 1 || throw(ArgumentError("check_interval must be at least 1: $check_interval"))
     max_velocity > 0 || throw(ArgumentError("max_velocity must be positive: $max_velocity"))
-    tol === nothing || (tol isa Real && tol > 0) || throw(ArgumentError("tol must be a positive number: $tol"))
+    tol === nothing || (tol isa Real && isfinite(tol) && tol > 0) ||
+        throw(ArgumentError("tol must be a positive finite number: $tol"))
     sim === nothing && body_force !== nothing &&
         throw(ArgumentError("body_force needs a flow (the first form, with a Simulation)"))
 
@@ -204,6 +211,8 @@ function NernstPlanckPoisson(sim::Union{Nothing,Simulation}, ions, poisson::Pois
             "force = zeros(dims..., $D)"))
     end
     mob = ntuple(k -> z[k] * T(diffusivity(fields[k])) / VT, length(fields))
+    all(isfinite, mob) && all(isfinite, map(zk -> e * zk, z)) || throw(ArgumentError(
+        "the mobilities z D / V_T or the charges e z overflow in precision $T"))
     proto = first(fields).g
     ψ = similar(poisson.x)
     fill!(ψ, zero(T))
@@ -215,7 +224,7 @@ function NernstPlanckPoisson(sim::Union{Nothing,Simulation}, ions, poisson::Pois
     sys = NernstPlanckPoisson{D,T,length(fields),typeof(sim),typeof(fields),typeof(poisson),typeof(ψ),typeof(E)}(
         sim, fields, z, mob, poisson, VT, e, _uniform_vector(T, Val(D), applied_field, "applied_field"),
         _uniform_vector(T, Val(D), body_force, "body_force"), ψ, ρe, E, ueff, F, Int(poisson_interval),
-        tol === nothing ? nothing : Float64(tol), Float64(max_velocity), Int(check_interval), 0.0, false,
+        tol === nothing ? nothing : Float64(tol), Float64(max_velocity), Int(check_interval), 0.0, false, false,
         (; iterations = 0, residual = 0.0, converged = true, background = 0.0), 0)
     _charge_density!(sys)
     _solve_potential!(sys)
@@ -246,9 +255,10 @@ end
 function _solve_potential!(sys::NernstPlanckPoisson{D,T}) where {D,T}
     stats = sys.tol === nothing ? solve_poisson!(sys.poisson, sys.ψ, sys.ρe) :
             solve_poisson!(sys.poisson, sys.ψ, sys.ρe; tol = sys.tol)
-    if !stats.converged && !sys.warned
+    if !stats.converged && !sys.warned_poisson
+        sys.warned_poisson = true
         @warn "NernstPlanckPoisson: the Poisson solve did not converge at step $(sys.nsteps) " *
-              "(relative residual $(stats.residual)); raise tol or check the boundary conditions"
+              "(relative residual $(stats.residual)); use a larger tol or check the boundary conditions (warned once)"
     end
     sys.poisson_stats = stats
     electric_field!(sys.E, sys.poisson, sys.ψ)

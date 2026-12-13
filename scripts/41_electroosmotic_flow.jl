@@ -94,7 +94,8 @@ function eo_flow(λ; Hλ = 12, ζ = 1.0, E₀ = 0.05, κ = 0.05, ν = 1 / 6, c�
         change = maximum(abs, u .- uold) / maximum(abs, u)
         uold = u
         quiet || @printf("  %8d steps  change %.2e\n", steps, change)
-        (change < 1e-9 || !isfinite(change)) && break
+        isfinite(change) || error("diverged after $steps steps")
+        change < 1e-9 && break
     end
     μ = ν    ## ρ ≈ 1
     ψ = potential(sys)[1, 2:n-1]

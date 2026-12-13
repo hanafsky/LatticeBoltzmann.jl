@@ -113,10 +113,11 @@ function edl(λ; ζ = 2.0, Lλ = 6, κ = 0.05, Λ = nothing, T = Float64, c₀ =
         step!(sys, chunk)
         steps += chunk
         ψ = potential(sys)[1, 2:n-1]
-        change = maximum(abs, ψ .- ψold) / ζ
+        change = maximum(abs, ψ .- ψold) / abs(ζ)
         ψold = ψ
         quiet || @printf("  %8d steps  change %.2e\n", steps, change)
-        (change < 1e-11 || !isfinite(change)) && break
+        isfinite(change) || error("diverged after $steps steps")
+        change < 1e-11 && break
     end
     cp = scalar(cation)[1, 2:n-1]
     cm = scalar(anion)[1, 2:n-1]

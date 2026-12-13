@@ -730,8 +730,12 @@ end
             anion = ScalarField(sim; κ = 0.05, Λ = 1 / 4, reference = c₀, initial = init(-1))
             poisson = PoissonSolver(sim; ε = 2λ^2 * c₀, wall_value = (i, j) -> j == 1 ? 1.0 : 0.5)
             sys = NernstPlanckPoisson(sim, (cation => 1, anion => -1), poisson; applied_field = (0.05, 0.0))
+            fluid = .!issolid(sim)
+            total(f) = sum(Float64.(scalar(f))[fluid])
+            N0 = (total(cation), total(anion))
             step!(sys, 2000)
-            return (; u = velocity(sim), ψ = potential(sys), c = scalar(cation), sys)
+            return (; u = velocity(sim), ψ = potential(sys), c = scalar(cation), sys, N0,
+                    N = (total(cation), total(anion)))
         end
         ref, cpu, gpu = run(CPU(), Float64), run(CPU(), Float32), run(GPU, Float32)
         @test !(gpu.sys.ψ isa Array)
@@ -741,7 +745,10 @@ end
             @test rel(r.ψ, ref.ψ) < 1e-4
             @test rel(r.c, ref.c) < 1e-4
             @test r.sys.max_speed ≈ ref.sys.max_speed rtol = 1e-3
+            ## impermeable ion walls: both species are conserved to single-precision rounding
+            @test maximum(abs, (r.N .- r.N0) ./ r.N0) < 1e-6
         end
+        @test maximum(abs, (ref.N .- ref.N0) ./ ref.N0) < 1e-12
         @test rel(gpu.u, cpu.u) < 1e-3
     end
 

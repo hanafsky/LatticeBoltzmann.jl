@@ -99,17 +99,17 @@ With the defaults `thermal_voltage = 1` and `charge = 1`, the potential is measu
 | Debye length of a symmetric ``z{:}z`` electrolyte | ``\lambda_D = \sqrt{\varepsilon V_T / (2 e z^2 c_0)}`` nodes |
 | wall potential | ``\zeta / V_T`` |
 | Helmholtz–Smoluchowski velocity | ``u_{HS} = -\varepsilon \zeta E_0 / \mu``, ``\mu = \rho\nu`` |
-| osmotic pressure in the double layer | about ``e c_0 V_T (\cosh(\zeta/V_T) - 1)`` |
+| osmotic pressure in the double layer | about ``2 e c_0 V_T (\cosh(z\zeta/V_T) - 1)`` |
 
 A practical recipe:
 
-1. Fix ``\lambda_D`` in nodes. 3 to 4 nodes give about 1% error in ``\psi``, and the error
+1. Fix ``\lambda_D`` in nodes. 4 nodes gave 1.4% error in ``\psi`` at ``\zeta = 2 V_T``, and the error
    falls as the square of the resolution (see [Validation](@ref npp-validation)).
 2. Pick ``c_0`` such that the osmotic pressure is small against the lattice pressure
    ``c_s^2 \rho = 1/3``. For example ``c_0 = 10^{-4}`` with ``V_T = e = 1``.
 3. Set ``\varepsilon = 2 \lambda_D^2 e z^2 c_0 / V_T``.
 4. Choose ``E_0`` for the desired ``u_{HS}``. The migration velocity of the applied field,
-   ``D E_0 / V_T``, must also stay small.
+   ``|z| D E_0 / V_T``, must also stay small.
 
 To map a physical problem, keep the dimensionless numbers: ``\lambda_D / H``,
 ``\zeta e / k_B T``, the Schmidt number ``\nu / D``, and the ratio of ``u_{HS}`` to the diffusive
@@ -128,12 +128,14 @@ One `step!(sys)`:
 4. ``\rho_e^{n+1}``, and every `poisson_interval` steps, ``\psi^{n+1}`` and ``\mathbf{E}^{n+1}``.
    The solve is warm-started from ``\psi^n``.
 
-All couplings are evaluated at time ``n``, and every part is then advanced explicitly. The
-migration therefore lags the concentrations by one step. This is a first-order splitting in
-time, but steady states do not depend on it: a steady state of the coupled scheme is a steady
-state of every part with the same ``\psi``. Because the potential is solved at the end of the
-step, [`potential`](@ref) and [`electric_field`](@ref) always belong to the concentrations
-returned by `scalar(field)`.
+All couplings are evaluated at time ``n``, and every part is then advanced explicitly: the
+concentrations reached within a step do not act on the migration and the force of that step.
+This is a first-order splitting in time, but steady states do not depend on it: a steady state
+of the coupled scheme is a steady state of every part with the same ``\psi``. Because the
+potential is solved at the end of the step, [`potential`](@ref) and [`electric_field`](@ref)
+belong to the concentrations returned by `scalar(field)`. With `poisson_interval = k > 1` this
+holds only after the steps that solve (every ``k``-th); in between they are those of the last
+solve.
 
 The explicit coupling resolves the charge relaxation, which takes the Debye time
 ``\lambda_D^2 / D``. It needs roughly `poisson_interval` ``\times D / \lambda_D^2 \lesssim 1``.
@@ -151,7 +153,7 @@ becomes ``D (1 - |\mathbf{u}|^2 / c_s^2)``, and the equilibrium turns negative f
 migration. Next to a wall of potential ``\zeta``, the Gouy–Chapman solution gives
 
 ```math
-|\mathbf{u}_m| = \frac{z D |\nabla\psi|}{V_T} \approx \frac{2 D}{\lambda_D}\sinh\frac{z\zeta}{2 V_T}
+|\mathbf{u}_m| = \frac{|z| D |\nabla\psi|}{V_T} \approx \frac{2 D}{\lambda_D}\left|\sinh\frac{z\zeta}{2 V_T}\right|
 ```
 
 which is 0.18 for ``D = 0.1``, ``\lambda_D = 4`` and ``\zeta = 4 V_T`` (100 mV).
@@ -168,7 +170,7 @@ system warns once if the value exceeds `max_velocity` (default 0.1). If the warn
 
 The analytic solutions below were derived for this page. Convergence is measured against a
 numerical reference: the two-point boundary value problem of the nonlinear Poisson–Boltzmann
-equation, solved by Newton's method on a grid 128 to 256 times finer, with Richardson
+equation, solved by Newton's method on grids 64 and 128 times finer than the lattice, with Richardson
 extrapolation.
 
 ### Equilibrium double layer
@@ -243,8 +245,10 @@ The scripts are `scripts/41_electroosmotic_flow.jl` and `notebooks/41_electroosm
 
 With impermeable walls, a surface charge (`wall_flux`) neutralized by counter-ions, and an
 applied field, the totals of both species stayed constant to ``10^{-12}`` (Float64) over 1000
-steps. The removed background stayed at rounding level. The same run on Metal in Float32
-agreed with the CPU in Float64 to ``10^{-4}`` in ``\psi`` and ``c`` (test suite).
+steps. The removed background stayed at rounding level. On Metal (GPU tests), a 16 × 26
+channel with fixed wall potentials, an applied field and a perturbed initial state agreed after
+2000 steps in Float32 with the CPU in Float64 to ``10^{-4}`` in ``\psi`` and ``c`` and to
+``10^{-3}`` in ``\mathbf{u}``, and conserved both species to single-precision rounding.
 
 ## Building it from the parts
 
@@ -280,8 +284,9 @@ for n in 1:1000
 end
 ```
 
-On a GPU, keep `ψ`, `E` and `ueff` on the device. Use `similar(sim.u)` for the vector arrays, and
-`macroscopic!(f).φ` for the concentrations instead of `scalar(f)`. `NernstPlanckPoisson` does this.
+On a GPU, keep `ψ`, `E` and `ueff` on the device: use `similar(sim.u)` for the vector arrays,
+`macroscopic!(sim).u` instead of `velocity(sim)` and `macroscopic!(f).φ` instead of `scalar(f)`
+(both of which return host arrays). `NernstPlanckPoisson` does this.
 
 ## Cost
 
@@ -291,11 +296,12 @@ took about 50 conjugate-gradient iterations per step (128 from scratch):
 
 | | time per step |
 |:--|:--|
-| flow and two ions, not coupled | 0.09 ms |
-| `NernstPlanckPoisson`, `poisson_interval = 1` | 1.9 ms |
-| `NernstPlanckPoisson`, `poisson_interval = 10` | 0.33 ms |
+| flow and two ions, not coupled | 0.09–0.16 ms |
+| `NernstPlanckPoisson`, `poisson_interval = 1` | 1.9–2.4 ms |
+| `NernstPlanckPoisson`, `poisson_interval = 10` | 0.33–0.41 ms |
 
-(medians of three runs on a shared machine; `scripts/41_electroosmotic_flow.jl`). Use
+(the range of the medians of two sessions of three runs each, on a machine shared with other
+computations; `scripts/41_electroosmotic_flow.jl`). Use
 `poisson_interval` within the limit above, or a looser `tol`, when the transient does not need
 the full accuracy of every solve.
 

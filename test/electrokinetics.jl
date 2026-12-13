@@ -122,6 +122,88 @@ end
         @test E[1, 2, 2] > 0 && E[1, n-1, 2] < 0     # pointing away from the walls (ζ > 0)
     end
 
+    @testset "manual example: closed channel started from a double layer" begin
+        ## the quick start of the manual page (and of the docstring) gives the Helmholtz–Smoluchowski
+        ## velocity in the middle (H = 16 λ_D)
+        nx, ny = 1, 66
+        wall(i, j) = j == 1 || j == ny
+        c₀, λ = 1e-4, 4.0
+        ε = 2λ^2 * c₀
+        sim = Simulation(D2Q9(), (nx, ny); T = Float64, collision = TRT(ν = 1/6), solid = wall,
+                         force = zeros(nx, ny, 2))
+        H = ny - 2
+        ψ₀(j) = cosh((j - 1.5 - H / 2) / λ) / cosh(H / (2λ))
+        cation = ScalarField(sim; κ = 0.05, reference = c₀, initial = (i, j) -> c₀ * exp(-ψ₀(j)))
+        anion = ScalarField(sim; κ = 0.05, reference = c₀, initial = (i, j) -> c₀ * exp(ψ₀(j)))
+        poisson = PoissonSolver(sim; ε, wall_value = 1.0)
+        sys = NernstPlanckPoisson(sim, (cation => 1, anion => -1), poisson; applied_field = (0.05, 0.0))
+        step!(sys, 50_000)
+        uHS = -ε * 1.0 * 0.05 / (1 / 6)
+        @test velocity(sim)[1, 33, 1] / uHS ≈ 1 rtol = 0.02
+        ## uniform ions with the same potential on every wall: already an equilibrium, no flow
+        sim2 = Simulation(D2Q9(), (nx, ny); T = Float64, collision = TRT(ν = 1/6), solid = wall,
+                          force = zeros(nx, ny, 2))
+        a, b = ScalarField(sim2; κ = 0.05, initial = c₀), ScalarField(sim2; κ = 0.05, initial = c₀)
+        sys2 = NernstPlanckPoisson(sim2, (a => 1, b => -1), PoissonSolver(sim2; ε, wall_value = 1.0);
+                                   applied_field = (0.05, 0.0))
+        step!(sys2, 200)
+        @test maximum(abs, velocity(sim2)) < 1e-12
+    end
+
+    @testset "scalings: thermal voltage, charge, sign of ζ" begin
+        n, λ, c₀, ζ = 26, 3.0, 1e-3, 1.5
+        wall(i, j) = j == 1 || j == n
+        H = n - 2
+        ψ₀(j) = cosh((j - 1.5 - H / 2) / λ) / cosh(H / (2λ))
+        function run(; VT = 1.0, e = 1.0, sign = 1, flow = false, steps = 300)
+            ε = 2λ^2 * e * c₀ / VT
+            sim = Simulation(D2Q9(), (1, n); T = Float64, collision = TRT(ν = 1 / 6), solid = wall,
+                             force = zeros(1, n, 2))
+            init(s) = (i, j) -> c₀ * exp(-s * sign * ζ * ψ₀(j))
+            a = ScalarField(sim; κ = 0.05, reference = c₀, initial = init(1))
+            b = ScalarField(sim; κ = 0.05, reference = c₀, initial = init(-1))
+            p = PoissonSolver(sim; ε, wall_value = sign * ζ * VT)
+            ions = (a => 1, b => -1)
+            sys = flow ? NernstPlanckPoisson(sim, ions, p; thermal_voltage = VT, charge = e, tol = 1e-14,
+                                             applied_field = (0.02 * VT, 0.0)) :
+                         NernstPlanckPoisson(ions, p; thermal_voltage = VT, charge = e, tol = 1e-14)
+            step!(sys, steps)
+            return (; ψ = potential(sys), c = scalar(a), u = velocity(sim), sys)
+        end
+        base = run()
+        ## V_T → s V_T with ζ → s ζ and ε → ε/s: same concentrations, ψ scaled by s
+        s = 2.5
+        r = run(; VT = s)
+        @test r.c ≈ base.c rtol = 1e-10
+        @test r.ψ ≈ s .* base.ψ rtol = 1e-10
+        ## e → q e with ε → q ε: same concentrations and potential, charge density scaled by q
+        q = 3.0
+        r = run(; e = q)
+        @test r.c ≈ base.c rtol = 1e-10
+        @test r.ψ ≈ base.ψ rtol = 1e-10
+        @test charge_density(r.sys) ≈ q .* charge_density(base.sys) rtol = 1e-9
+        ## the electroosmotic flow reverses with the sign of ζ
+        up, um = run(; flow = true).u, run(; flow = true, sign = -1).u
+        @test maximum(abs, up[:, :, 1]) > 1e-6
+        @test um[:, :, 1] ≈ -up[:, :, 1] rtol = 1e-8
+    end
+
+    @testset "poisson_interval holds the potential between solves" begin
+        n = 14
+        wall(i, j) = j == 1 || j == n
+        ion(s) = ScalarField(D2Q5(), (1, n); κ = 0.05, T = Float64, solid = wall, initial = 1e-3)
+        a, b = ion(1), ion(-1)
+        p = PoissonSolver(a; ε = 0.02, wall_value = (i, j) -> j == 1 ? 1.0 : 0.0)
+        sys = NernstPlanckPoisson((a => 1, b => -1), p; poisson_interval = 3)
+        ψ0 = potential(sys)
+        step!(sys, 2)
+        @test potential(sys) == ψ0
+        @test charge_density(sys) != zeros(1, n)      # ρ_e is refreshed every step
+        step!(sys)
+        @test potential(sys) != ψ0
+        @test_throws ArgumentError NernstPlanckPoisson((a => 1, b => -1), p; tol = Inf)
+    end
+
     @testset "conservation with charged walls and flow (2D, $T)" for T in (Float64, Float32)
         nx, ny = 8, 18
         wall(i, j) = j == 1 || j == ny
@@ -228,6 +310,7 @@ end
         @test_throws ArgumentError NernstPlanckPoisson(simF, (a => 1,), poisson; applied_field = (1.0,))
         @test_throws ArgumentError NernstPlanckPoisson((a => 1,), poisson; body_force = (1.0, 0.0))
         @test_throws ArgumentError NernstPlanckPoisson(simF, (a => 1,), poisson; thermal_voltage = 0)
+        @test_throws r"valences" NernstPlanckPoisson(simF, (a => 1e100,), poisson)   # Inf in Float32
         ## other size, precision or solid nodes
         c = ScalarField(D2Q5(), (4, n + 1); κ = 0.1)
         @test_throws ArgumentError NernstPlanckPoisson((c => 1,), poisson)

@@ -2,7 +2,7 @@
 name: latticeboltzmann-troubleshooting
 description: LatticeBoltzmann.jl の計算がおかしいときの切り分け。発散(NaN)、結果が解析解や参照値と合わない、気液二相流(TwoPhase、two-phase)の発散と圧力の基準、遅い(MLUPS)、GPU(Metal / CUDA)のコンパイルエラー、ArgumentError、Enzyme や MPI の拡張が読み込まれない、mpiexec が起動しない。Use when a LatticeBoltzmann.jl / LBM simulation diverges, gives wrong results, runs slowly or fails to compile on GPU.
 metadata:
-  compat: "LatticeBoltzmann 0.1"
+  compat: "LatticeBoltzmann 0.2"
 ---
 
 # LatticeBoltzmann.jl: トラブルの切り分け

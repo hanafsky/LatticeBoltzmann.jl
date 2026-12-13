@@ -62,6 +62,7 @@ All are given by `ν = …` or `τ = …` (`τ = 3ν + 1/2`). The detailed compa
 | `RecursiveRegularized(ν = …)` | Stable at low viscosity. Also available on D3Q19 |
 | `CentralMoment(ν = …)` | D2Q9 / D3Q27. Rather dissipative. Do not combine with a turbulence model |
 | `Cumulant(ν = …)` | D2Q9 / D3Q27. Stable at low viscosity, good Galilean invariance |
+| `LearnedCumulant(ν = …, model = StaticMLP(ps), scale)` | D2Q9. A learned closure: a small per-node MLP sets the third- and fourth-order rates of Cumulant (viscosity fixed). Runs on GPUs; trained with the adjoint (`EnzymeVJP()`) on the CPU |
 | `Smagorinsky(op; C = 0.1)`, `WALE(op; C = 0.325)` | Eddy-viscosity models wrapping one of the above. For high-Re flow that is not resolved |
 
 ## streaming
@@ -97,14 +98,15 @@ bounce-back" is the default when `shape` is given (`interpolated = true`). With 
 | `Smagorinsky` / `WALE` + `EsotericPull`, open boundaries, `shape`, `sponge`, `force` | Yes |
 | `ScalarField` / `PhaseField` + open boundaries, `shape`, moving walls | Yes. The scalar's domain ends stay periodic (`ScalarField` can set inflow and outflow with `inflow` / `outflow`), walls are halfway, and the wall velocity is ignored (references/coupled-fields.md) |
 | `brinkman` + `WALE` | No |
-| `brinkman` + `Smagorinsky`(with a per-node `force`; also in the adjoint, which takes only a uniform force) | Yes |
+| `brinkman` + `Smagorinsky`(with a per-node `force`; also in the adjoint) | Yes |
 | `brinkman` values outside `0 ≤ α < 2`, or non-zero at an open-boundary node | No |
 | `set_inverse_permeability!` on a simulation built without `brinkman` | No |
 | Adjoint + `EsotericPull`, moving walls, `sponge`, `WALE`, GPU | No |
 | Adjoint + `Smagorinsky` (`EnzymeVJP()` is the default and needs `using Enzyme`; also returns the gradient with respect to the model constant `C`) | Yes |
 | Adjoint + open boundaries (`velocity_bc` / `density_bc`), `brinkman`, interpolated bounce-back (`shape`) | Yes |
 | Adjoint + open boundaries + body force (evaluation with a replaced `force`) | No |
-| adjoint with a per-node `force`, or right after `set_force!` (before the next `step!`) | No |
+| adjoint right after `set_force!` (before the next `step!`) | No |
+| adjoint with a per-node `force` (array or function), and `VelocityMisfit` + `brinkman` | Yes |
 | `steady_adjoint` + a fluid region connected only to velocity boundaries | No |
 | Adjoint + `checkpoints` (`:auto`, an integer, `BinomialCheckpoints(s)`; for long rollouts and 3D memory) | Yes. The result matches storing every step bit for bit (references/adjoint.md) |
 | Multi-time `VelocityMisfit(targets, times)` + `time = :mean`, `steady_adjoint`, `objective_value` | No |
@@ -116,7 +118,7 @@ bounce-back" is the default when `shape` is given (`interpolated = true`). With 
 | `PoissonSolver` + `DistributedSimulation` | No |
 | `NernstPlanckPoisson` + `DistributedSimulation` | No |
 | `PoissonSolver` + `Simulation` / `ScalarField` (shares the solid nodes), `shape` wall distances, GPU | Yes. Uniform `ε`; solid nodes are boundaries (references/coupled-fields.md) |
-| `NernstPlanckPoisson` + `ScalarField` boundary conditions and sources, `wall_value` / `wall_flux` of the potential, GPU | Yes. The flow needs a per-node force array; open boundaries and the adjoint are excluded by that (references/coupled-fields.md) |
+| `NernstPlanckPoisson` + `ScalarField` boundary conditions and sources, `wall_value` / `wall_flux` of the potential, GPU | Yes. The flow needs a per-node force array, which excludes open boundaries; the adjoint does not cover the coupling (references/coupled-fields.md) |
 | per-node `force` + every collision operator, turbulence models, `EsotericPull`, moving and interpolated walls, `sponge`, `brinkman`, `DistributedSimulation` (global indices), GPU | Yes. A uniform force given as an array gives bit-identical results (references/coupled-fields.md) |
 
 ## Initialization

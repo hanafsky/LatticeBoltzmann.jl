@@ -123,7 +123,10 @@ end
               sum(abs2, (velocity(sim) .- target)[region, :]) / 2 rtol = 1e-12
         @test_throws ArgumentError adjoint_gradient(sim, VelocityMisfit(zeros(N, N, 3)), 2)
         @test_throws ArgumentError adjoint_gradient(sim, VelocityMisfit(target; region = trues(4, 4)), 2)
-        @test_throws ArgumentError adjoint_gradient(sim, obj, 2; brinkman = zeros(N, N))
+        ## with brinkman (here zero everywhere) the misfit is accepted and gives the same gradient
+        rb = adjoint_gradient(sim, obj, 2; brinkman = zeros(N, N))
+        r0 = adjoint_gradient(sim, obj, 2)
+        @test rb.value ≈ r0.value && rb.relaxation[1] ≈ r0.relaxation[1]
     end
 
     @testset "展開を通した勾配: $name" for (name, make, grad, x) in (

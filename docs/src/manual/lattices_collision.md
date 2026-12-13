@@ -13,6 +13,8 @@ The available operators are BGK, TRT, regularized and recursive regularized BGK,
 central-moment (cascaded) and cumulant. The central-moment and cumulant operators work
 on D2Q9 and D3Q27 and stay stable at low viscosity where BGK diverges.
 `Smagorinsky(op)` and `WALE(op)` wrap any of these operators with an eddy viscosity.
+[`LearnedCumulant`](@ref) is a cumulant operator whose higher-order relaxation rates come
+from a small trained network (see [Learned closures](@ref)).
 
 ## Lattices
 

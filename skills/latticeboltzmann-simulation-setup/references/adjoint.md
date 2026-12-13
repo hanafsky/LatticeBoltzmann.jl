@@ -48,7 +48,7 @@ Objectives: `KineticEnergy(; region)`, `FlowRate(direction; region)`, `LinearObj
 `wall_force_objective(sim, body, direction)` (a component of the force on the body), `pressure_objective(sim, region)`
 (mean pressure over the fluid nodes of `region`. Choosing the column just inside the inflow gives the pressure drop relative to the outflow),
 `BrinkmanDissipation(; region)` (dissipation by the porous drag), `VelocityMisfit(target; region)` (squared error `Σ|u - target|²/2`
-against an observed velocity field `target` (same shape as `velocity(sim)`). Cannot be combined with `brinkman`. For observations at several times use
+against an observed velocity field `target` (same shape as `velocity(sim)`). Can be combined with `brinkman` (the velocity is corrected as in `velocity(sim)`). For observations at several times use
 `VelocityMisfit(targets, times)` (`targets[k]` is the velocity field after `times[k]` steps. Cannot be combined with `time = :mean`,
 and cannot be used with `objective_value` or `steady_adjoint`)).
 

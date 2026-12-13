@@ -249,8 +249,12 @@ end
         @test_throws r"cannot be combined with a body force" set_force!(osim, (1e-5, 0.0))
         set_force!(osim, (0.0, 0.0))
         ## adjoint
-        @test_throws r"per-node force" adjoint_gradient(field, KineticEnergy(), 2)
-        @test_throws r"per-node force" forward_objective(field, KineticEnergy(), 2)
+        ## the adjoint accepts a per-node force: a zero force array gives the gradient of a zero uniform force
+        zero_uniform = ff_channel(D2Q9(), (0.0, 0.0); collision = TRT(ν = 0.05))
+        rf, ru = adjoint_gradient(field, KineticEnergy(), 2), adjoint_gradient(zero_uniform, KineticEnergy(), 2)
+        @test rf.value == ru.value && rf.relaxation == ru.relaxation && rf.force == ru.force
+        @test rf.initial == ru.initial && rf.force_field == ru.force_field
+        @test forward_objective(field, KineticEnergy(), 2) == forward_objective(zero_uniform, KineticEnergy(), 2)
         set_force!(uniform, (2e-5, 0.0))
         @test_throws r"set_force!" adjoint_gradient(uniform, KineticEnergy(), 2)
         step!(uniform)

@@ -34,6 +34,8 @@ export magic_parameter_gradient, smagorinsky_gradient, VelocityMisfit
 export KineticEnergy, FlowRate, LinearObjective, wall_force_objective, objective_value
 export forward_objective, adjoint_gradient, steady_adjoint, AdjointWorkspace, adjoint_step!
 export BinomialCheckpoints, checkpoint_schedule
+export LearnedCumulant, StaticMLP, StaticDense, network_parameters, with_network_parameters, closure_gradient
+export closure_features, closure_rates
 export Brinkman, BrinkmanNode, inverse_permeability, set_inverse_permeability!
 export BrinkmanDissipation, BrinkmanForce, InterpolatedWallForce, pressure_objective
 export heaviside_projection, heaviside_projection_derivative
@@ -64,6 +66,7 @@ include("porosity.jl")
 include("checkpointing.jl")
 include("reference.jl")
 include("adjoint.jl")
+include("learned.jl")
 include("topology.jl")
 include("geometry/sdf.jl")
 include("geometry/stl.jl")

@@ -34,6 +34,20 @@ vorticity_correlation(vorticity(velocity(sim)), vorticity(uc))
 energy_spectrum(velocity(sim))
 ```
 
+Forced Kolmogorov flow (the reference dataset of notebooks/36): the body force is a per-node `force` array
+and the linear friction `-γ ρ u` is a uniform `brinkman = γ` (Brinkman can be combined with `Smagorinsky`,
+not with `WALE`).
+
+```julia
+using LatticeBoltzmann
+n, U = 64, 0.02
+dx = 2π / n
+sim = Simulation(D2Q9(), (n, n); collision = Cumulant(ν = U / (1000 * dx)),
+                 force = kolmogorov_force(n; k = 4, amplitude = U^2 * dx), brinkman = 0.1 * U * dx,
+                 velocity = (i, j) -> (U * sin(4 * cell_center(j, n)), 0.0))
+step!(sim, 100)
+```
+
 - Start a coarse simulation by passing the coarse-grained `(ρ, u)` as `density` and `velocity`, keeping the
   default `nonequilibrium = true`. Among the initialisations compared for #54 that need no fine-grid data
   beyond `(ρ, u)` (equilibrium only, spectral truncation) and the block average of the fine `f`, this gave

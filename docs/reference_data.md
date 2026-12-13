@@ -5,22 +5,23 @@
 `test/data/kolmogorov_tiny.{bin,json}` に置いている。読み書き・粗視化・評価指標の関数は
 `src/reference.jl`(`read_fields`、`coarse_grain`、`vorticity_correlation`、`energy_spectrum` など)。
 
-生成と解析のスクリプト(`scripts/32_reference_data.jl`、ノート `notebooks/32_reference_data.md`)は
-別の PR で加える。強制 Kolmogorov 流れの外力 `sin(k y) x̂` は場所ごとの外力の配列
-(`Simulation(...; force = 配列)`、issue #101)で、線形の摩擦 `-γ ρ u` は Brinkman 多孔度
-(`brinkman = γ`、一様な数)で与える。
+生成と解析のスクリプトは `scripts/36_reference_data.jl`、結果と選択の根拠はノート
+`notebooks/36_reference_data.md`。強制 Kolmogorov 流れの外力 `sin(k y) x̂` は場所ごとの外力の配列
+(`Simulation(...; force = kolmogorov_force(...))`)で、線形の摩擦 `-γ ρ u` は Brinkman 多孔度
+(`brinkman = γ`、一様な数)で与える。Brinkman は `Smagorinsky` と併用できる(`WALE` とは不可)。
 
 ## 再生成
 
 ```julia
-# リポジトリのルートで、scripts 環境の Julia から(スクリプトは後続の PR で加える)
-include("scripts/32_reference_data.jl")
+# リポジトリのルートで、scripts 環境の Julia から
+include("scripts/36_reference_data.jl")
 ```
 
 - 出力先: `data/kolmogorov/`(環境変数 `LBM_REFERENCE_DIR` で変えられる)
-- 所要時間: Apple M2 の GPU(Metal、単精度で約 1.2 GLUPS)で、データセットが約 40 分、解析
-  (収束・双子の計算・初期層・ベースライン)が約 30 分。正確な値はノートの「計測」
-- ディスク: データセットが約 215 MB(軌道1本 16 MB × 12 本と汎化の3本)、解析のキャッシュ(`cache/`)が約 180 MB
+- 所要時間: Apple M2 の GPU(Metal、単精度で約 1.2 GLUPS)で合計約 65 分。データセットが約 45 分
+  (軌道1本が約 2.5 分、Re = 2000 の 2048² が約 13 分)、解析(収束・双子の計算・初期層・ベースライン)が
+  約 20 分。内訳はノートの「計測」
+- ディスク: データセットが 213 MB(軌道1本 16 MB × 12 本と汎化の3本)、解析のキャッシュ(`cache/`)が 180 MB
 - 既にあるファイルは作り直さない。作り直すときは出力先のファイルを消す
 - 乱数は自前の SplitMix64(`random_velocity_field`)なので、初期場は Julia の版によらず同じ。GPU の
   計算は決定的(原子操作を使っていない)だが、別の GPU や CPU では丸め誤差の範囲で値が変わり、
@@ -92,8 +93,8 @@ data/kolmogorov/
 
 スナップショットの `(ρ, u)` から、平衡分布と Chapman-Enskog の非平衡部分(`u` の中心差分)で分布を作る。
 平衡分布だけ・スペクトルの打ち切り・細かい格子の分布のブロック平均と比べて、初期層がいちばん小さかった
-方法(速度の相対誤差が 1 ステップ後に 1.1e-2、平衡分布だけでは 3.0e-2)。細かい格子の応力を粗視化して
-非平衡部分を作るとさらに小さい(6.1e-3)が、その応力はデータセットに入れていない。
+方法(速度の相対誤差が 1 ステップ後に 9.9e-3、平衡分布だけでは 3.0e-2)。細かい格子の応力を粗視化して
+非平衡部分を作るとさらに小さい(5.3e-3)が、その応力はデータセットに入れていない。
 
 
 ```julia

@@ -211,10 +211,10 @@ end
 # エネルギーのつり合いは `Δp Q ≈ 粘性散逸 + Brinkman の散逸`。
 
 # 定常状態まで進める。流入から一様な速度分布で始めると、流出の近くに2ステップ周期の成分(固有値 -1 に
-# ごく近く、流出に張り付いたモード。#79、`42_steady_open_boundary.jl`)が残り、ほとんど減衰しない(1ステップの変化は 1e-3 のまま、2ステップの
+# ごく近く、流出に張り付いたモード。#79、`43_steady_open_boundary.jl`)が残り、ほとんど減衰しない(1ステップの変化は 1e-3 のまま、2ステップの
 # 変化は 1e-15)。そこで、2ステップ周期の成分が主なら、続けた2ステップの平均を取って落とす
 # (`steady_adjoint` が随伴変数に対してしているのと同じ)。
-# issue #79 で `steady_state!` 本体も同じ平均を取るようになった(`42_steady_open_boundary.jl`)。
+# issue #79 で `steady_state!` 本体も同じ平均を取るようになった(`43_steady_open_boundary.jl`)。
 function steady!(sim; tol = 1e-10, maxsteps = 400_000, chunk = 2000)
     total, s = 0, nothing
     while total < maxsteps

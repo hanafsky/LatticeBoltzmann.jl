@@ -20,7 +20,7 @@ the mean flow near the outlet. [`steady_state!`](@ref) removes it by averaging t
 consecutive steps (`TwoGrid` only); when stepping by hand, average two consecutive states
 taken with [`distribution`](@ref) and put back with [`set_distribution!`](@ref) (with
 `EsotericPull` the raw arrays of odd and even steps have different layouts), or start from
-the inflow profile to keep the amplitude small (issue #79, `scripts/42_steady_open_boundary.jl`).
+the inflow profile to keep the amplitude small (issue #79, `scripts/43_steady_open_boundary.jl`).
 
 ## Grid
 

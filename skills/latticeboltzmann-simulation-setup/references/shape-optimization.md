@@ -71,8 +71,11 @@ g = wall_distance_gradient(design, p, sim, r.wall_distance_field)
   - The line search accepts only points that decrease, which keeps the decrease monotonic.
   - For links that graze the wall, `∂q/∂p` becomes large and the gradient may jump.
 - The route B optimization stopped at the shape constraint `Σ|a_k| ≤ 0.8`. The shape has small bumps on top and bottom. Its physical meaning has not been checked.
-- For open-boundary flow started from a uniform inflow, `steady_state!` does not fully converge (a period-2 component remains near the outflow, #79).
-  - scripts/22_shape_optimization.jl removes it by averaging two consecutive steps.
+- Open-boundary flow leaves a period-2 component near the density outflow (eigenvalue about -1 + 1e-8 here, #79).
+  - Since #79, `steady_state!` removes it by averaging two consecutive steps (scripts/43_steady_open_boundary.jl).
+    scripts/22_shape_optimization.jl wraps `steady_state!` and averaged two steps itself when the period-2 component dominated.
+  - With the new `steady_state!`, the floor of the route A steady gradient check stays at about 1.6e-6 (notebooks/43):
+    it is not caused by this component.
 - No comparison with known optimal shapes. The minimum-drag shape in Stokes flow is, in 3D, tangent to a cone with a 120° apex angle at the tips
   (Pironneau 1973, checked in the original), and in 2D has an interior angle of 102.5° at both front and rear tips (Richardson 1995, checked in secondary sources).
   Sources are in docs/references.md. The 4-term Fourier shape cannot represent sharp tips.

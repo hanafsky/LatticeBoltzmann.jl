@@ -19,6 +19,8 @@ are among the parameters, which is how a learned closure is trained (see
 On top of the adjoint, the package provides topology optimization (density filter,
 Heaviside projection, Brinkman interpolation and the method of moving asymptotes) and
 shape optimization of bodies described by a few parameters.
+Steady states are reached with [`steady_state!`](@ref), which also removes the period-2
+component that a density outlet leaves (see [Boundaries and geometry](@ref)).
 
 ## Adjoint gradients
 

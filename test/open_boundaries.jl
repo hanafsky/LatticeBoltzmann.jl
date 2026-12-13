@@ -115,6 +115,41 @@ using LatticeBoltzmann: open_boundary, open_flag, equilibrium, sdot, SVector
         @test r.err < 2e-2
     end
 
+    ## Issue #79: a density outlet leaves a period-2 mode (eigenvalue about -1 + 1e-8) bound to the outlet.
+    ## Started from rest its amplitude stays at 30% of max|f|, so the one-step change never drops below tol
+    ## in plain time stepping. steady_state! averages two consecutive steps to remove it.
+    @testset "steady_state! with a density outlet $(nameof(typeof(op))) $T" for
+            op in (TRT(ν = 0.03), BGK(ν = 0.03), Regularized(ν = 0.03)), T in (Float64, Float32)
+
+        nx, n, umax = 21, 10, 0.075
+        H = n - 2
+        wall(i, j) = j == 1 || j == n
+        inflow(j) = 4umax * (j - 1.5) * (H - (j - 1.5)) / H^2
+        make() = Simulation(D2Q9(), (nx, n); collision = op, T, solid = wall,
+                            velocity_bc = (i, j) -> i == 1 && !wall(i, j) ? (inflow(j), 0.0) : nothing,
+                            density_bc = (i, j) -> i == nx && !wall(i, j) ? 1.0 : nothing)
+        tol = T == Float64 ? 1e-10 : 1e-5
+        sim = make()
+        s = steady_state!(sim; tol, maxsteps = 20_000)
+        @test s.converged && s.residual <= tol && s.steps < 10_000
+        ## The returned state is a fixed point of one step (no period-2 component left)
+        f = copy(sim.f)
+        step!(sim)
+        @test maximum(abs, sim.f .- f) <= 2tol * maximum(abs, f)
+        ## Precondition of this test: plain time stepping over the same number of steps still oscillates.
+        ## (If the outlet condition itself is changed to damp the mode, drop this check.)
+        plain = make()
+        step!(plain, s.steps)
+        @test maximum(abs, plain.f .- plain.ftmp) > 0.1 * maximum(abs, plain.f)
+        if op isa TRT
+            u = velocity(sim)
+            @test maximum(abs, u[nx ÷ 2, 2:n-1, 1] .- inflow.(2:n-1)) < 2e-2 * umax
+            ## At the outlet column the oscillation from the start shifts the time-averaged flow: the
+            ## steady state has 1.73e-2 here, the average of two steps of plain stepping 1.81e-2 (measured)
+            @test maximum(abs, u[nx, 2:n-1, 1] .- inflow.(2:n-1)) < 1.77e-2 * umax
+        end
+    end
+
     @testset "指定の検査" begin
         wall(i, j) = j == 1 || j == 6
         ## 法線が決まらない: 流体の中に孤立した開境界の節点

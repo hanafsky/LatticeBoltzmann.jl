@@ -403,17 +403,13 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                 body = (i, j) -> !wall(i, j)
                 @test isequal(wall_force(step!(dist(; kw...), 3), body), wall_force(step!(flow(; kw...), 3), body))
             end,
-            "`friction` +" => function ()
-                g = (i, j) -> (1e-5 * sin(2π * j / 8), 0.0)
-                @test_throws r"cannot be combined with a spatially varying force or friction" flow(; open..., friction = 0.01)
-                @test_throws r"brinkman cannot be combined" flow(; force = g, brinkman = 0.1)
-                @test_throws r"cannot be combined with WALE" Simulation(D2Q9(), (16, 8); collision = WALE(TRT(ν = 0.1)), force = g)
-                @test_throws r"BodyForce" adjoint_gradient(adjoint_sim(; force = g), KineticEnergy(), 1)
-                @test_throws r"only supports a uniform force" DistributedSimulation(D2Q9(), (16, 8); comm = LocalExchange(),
-                                                              collision = TRT(ν = 0.1), force = g)
-                ## allowed: Smagorinsky, sponge, EsotericPull
-                @test flow(; collision = Smagorinsky(TRT(ν = 0.1)), force = g, friction = 0.01,
-                           sponge = sponge_layer(16, 4, 3), streaming = EsotericPull()) isa Simulation
+            "複数時刻の `VelocityMisfit" => function ()
+                sim = adjoint_sim(; solid = wall)
+                obj = VelocityMisfit([zeros(16, 8, 2), zeros(16, 8, 2)], [1, 2])
+                @test_throws r"time" adjoint_gradient(sim, obj, 2; time = :mean)
+                @test_throws r"adjoint_gradient と forward_objective でだけ" steady_adjoint(sim, obj)
+                @test_throws r"adjoint_gradient と forward_objective でだけ" objective_value(sim, obj)
+                @test isfinite(adjoint_gradient(sim, obj, 2; checkpoints = :auto).value)
             end,
             "`AnalyticVJP()`" => function ()
                 sim = adjoint_sim(; collision = Regularized(ν = 0.1), solid = wall)

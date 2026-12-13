@@ -16,7 +16,7 @@ const KA = KernelAbstractions
 export D2Q9, D3Q19, D3Q27, D2Q5, D3Q7, velocities, weights, opposite, nq, spacedim
 export BGK, TRT, Regularized, RecursiveRegularized, CentralMoment, Cumulant, viscosity
 export Simulation, step!, macroscopic!, density, velocity, issolid, wall_force, set_wall_velocity!
-export sponge_layer, body_force, distribution, set_distribution!
+export sponge_layer, distribution, set_distribution!
 export kolmogorov_force, cell_center, block_average, coarse_grain, fourier_resample
 export vorticity, vorticity_correlation, decorrelation_time, energy_spectrum, random_velocity_field
 export write_fields, read_fields
@@ -32,6 +32,7 @@ export AnalyticVJP, EnzymeVJP, collision_vjp, relaxation_rates, viscosity_gradie
 export magic_parameter_gradient, smagorinsky_gradient, VelocityMisfit
 export KineticEnergy, FlowRate, LinearObjective, wall_force_objective, objective_value
 export forward_objective, adjoint_gradient, steady_adjoint, AdjointWorkspace, adjoint_step!
+export BinomialCheckpoints, checkpoint_schedule
 export Brinkman, BrinkmanNode, inverse_permeability, set_inverse_permeability!
 export BrinkmanDissipation, BrinkmanForce, InterpolatedWallForce, pressure_objective
 export heaviside_projection, heaviside_projection_derivative
@@ -55,7 +56,7 @@ include("scalar.jl")
 include("phasefield.jl")
 include("twophase.jl")
 include("porosity.jl")
-include("forcing.jl")
+include("checkpointing.jl")
 include("reference.jl")
 include("adjoint.jl")
 include("topology.jl")

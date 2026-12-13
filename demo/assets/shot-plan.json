@@ -1,0 +1,25 @@
+{
+  "category": "logo-reveal",
+  "duration_s": 6,
+  "fps": 30,
+  "canvas": {"w": 3840, "h": 2160, "aspect": "16:9"},
+  "style": "An illuminated lattice resolves into three streamlines above the centered package name.",
+  "palette": ["#050D1D", "#43DAF4", "#F4FAFF", "#FFA858"],
+  "font": "System semibold",
+  "beats": [0, 36, 90, 126, 179],
+  "export": "mp4",
+  "asset_needs": [],
+  "content": {
+    "logo": "Procedural lattice and streamline emblem",
+    "wordmark": "LatticeBoltzmann.jl",
+    "customize": {
+      "renderer": "Swift and FFmpeg",
+      "motion": [
+        "Illuminate a regular grid of nodes.",
+        "Draw three flowing strokes in cyan, white and orange through the nodes.",
+        "Reveal the centered wordmark below the emblem.",
+        "Hold for the edit."
+      ]
+    }
+  }
+}

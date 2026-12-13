@@ -2,7 +2,7 @@
 name: latticeboltzmann-troubleshooting
 description: LatticeBoltzmann.jl の計算がおかしいときの切り分け。発散(NaN)、結果が解析解や参照値と合わない、気液二相流(TwoPhase、two-phase)の発散と圧力の基準、遅い(MLUPS)、GPU(Metal / CUDA)のコンパイルエラー、ArgumentError、Enzyme や MPI の拡張が読み込まれない、mpiexec が起動しない。Use when a LatticeBoltzmann.jl / LBM simulation diverges, gives wrong results, runs slowly or fails to compile on GPU.
 metadata:
-  compat: "LatticeBoltzmann 0.1"
+  compat: "LatticeBoltzmann 0.2"
 ---
 
 # LatticeBoltzmann.jl: トラブルの切り分け
@@ -36,10 +36,16 @@ metadata:
 5. 解像できない高 Re を承知で走らせるなら `Smagorinsky(op)` / `WALE(op)`。ただし `WALE(TRT)` は
    double shear layer の発散を止められなかった(notebooks/19)。
 
-6. **気液二相流(`TwoPhase`)**: 密度比 1000 の上昇気泡で発散した設定は、`collision = :bgk`、
-   移動度 0.002、界面幅 3、液体の動粘性係数 0.0005 以下(notebooks/18)。既定の `:regularized` と
-   `:dynamic`、界面幅 4〜5、移動度 0.02〜0.1、動粘性係数 0.002 以上に戻す。重力があるなら初期の
-   `pressure` に静水圧を入れ、軽い相の圧力が界面の近くでゼロに近くなるように基準を選ぶ。
+6. **動く壁で閉じた領域(lid-driven cavity など)が長時間の後に発散する**: 壁の補正に節点の密度を
+   使っていた版(issue #83 の修正の前)では、1ステップごとに符号が変わり、x 方向にも1節点ごとに符号が変わる縞状のモードが lid に沿って
+   成長し、N = 32、Re = 100、U = 0.1 が約 11 万ステップで発散した。衝突演算子、streaming、精度を
+   替えても直らない。今の版は基準の密度 1 を使うので起きない(notebooks/25)。今の版で似た症状が出たら、
+   連続する2つの1ステップの差(時刻 t+1 と t の差、t+2 と t+1 の差)が逆符号か(1ステップごとに符号が変わるモード)を見る。
+7. **気液二相流(`TwoPhase`)**: 既定の `:regularized` と `:dynamic`、界面幅 4〜5、移動度 0.02〜0.1、
+   動粘性係数 0.002 以上に戻す。重力があるなら初期の `pressure` に静水圧を入れる。密度が違い粘性が
+   小さい速い流れ(流速 0.05 以上)で発散するなら、既定で入る体積粘性(`bulk_relaxation = :auto` → 1)
+   が原因のことがある。`:trt` なら `:regularized` にし、流速を下げる(notebooks/27)。
+   `bulk_relaxation = nothing` にすると、密度が違うとき界面の音波が増幅するので勧めない。
 
 発散を止めることと解が正しいことは別。走り切ったら、渦度の最大値や総エネルギーを
 別の演算子・細かい格子と比べる。
@@ -49,6 +55,9 @@ metadata:
 - **精度**: 既定は `T = Float32`。まず `T = Float64` で同じ計算をして差を見る。Poiseuille(n = 34)の
   誤差は Float64 で 3.5e-15、Float32 で 2.1e-5(notebooks/03)。分布は重みを引いた形で持つので、
   Float32 の丸め誤差は流速の大きさにはよらない。
+- **動く壁と初期密度**: 動く壁の補正は基準の密度 1 で行う。流体の密度を一様に ρ0 にすると、壁が
+  流体に与える速度が `U/ρ0` になる(Couette の実測で ρ0 = 1.05 のとき 5% 小さい。notebooks/25)。
+  動く壁のある計算は初期密度を 1 の近くにする。
 - **壁の位置**: halfway の壁は固体節点と流体節点の中間。`j == 1` と `j == ny` が固体なら流路幅は
   `ny - 2`、壁からの距離は `j - 3/2`。BGK・Regularized 系・Cumulant では壁の位置が `τ` で少しずれる
   (格子幅の2乗で減る)。`τ` によらないのは TRT(Λ = 3/16)。
@@ -60,10 +69,11 @@ metadata:
 - **力の評価**: `wall_force` の `body` に壁や開境界に近い節点が入っていないか。
 - **乱流モデル**: Smagorinsky は層流のせん断流でも渦粘性を出して放物線からずらす。層流で使わない
   (要るなら WALE)。
-- **気液二相流(`TwoPhase`)**: 密度比が大きいと、結果が圧力の基準(初期の `pressure` に足す定数)に
-  依存する(issue #76、未解決)。密度比 1000 の上昇気泡で、基準を領域の幅ぶんの静水圧だけ動かすと
-  重心の高さが約3%変わった(notebooks/18)。Laplace 則の圧力差は界面幅 4 で 1〜7% 小さい。層状の
-  せん断流れは `interpolation = :harmonic` にする。詳細は
+- **気液二相流(`TwoPhase`)**: 既定の設定では、結果は圧力の基準(初期の `pressure` に足す定数)に
+  よらない(issue #76、notebooks/27)。基準で結果が変わるなら `pressure_coupling = :force` や
+  `bulk_relaxation = nothing`(PR #75 までの形)を渡していないか確かめる。単精度で基準が圧力の変化
+  よりずっと大きいと、圧力の差の引き算で桁が落ちる(基準を変化と同じ桁にする)。Laplace 則の圧力差は
+  界面幅 4 で数% 小さい。層状のせん断流れは `interpolation = :harmonic` にする。詳細は
   latticeboltzmann-simulation-setup/references/two-phase.md。
 
 ## 遅い
@@ -81,6 +91,19 @@ metadata:
 - **WALE**: 速度のカーネルが1つ増え、モデルなしの 0.3〜0.7 倍の速さ(benchmark/README.md)。
 - MLUPS の記録(Apple M2、同じマシンで他の計算が走っていた状態): CPU の D2Q9 1000² Float32 で約 300、
   Metal で約 1200(benchmark/README.md)。比較するなら `benchmark/mlups.jl` で同じ条件を測る。
+
+## メモリが足りない(随伴)
+
+`adjoint_gradient` は既定(`checkpoints = :all`)で順方向の状態を全部持つので、メモリが
+`(nsteps + 1) × 格子点数 × Q × 8` バイト(倍精度)要る(2D 256² × 1000 ステップで 4.7 GB、3D 128³ × 100 ステップで
+32 GB)。足りないとスワップで極端に遅くなるか、`OutOfMemoryError` で止まる。
+
+- `checkpoints = :auto` を渡す。状態はおよそ `2√nsteps` 個になる。順方向をほぼ2回やるが、随伴の大半は逆向きなので
+  時間はほとんど増えない(notebooks/26 の計測では全保存より速かった)。結果は全保存とビット単位で同じ。
+- それでも足りなければ `checkpoints = BinomialCheckpoints(s)`。状態は `s + 2` 個以下で、展開の長さによらない。
+  `s` を小さくするほど順方向の計算し直しが増える。
+- 戻り値の `checkpointing.stored_states` と `checkpointing.stored_bytes` で、実際に持った量を確かめられる。
+- `steady_adjoint` は履歴を持たないので、定常の問題ならそちらを使う。
 
 ## GPU のエラー
 

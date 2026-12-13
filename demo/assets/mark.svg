@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 240" width="400" height="240" role="img" aria-labelledby="title">
+  <title id="title">LatticeBoltzmann.jl</title>
+  <defs>
+    <g id="flow">
+      <circle r="15" fill="currentColor"/>
+      <path d="M36 0C122 0 137 -92 282 -32" fill="none" stroke="currentColor" stroke-width="18" stroke-linecap="round"/>
+    </g>
+  </defs>
+  <use href="#flow" x="36" y="80" color="#43DAF4"/>
+  <use href="#flow" x="68" y="136" color="#F4FAFF"/>
+  <use href="#flow" x="36" y="192" color="#FFA858"/>
+</svg>

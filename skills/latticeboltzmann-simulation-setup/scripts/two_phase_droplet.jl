@@ -5,7 +5,7 @@
 #
 # 数秒で終わる。最後に、圧力差、残る流れ(spurious current)、`φ` の総量の保存を確かめる。
 #
-# 限界(密度比が大きいと結果が圧力の基準に依存する、など)は references/two-phase.md を先に読む。
+# 限界(Laplace 則の圧力差が小さく出る、体積粘性で速い流れが発散しやすい、など)は references/two-phase.md を先に読む。
 
 using LatticeBoltzmann
 

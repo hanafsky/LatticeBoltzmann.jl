@@ -2,7 +2,7 @@
 name: latticeboltzmann-simulation-setup
 description: LatticeBoltzmann.jl で計算を組むときの選択と制約。格子(D2Q9 / D3Q19 / D3Q27 / D2Q5 / D3Q7)、衝突演算子(BGK / TRT / Regularized / Cumulant など、Smagorinsky / WALE)、streaming、壁と形状(shape、STL、build123d の read_geometry)、開境界(velocity_bc / density_bc、sponge_layer)、wall_force、ScalarField、PhaseField、気液二相流(TwoPhase、表面張力、密度比、two-phase flow)、随伴(adjoint_gradient / steady_adjoint、粘性・Smagorinsky 定数の同定 VelocityMisfit)、Brinkman 多孔度(brinkman)とトポロジー最適化(TopologyDesign / topology_optimize!)、形状最適化(FourierShape / ShapeDesign / wall_distance_gradient)、MPI での分割実行(DistributedSimulation、mpiexec、LocalExchange)、併用できない組み合わせ、spatially varying body force and linear friction (forced Kolmogorov flow, friction), coarse-graining of reference data (coarse_grain, energy_spectrum, read_fields)。Use when choosing lattice, collision operator, boundaries or coupled fields for a LatticeBoltzmann.jl Simulation, or splitting it across MPI ranks.
 metadata:
-  compat: "LatticeBoltzmann 0.1"
+  compat: "LatticeBoltzmann 0.2"
 ---
 
 # LatticeBoltzmann.jl: 計算の組み立て
@@ -22,7 +22,8 @@ metadata:
 4. 温度・濃度・界面を運ぶなら [references/coupled-fields.md](references/coupled-fields.md)。
    表面張力や密度差が流体に効く気液二相流は `TwoPhase`(実験的。`Simulation` とは別の型)。
    限界が多いので、先に [references/two-phase.md](references/two-phase.md) を読む。
-   勾配(最適化・感度解析)が要るなら [references/adjoint.md](references/adjoint.md)。
+   勾配(最適化・感度解析)が要るなら [references/adjoint.md](references/adjoint.md)(長い展開や 3D でメモリが
+   足りなければ `checkpoints = :auto`)。
    多孔質(`brinkman`)やトポロジー最適化は [references/topology.md](references/topology.md)。
    少数のパラメータで決まる物体の形状最適化(`FourierShape`、`ShapeDesign`)は
    [references/shape-optimization.md](references/shape-optimization.md)。
@@ -73,6 +74,7 @@ metadata:
 | 開境界(`velocity_bc` / `density_bc`)+ `force` | 不可 |
 | 開境界に接する壁が動く(構築時、`set_wall_velocity!`) | 不可 |
 | 1つの節点に `velocity_bc` と `density_bc` の両方 | 不可 |
+| 動く壁 + 1 から離れた初期密度(`density`) | 可。ただし壁の補正は基準の密度 1 で行うので、密度 ρ0 の流体には速度が 1/ρ0 倍の壁として働く(references/boundaries.md) |
 | 補間 bounce-back + 動く壁 | 不可。`set_wall_velocity!` も不可 |
 | 補間 bounce-back + `EsotericPull()` | 不可 |
 | `interpolated = true` か `grid` を `shape` なしで | 不可 |
@@ -94,6 +96,8 @@ metadata:
 | 随伴 + 開境界(`velocity_bc` / `density_bc`)、`brinkman`、補間 bounce-back(`shape`) | 可 |
 | 随伴 + 開境界 + 外力(`force` を差し替えた評価) | 不可 |
 | `steady_adjoint` + 速度境界にしかつながらない流体領域 | 不可 |
+| 随伴 + `checkpoints`(`:auto`・整数・`BinomialCheckpoints(s)`。長い展開・3D のメモリ対策) | 可。結果は全保存とビット一致(references/adjoint.md) |
+| 複数時刻の `VelocityMisfit(targets, times)` + `time = :mean`・`steady_adjoint`・`objective_value` | 不可 |
 | 随伴 + `AnalyticVJP()` + BGK・TRT 以外 | 不可(`EnzymeVJP()` と `using Enzyme` を使う) |
 | `TwoPhase` + 開境界・`shape`(補間 bounce-back)・動く壁・`EsotericPull`・`sponge`・`D2Q5()` / `D3Q7()` | 不可 |
 | `TwoPhase` と固体節点の壁(`solid`)、`gravity`、`force`、GPU | 可。壁は halfway、接触角 90°(references/two-phase.md) |

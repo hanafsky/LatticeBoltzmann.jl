@@ -404,7 +404,7 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                 dist(; collision = TRT(ν = 0.1), kw...) =
                     DistributedSimulation(D2Q9(), (16, 8); comm = LocalExchange(), halo = :all, collision, kw...)
                 @test_throws r"WALE" dist(; collision = WALE(TRT(ν = 0.1)), solid = wall)
-                @test_throws r"SDF の形状" DistributedSimulation(D3Q19(), (4, 4, 4); comm = LocalExchange(),
+                @test_throws r"SDF shape" DistributedSimulation(D3Q19(), (4, 4, 4); comm = LocalExchange(),
                                                                   collision = TRT(ν = 0.1), shape = TriangleMesh([tri]))
                 ## MPI で CPU 以外のバックエンドの行は CI では確かめられない
                 ## 表の「可」の行: EsotericPull・動く壁・sponge・force・Smagorinsky・開境界・brinkman・SDF の shape

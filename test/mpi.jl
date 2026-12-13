@@ -115,7 +115,7 @@ include(joinpath(@__DIR__, "mpi", "cases.jl"))
         ## 範囲外の値なら、どこも書き換えずに例外
         @test_throws r"0 ≤ α < 2" set_inverse_permeability!(dsim, (i, j) -> i == 6 && j == 5 ? 2.0 : 0.0)
         @test bit_equal(gather(inverse_permeability, dsim), inverse_permeability(ref))
-        @test_throws r"brinkman の大きさ" set_inverse_permeability!(dsim, zeros(3, 3))
+        @test_throws r"size of brinkman" set_inverse_permeability!(dsim, zeros(3, 3))
         ## 開境界に接する壁は動かせない(単一領域と同じ検査が、内部の節点で働く)
         open = only(filter(c -> c.name == "開境界と障害物", open_cases(D2Q9())))
         dsim = DistributedSimulation(D2Q9(), dims; comm = LocalExchange(), halo = :all,
@@ -142,11 +142,11 @@ include(joinpath(@__DIR__, "mpi", "cases.jl"))
         ## メッシュの形状と、全体と寸法の違う grid・brinkman
         tri = (LatticeBoltzmann.SVector(0.0, 0, 0), LatticeBoltzmann.SVector(1.0, 0, 0),
                LatticeBoltzmann.SVector(0.0, 1, 0))
-        @test_throws r"SDF の形状" DistributedSimulation(D3Q19(), (4, 4, 4); comm = ex, collision = TRT(ν = 0.1),
+        @test_throws r"SDF shape" DistributedSimulation(D3Q19(), (4, 4, 4); comm = ex, collision = TRT(ν = 0.1),
                                                           shape = TriangleMesh([tri]))
-        @test_throws r"全体の格子" DistributedSimulation(D2Q9(), dims; comm = ex, collision = TRT(ν = 0.1),
+        @test_throws r"global lattice" DistributedSimulation(D2Q9(), dims; comm = ex, collision = TRT(ν = 0.1),
                                                          shape = Sphere((4.0, 4.0), 1.5), grid = Grid((10, 8)))
-        @test_throws r"brinkman の大きさ" DistributedSimulation(D2Q9(), dims; comm = ex, collision = TRT(ν = 0.1),
+        @test_throws r"size of brinkman" DistributedSimulation(D2Q9(), dims; comm = ex, collision = TRT(ν = 0.1),
                                                               brinkman = zeros(4, 4))
         @test_throws r"together with shape" DistributedSimulation(D2Q9(), dims; comm = ex, collision = TRT(ν = 0.1),
                                                            grid = Grid(dims))

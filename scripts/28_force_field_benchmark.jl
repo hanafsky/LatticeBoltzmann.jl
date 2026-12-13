@@ -13,6 +13,7 @@
 using LatticeBoltzmann
 using BenchmarkTools
 using Printf
+using Statistics: median
 import JSON
 
 const BASE_SRC = get(ENV, "LBM_BASE_SRC", "")
@@ -25,11 +26,13 @@ const Old = Base0.LatticeBoltzmann
 
 # ## 測るケース
 #
-# 静止壁の流路(上下が固体)に一様な外力。二格子と esoteric pull、2次元と3次元。
+# 静止壁の流路(上下が固体)に一様な外力。二格子と esoteric pull、2次元と3次元、小さな格子。
 cases() = (
     (name = "D2Q9 1000² TRT TwoGrid", lat = :D2Q9, dims = (1000, 1000), streaming = :TwoGrid, steps = 40),
     (name = "D2Q9 1000² TRT Esoteric", lat = :D2Q9, dims = (1000, 1000), streaming = :EsotericPull, steps = 40),
     (name = "D3Q19 120³ TRT TwoGrid", lat = :D3Q19, dims = (120, 120, 120), streaming = :TwoGrid, steps = 15),
+    ## 小さな格子: 1ステップあたりの固定費(カーネルの起動、`force_pending` の書き込み)が目立つ
+    (name = "D2Q9 64² TRT TwoGrid", lat = :D2Q9, dims = (64, 64), streaming = :TwoGrid, steps = 2000),
 )
 
 function build(M, c; force = nothing)
@@ -76,9 +79,9 @@ function report(results)
         @printf("%-28s  old %s\n", c.name, join((@sprintf("%6.1f", x[1]) for x in r), " "))
         @printf("%-28s  new %s\n", "", join((@sprintf("%6.1f", x[2]) for x in r), " "))
         @printf("%-28s  arr %s\n", "", join((@sprintf("%6.1f", x[3]) for x in r), " "))
-        @printf("%-28s  best: old %.1f, new %.1f (%+.1f%%), array %.1f (%+.1f%%)\n", "",
-                maximum(first, r), maximum(x -> x[2], r), 100 * (maximum(x -> x[2], r) / maximum(first, r) - 1),
-                maximum(last, r), 100 * (maximum(last, r) / maximum(first, r) - 1))
+        med = ntuple(k -> median(getindex.(r, k)), 3)
+        @printf("%-28s  median: old %.1f, new %.1f (%+.1f%%), array %.1f (%+.1f%%)\n", "",
+                med[1], med[2], 100 * (med[2] / med[1] - 1), med[3], 100 * (med[3] / med[1] - 1))
     end
 end
 
@@ -123,8 +126,25 @@ function compare_ir()
             node_ir(LatticeBoltzmann, :StaticWalls, :D2Q9, Float32))
 end
 
-# 実行例(結果は PR に記録):
+# 実行例:
 #
 #     ENV["LBM_BASE_SRC"] = "<main の src>"; include("scripts/28_force_field_benchmark.jl")
 #     compare_ir()
-#     report(compare())
+#     report(compare(rounds = 6))
+#
+# ## 結果(Apple M2、Julia 1.12.5、4 スレッド、Float32、他の計算も走っている状態)
+#
+# 節点更新の LLVM IR は、壁の扱い 3 種類 × streaming 2 種類(esoteric は静止壁と動く壁)× D2Q9・D3Q19 ×
+# Float32・Float64 のすべてで、変更前と一致した(NodeForce の版とは一致しない)。
+#
+# MLUPS の中央値(6 回):
+#
+# | ケース | 変更前 | 変更後(一様) | 変更後(同じ値の配列) |
+# |---|---|---|---|
+# | D2Q9 1000² TwoGrid | 245.4 | 246.0 (+0.2%) | 227.0 (-7.5%) |
+# | D2Q9 1000² EsotericPull | 221.0 | 229.8 (+4.0%) | 211.2 (-4.5%) |
+# | D3Q19 120³ TwoGrid | 83.8 | 84.7 (+1.1%) | 75.3 (-10.2%) |
+# | D2Q9 64² TwoGrid | 112.2 | 116.5 (+3.8%) | 108.4 (-3.4%) |
+#
+# 一様な外力の経路は雑音の範囲で変わらない。節点ごとの外力は、1節点あたり D 個の読み込みが増える分
+# (D2Q9 の Float32 で 1 節点 72 バイトの読み書きに 8 バイト、D3Q19 で 152 バイトに 12 バイト)遅くなる。

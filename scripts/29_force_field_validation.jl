@@ -44,6 +44,9 @@ for (lat, op) in bitcases, streaming in (TwoGrid(), EsotericPull()), T in (Float
             nameof(typeof(streaming)), T, ok)
 end
 
+# 読み方: すべての組み合わせでビット単位で一致する。一様な外力の経路と、配列から読む経路は、
+# 節点で使う外力の値が同じなら同じ計算になる。
+
 # ## 2. Kolmogorov 流れ
 #
 # 周期的な領域 `L × L`(流れの方向は 4 節点で十分)に外力 `F_x = A sin(k y)`、`k = 2π/L` を掛ける。
@@ -80,6 +83,10 @@ for (name, op) in (("BGK", BGK(ν = 0.1)), ("TRT(Λ=3/16)", TRT(ν = 0.1)), ("TR
 end
 println("u_y の最大値 / U (L = 64, TRT): ", kolmogorov(64, TRT(ν = 0.1); ν = 0.1)[2])
 
+# 読み方: BGK、TRT(Λ = 3/16)、Cumulant は2次収束する。TRT の Λ = 1/4 では4次になった(この流れでは
+# 主要な誤差項が Λ = 1/4 で打ち消される。正弦波1つの流れに限った性質で、一般の流れの精度ではない)。
+# `u_y` は丸め誤差の大きさ。
+#
 # 粘性を変えても2次であることを、TRT(Λ = 3/16)で確かめる。
 println()
 println("Kolmogorov 流れ(TRT, Λ = 3/16): 粘性を変える")
@@ -117,3 +124,6 @@ for (name, op) in (("BGK", BGK(ν = 0.1)), ("TRT(Λ=3/16)", TRT(ν = 0.1)))
     @printf("  %-14s %s   次数 %.2f\n", name, join((@sprintf("%.3e", e) for e in errs), "  "),
             log2(errs[end-1] / errs[end]))
 end
+
+# 読み方: TRT の誤差は粘性によらない(Λ を固定した TRT の性質)。摩擦つきでも2次収束する。
+# 摩擦を `brinkman` で入れる形は、参照データの計算(issue #54)が Kolmogorov 流れを強制するのにそのまま使える。

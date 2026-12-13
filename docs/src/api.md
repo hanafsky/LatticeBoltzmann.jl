@@ -33,6 +33,14 @@ Pages = ["vtk.jl"]
 Private = false
 ```
 
+## Reference data and coarse-graining
+
+```@autodocs
+Modules = [LatticeBoltzmann]
+Pages = ["reference.jl"]
+Private = false
+```
+
 ## Agent skills
 
 The package ships Agent Skills for AI coding agents. `LatticeBoltzmann.install_skills`

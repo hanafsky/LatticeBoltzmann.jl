@@ -1,6 +1,6 @@
 ---
 name: latticeboltzmann-simulation-setup
-description: LatticeBoltzmann.jl で計算を組むときの選択と制約。格子(D2Q9 / D3Q19 / D3Q27 / D2Q5 / D3Q7)、衝突演算子(BGK / TRT / Regularized / Cumulant など、Smagorinsky / WALE)、streaming、壁と形状(shape、STL、build123d の read_geometry)、開境界(velocity_bc / density_bc、sponge_layer)、wall_force、ScalarField、PhaseField、気液二相流(TwoPhase、表面張力、密度比、two-phase flow)、随伴(adjoint_gradient / steady_adjoint、粘性・Smagorinsky 定数の同定 VelocityMisfit)、Brinkman 多孔度(brinkman)とトポロジー最適化(TopologyDesign / topology_optimize!)、形状最適化(FourierShape / ShapeDesign / wall_distance_gradient)、MPI での分割実行(DistributedSimulation、mpiexec、LocalExchange)、併用できない組み合わせ、spatially varying body force and linear friction (forced Kolmogorov flow, friction), coarse-graining of reference data (coarse_grain, energy_spectrum, read_fields)。Use when choosing lattice, collision operator, boundaries or coupled fields for a LatticeBoltzmann.jl Simulation, or splitting it across MPI ranks.
+description: LatticeBoltzmann.jl で計算を組むときの選択と制約。格子(D2Q9 / D3Q19 / D3Q27 / D2Q5 / D3Q7)、衝突演算子(BGK / TRT / Regularized / Cumulant など、Smagorinsky / WALE)、streaming、壁と形状(shape、STL、build123d の read_geometry)、開境界(velocity_bc / density_bc、sponge_layer)、wall_force、ScalarField、PhaseField、気液二相流(TwoPhase、表面張力、密度比、two-phase flow)、随伴(adjoint_gradient / steady_adjoint、粘性・Smagorinsky 定数の同定 VelocityMisfit)、Brinkman 多孔度(brinkman)とトポロジー最適化(TopologyDesign / topology_optimize!)、形状最適化(FourierShape / ShapeDesign / wall_distance_gradient)、MPI での分割実行(DistributedSimulation、mpiexec、LocalExchange)、併用できない組み合わせ、coarse-graining of high-resolution reference data (coarse_grain, energy_spectrum, vorticity_correlation, read_fields)。Use when choosing lattice, collision operator, boundaries or coupled fields for a LatticeBoltzmann.jl Simulation, or splitting it across MPI ranks.
 metadata:
   compat: "LatticeBoltzmann 0.2"
 ---
@@ -28,8 +28,8 @@ metadata:
    少数のパラメータで決まる物体の形状最適化(`FourierShape`、`ShapeDesign`)は
    [references/shape-optimization.md](references/shape-optimization.md)。
    複数のプロセス(MPI)で分けて進めるなら [references/distributed.md](references/distributed.md)。
-   For a body force that varies in space (forced Kolmogorov flow), linear friction, and coarse-graining
-   high-resolution results, see [references/reference-data.md](references/reference-data.md).
+   For coarse-graining high-resolution results onto a coarse grid and comparing them (reference data for
+   learned closures), see [references/reference-data.md](references/reference-data.md).
 5. 下の**併用の制約**の表と突き合わせる。表の「不可」は構築時か呼び出し時に `ArgumentError` になる。
 6. 小さな寸法・倍精度(`T = Float64`)で解析解か記録のある値と比べてから、本番の寸法にする。
    `scripts/` の例がその形になっている。
@@ -87,8 +87,6 @@ metadata:
 | `Smagorinsky` / `WALE` + `EsotericPull`・開境界・`shape`・`sponge`・`force` | 可 |
 | `ScalarField` / `PhaseField` + 開境界・`shape`・動く壁 | 可。ただしスカラー側は周期のまま、壁は halfway、壁の速度は無視(references/coupled-fields.md) |
 | `brinkman` + 乱流モデル | 不可 |
-| spatially varying `force` (function or array) or `friction` + open boundaries, `brinkman`, `WALE`, adjoint, `DistributedSimulation` | 不可 |
-| spatially varying `force` or `friction` + `Smagorinsky`, `sponge`, `EsotericPull`, GPU | 可 |
 | `brinkman` の値が `0 ≤ α < 2` の外、または開境界の節点で 0 でない | 不可 |
 | `set_inverse_permeability!` を `brinkman` なしで作った計算に | 不可 |
 | 随伴 + `EsotericPull`・動く壁・`sponge`・`WALE`・GPU | 不可 |

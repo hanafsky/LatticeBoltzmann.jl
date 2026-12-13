@@ -1,21 +1,26 @@
 # 参照データの形式(issue #54)
 
 学習型の衝突演算子(#55)と、その比較(#56)が使う、強制 Kolmogorov 流れの粗視化した参照データの仕様。
-生成は `include("scripts/27_reference_data.jl")`(`scripts` 環境)の1回。解析と選択の根拠は
-`notebooks/27_reference_data.md`。データはリポジトリに入れない(`.gitignore` の `/data/`)。
-テスト用のごく小さな例だけを `test/data/kolmogorov_tiny.{bin,json}` に置いている。
+データはリポジトリに入れない(`.gitignore` の `/data/`)。テスト用のごく小さな例だけを
+`test/data/kolmogorov_tiny.{bin,json}` に置いている。読み書き・粗視化・評価指標の関数は
+`src/reference.jl`(`read_fields`、`coarse_grain`、`vorticity_correlation`、`energy_spectrum` など)。
+
+生成と解析のスクリプト(`scripts/32_reference_data.jl`、ノート `notebooks/32_reference_data.md`)は、
+場所ごとの外力の配列(issue #101、`Simulation(...; force = 配列)`)が main に入ってから加える。
+強制 Kolmogorov 流れの外力 `sin(k y) x̂` は場所によるので、一様な外力しか受けない今の main では
+生成できない。線形の摩擦 `-γ ρ u` は既存の Brinkman 多孔度(`brinkman = γ`、一様な数)で表す。
 
 ## 再生成
 
 ```julia
-# リポジトリのルートで、scripts 環境の Julia から
-include("scripts/27_reference_data.jl")
+# リポジトリのルートで、scripts 環境の Julia から(#101 のマージ後)
+include("scripts/32_reference_data.jl")
 ```
 
 - 出力先: `data/kolmogorov/`(環境変数 `LBM_REFERENCE_DIR` で変えられる)
 - 所要時間: Apple M2 の GPU(Metal、単精度で約 1.2 GLUPS)で、データセットが約 40 分、解析
   (収束・双子の計算・初期層・ベースライン)が約 30 分。正確な値はノートの「計測」
-- ディスク: データセットが約 220 MB、解析のキャッシュ(`cache/`)が約 80 MB
+- ディスク: データセットが約 215 MB(軌道1本 16 MB × 12 本と汎化の3本)、解析のキャッシュ(`cache/`)が約 180 MB
 - 既にあるファイルは作り直さない。作り直すときは出力先のファイルを消す
 - 乱数は自前の SplitMix64(`random_velocity_field`)なので、初期場は Julia の版によらず同じ。GPU の
   計算は決定的(原子操作を使っていない)だが、別の GPU や CPU では丸め誤差の範囲で値が変わり、
@@ -61,7 +66,7 @@ data/kolmogorov/
 | `U` | 物理の速度 1 に当たる格子の速度(0.02)。物理の速度 = 格子の速度 / `U` |
 | `domain_length` | 領域の長さ `2π`(物理の単位) |
 | `forcing_wavenumber`, `forcing_amplitude_physical`, `drag_physical` | 力 `sin(k y) x̂ - drag u` |
-| `coarse` | 粗い格子の `N`(64)、`nu`、`tau`、`force_amplitude`、`friction`(格子単位)、`dt_physical` |
+| `coarse` | 粗い格子の `N`(64)、`nu`、`tau`、`force_amplitude`、`friction`(格子単位。`brinkman` に渡す一様な α)、`dt_physical` |
 | `reference` | 参照の格子 `N`、衝突演算子(Cumulant)、精度、`nu`、`tau`、助走の格子と時間、捨てた時間 |
 | `coarse_graining` | 空間(ブロック平均)、倍率 `r`、時間の対応、位置の約束 |
 | `snapshot_every_coarse_steps` | スナップショットの間隔(粗い格子のステップ数。16) |
@@ -86,7 +91,11 @@ data/kolmogorov/
 ## 粗い格子の計算の始め方
 
 スナップショットの `(ρ, u)` から、平衡分布と Chapman-Enskog の非平衡部分(`u` の中心差分)で分布を作る。
-ノートの4節で、平衡分布だけ・細かい格子の分布のブロック平均と比べて、初期層がいちばん小さかった方法。
+平衡分布だけ・スペクトルの打ち切り・細かい格子の分布のブロック平均と比べて、初期層がいちばん小さかった
+方法(速度の相対誤差が 1 ステップ後に 1.1e-2、平衡分布だけでは 3.0e-2)。細かい格子の応力を粗視化して
+非平衡部分を作るとさらに小さい(6.1e-3)が、その応力はデータセットに入れていない。
+
+次の例は #101 の外力の配列を使う(main にはまだない)。
 
 ```julia
 using LatticeBoltzmann
@@ -96,9 +105,9 @@ n = c["N"]
 ρ, u = Float64.(data[:, :, 1, 1]), Float64.(data[:, :, 2:3, 1])
 sim = Simulation(D2Q9(), (n, n); collision = Cumulant(ν = c["nu"]),
                  force = kolmogorov_force(n; k = meta["forcing_wavenumber"], amplitude = c["force_amplitude"]),
-                 friction = c["friction"], density = ρ, velocity = (i, j) -> (u[i, j, 1], u[i, j, 2]))
+                 brinkman = c["friction"], density = ρ, velocity = (i, j) -> (u[i, j, 1], u[i, j, 2]))
 step!(sim, meta["snapshot_every_coarse_steps"])
 vorticity_correlation(vorticity(velocity(sim)), vorticity(Float64.(data[:, :, 2:3, 2])))
 ```
 
-せん断層(`gen_shear`)には外力も摩擦もない(`force_amplitude = 0`、`friction = 0`)。
+せん断層(`gen_shear`)には外力も摩擦もない(`force_amplitude = 0`、`friction = 0`)。外力なしで `brinkman` も渡さない。

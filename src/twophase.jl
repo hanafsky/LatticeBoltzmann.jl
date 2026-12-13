@@ -1,40 +1,43 @@
-# 気液二相流: 圧力・速度ベースの流体LBEと表面張力。
+# Gas-liquid two-phase flow: a pressure- and velocity-based LBE for the flow, with surface tension.
 #
-# 界面は conservative Allen-Cahn の `PhaseField`(phasefield.jl)が運ぶ。ここにあるのは流体の側で、
-# 密度が `φ` とともに変わる非圧縮の Navier-Stokes 方程式を解く:
+# The interface is carried by the conservative Allen-Cahn `PhaseField` (phasefield.jl). This file is the
+# flow side, which solves the incompressible Navier-Stokes equations with a density that varies with `φ`:
 #
 #     ∇·u = 0
 #     ρ (∂u/∂t + u·∇u) = -∇p + ∇·[μ (∇u + ∇uᵀ)] + F_s + F_b
 #
-# 定式化は Fakhari, Mitchell, Leonardi & Bolster, Phys. Rev. E 96, 053301 (2017) による。
-# 分布のモーメントは密度と運動量ではなく、密度で割った圧力 `p* = p / (ρ c_s²)` と速度 `u`:
+# The formulation follows Fakhari, Mitchell, Leonardi & Bolster, Phys. Rev. E 96, 053301 (2017).
+# The moments of the distributions are not density and momentum but the pressure divided by the density,
+# `p* = p / (ρ c_s²)`, and the velocity `u`:
 #
 #     g_q^eq = w_q [ p* + c_q·u/c_s² + (c_q·u)²/(2c_s⁴) - u²/(2c_s²) ]
 #
-# (論文の `p* w_q + (Γ_q - w_q)`。静止・圧力ゼロで分布がゼロになるので、単相の「重みを引いた分布」と
-# 同じく単精度で桁落ちしない。)密度が分布に入らないので、密度比が大きくても分布の大きさが相によって
-# 変わらない。代わりに、密度の勾配から出る項を力として足す:
+# (the paper's `p* w_q + (Γ_q - w_q)`. The distributions vanish at rest with zero pressure, so, like the
+# single-phase "distributions minus the weights", they do not lose digits in single precision.) The density
+# does not enter the distributions, so their magnitude does not change between the phases even at large
+# density ratios. Instead, the terms arising from the density gradient are added as forces:
 #
 #     F = F_s + F_b + F_μ  (+ F_p only with pressure_coupling = :force)
-#     F_s = μ_φ ∇φ                                   表面張力(化学ポテンシャルの形)
+#     F_s = μ_φ ∇φ                                   surface tension (chemical-potential form)
 #     μ_φ = 4β φ(φ - 1)(φ - 1/2) - κ ∇²φ,  β = 12σ/W,  κ = 3σW/2
-#     F_b = ρ g + F_ext                              重力と一様な体積力
-#     F_μ = ν [∇u + ∇uᵀ]·∇ρ                          粘性項を ρ で割ったことの補正
+#     F_b = ρ g + F_ext                              gravity and uniform body force
+#     F_μ = ν [∇u + ∇uᵀ]·∇ρ                          correction for dividing the viscous term by ρ
 #     F_p = -p* c_s² ∇ρ                              correction for dividing p by ρ (paper form)
 #
-# 力は `F_q = w_q c_q·F / (ρ c_s²)` の形で入れ(台形則)、速度は `u = Σ c_q g_q + F/(2ρ)`。
-# `F_μ` のひずみ速度は差分ではなく分布の非平衡の2次モーメントから求める(局所的):
+# The force enters as `F_q = w_q c_q·F / (ρ c_s²)` (trapezoidal rule), and the velocity is
+# `u = Σ c_q g_q + F/(2ρ)`. The strain rate in `F_μ` is computed not by differences but from the
+# non-equilibrium second moment of the distributions (local):
 #
 #     ν [∇u + ∇uᵀ] = -(1 - ω/2) Π^neq,   Π^neq = Σ c_q c_q g_q - p* c_s² I - u u
 #
-# 1ステップ(`step!` 1回)は、
+# One step (one call of `step!`) is
 #
-# 1. phase field の streaming。`φⁿ⁺¹` が決まる(phasefield.jl のカーネル)
-# 2. 流体を `n → n+1`。`φⁿ⁺¹` とその差分から、節点ごとに密度、緩和率、力を求めて衝突する
-#    (カーネル1つ。`uⁿ⁺¹` と `p*` もここで書く)
-# 3. phase field の衝突。同じ時刻の `φⁿ⁺¹` と `uⁿ⁺¹` を使う(phasefield.jl のカーネル)
+# 1. Streaming of the phase field, which sets `φⁿ⁺¹` (kernel of phasefield.jl)
+# 2. The flow from `n → n+1`. From `φⁿ⁺¹` and its differences, the density, relaxation rate and force are
+#    computed per node and the collision is done (one kernel, which also writes `uⁿ⁺¹` and `p*`)
+# 3. Collision of the phase field, using `φⁿ⁺¹` and `uⁿ⁺¹` at the same time (kernel of phasefield.jl)
 #
-# 論文と違うところ:
+# Differences from the paper:
 #
 # - The pressure correction is not applied as a force `F_p`; instead the pressure part of each population
 #   arriving from a neighbour is replaced (default `pressure_coupling = :invariant`, see "Pressure
@@ -46,34 +49,37 @@
 #   acoustic modes and is needed for the stability of the replacing form. Side effect: low viscosity and
 #   fast flow diverge more easily (especially `:trt`).
 # - `∇ρ/ρ` in `F_μ` is by default the difference of `ln ρ` (`density_gradient`)
-# - 衝突の既定は regularized、粘性の補間の既定は粘性係数 `μ` の線形補間
+# - The default collision is regularized, and the default viscosity interpolation is linear in the dynamic
+#   viscosity `μ`
 #
-# 単相の `Simulation` とは別の型で、単相のカーネル(kernels.jl)には手を入れていない。streaming と
-# 壁は kernels.jl の `pull` / `store!`(二格子、halfway bounce-back)をそのまま使う。
+# It is a type separate from the single-phase `Simulation`; the single-phase kernels (kernels.jl) are
+# untouched. Streaming and walls reuse `pull` / `store!` of kernels.jl (two-array, halfway bounce-back) as they are.
 
-# ---- 粘性の補間 ----
+# ---- viscosity interpolation ----
 #
-# 界面の中での動粘性係数 `ν(φ)` の決め方。どれも `φ = 0, 1` で各相の値になる。
+# How the kinematic viscosity `ν(φ)` inside the interface is determined. All give the value of each phase
+# at `φ = 0, 1`.
 
-# どの型も、`a` が `φ = 0` の相、`b` が `φ = 1` の相の値(補間する量そのもの)。`(1 - φ) a + φ b` の形で
-# 補間する(`a + φ (b - a)` の形だと、2つの値の大きさが桁違いのとき、単精度で端の値が桁落ちする)。
+# In every type, `a` is the value of the `φ = 0` phase and `b` that of the `φ = 1` phase (the interpolated
+# quantity itself). Interpolation uses the form `(1 - φ) a + φ b` (with `a + φ (b - a)`, the end values lose
+# digits in single precision when the two values differ by orders of magnitude).
 
-# 動粘性係数(緩和時間)を線形に補間: ν = (1 - φ) ν₀ + φ ν₁
+# Linear interpolation of the kinematic viscosity (relaxation time): ν = (1 - φ) ν₀ + φ ν₁
 struct KinematicLinear{T}
     a::T
     b::T
 end
-# 動粘性係数の逆数を線形に補間: 1/ν = (1 - φ)/ν₀ + φ/ν₁
+# Linear interpolation of the inverse kinematic viscosity: 1/ν = (1 - φ)/ν₀ + φ/ν₁
 struct KinematicHarmonic{T}
     a::T
     b::T
 end
-# 粘性係数 μ = ρν を線形に補間: μ = (1 - φ) μ₀ + φ μ₁、ν = μ/ρ
+# Linear interpolation of the dynamic viscosity μ = ρν: μ = (1 - φ) μ₀ + φ μ₁, ν = μ/ρ
 struct DynamicLinear{T}
     a::T
     b::T
 end
-# 粘性係数の逆数を線形に補間: 1/μ = (1 - φ)/μ₀ + φ/μ₁、ν = μ/ρ
+# Linear interpolation of the inverse dynamic viscosity: 1/μ = (1 - φ)/μ₀ + φ/μ₁, ν = μ/ρ
 struct DynamicHarmonic{T}
     a::T
     b::T
@@ -95,12 +101,12 @@ function _viscosity_interpolation(::Type{T}, kind::Symbol, ρ1, ρ0, ν1, ν0) w
     elseif kind === :harmonic
         return DynamicHarmonic{T}(T(1 / (ρ0 * ν0)), T(1 / (ρ1 * ν1)))
     else
-        throw(ArgumentError("interpolation は :dynamic、:harmonic、:kinematic、:kinematic_harmonic の" *
-                            "どれかにしてください: $(repr(kind))"))
+        throw(ArgumentError("interpolation must be one of :dynamic, :harmonic, :kinematic, " *
+                            ":kinematic_harmonic: $(repr(kind))"))
     end
 end
 
-# ---- 衝突の種類 ----
+# ---- collision types ----
 
 # Each type holds in `ωb` the relaxation rate of the isotropic part (trace) of the non-equilibrium stress;
 # `nothing` means the shear rate `ω`. The trace is proportional to `∇·u`, nearly zero in incompressible
@@ -109,18 +115,19 @@ end
 # (low viscosity), `ωb ≠ ω` makes fast flows diverge more easily (pronounced for `:trt`; section 5 of
 # scripts/27_two_phase_pressure_gauge.jl).
 #
-# 単一緩和時間
+# Single relaxation time
 struct TwoPhaseBGK{B}
     ωb::B
 end
 TwoPhaseBGK() = TwoPhaseBGK(nothing)
-# 二緩和時間。対称成分の緩和率は粘性から、反対称成分は magic parameter `Λ` から節点ごとに決める
+# Two relaxation times. Per node, the rate of the symmetric part comes from the viscosity and that of the
+# antisymmetric part from the magic parameter `Λ`
 struct TwoPhaseTRT{T,B}
     Λ::T
     ωb::B
 end
 TwoPhaseTRT{T}(Λ) where {T} = TwoPhaseTRT{T,Nothing}(T(Λ), nothing)
-# 非平衡部分を2次のモーメント(応力)に射影してから緩和する(regularized)
+# Project the non-equilibrium part onto the second moment (stress) before relaxing it (regularized)
 struct TwoPhaseRegularized{B}
     ωb::B
 end
@@ -163,10 +170,11 @@ struct ReciprocalPressureForce end
 """
     TwoPhaseParameters
 
-二相の流体カーネルに渡す定数の組(isbits)。`ρ0` と `ρ1` は `φ = 0` と `φ = 1` の相の密度、
-`viscosity` は粘性の補間、`collision` は衝突の種類、`density_gradient` は粘性の補正に使う密度勾配の
-求め方、`coupling` は圧力の扱い (pressure coupling, e.g. `InvariantPressure`)、`β4 = 4β`、`κ` は自由エネルギーの
-係数、`gravity` は重力加速度、`force` は一様な体積力。
+The set of constants passed to the two-phase flow kernel (isbits). `ρ0` and `ρ1` are the densities of
+the `φ = 0` and `φ = 1` phases, `viscosity` the viscosity interpolation, `collision` the collision type,
+`density_gradient` how the density gradient for the viscous correction is computed, `coupling` the
+treatment of the pressure (pressure coupling, e.g. `InvariantPressure`), `β4 = 4β`, `κ` the free-energy
+coefficient, `gravity` the gravitational acceleration and `force` the uniform body force.
 """
 struct TwoPhaseParameters{D,T,V,C,G,K}
     ρ0::T
@@ -184,34 +192,38 @@ end
 """
     TwoPhase(lattice, dims; density, viscosity, surface_tension, width, mobility, kwargs...)
 
-混ざらない2つの流体(気液二相流)の計算。界面は conservative Allen-Cahn の phase field
-([`PhaseField`](@ref))が運び、流体は圧力・速度ベースの LBE(Fakhari ら, Phys. Rev. E 96, 053301
-(2017))で解く。`step!(tp)` 1回で、界面と流体の両方が1ステップ進む。
+Simulation of two immiscible fluids (gas-liquid two-phase flow). The interface is carried by a
+conservative Allen-Cahn phase field ([`PhaseField`](@ref)), and the flow is solved with a pressure- and
+velocity-based LBE (Fakhari et al., Phys. Rev. E 96, 053301 (2017)). One `step!(tp)` advances both the
+interface and the flow by one step.
 
-`φ = 1` が1つ目の相、`φ = 0` が2つ目の相。密度は `ρ = ρ₀ + φ (ρ₁ - ρ₀)`。
+`φ = 1` is the first phase and `φ = 0` the second. The density is `ρ = ρ₀ + φ (ρ₁ - ρ₀)`.
 
-# キーワード引数
-- `density = (ρ₁, ρ₀)`: 2つの相の密度(必須)。1つ目が `φ = 1` の相。格子単位で、軽いほうを 1 に
-  するのが普通
-- `viscosity = (ν₁, ν₀)`: 2つの相の動粘性係数(必須、格子単位)。粘性係数は `μ = ρν`
-- `surface_tension`: 表面張力 `σ`(必須、格子単位、0 以上)
-- `width`: 界面幅 `W`(必須)。[`PhaseField`](@ref) と同じ
-- `mobility`: 移動度 `M`(必須)。[`PhaseField`](@ref) と同じ
-- `phase = 0`: `φ` の初期値。数か、配列か、添字 `(i, j[, k])` を受ける関数。界面は
-  [`interface_profile`](@ref) で tanh 形にしておく
-- `velocity`: 初期速度。長さ `D` のタプル(一様)か、添字を受けて長さ `D` のタプルを返す関数。
-  既定は静止
-- `pressure = 0`: 初期の圧力 `p`。数か、配列か、添字を受ける関数。重力があるときは静水圧を入れると、
-  動き出しの音波が出ない。Adding a constant does not change the result (see "Pressure gauge" below)
-- `gravity`: 重力加速度(長さ `D`)。体積力 `ρ g` になる
-- `force`: 一様な体積力(長さ `D`、密度によらない力の密度)。圧力勾配で駆動する流れに使う
-- `interpolation = :dynamic`: 界面の中での粘性の決め方。`:dynamic`(粘性係数 `μ` を `φ` で線形に
-  補間)、`:harmonic`(`μ` の逆数を線形)、`:kinematic`(動粘性係数 `ν`、つまり緩和時間を線形)、
-  `:kinematic_harmonic`(`ν` の逆数を線形)
-- `collision = :regularized`: 衝突の種類。`:regularized`、`:trt`(magic parameter は `Λ`)、`:bgk`
-- `Λ = 3/16`: `:trt` の magic parameter
-- `density_gradient = :log`: 粘性の補正に使う `∇ρ/ρ` の求め方。`:log`(`ln ρ` の差分)か
-  `:linear`(密度の差分を密度で割る。論文の形)
+# Keyword arguments
+- `density = (ρ₁, ρ₀)`: densities of the two phases (required). The first is the `φ = 1` phase. In
+  lattice units; the lighter one is usually set to 1
+- `viscosity = (ν₁, ν₀)`: kinematic viscosities of the two phases (required, lattice units). The dynamic
+  viscosity is `μ = ρν`
+- `surface_tension`: surface tension `σ` (required, lattice units, 0 or more)
+- `width`: interface width `W` (required). As in [`PhaseField`](@ref)
+- `mobility`: mobility `M` (required). As in [`PhaseField`](@ref)
+- `phase = 0`: initial value of `φ`. A number, an array, or a function of the node indices `(i, j[, k])`.
+  Give the interface the tanh profile with [`interface_profile`](@ref)
+- `velocity`: initial velocity. A tuple of length `D` (uniform) or a function of the node indices
+  returning a tuple of length `D`. At rest by default
+- `pressure = 0`: initial pressure `p`. A number, an array, or a function of the node indices. With
+  gravity, starting from the hydrostatic pressure avoids the sound waves of the start-up. Adding a
+  constant does not change the result (see "Pressure gauge" below)
+- `gravity`: gravitational acceleration (length `D`). Gives the body force `ρ g`
+- `force`: uniform body force (length `D`, a force density independent of the density). Used for flows
+  driven by a pressure gradient
+- `interpolation = :dynamic`: how the viscosity inside the interface is set. `:dynamic` (dynamic
+  viscosity `μ` linear in `φ`), `:harmonic` (inverse of `μ` linear), `:kinematic` (kinematic viscosity
+  `ν`, i.e. the relaxation time, linear), `:kinematic_harmonic` (inverse of `ν` linear)
+- `collision = :regularized`: collision type. `:regularized`, `:trt` (magic parameter `Λ`) or `:bgk`
+- `Λ = 3/16`: magic parameter of `:trt`
+- `density_gradient = :log`: how `∇ρ/ρ` for the viscous correction is computed. `:log` (difference of
+  `ln ρ`) or `:linear` (density difference divided by the density; the paper's form)
 - `pressure_coupling = :invariant`: how the pressure part of populations arriving from a neighbour with a
   different density is treated (see "Pressure gauge" below). Besides `:invariant` (default), the options
   are for comparison: `:force` is the paper's form (the default up to PR #75; depends on the pressure
@@ -221,46 +233,51 @@ end
   or `:auto` (1 when the coupling replaces the pressure part and the two densities differ, otherwise
   `nothing`). The value 1 is a bulk viscosity that damps sound and is needed for the stability of
   `:invariant` (with `nothing`, interface acoustic modes grow). It does not change incompressible results
-  at leading order, but makes low-viscosity fast flows diverge more easily (see 「設定の指針」 below).
-- `solid`: 固体節点。`Bool` の配列か、添字を受けて `Bool` を返す関数
-- `T = Float32`: 計算の精度
-- `backend = CPU()`: KernelAbstractionsのバックエンド
-- `phase_lattice`、`stencil`: phase field の分布の格子と、差分の格子([`PhaseField`](@ref) の
-  `lattice` と `stencil`)。既定は2次元で `D2Q9()`、3次元で `D3Q19()`
+  at leading order, but makes low-viscosity fast flows diverge more easily (see "Parameter guidelines" below).
+- `solid`: solid nodes. An array of `Bool` or a function of the node indices returning a `Bool`
+- `T = Float32`: precision of the simulation
+- `backend = CPU()`: KernelAbstractions backend
+- `phase_lattice`, `stencil`: lattice of the phase-field distributions and lattice of the differences
+  (`lattice` and `stencil` of [`PhaseField`](@ref)). The default is `D2Q9()` in 2D and `D3Q19()` in 3D
 
-領域の端は周期的につながる。固体節点との間はhalfway bounce-back(滑りなし、壁は節点の中間)。
-壁は中立濡れ(接触角90°)。streaming は二格子だけ。開境界、補間bounce-back、動く壁、
-`EsotericPull`、スポンジ層には対応していない(渡すと `ArgumentError`)。
+The edges of the domain are periodic. Solid nodes are bounded by halfway bounce-back (no slip, wall
+halfway between nodes). The walls have neutral wetting (contact angle 90°). Only two-array streaming is
+supported. Open boundaries, interpolated bounce-back, moving walls, `EsotericPull` and sponge layers are
+not supported (passing them throws an `ArgumentError`).
 
-# 設定の指針
-数値は `scripts/18_two_phase_flow.jl` で確かめた範囲(D2Q9 が中心)。Values for the current default are from
-`scripts/27_two_phase_pressure_gauge.jl`.
+# Parameter guidelines
+The values are the range checked with `scripts/18_two_phase_flow.jl` (mainly D2Q9). Values for the
+current default are from `scripts/27_two_phase_pressure_gauge.jl`.
 
-- **界面幅** `W = 4`〜`5`。Laplace 則の圧力差は、密度比 1 で `-16/(15 W²)`(`W = 4` で -7%)だけ
-  小さく出る(`∇φ` の差分の誤差)。`W = 3` in the density-ratio-1000 rising bubble diverged with the
-  PR #75 form and runs with the current default.
-- **移動度** `M = 0.02`〜`0.1`。小さすぎると界面の形が保てない (`M = 0.002` in the density-ratio-1000
-  rising bubble diverged with the PR #75 form and runs with the current default)。大きすぎると界面が流れに付いていかない
-- **速度** `|u| ≲ 0.1`。重力のある流れは代表速度 `√(g L)` を 0.005〜0.04 にする。With bulk viscosity
+- **Interface width** `W = 4`–`5`. At density ratio 1 the relative error of the Laplace pressure jump
+  is `-16/(15 W²)` (-7% for `W = 4`; error of the differences of `∇φ`). `W = 3` in the
+  density-ratio-1000 rising bubble diverged with the PR #75 form and runs with the current default.
+- **Mobility** `M = 0.02`–`0.1`. Too small and the interface cannot keep its shape (`M = 0.002` in the
+  density-ratio-1000 rising bubble diverged with the PR #75 form and runs with the current default).
+  Too large and the interface does not follow the flow
+- **Velocity** `|u| ≲ 0.1`. For flows with gravity, make the characteristic velocity `√(g L)`
+  0.005–0.04. With bulk viscosity
   (`bulk_relaxation = 1`, the default when the densities differ) the limit drops at low viscosity: in a
   Poiseuille flow between walls (uniform viscosity, started from the parabolic profile) `:regularized`
   ran up to a peak velocity of 0.15 at kinematic viscosity 0.002, 0.1 at 0.001 and 0.05 at 0.0003
   (0.2 in all cases with `nothing`).
-- **表面張力** `σ` は 1e-4〜1e-2 を確かめた。spurious current は毛管数 `μ |u| / σ` の形で
-  2e-4(密度比 1)〜8e-4(密度比 1000)。`W` を大きくすると減る
-- **粘性** 動粘性係数は両相とも 0.002 程度まで。In the density-ratio-1000 rising bubble (a slow flow),
-  liquid `ν = 0.0005` (`Re = 300`) and `0.00016` (`Re = 1000`) diverged with the PR #75 form and run with
+- **Surface tension** `σ` from 1e-4 to 1e-2 was checked. The spurious currents, as a capillary number
+  `μ |u| / σ`, are 2e-4 (density ratio 1) to 8e-4 (density ratio 1000). They decrease with larger `W`
+- **Viscosity** Kinematic viscosity down to about 0.002 in both phases. In the density-ratio-1000
+  rising bubble (a slow flow), liquid `ν = 0.0005` (`Re = 300`) and `0.00016` (`Re = 1000`) diverged with the PR #75 form and run with
   the current default.
-- **粘性の補間** 既定の `:dynamic` は動く界面で頑健。界面に沿うせん断が主な定常の流れ(層状の流れ)
-  では `:harmonic` が1桁正確(鋭い界面の解に近い)。ただし `:harmonic` は界面の中の動粘性係数が
-  両相より小さくなる(密度比 `r` で約 `4/r` 倍)ので、動く界面では速度の誤差が大きい
-- **衝突** 既定の `:regularized` が最も頑健。Combined with bulk viscosity, `:trt` diverges easily in fast
-  flows (Poiseuille flow between walls: diverges even at peak velocity 0.02 for kinematic viscosity 0.002
+- **Viscosity interpolation** The default `:dynamic` is robust for moving interfaces. In steady flows
+  dominated by shear along the interface (layered flows), `:harmonic` is one order of magnitude more
+  accurate (closer to the sharp-interface solution). However, with `:harmonic` the kinematic viscosity
+  inside the interface becomes smaller than in either phase (by a factor of about `4/r` at density
+  ratio `r`), so the velocity error is large for moving interfaces
+- **Collision** The default `:regularized` is the most robust. Combined with bulk viscosity, `:trt`
+  diverges easily in fast flows (Poiseuille flow between walls: diverges even at peak velocity 0.02 for kinematic viscosity 0.002
   or below; runs up to 0.05 at 0.01 and 0.2 at 0.03). Keep the velocity small when using `:trt` with
   different densities. `:bgk` diverged in the density-ratio-1000 rising bubble with the PR #75 form and
   runs with the current default.
-- **密度比** 1〜1000 を確かめた(10000 も上昇気泡が走った)。単精度でも走る(上昇気泡で倍精度との
-  差は `φ` で 1e-3 程度)
+- **Density ratio** 1 to 1000 was checked (a rising bubble also ran at 10000). It runs in single
+  precision too (in the rising bubble, the difference from double precision is about 1e-3 in `φ`)
 
 # Pressure gauge
 Adding a constant `p₀` to the initial pressure leaves the velocity and `φ` unchanged to roundoff and
@@ -288,17 +305,17 @@ state, so when `|p₀|` is much larger than the variations the subtraction `P_J 
 heavy-phase pressure carries roundoff of about 1% of the maximum pressure (compared with double
 precision).
 
-# 結果の取り出し
+# Results
 - [`scalar`](@ref)`(tp)`: `φ`
-- [`velocity`](@ref)`(tp)`: 速度。形は `(格子寸法..., D)`
-- [`pressure`](@ref)`(tp)`: 圧力 `p`
-- [`density`](@ref)`(tp)`: 密度 `ρ(φ)`
-- `tp.phase`: 界面を運んでいる [`PhaseField`](@ref)(読むだけにする。`step!(tp.phase)` で界面だけを
-  進めない)
+- [`velocity`](@ref)`(tp)`: velocity, of shape `(dims..., D)`
+- [`pressure`](@ref)`(tp)`: pressure `p`
+- [`density`](@ref)`(tp)`: density `ρ(φ)`
+- `tp.phase`: the [`PhaseField`](@ref) carrying the interface (read only; do not advance the interface
+  alone with `step!(tp.phase)`)
 
-# 例
+# Examples
 ```julia
-## 静止した液滴(密度比 1000)。内側の圧力が σ/R だけ高くなる
+## A droplet at rest (density ratio 1000). The pressure inside is higher by σ/R
 N, R, W = 128, 25, 4
 tp = TwoPhase(D2Q9(), (N, N); density = (1000, 1), viscosity = (0.1, 0.1),
               surface_tension = 1e-3, width = W, mobility = 0.02,
@@ -311,13 +328,13 @@ p[N ÷ 2, N ÷ 2] - p[1, 1]    ## ≈ σ/R
 mutable struct TwoPhase{D,Q,T<:AbstractFloat,L<:AbstractLattice{D,Q},P<:PhaseField{D},
                         PR<:TwoPhaseParameters{D,T},B,AF<:AbstractArray{T},AR<:AbstractArray{T,D}}
     const lattice::L
-    ## 界面を運ぶ phase field。固体のフラグ `phase.flags`、`φ` の配列 `phase.φ`、速度の配列
-    ## `phase.u` はここにあるものを流体も使う
+    ## The phase field carrying the interface. The flow also uses the solid flags `phase.flags`, the
+    ## array of `φ` `phase.φ` and the velocity array `phase.u` held here
     const phase::P
     const parameters::PR
     const surface_tension::T
     const backend::B
-    ## 衝突後の分布。形は (格子寸法..., Q). For couplings that replace the pressure part (the default
+    ## Post-collision populations, of shape (dims..., Q). For couplings that replace the pressure part (the default
     ## `:invariant` etc.) this is the post-collision population minus its pressure part `w_q p*`
     ## (`stores_pressure_free`)
     g::AF
@@ -334,7 +351,7 @@ end
 
 function _twophase_collision(::Type{T}, kind::Symbol, Λ, ωb) where {T}
     Λ isa Real && isfinite(Λ) && Λ > 0 ||
-        throw(ArgumentError("magic parameter Λ は正の有限の数にしてください: $(Λ)"))
+        throw(ArgumentError("the magic parameter Λ must be a positive finite number: $(Λ)"))
     ωb === nothing || (ωb isa Real && 0 < ωb < 2) ||
         throw(ArgumentError("bulk_relaxation must be :auto, a number in (0, 2), or nothing: $(repr(ωb))"))
     b = ωb === nothing ? nothing : T(ωb)
@@ -344,17 +361,17 @@ function _twophase_collision(::Type{T}, kind::Symbol, Λ, ωb) where {T}
         return TwoPhaseBGK(b)
     elseif kind === :trt
         isfinite(T(Λ)) && T(Λ) > 0 ||
-            throw(ArgumentError("magic parameter Λ = $(Λ) が精度 $T で表せません"))
+            throw(ArgumentError("the magic parameter Λ = $(Λ) cannot be represented in precision $T"))
         return TwoPhaseTRT{T,typeof(b)}(T(Λ), b)
     elseif kind === :regularized
         return TwoPhaseRegularized(b)
     else
-        throw(ArgumentError("collision は :bgk、:trt、:regularized のどれかにしてください: $(repr(kind))"))
+        throw(ArgumentError("collision must be one of :bgk, :trt, :regularized: $(repr(kind))"))
     end
 end
 
 _pair(x, name) = x isa Union{Tuple,AbstractVector} && length(x) == 2 && all(v -> v isa Real, x) ?
-                 (x[1], x[2]) : throw(ArgumentError("$name は2つの相の値の組 (φ = 1 の相, φ = 0 の相) にしてください: $x"))
+                 (x[1], x[2]) : throw(ArgumentError("$name must be a pair of values for the two phases (φ = 1 phase, φ = 0 phase): $x"))
 
 function TwoPhase(lattice::AbstractLattice{D,Q}, dims; density, viscosity, surface_tension, width,
                   mobility, phase = 0, velocity = nothing, pressure = 0,
@@ -368,36 +385,36 @@ function TwoPhase(lattice::AbstractLattice{D,Q}, dims; density, viscosity, surfa
                   velocity_bc = nothing, density_bc = nothing, shape = nothing,
                   interpolated::Bool = false, sponge = nothing) where {D,Q}
     inv_cs2(lattice, Float64) == 3 && Q > 2D + 1 || throw(ArgumentError(
-        "二相の流体の格子は D2Q9、D3Q19、D3Q27 のどれかにしてください: $(nameof(typeof(lattice)))"))
+        "the lattice of the two-phase flow must be one of D2Q9, D3Q19, D3Q27: $(nameof(typeof(lattice)))"))
     streaming isa TwoGrid ||
-        throw(ArgumentError("TwoPhase は streaming = TwoGrid() でだけ使えます"))
+        throw(ArgumentError("TwoPhase is only available with streaming = TwoGrid()"))
     velocity_bc === nothing && density_bc === nothing ||
-        throw(ArgumentError("TwoPhase は開境界(velocity_bc、density_bc)に対応していません"))
+        throw(ArgumentError("TwoPhase does not support open boundaries (velocity_bc, density_bc)"))
     shape === nothing && !interpolated ||
-        throw(ArgumentError("TwoPhase は補間bounce-back(shape、interpolated)に対応していません"))
-    wall_velocity === nothing || throw(ArgumentError("TwoPhase は動く壁(wall_velocity)に対応していません"))
-    sponge === nothing || throw(ArgumentError("TwoPhase はスポンジ層(sponge)に対応していません"))
-    length(gravity) == D || throw(ArgumentError("gravity の長さは格子の次元 $D と一致させてください"))
-    length(force) == D || throw(ArgumentError("force の長さは格子の次元 $D と一致させてください"))
+        throw(ArgumentError("TwoPhase does not support interpolated bounce-back (shape, interpolated)"))
+    wall_velocity === nothing || throw(ArgumentError("TwoPhase does not support moving walls (wall_velocity)"))
+    sponge === nothing || throw(ArgumentError("TwoPhase does not support sponge layers (sponge)"))
+    length(gravity) == D || throw(ArgumentError("gravity must have length $D (the lattice dimension)"))
+    length(force) == D || throw(ArgumentError("force must have length $D (the lattice dimension)"))
     spacedim(phase_lattice) == D ||
-        throw(ArgumentError("phase_lattice の次元が格子の次元 $D と一致しません"))
+        throw(ArgumentError("the dimension of phase_lattice does not match the lattice dimension $D"))
     ρ1, ρ0 = _pair(density, "density")
     ν1, ν0 = _pair(viscosity, "viscosity")
     all(x -> isfinite(x) && x > 0, (ρ1, ρ0)) ||
-        throw(ArgumentError("密度 density は正の有限の数にしてください: $density"))
+        throw(ArgumentError("the densities must be positive finite numbers: $density"))
     all(x -> isfinite(x) && x > 0, (ν1, ν0)) ||
-        throw(ArgumentError("動粘性係数 viscosity は正の有限の数にしてください: $viscosity"))
+        throw(ArgumentError("the kinematic viscosities must be positive finite numbers: $viscosity"))
     surface_tension isa Real && isfinite(surface_tension) && surface_tension >= 0 ||
-        throw(ArgumentError("表面張力 surface_tension は0以上の有限の数にしてください: $surface_tension"))
+        throw(ArgumentError("the surface tension must be a finite number, 0 or more: $surface_tension"))
 
-    ## 界面。引数(dims、mobility、width、solid、velocity、初期値)の検査は PhaseField がする
+    ## Interface. PhaseField checks the arguments (dims, mobility, width, solid, velocity, initial value)
     field = PhaseField(phase_lattice, dims; mobility, width, stencil, T, backend, solid, velocity,
                        initial = phase)
     σ, W = Float64(surface_tension), Float64(width)
     visc = _viscosity_interpolation(T, interpolation, ρ1, ρ0, ν1, ν0)
     dg = density_gradient === :log ? LogDensityGradient() :
          density_gradient === :linear ? LinearDensityGradient() :
-         throw(ArgumentError("density_gradient は :log か :linear にしてください: $(repr(density_gradient))"))
+         throw(ArgumentError("density_gradient must be :log or :linear: $(repr(density_gradient))"))
     pc = pressure_coupling === :invariant ? InvariantPressure() :
          pressure_coupling === :sender ? SenderPressure() :
          pressure_coupling === :transport ? TransportedPressure() :
@@ -414,17 +431,17 @@ function TwoPhase(lattice::AbstractLattice{D,Q}, dims; density, viscosity, surfa
         SVector{D,T}(gravity), SVector{D,T}(force))
     all(isfinite, (prm.ρ0, prm.ρ1, prm.β4, prm.κ)) && all(isfinite, prm.gravity) &&
         all(isfinite, prm.force) && prm.ρ0 > 0 && prm.ρ1 > 0 ||
-        throw(ArgumentError("密度、表面張力、重力、体積力が精度 $T で表せません"))
-    ## 緩和率は界面の中でも調べる(`:harmonic` は界面の中で動粘性係数が両相の値より小さくなる)
+        throw(ArgumentError("the density, surface tension, gravity or body force cannot be represented in precision $T"))
+    ## Check the relaxation rate inside the interface too (with `:harmonic` the kinematic viscosity there is smaller than in either phase)
     for φ in range(zero(T), one(T); length = 101)
         ω = twophase_relaxation(prm, φ, twophase_density(prm, φ))
         isfinite(ω) && 0 < ω < 2 || throw(ArgumentError(
-            "動粘性係数 viscosity = $(viscosity)、密度 density = $(density)、interpolation = " *
-            "$(repr(interpolation)) の組では、φ = $(φ) での緩和率 $(ω) が精度 $T で (0, 2) に入りません"))
+            "with viscosity = $(viscosity), density = $(density), interpolation = " *
+            "$(repr(interpolation)), the relaxation rate $(ω) at φ = $(φ) is not in (0, 2) in precision $T"))
         if op isa TwoPhaseTRT
             ωm = trt_antisymmetric_rate(op, ω)
             isfinite(ωm) && 0 < ωm < 2 || throw(ArgumentError(
-                "Λ = $(Λ) では、φ = $(φ) での反対称成分の緩和率 $(ωm) が精度 $T で (0, 2) に入りません"))
+                "with Λ = $(Λ), the antisymmetric relaxation rate $(ωm) at φ = $(φ) is not in (0, 2) in precision $T"))
         end
     end
 
@@ -433,14 +450,15 @@ function TwoPhase(lattice::AbstractLattice{D,Q}, dims; density, viscosity, surfa
     return _twophase(lattice, field, prm, T(σ), backend, g, p)
 end
 
-# 初期の分布(時刻0の衝突後の分布)。与えられた圧力と速度の平衡分布で始める。衝突後の1次の
-# モーメントは `u + F/(2ρ)` なので、その分を足す(`F` は表面張力、重力、and the pressure correction for `:force`。粘性の補正は
-# 平衡分布ではゼロ)。
+# Initial populations (post-collision populations at time 0). Starts from the equilibrium of the given
+# pressure and velocity. The post-collision first moment is `u + F/(2ρ)`, so that part is added (`F` is
+# surface tension, gravity, and the pressure correction for `:force`; the viscous correction is zero at
+# equilibrium).
 function _twophase_distribution(lattice::AbstractLattice{D,Q}, stencil, flags::Array{UInt8,D},
                                 φ::Array{T,D}, u::Array{T}, pressure,
                                 prm::TwoPhaseParameters{D,T}) where {D,Q,T}
     pressure isa AbstractArray && size(pressure) != size(flags) &&
-        throw(ArgumentError("pressure の大きさ $(size(pressure)) が $(size(flags)) と一致しません"))
+        throw(ArgumentError("the size of pressure $(size(pressure)) does not match $(size(flags))"))
     g = zeros(T, size(flags)..., Q)
     p = zeros(T, size(flags))
     c, w = velocities(lattice), weights(lattice, T)
@@ -450,7 +468,7 @@ function _twophase_distribution(lattice::AbstractLattice{D,Q}, stencil, flags::A
         ρ = twophase_density(prm, φ[I])
         p[I] = T(3 * _at(pressure, I))
         ps = p[I] / ρ
-        isfinite(ps) || throw(ArgumentError("初期の圧力が精度 $T で有限ではありません: 節点 $(Tuple(I))"))
+        isfinite(ps) || throw(ArgumentError("the initial pressure is not finite in precision $T at node $(Tuple(I))"))
         a = (twophase_chemical_potential(prm, φ[I], Δφ) / ρ) * ∇φ + prm.gravity + prm.force / ρ - (ps / 3) * Gp
         geq = pressure_equilibrium(ps, node_velocity(u, I, T), lattice)
         free = stores_pressure_free(prm.coupling)
@@ -461,7 +479,7 @@ function _twophase_distribution(lattice::AbstractLattice{D,Q}, stencil, flags::A
     return g, p
 end
 
-# 関数バリア: ここから先は型が確定している。
+# Function barrier: types are concrete from here on.
 function _twophase(lattice::L, field::P, prm::PR, σ::T, backend::B, gh::Array{T},
                    ph::Array{T,D}) where {D,Q,T,L<:AbstractLattice{D,Q},P<:PhaseField{D},
                                           PR<:TwoPhaseParameters{D,T},B}
@@ -490,7 +508,7 @@ end
 """
     surface_tension(tp::TwoPhase)
 
-格子単位の表面張力 `σ`。
+The surface tension `σ` in lattice units.
 """
 surface_tension(tp::TwoPhase) = tp.surface_tension
 
@@ -500,27 +518,31 @@ interface_width(tp::TwoPhase) = interface_width(tp.phase)
 """
     issolid(tp::TwoPhase)
 
-固体節点を示す `Bool` 配列をホストの `Array` で返す。
+The solid nodes as a `Bool` array on the host.
 """
 issolid(tp::TwoPhase) = issolid(tp.phase)
 
-# ---- 節点ごとの演算 ----
+# ---- per-node operations ----
 
-# 粘性の補正に使う、密度の勾配を密度で割ったもの `∇ρ/ρ = ∇ln ρ` の求め方。
+# How the density gradient divided by the density, `∇ρ/ρ = ∇ln ρ`, used for the viscous correction is
+# computed.
 #
-# - `LogDensityGradient`: `ln ρ` の差分 `(1/c_s²) Σ w_q c_q ln(ρ(x + c_q)/ρ(x))`
-# - `LinearDensityGradient`: 密度の差分を密度で割る `(1/c_s²) Σ w_q c_q (ρ(x + c_q) - ρ(x)) / ρ(x)`(論文の形)
+# - `LogDensityGradient`: difference of `ln ρ`, `(1/c_s²) Σ w_q c_q ln(ρ(x + c_q)/ρ(x))`
+# - `LinearDensityGradient`: density difference divided by the density,
+#   `(1/c_s²) Σ w_q c_q (ρ(x + c_q) - ρ(x)) / ρ(x)` (the paper's form)
 #
-# 密度比が大きいと、界面の軽い側の裾で密度が1節点あたり `e^(4/W)` 倍の割合で変わる(tanh 形の裾は
-# 指数関数)。指数関数 `e^(ax)` の中心差分を自分の値で割ると `sinh(a)` で、`W = 4`(`a = 1`)では
-# 本来の `a` より 18% 大きい。`ln ρ` の差分ならこの裾で厳密になる。
+# At large density ratios, in the tail on the light side of the interface the density changes by a factor
+# of `e^(4/W)` per node (the tail of the tanh profile is exponential). The central difference of an
+# exponential `e^(ax)` divided by its own value is `sinh(a)`, which for `W = 4` (`a = 1`) is 18% larger
+# than the true `a`. The difference of `ln ρ` is exact in this tail.
 struct LogDensityGradient end
 struct LinearDensityGradient end
 
-# `ln(a/b)` を `2 atanh(z)`、`z = (a - b)/(a + b)` の級数(z¹¹ まで)で求める。`log` を呼ぶより速く
-# (CPUの単精度の D2Q9 で流体と界面を合わせた速さが 45 → 60 MLUPS)、隣り合う節点の密度の比が 4 倍
-# (`W = 4` の界面の裾の、斜めの隣)で相対誤差 3e-4、7 倍(`W = 3`)で 3e-3。比が大きいと過小になる
-# (100 倍で -23%。段差で始めた界面や、`W` より鋭くなった界面で起こる。粘性の補正が弱まる側の誤差)。
+# `ln(a/b)` by the series of `2 atanh(z)`, `z = (a - b)/(a + b)` (up to z¹¹). Faster than calling `log`
+# (flow and interface together: 45 → 60 MLUPS for single-precision D2Q9 on the CPU). The relative error is
+# 3e-4 for a density ratio of 4 between neighbouring nodes (diagonal neighbour in the tail of a `W = 4`
+# interface) and 3e-3 for 7 (`W = 3`). Large ratios are underestimated (-23% at 100; this happens for
+# interfaces started from a step or sharper than `W`, and the error weakens the viscous correction).
 @inline function log_ratio(a::T, b::T) where {T}
     z = (a - b) / (a + b)
     z2 = z * z
@@ -530,21 +552,24 @@ end
 """
     twophase_derivatives(φ, flags, stencil, I, walls, prm)
 
-節点 `I` での `∇φ`、`∇²φ` と、密度の勾配を密度で割ったもの2通り(粘性の補正用、圧力の補正用)、
+`∇φ` and `∇²φ` at node `I`, two versions of the density gradient divided by the density (for the
+viscous correction and for the pressure correction),
 and the neighbour densities used in the differences (per `stencil` direction; mirrored at walls for solid
 directions).
-格子 `stencil` の重みを使う等方的な差分:
+Isotropic differences with the weights of the lattice `stencil`:
 
     ∇φ  ≈ (1/c_s²) Σ w_q c_q (φ(x + c_q) - φ(x))
     ∇²φ ≈ (2/c_s²) Σ w_q (φ(x + c_q) - φ(x))
 
-粘性の補正用の `∇ρ/ρ` は `prm.density_gradient` に従う(既定は `ln ρ` の差分)。The one for the pressure
+The `∇ρ/ρ` for the viscous correction follows `prm.density_gradient` (default: difference of `ln ρ`).
+The one for the pressure
 correction follows `prm.coupling`: zero for the default `:invariant` (and `:sender`, `:transport`), which
 use no pressure-correction force; for `:force`, the density difference divided by the density,
-`(1/c_s²) Σ w_q c_q (ρ(x + c_q) - ρ(x)) / ρ(x)` (paper form). どちらも密度は `φ` のはみ出しを切り詰めた値を使う。
+`(1/c_s²) Σ w_q c_q (ρ(x + c_q) - ρ(x)) / ρ(x)` (paper form). Both use densities with the overshoot of `φ` clamped.
 
-領域の端は周期。隣が固体節点の方向は、[`phase_gradient`](@ref) と同じく壁の面で折り返した位置の値を
-使う(中立濡れ)。`walls = Val(false)` は固体節点の無い領域用で、固体かどうかを調べない。
+The edges of the domain are periodic. In directions where the neighbour is a solid node, the value at the
+position mirrored at the wall face is used, as in [`phase_gradient`](@ref) (neutral wetting).
+`walls = Val(false)` is for domains without solid nodes and skips the solid test.
 """
 @inline function twophase_derivatives(φ::AbstractArray{T}, flags, st::AbstractLattice{D,Q},
                                       I::CartesianIndex{D}, walls::Val,
@@ -590,7 +615,7 @@ end
     return inv_cs2(st, T) * tuplesum(ntuple(@inline(q -> (w[q] * log_ratio(ρn[q], ρ)) * SVector{D,T}(c[q])), Val(Q)))
 end
 
-# 各方向の隣との差 `φ(x + c_q) - φ(x)`。固体節点の扱いは `phase_gradient` と同じ。
+# Difference from the neighbour in each direction, `φ(x + c_q) - φ(x)`. Solid nodes are handled as in `phase_gradient`.
 @inline function phase_differences(φ::AbstractArray{T}, flags, st::AbstractLattice{D,Q},
                                    I::CartesianIndex{D}, ::Val{true}) where {T,D,Q}
     c = velocities(st)
@@ -617,25 +642,25 @@ end
     return ntuple(@inline(q -> @inbounds(φ[upstream(I, -c[q], sz)]) - φI), Val(Q))
 end
 
-# 密度。`φ` のはみ出し(0 より下、1 より上)は切り詰める: 密度比が大きいと、わずかな負の `φ` で
-# 密度が負になる。
+# Density. The overshoot of `φ` (below 0, above 1) is clamped: at large density ratios a slightly negative
+# `φ` would make the density negative.
 @inline twophase_density(prm::TwoPhaseParameters{D,T}, φ::T) where {D,T} =
     (φc = clamp(φ, zero(T), one(T)); (1 - φc) * prm.ρ0 + φc * prm.ρ1)
 
-# せん断の緩和率 `ω = 1 / (ν/c_s² + 1/2)`。
+# Shear relaxation rate `ω = 1 / (ν/c_s² + 1/2)`.
 @inline twophase_relaxation(prm::TwoPhaseParameters{D,T}, φ::T, ρ::T) where {D,T} =
     1 / (3 * node_viscosity(prm.viscosity, clamp(φ, zero(T), one(T)), ρ) + T(1) / 2)
 
-# 化学ポテンシャル `μ_φ = 4β φ(φ - 1)(φ - 1/2) - κ ∇²φ`。
+# Chemical potential `μ_φ = 4β φ(φ - 1)(φ - 1/2) - κ ∇²φ`.
 @inline twophase_chemical_potential(prm::TwoPhaseParameters{D,T}, φ::T, Δφ::T) where {D,T} =
     prm.β4 * φ * (φ - 1) * (φ - T(1) / 2) - prm.κ * Δφ
 
 """
     pressure_equilibrium(p, u, lattice)
 
-圧力・速度ベースの平衡分布 `w_q [p* + c_q·u/c_s² + (c_q·u)²/(2c_s⁴) - u²/(2c_s²)]`。
-`p` は密度で割った圧力 `p* = p / (ρ c_s²)`。0次のモーメントは `p*`、1次は `u`、2次は
-`p* c_s² I + u u`。
+The pressure- and velocity-based equilibrium `w_q [p* + c_q·u/c_s² + (c_q·u)²/(2c_s⁴) - u²/(2c_s²)]`.
+`p` is the pressure divided by the density, `p* = p / (ρ c_s²)`. The zeroth moment is `p*`, the first `u`
+and the second `p* c_s² I + u u`.
 """
 @inline function pressure_equilibrium(p::T, u::SVector{D,T}, lat::AbstractLattice{D,Q}) where {D,Q,T}
     c = velocities(lat)
@@ -651,14 +676,17 @@ end
 """
     twophase_moments(gl, φ, ∇φ, Δφ, Gμ, Gp, lattice, prm)
 
-集めた分布 `gl` と、その節点の `φ`、`∇φ`、`∇²φ`、密度の勾配を密度で割ったもの(粘性の補正用 `Gμ`、
-圧力の補正用 `Gp`)から、密度で割った圧力 `p*`、速度 `u`、せん断の緩和率 `ω`、力を密度で割ったもの
-(加速度)`a = F/ρ`、非平衡の応力 `Π^neq = Σ c_q c_q g_q - p* c_s² I - u u` を返す。
+From the gathered populations `gl` and, at that node, `φ`, `∇φ`, `∇²φ` and the density gradient divided
+by the density (`Gμ` for the viscous correction, `Gp` for the pressure correction), return the scaled
+pressure `p* = p/(ρ c_s²)`, the velocity `u`, the shear relaxation rate `ω`, the force divided by the
+density (acceleration) `a = F/ρ`, and the non-equilibrium stress `Π^neq = Σ c_q c_q g_q - p* c_s² I - u u`.
 
-速度は `u = Σ c_q g_q + a/2`。加速度のうち粘性の補正 `-(1 - ω/2) Π^neq·∇ρ/ρ` (for collisions that relax
-the trace with a separate rate `ωb`, the trace part uses the factor `1 - ωb/2`) は `u` に
-(`Π^neq` の中の `u u` を通じて)依存するので、粘性の補正を除いた加速度で求めた速度で評価する
-(反復1回。残る誤差は `|u| |Π^neq| |∇ρ/ρ|²` の大きさ)。返す `Π^neq` は最終の `u` で評価し直す。
+The velocity is `u = Σ c_q g_q + a/2`. The viscous-correction part of the acceleration,
+`-(1 - ω/2) Π^neq·∇ρ/ρ` (for collisions that relax
+the trace with a separate rate `ωb`, the trace part uses the factor `1 - ωb/2`), depends on `u` (through
+`u u` in `Π^neq`), so it is evaluated with the velocity obtained from the acceleration without the
+viscous correction (one iteration; the remaining error is of the size `|u| |Π^neq| |∇ρ/ρ|²`). The
+returned `Π^neq` is re-evaluated with the final `u`.
 """
 @inline function twophase_moments(gl::NTuple{Q,T}, φ::T, ∇φ::SVector{D,T}, Δφ::T, Gμ::SVector{D,T},
                                   Gp::SVector{D,T}, lat::AbstractLattice{D,Q},
@@ -668,10 +696,10 @@ the trace with a separate rate `ωb`, the trace part uses the factor `1 - ωb/2`
     ω = twophase_relaxation(prm, φ, ρ)
     p = tuplesum(gl)
     j = tuplesum(ntuple(@inline(q -> gl[q] * c[q]), Val(Q)))
-    ## 表面張力、重力、一様な体積力、圧力の補正
+    ## Surface tension, gravity, uniform body force, pressure correction
     a0 = (twophase_chemical_potential(prm, φ, Δφ) / ρ) * ∇φ + prm.gravity + prm.force / ρ - (p / 3) * Gp
     u0 = j + a0 / 2
-    ## 2次のモーメントから等方的な部分を引いたもの(行の組)。力の項 `w_q c_q·F` の2次のモーメントはゼロ
+    ## Second moment minus its isotropic part (a tuple of rows). The second moment of the force term `w_q c_q·F` is zero
     S = ntuple(Val(D)) do a
         @inline
         SVector{D,T}(ntuple(Val(D)) do b
@@ -693,10 +721,11 @@ end
 """
     twophase_collide(collision, gl, p, u, ω, a, Π, lattice)
 
-圧力・速度ベースの分布の衝突。`p` は密度で割った圧力 `p*`、`ω` はせん断の緩和率、`a = F/ρ` は加速度、
-`Π` は非平衡の応力(`:regularized` だけが使う)。平衡分布は [`pressure_equilibrium`](@ref)、力は
-`F_q = w_q c_q·a / c_s²` を台形則で入れる(緩和の前に半分、後に半分)。`p*` を変えず、
-1次のモーメントを `a` だけ増やす。
+Collision of the pressure- and velocity-based populations. `p` is the scaled pressure
+`p* = p/(ρ c_s²)`, `ω` the shear relaxation rate, `a = F/ρ` the acceleration and `Π` the non-equilibrium stress (used
+only by `:regularized`). The equilibrium is [`pressure_equilibrium`](@ref), and the force
+`F_q = w_q c_q·a / c_s²` enters by the trapezoidal rule (half before the relaxation, half after). `p*` is
+unchanged and the first moment increases by `a`.
 
 When the collision operator has `ωb` (not `nothing`), only the trace part `(tr Π/D) I` of `Π` is relaxed
 with `ωb` (bulk viscosity). The zeroth and first moments are unchanged.
@@ -723,7 +752,7 @@ end
     return ntuple(@inline(a -> s * SVector{D,T}(ntuple(@inline(b -> ifelse(a == b, one(T), zero(T))), Val(D)))), Val(D))
 end
 
-# 反対称成分の緩和率。Λ = (1/ω - 1/2)(1/ωm - 1/2)
+# Relaxation rate of the antisymmetric part. Λ = (1/ω - 1/2)(1/ωm - 1/2)
 @inline trt_antisymmetric_rate(op::TwoPhaseTRT{T}, ω::T) where {T} =
     1 / (op.Λ / (1 / ω - T(1) / 2) + T(1) / 2)
 
@@ -751,7 +780,7 @@ end
     w = weights(lat, T)
     geq = pressure_equilibrium(p, u, lat)
     a = (T(3) / 2) * acc
-    ## 衝突前の分布は `g^eq - F_q/2 + g^neq`。`g^neq` を応力への射影で置き換えて緩和する
+    ## The pre-collision populations are `g^eq - F_q/2 + g^neq`. Replace `g^neq` by its projection onto the stress and relax
     ## With a separate trace rate `ωb`:
     ## `(1 - ω) Π_dev + (1 - ωb) (tr Π / D) I = (1 - ω) Π + (ω - ωb) (tr Π / D) I`
     Πb = bulk_stress(op, Π, ω)
@@ -883,13 +912,14 @@ end
     twophase_stream_collide!(gnew, pnew, u, g, p, ρ, φ, flags, lat, st, walls, prm, I)
 end
 
-# ---- 時間発展 ----
+# ---- time stepping ----
 
 """
     step!(tp::TwoPhase, n = 1)
 
-界面と流体を `n` ステップ進める。1ステップは、phase field の streaming(新しい `φ`)、流体
-(新しい `φ` から求めた密度・粘性・力で衝突。新しい速度)、phase field の衝突(新しい `φ` と速度)の順。
+Advance the interface and the flow by `n` steps. One step is, in order: streaming of the phase field
+(new `φ`), the flow (collision with the density, viscosity and force from the new `φ`; new velocity),
+and collision of the phase field (new `φ` and velocity).
 """
 function step!(tp::TwoPhase, n::Integer = 1)
     _check_scalar_steps(n)
@@ -903,14 +933,14 @@ function _twophase_step!(tp::TwoPhase, field::PhaseField, n::Int)
     fluid! = twophase_stream_collide_kernel!(tp.backend)
     nd = size(field.flags)
     for _ in 1:n
-        ## 界面の streaming: `field.φ` に φⁿ⁺¹ を書く
+        ## Streaming of the interface: write φⁿ⁺¹ to `field.φ`
         pullsum!(field.φ, field.g, field.flags, field.lattice; ndrange = nd)
-        ## 流体: n → n+1。φⁿ⁺¹ を読み、`field.u` に uⁿ⁺¹ を書く
+        ## Flow: n → n+1. Read φⁿ⁺¹ and write uⁿ⁺¹ to `field.u`
         fluid!(tp.gtmp, tp.ptmp, field.u, tp.g, tp.p, tp.ρ, field.φ, field.flags, tp.lattice,
                field.stencil, field.walls, tp.parameters; ndrange = nd)
         tp.g, tp.gtmp = tp.gtmp, tp.g
         tp.p, tp.ptmp = tp.ptmp, tp.p
-        ## 界面の衝突: 同じ時刻の φⁿ⁺¹ と uⁿ⁺¹ で
+        ## Collision of the interface, with φⁿ⁺¹ and uⁿ⁺¹ at the same time
         sharpen!(field.gtmp, field.g, field.φ, field.flags, field.u, field.lattice, field.stencil,
                  field.walls, field.ωs, field.ωa, field.sharpening; ndrange = nd)
         field.g, field.gtmp = field.gtmp, field.g
@@ -921,27 +951,27 @@ function _twophase_step!(tp::TwoPhase, field::PhaseField, n::Int)
     return nothing
 end
 
-# ---- 結果の取り出し ----
+# ---- results ----
 
 """
     scalar(tp::TwoPhase)
 
-現在の `φ` をホストの `Array` で返す。固体節点には 0 が入る。
+The current `φ` as an `Array` on the host. Solid nodes hold 0.
 """
 scalar(tp::TwoPhase) = Array(tp.phase.φ)
 
 """
     velocity(tp::TwoPhase)
 
-現在の速度場をホストの `Array` で返す。形は `(格子寸法..., D)`。固体節点はゼロ。
+The current velocity field as an `Array` on the host, of shape `(dims..., D)`. Zero at solid nodes.
 """
 velocity(tp::TwoPhase) = Array(tp.phase.u)
 
 """
     density(tp::TwoPhase)
 
-現在の密度場 `ρ = ρ₀ + φ (ρ₁ - ρ₀)` をホストの `Array` で返す(`φ` のはみ出しは切り詰める)。
-固体節点には `φ = 0` の相の密度が入る。
+The current density field `ρ = ρ₀ + φ (ρ₁ - ρ₀)` as an `Array` on the host (the overshoot of `φ` is
+clamped). Solid nodes hold the density of the `φ = 0` phase.
 """
 density(tp::TwoPhase) = (prm = tp.parameters; map(φ -> twophase_density(prm, φ), scalar(tp)))
 

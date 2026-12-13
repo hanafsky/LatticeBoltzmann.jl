@@ -246,7 +246,7 @@ end
         @test_throws r"per-node force" ff_channel(D2Q9(), zeros(dims..., 2); collision = TRT(ν = 0.05), open...)
         @test_throws r"per-node force" ff_channel(D2Q9(), (i, j) -> nothing; collision = TRT(ν = 0.05), open...)
         osim = ff_channel(D2Q9(), (0.0, 0.0); collision = TRT(ν = 0.05), open...)
-        @test_throws r"force は併用できません" set_force!(osim, (1e-5, 0.0))
+        @test_throws r"cannot be combined with a body force" set_force!(osim, (1e-5, 0.0))
         set_force!(osim, (0.0, 0.0))
         ## adjoint
         ## the adjoint accepts a per-node force: a zero force array gives the gradient of a zero uniform force

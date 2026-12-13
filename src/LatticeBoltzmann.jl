@@ -1,8 +1,8 @@
 """
     LatticeBoltzmann
 
-格子ボルツマン法のソルバー。同じカーネルが2次元・3次元、CPU・GPUで動く。
-全面書き直し中で、旧実装はタグ `v0.1.0` にある。
+A lattice Boltzmann solver. The same kernels run in 2D and 3D, on CPUs and GPUs.
+The package is being rewritten from scratch; the old implementation is at tag `v0.1.0`.
 """
 module LatticeBoltzmann
 
@@ -46,6 +46,7 @@ export volume_fraction, volume_gradient
 export MMA, mma_update!, steady_state!, topology_optimize!
 export UnitConverter, to_lattice, to_physical, scalar_parameters
 export PoissonSolver, solve_poisson!, electric_field!
+export NernstPlanckPoisson, potential, electric_field, charge_density
 
 include("lattices.jl")
 include("collision.jl")
@@ -75,6 +76,7 @@ include("shape.jl")
 # 形状(geometry/)と多孔度(porosity.jl)の型を使うので、それらの後に読む
 include("distributed.jl")
 include("poisson.jl")
+include("electrokinetics.jl")
 include("vtk.jl")
 include("skills.jl")
 

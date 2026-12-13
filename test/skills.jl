@@ -275,7 +275,7 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
         ## 誤りで出た別の ArgumentError で通らないようにする
         prohibited = Pair{String,Function}[
             "+ `force`" => function ()
-                @test_throws r"force は併用できません" flow(; open..., force = (1e-5, 0))
+                @test_throws r"cannot be combined with a body force" flow(; open..., force = (1e-5, 0))
             end,
             "per-node `force` (array or function) + open" => function ()
                 @test_throws r"per-node force" flow(; open..., force = zeros(16, 8, 2))
@@ -293,34 +293,34 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                 @test isfinite(adjoint_gradient(step!(sim), KineticEnergy(), 1).value)
             end,
             "開境界に接する壁が動く" => function ()
-                @test_throws r"動く壁" flow(; open..., wall_velocity = (i, j) -> (0.01, 0.0))
-                @test_throws r"動く壁" set_wall_velocity!(flow(; open...), (i, j) -> (0.01, 0.0))
+                @test_throws r"touches a moving wall" flow(; open..., wall_velocity = (i, j) -> (0.01, 0.0))
+                @test_throws r"touches a moving wall" set_wall_velocity!(flow(; open...), (i, j) -> (0.01, 0.0))
             end,
             "の両方" => function ()
-                @test_throws r"両方が指定" flow(; solid = wall, velocity_bc = inflow,
+                @test_throws r"both velocity_bc and density_bc" flow(; solid = wall, velocity_bc = inflow,
                                                 density_bc = (i, j) -> i == 1 ? 1.0 : nothing)
             end,
             "補間 bounce-back + 動く壁" => function ()
-                @test_throws r"動く壁は併用できません" flow(; shape = circle, solid = wall, wall_velocity = moving_wall)
-                @test_throws r"壁は動かせません" set_wall_velocity!(flow(; shape = circle), (i, j) -> (0.01, 0.0))
+                @test_throws r"cannot be combined with moving walls" flow(; shape = circle, solid = wall, wall_velocity = moving_wall)
+                @test_throws r"cannot be moved" set_wall_velocity!(flow(; shape = circle), (i, j) -> (0.01, 0.0))
                 ## interpolated = false なら halfway の壁で、制約はかからない
                 @test flow(; shape = circle, interpolated = false, solid = wall,
                            wall_velocity = moving_wall) isa Simulation
             end,
             "補間 bounce-back + `EsotericPull()`" => function ()
-                @test_throws r"TwoGrid\(\) でだけ" flow(; shape = circle, streaming = EsotericPull())
+                @test_throws r"interpolated bounce-back \(shape\) is only available with streaming = TwoGrid\(\)" flow(; shape = circle, streaming = EsotericPull())
                 @test flow(; shape = circle, interpolated = false, streaming = EsotericPull()) isa Simulation
             end,
             "`shape` なしで" => function ()
-                @test_throws r"shape が必要" flow(; interpolated = true)
-                @test_throws r"grid は shape と一緒" flow(; grid = Grid((16, 8)))
+                @test_throws r"requires shape" flow(; interpolated = true)
+                @test_throws r"grid must be given together with shape" flow(; grid = Grid((16, 8)))
             end,
             "2次元の格子で" => function ()
-                @test_throws r"3次元の格子でだけ" flow(; shape = TriangleMesh([tri]))
+                @test_throws r"only be used with a 3D lattice" flow(; shape = TriangleMesh([tri]))
             end,
             "+ `D3Q19()`" => function ()
                 for op in (CentralMoment(ν = 0.1), Cumulant(ν = 0.1))
-                    @test_throws r"D2Q9 と D3Q27 でだけ" Simulation(D3Q19(), (4, 4, 4); collision = op)
+                    @test_throws r"only available on D2Q9 and D3Q27" Simulation(D3Q19(), (4, 4, 4); collision = op)
                     @test Simulation(D3Q27(), (4, 4, 4); collision = op) isa Simulation
                 end
             end,
@@ -329,13 +329,13 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                 @test_throws r"cannot be used for the flow" Simulation(D3Q7(), (4, 4, 4); collision = BGK(ν = 0.1))
             end,
             "乱流モデルを重ねる" => function ()
-                @test_throws r"重ねられません" Smagorinsky(WALE(TRT(ν = 0.1)))
-                @test_throws r"重ねられません" WALE(Smagorinsky(TRT(ν = 0.1)))
+                @test_throws r"cannot be nested" Smagorinsky(WALE(TRT(ν = 0.1)))
+                @test_throws r"cannot be nested" WALE(Smagorinsky(TRT(ν = 0.1)))
             end,
             "`wall_force` +" => function ()
                 body = (i, j) -> wall(i, j)
-                @test_throws r"TwoGrid\(\) の計算でだけ" wall_force(flow(; solid = wall, streaming = EsotericPull()), body)
-                @test_throws r"静止している計算でだけ" wall_force(flow(; solid = wall, wall_velocity = moving_wall), body)
+                @test_throws r"wall_force is only available with streaming = TwoGrid\(\)" wall_force(flow(; solid = wall, streaming = EsotericPull()), body)
+                @test_throws r"walls are stationary" wall_force(flow(; solid = wall, wall_velocity = moving_wall), body)
             end,
             "随伴 + `EsotericPull`" => function ()
                 obj = KineticEnergy()
@@ -359,11 +359,11 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
             "`0 ≤ α < 2` の外" => function ()
                 @test_throws r"0 ≤ α < 2" flow(; solid = wall, brinkman = 2.0)
                 @test_throws r"0 ≤ α < 2" flow(; solid = wall, brinkman = -0.1)
-                @test_throws r"開境界の節点.*0 にしてください" flow(; open..., brinkman = 0.1)
+                @test_throws r"must be 0 at the open-boundary node" flow(; open..., brinkman = 0.1)
                 @test flow(; open..., brinkman = (i, j) -> i in (1, 16) ? 0 : 0.1) isa Simulation
             end,
             "`set_inverse_permeability!` を" => function ()
-                @test_throws r"brinkman を指定して作った" set_inverse_permeability!(flow(; solid = wall), 0.1)
+                @test_throws r"built with brinkman" set_inverse_permeability!(flow(; solid = wall), 0.1)
                 sim = flow(; solid = wall, brinkman = 0)
                 @test inverse_permeability(set_inverse_permeability!(sim, 0.1))[4, 4] ≈ 0.1
             end,
@@ -382,15 +382,15 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
             "`TwoPhase` + 開境界" => function ()
                 two(; lattice = D2Q9(), kw...) = TwoPhase(lattice, (16, 8); density = (10, 1), viscosity = (0.1, 0.1),
                                                           surface_tension = 1e-3, width = 4, mobility = 0.02, kw...)
-                @test_throws r"開境界" two(; velocity_bc = inflow)
-                @test_throws r"開境界" two(; density_bc = outflow)
-                @test_throws r"補間bounce-back" two(; shape = circle)
-                @test_throws r"補間bounce-back" two(; interpolated = true)
-                @test_throws r"動く壁" two(; solid = wall, wall_velocity = moving_wall)
-                @test_throws r"TwoGrid\(\) でだけ" two(; streaming = EsotericPull())
-                @test_throws r"スポンジ層" two(; sponge = sponge_layer(16, 4, 3))
-                @test_throws r"D2Q9、D3Q19、D3Q27" two(; lattice = D2Q5())
-                @test_throws r"D2Q9、D3Q19、D3Q27" TwoPhase(D3Q7(), (4, 4, 4); density = (10, 1), viscosity = (0.1, 0.1),
+                @test_throws r"open boundaries" two(; velocity_bc = inflow)
+                @test_throws r"open boundaries" two(; density_bc = outflow)
+                @test_throws r"interpolated bounce-back" two(; shape = circle)
+                @test_throws r"interpolated bounce-back" two(; interpolated = true)
+                @test_throws r"moving walls" two(; solid = wall, wall_velocity = moving_wall)
+                @test_throws r"TwoPhase is only available with streaming = TwoGrid\(\)" two(; streaming = EsotericPull())
+                @test_throws r"sponge layers" two(; sponge = sponge_layer(16, 4, 3))
+                @test_throws r"D2Q9, D3Q19, D3Q27" two(; lattice = D2Q5())
+                @test_throws r"D2Q9, D3Q19, D3Q27" TwoPhase(D3Q7(), (4, 4, 4); density = (10, 1), viscosity = (0.1, 0.1),
                                                            surface_tension = 1e-3, width = 4, mobility = 0.02)
                 ## 表の「可」の行: 固体節点の壁、重力、一様な体積力
                 tp = two(; solid = wall, gravity = (0, -1e-6), force = (1e-6, 0), T = Float64,
@@ -402,7 +402,7 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                 dist(; collision = TRT(ν = 0.1), kw...) =
                     DistributedSimulation(D2Q9(), (16, 8); comm = LocalExchange(), halo = :all, collision, kw...)
                 @test_throws r"WALE" dist(; collision = WALE(TRT(ν = 0.1)), solid = wall)
-                @test_throws r"SDF の形状" DistributedSimulation(D3Q19(), (4, 4, 4); comm = LocalExchange(),
+                @test_throws r"SDF shape" DistributedSimulation(D3Q19(), (4, 4, 4); comm = LocalExchange(),
                                                                   collision = TRT(ν = 0.1), shape = TriangleMesh([tri]))
                 ## MPI で CPU 以外のバックエンドの行は CI では確かめられない
                 ## 表の「可」の行: EsotericPull・動く壁・sponge・force・Smagorinsky・開境界・brinkman・SDF の shape
@@ -436,6 +436,11 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                                              collision = TRT(ν = 0.1))
                 @test_throws r"does not support DistributedSimulation" PoissonSolver(dsim)
                 @test PoissonSolver(flow(; solid = wall)) isa PoissonSolver
+            end,
+            "`NernstPlanckPoisson` + `DistributedSimulation`" => function ()
+                dsim = DistributedSimulation(D2Q9(), (16, 8); comm = LocalExchange(), halo = :all,
+                                             collision = TRT(ν = 0.1))
+                @test_throws r"not available for DistributedSimulation" NernstPlanckPoisson(dsim, (), nothing)
             end,
             "`AnalyticVJP()`" => function ()
                 sim = adjoint_sim(; collision = Regularized(ν = 0.1), solid = wall)
@@ -536,10 +541,10 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                 @test_throws ArgumentError _install_skills(src, joinpath(src, "latticeboltzmann-a"))
                 @test_throws ArgumentError _install_skills(src, tmp)
                 ## ソースが無ければ何もしない
-                @test (@test_logs (:warn, r"見つかりません") _install_skills(joinpath(tmp, "missing"), dest)) == String[]
+                @test (@test_logs (:warn, r"not found") _install_skills(joinpath(tmp, "missing"), dest)) == String[]
                 ## 飛ばしたスキルの記録が今のバージョンと違えば、そのことを警告する
                 write(joinpath(target, ".installed-from"), "LatticeBoltzmann 0.0.1\n")
-                @test (@test_logs (:warn, r"別のバージョン") match_mode = :any _install_skills(src, dest)) == String[]
+                @test (@test_logs (:warn, r"different version") match_mode = :any _install_skills(src, dest)) == String[]
                 ## 一時フォルダは残らない
                 @test sort(readdir(dest)) == ["latticeboltzmann-a"]
             finally

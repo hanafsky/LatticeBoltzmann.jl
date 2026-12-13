@@ -136,7 +136,7 @@ anion = ScalarField(sim; κ = 0.05, initial = 1.0)
 poisson = PoissonSolver(sim; ε = 1.0, wall_flux = -1e-4)   # surface charge on the walls
 ψ, E = zeros(Float32, nx, ny), zeros(Float32, nx, ny, 2)
 for n in 1:100
-    ## (the ions only diffuse and follow the flow here: their electromigration is issue #105)
+    ## (the ions only diffuse and follow the flow here; NernstPlanckPoisson below adds the migration)
     ρe = scalar(cation) .- scalar(anion)
     stats = solve_poisson!(poisson, ψ, ρe)    # ψ on entry is the initial guess (warm start)
     electric_field!(E, poisson, ψ)            # E = -∇ψ, shape (dims..., D)
@@ -169,6 +169,57 @@ end
   at `tol = 1e-10`); warm starts from the previous `ψ` save 25-75%. Uniform `ε` only, no MPI
   (`DistributedSimulation` throws). A uniform applied field is not periodic as a potential: add it to the field array.
 - Validation and timings: `scripts/37_poisson.jl` in the repository; manual page "Poisson equation".
+
+## Electrokinetics: NernstPlanckPoisson (ions + potential + flow)
+
+`NernstPlanckPoisson` couples ion `ScalarField`s (valence `z`), a `PoissonSolver` and a `Simulation`.
+Each ion is advected by `u + z D E / V_T` (electromigration), `-ε∇²ψ = e Σ z c`, and the flow gets
+`ρ_e E` as a per-node force. Lattice units; `V_T = k_BT/e` (`thermal_voltage`, default 1: ψ in units
+of k_BT/e) and `e` (`charge`, default 1).
+
+```julia
+nx, ny = 1, 66
+wall(i, j) = j == 1 || j == ny
+c₀, λ = 1e-4, 4.0
+ε = 2λ^2 * c₀                                    # Debye length λ_D = √(ε V_T / (2 e c₀)) nodes
+sim = Simulation(D2Q9(), (nx, ny); T = Float64, collision = TRT(ν = 1/6), solid = wall,
+                 force = zeros(nx, ny, 2))      # per-node force required
+H = ny - 2
+ψ₀(j) = cosh((j - 1.5 - H / 2) / λ) / cosh(H / (2λ))  # Debye–Hückel estimate of ψ/ζ
+cation = ScalarField(sim; κ = 0.05, reference = c₀, initial = (i, j) -> c₀ * exp(-ψ₀(j)))
+anion = ScalarField(sim; κ = 0.05, reference = c₀, initial = (i, j) -> c₀ * exp(ψ₀(j)))
+poisson = PoissonSolver(sim; ε, wall_value = 1.0)   # ζ = 1 k_BT/e; wall_flux = surface charge
+sys = NernstPlanckPoisson(sim, (cation => 1, anion => -1), poisson; applied_field = (0.05, 0.0))
+step!(sys, 1000)
+ψ, E, ρe = potential(sys), electric_field(sys), charge_density(sys)
+u, c = velocity(sim), scalar(cation)
+```
+
+- Closed channel (impermeable ion walls): the totals fix the bulk potential. Uniform initial ions with
+  `wall_value = ζ` on all walls are already in equilibrium (ψ = ζ everywhere, no double layer, no
+  flow). Start from a Boltzmann distribution `c₀ exp(∓ψ₀)` as above, or use `wall_flux` (surface
+  charge) with neutralizing counter-ions, or an ion `wall_value` reservoir.
+- Without flow: `NernstPlanckPoisson((cation => 1, anion => -1), poisson)` (ions built with
+  `ScalarField(D2Q5(), dims; …)`, solver with `PoissonSolver(cation; …)`).
+- Order of a step: couplings from time n (ρ_e, E, u), ions and flow advanced explicitly, then ψ solved
+  for the new concentrations (warm start; with `poisson_interval = k`, only every k-th step). First
+  order in time; steady states do not depend on it. Needs `poisson_interval × D / λ_D² ≲ 1`.
+- Keywords: `applied_field` (uniform E₀, not periodic as a potential), `body_force` (uniform, added to
+  ρ_e E), `poisson_interval = 1`, `tol`, `max_velocity = 0.1`, `check_interval = 10`.
+- Warns once when `|u + u_m|` exceeds `max_velocity` (`sys.max_speed`): near a wall of potential ζ,
+  `|u_m| ≈ 2 D |sinh(zζ/2V_T)|/λ_D`. Fix: more nodes per Debye length, smaller `κ`, weaker field.
+- Choose `c₀` small (osmotic pressure `2 e c₀ V_T (cosh(zζ/V_T) - 1)` ≪ 1/3), then
+  `ε = 2 λ_D² e z² c₀ / V_T` (symmetric z:z electrolyte).
+- Ion walls without a condition: zero total flux, so each species and the charge are conserved to
+  rounding. Ion `wall_value` = reservoir. Charged walls with `wall_flux` only: start neutral and watch
+  `sys.poisson_stats.background` (should stay 0).
+- Accuracy (scripts/40, 41 in the repository): ψ error 1.4% at λ_D = 4 nodes (ζ = 2 k_BT/e), second
+  order, mostly the Poisson wall discretization. Electroosmotic velocity within 0.4% of
+  `-(εE₀/μ)(ζ - ψ)` at λ_D = 4; Helmholtz–Smoluchowski `u_HS = -εζE₀/μ` in the thin-layer limit.
+- Cost: the Poisson solve dominates (15-20× the uncoupled flow + ions step in Float32 on a CPU at
+  128 × 66); `poisson_interval = 10` cut it to 2.5-3.5×.
+- Not with `DistributedSimulation`, the adjoint, or open boundaries (per-node force).
+- Manual page "Electrokinetics (Nernst–Planck–Poisson)" also shows the same loop written from the parts.
 
 ## PhaseField(界面の輸送、conservative Allen-Cahn)
 

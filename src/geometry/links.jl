@@ -1,16 +1,18 @@
-# 格子のリンクと三角形メッシュの交差。補間bounce-backの壁までの距離をメッシュから求める。
+# Intersections of lattice links with a triangle mesh. Gives the wall distances of interpolated
+# bounce-back from a mesh.
 #
-# 総当たりを避けるため、三角形を格子のセルに振り分けておく。節点 I から隣 J へのリンク(線分)は
-# I と J のセル(節点を中心とする一辺 h の立方体)の中だけを通るので、その2つのセルに
-# かかる三角形だけを調べればよい。振り分けは、壁に面したセルに限る。
+# To avoid brute force, triangles are binned into the lattice cells. The link (segment) from node I to
+# its neighbour J passes only through the cells of I and J (cubes of side h centered on the nodes), so
+# only the triangles touching those two cells need to be checked. Only cells facing a wall get bins.
 
 """
     segment_triangle(o, d, a, b, c)
 
-線分 `o + t d`(`0 ≤ t ≤ 1`)と三角形 `a b c` の交点の `t`。交わらなければ `Inf`。
-辺や頂点をかすめる線分を取りこぼさないよう、わずかに広げて判定する(Möller-Trumbore法)。
-`t` の許容幅は、単精度の格子やメッシュで節点がちょうど面の上に来る場合の丸め誤差
-(リンクの長さの 1e-7 程度)より大きく取る。
+The `t` of the intersection of the segment `o + t d` (`0 ≤ t ≤ 1`) with the triangle `a b c`, or `Inf`
+if they do not intersect. The test is slightly widened so that segments grazing an edge or a vertex
+are not missed (Möller-Trumbore algorithm).
+The tolerance on `t` is chosen larger than the rounding error when a node lies exactly on a face with a
+single-precision lattice or mesh (about 1e-7 of the link length).
 """
 @inline function segment_triangle(o::SVector{3,Float64}, d::SVector{3,Float64},
                                   a::SVector{3,Float64}, b::SVector{3,Float64},
@@ -19,7 +21,7 @@
     e1, e2 = b - a, c - a
     p = _cross(d, e2)
     det = sdot(e1, p)
-    ## 線分が三角形の面に平行(または三角形がつぶれている)
+    ## the segment is parallel to the plane of the triangle (or the triangle is degenerate)
     abs(det) <= 1e-14 * sqrt(sdot(e1, e1) * sdot(e2, e2) * sdot(d, d)) && return Inf
     s = o - a
     u = sdot(s, p) / det
@@ -35,12 +37,12 @@ end
 """
     MeshLinks(mesh, grid, solid)
 
-メッシュとリンクの交差を求めるための索引。`solid` は固体節点を示す配列で、固体と流体が
-隣り合うセルにだけ三角形を振り分ける。
+An index for finding intersections of links with a mesh. `solid` is an array marking the solid nodes;
+triangles are binned only into cells where solid and fluid nodes are neighbours.
 
-`links(I, c)` は、節点 `I` から方向 `c` へ1リンク進む間にメッシュの面と最初に交わる位置の割合
-(`0`〜`1`)を返す。交わらなければ `2`。領域の端を越えるリンクは周期で折り返し、反対側の端に
-あるメッシュの面と交わる。
+`links(I, c)` returns the fraction (`0`–`1`) of one link, going from node `I` in direction `c`, at
+which the link first crosses a face of the mesh, or `2` if it does not. Links that leave the domain
+wrap around periodically and cross faces of the mesh at the opposite end.
 """
 struct MeshLinks{G<:Grid{3}}
     triangles::Vector{NTuple{3,SVector{3,Float64}}}
@@ -51,16 +53,16 @@ end
 function MeshLinks(mesh::TriangleMesh, grid::Grid{3}, solid::AbstractArray{Bool,3})
     dims = size(grid)
     size(solid) == dims ||
-        throw(ArgumentError("solid の大きさ $(size(solid)) が格子 $dims と一致しません"))
+        throw(ArgumentError("the size of solid $(size(solid)) does not match the lattice $dims"))
     origin, h = SVector{3,Float64}(grid.origin), Float64(grid.spacing)
     triangles = [ntuple(k -> SVector{3,Float64}(mesh.vertices[f[k]]), 3) for f in mesh.faces]
-    ## 壁に面したセル: 周囲3×3×3に、固体かどうかが自分と違う節点がある
+    ## cells facing a wall: some node in the surrounding 3×3×3 differs from this one in being solid
     R = CartesianIndices(solid)
     near = falses(dims)
     one3 = CartesianIndex(1, 1, 1)
     for I in R
         s = solid[I]
-        ## 領域の端は周期で折り返す(simulation.jl のリンクと同じ)
+        ## wrap around periodically at the ends of the domain (as for the links in simulation.jl)
         for O in -one3:one3
             if solid[CartesianIndex(mod1.(Tuple(I + O), dims))] != s
                 near[I] = true
@@ -74,7 +76,7 @@ function MeshLinks(mesh::TriangleMesh, grid::Grid{3}, solid::AbstractArray{Bool,
     for (k, (a, b, c)) in enumerate(triangles)
         lo = (min.(a, b, c) .- origin) ./ h
         hi = (max.(a, b, c) .- origin) ./ h
-        ## セル i は [i-1, i] を占める。境目に乗る三角形は両側のセルに入れる
+        ## cell i spans [i-1, i]. A triangle on a cell boundary goes into the cells on both sides
         r = ntuple(3) do d
             max(1, floor(Int, lo[d] - pad) + 1):min(dims[d], floor(Int, hi[d] + pad) + 1)
         end
@@ -88,11 +90,12 @@ end
 function (m::MeshLinks)(I::CartesianIndex{3}, c::SVector{3,<:Integer})
     dims = size(m.grid)
     h = Float64(m.grid.spacing)
-    ## 節点の座標は、ボクセル化(solid_mask)と同じく格子の精度で求める
+    ## node coordinates are computed in the precision of the lattice, as in voxelization (solid_mask)
     o = SVector{3,Float64}(position(m.grid, I))
     d = SVector{3,Float64}(c) .* h
     t = _first_hit(m, I, o, d, Inf)
-    ## 隣のセル。領域の外に出たら周期で折り返し、線分のほうを領域の大きさだけずらす
+    ## the neighbouring cell. If it lies outside the domain, wrap around periodically and shift the
+    ## segment by the size of the domain instead
     J = Tuple(I) .+ Tuple(c)
     Jw = mod1.(J, dims)
     shift = SVector{3,Float64}(Jw .- J) .* h
@@ -110,8 +113,9 @@ function _first_hit(m::MeshLinks, I::CartesianIndex{3}, o, d, t)
     return t
 end
 
-# 壁までの距離を返す関数を作る(simulation.jl の `_wall_distances` が使う)。
-# 返す関数は `(I, x, c)` を受け、節点 `I`(位置 `x`)から方向 `c` のリンクについて距離の割合を返す。
+# Build a function that returns wall distances (used by `_wall_distances` in simulation.jl).
+# The function takes `(I, x, c)` and returns the distance fraction for the link from node `I` (at
+# position `x`) in direction `c`.
 _link_caster(shape::AbstractShape, grid::Grid, solid) =
     (I, x, c) -> wall_distance(shape, x, c, grid.spacing)
 

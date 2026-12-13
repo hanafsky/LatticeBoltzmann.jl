@@ -1,40 +1,45 @@
-# 少数パラメータの形状最適化(issue #51)。
+# Shape optimization with a few parameters (issue #51).
 #
-# 形状のパラメータ `p` から SDF `d(x; p)` を作り、流れの計算に2つの経路で渡す。
+# An SDF `d(x; p)` is built from the shape parameters `p` and passed to the flow simulation along two paths.
 #
-# - 経路A(SDF → 平滑な多孔度): 物体の指示関数を `χ = (1 - tanh(d/ε))/2` で滑らかにし、逆透過率
-#   `α = α_max χ` にする(porosity.jl の Brinkman モデル)。随伴が返す `α` についての感度
-#   (`brinkman_field`)に `∂α/∂p` を掛けて足せば、`p` についての勾配になる。固体節点の配置は変わらない
-#   ので、`p` について滑らか。
-# - 経路B(SDF → 壁までの距離 q → 補間bounce-back): ふつうの `Simulation(...; shape)` の計算。随伴が返す
-#   リンクごとの `qw` についての感度(`wall_distance_field`)に `∂q/∂p` を掛けて足す。`∂q/∂p` は、
-#   壁の点 `x - q c Δ` で `d = 0` が成り立つことから陰関数の定理で求める(二分法は微分しない)。
-#   `p` を動かすと固体と流体の節点が入れ替わる(配置が変わる)ので、目的関数は区分的にしか滑らかでない。
-#   勾配は配置を固定したときのもの。
+# - Path A (SDF → smooth porosity): the indicator function of the body is smoothed as
+#   `χ = (1 - tanh(d/ε))/2` and turned into the inverse permeability `α = α_max χ` (the Brinkman model
+#   of porosity.jl). Multiplying the sensitivity to `α` returned by the adjoint (`brinkman_field`) by
+#   `∂α/∂p` and summing gives the gradient with respect to `p`. The layout of solid nodes does not
+#   change, so this is smooth in `p`.
+# - Path B (SDF → wall distance q → interpolated bounce-back): an ordinary `Simulation(...; shape)`
+#   simulation. Multiply the per-link sensitivity to `qw` returned by the adjoint (`wall_distance_field`)
+#   by `∂q/∂p` and sum. `∂q/∂p` follows from the implicit function theorem, since `d = 0` holds at the
+#   wall point `x - q c Δ` (the bisection is not differentiated).
+#   Moving `p` swaps solid and fluid nodes (the layout changes), so the objective is only piecewise smooth.
+#   The gradient is the one for a fixed layout.
 #
-# `∂d/∂p` は、ここで定義する `FourierShape` では手で書いた式で求める。ほかの形状の族(`p` を受けて
-# 形状を返す関数)では `p` についての中心差分で求める。SDF は安い関数なので差分でも速いが、刻み幅の
-# 選び方で精度が決まる(scripts/22_shape_optimization.jl で、手書き・中心差分・Enzyme を比べた)。
+# `∂d/∂p` uses a hand-written formula for `FourierShape` defined here. For other shape families
+# (functions taking `p` and returning a shape) it uses central differences in `p`. The SDF is cheap, so
+# differences are fast too, but the accuracy depends on the choice of step size
+# (scripts/22_shape_optimization.jl compares hand-written, central-difference and Enzyme derivatives).
 
 # ---------------------------------------------------------------------------------------
-# 形状: 面積を保つ Fourier の星形
+# Shape: area-preserving Fourier star shape
 # ---------------------------------------------------------------------------------------
 
 """
     FourierShape(center, radius, coefficients)
 
-中心 `center`、面積 `π radius²` の2次元の星形。極座標 `(ρ, φ)`(中心から測る)で表面が
+A 2D star shape with center `center` and area `π radius²`. In polar coordinates `(ρ, φ)` (measured from
+the center) its surface is
 
     r(φ) = r₀ (1 + Σ_k a_k cos(k φ)),      k = 2, 3, …, N + 1
 
-になる(`a = coefficients` の長さが `N`)。`r₀ = radius / √(1 + Σ a_k²/2)` に選ぶので、係数によらず
-面積は `π radius²` のまま(面積を保つパラメータ化)。cos の項だけなので、中心を通る `x` 軸について
-対称。`k = 1` は平行移動にほぼ等しいので入れていない(ただし `center` は極座標の原点で、重心は
-係数によって少し動く)。`k = 2` は縦横比、`k = 3` は前後の非対称、
-`k ≥ 4` は先端の尖り具合を変える。`Σ |a_k| < 1`(`r > 0`)でなければ `ArgumentError`。
+(`a = coefficients` has length `N`). `r₀ = radius / √(1 + Σ a_k²/2)` is chosen so that the area stays
+`π radius²` whatever the coefficients (an area-preserving parametrization). There are only cos terms,
+so the shape is symmetric about the `x` axis through the center. `k = 1` is left out because it is
+nearly a translation (but `center` is the origin of the polar coordinates, and the centroid moves a
+little with the coefficients). `k = 2` changes the aspect ratio, `k = 3` the fore-aft asymmetry, and
+`k ≥ 4` the sharpness of the tip. Throws an `ArgumentError` unless `Σ |a_k| < 1` (`r > 0`).
 
-`sdf` は厳密な距離ではなく `(ρ - r(φ)) / √(1 + (r′/r)²)`(表面の近くで距離に1次で一致する)。
-符号と零点(表面の位置)は正しい。
+`sdf` is not the exact distance but `(ρ - r(φ)) / √(1 + (r′/r)²)` (which agrees with the distance to
+first order near the surface). The sign and the zero level (the position of the surface) are correct.
 """
 struct FourierShape{N,T<:AbstractFloat} <: AbstractShape{2}
     center::SVector{2,T}
@@ -42,10 +47,10 @@ struct FourierShape{N,T<:AbstractFloat} <: AbstractShape{2}
     coefficients::SVector{N,T}
     r0::T
     function FourierShape{N,T}(center, radius, a) where {N,T<:AbstractFloat}
-        radius > 0 && isfinite(radius) || throw(ArgumentError("radius は正の有限の値にしてください"))
-        all(isfinite, a) || throw(ArgumentError("coefficients は有限の値にしてください"))
+        radius > 0 && isfinite(radius) || throw(ArgumentError("radius must be a positive finite value"))
+        all(isfinite, a) || throw(ArgumentError("coefficients must be finite"))
         sum(abs, a; init = zero(T)) < 1 || throw(ArgumentError(
-            "coefficients は Σ|a_k| < 1 の範囲で指定してください(半径が正になるように)"))
+            "coefficients must satisfy Σ|a_k| < 1 (so that the radius stays positive)"))
         r0 = radius / sqrt(1 + sum(abs2, a; init = zero(T)) / 2)
         return new{N,T}(center, radius, a, r0)
     end
@@ -60,11 +65,11 @@ end
 """
     surface_radius(shape::FourierShape, φ)
 
-角度 `φ` での表面までの距離 `r(φ)`。
+The distance `r(φ)` to the surface at angle `φ`.
 """
 surface_radius(s::FourierShape{N,T}, φ::Real) where {N,T} = s.r0 * _fourier_sums(s, φ)[1]
 
-# S(φ) = 1 + Σ a_k cos kφ と S′(φ) = -Σ k a_k sin kφ。
+# S(φ) = 1 + Σ a_k cos kφ and S′(φ) = -Σ k a_k sin kφ.
 @inline function _fourier_sums(s::FourierShape{N,T}, φ) where {N,T}
     S, dS = one(T), zero(T)
     for k in 1:N
@@ -87,8 +92,8 @@ end
 """
     sdf_parameter_gradient(shape::FourierShape, x)
 
-`sdf(shape, x)` の係数 `a_k` についての勾配(`SVector{N}`)。中心と面積は固定。手で書いた式で、
-`r₀` が係数に依存する分も含む。
+The gradient of `sdf(shape, x)` with respect to the coefficients `a_k` (an `SVector{N}`), with the
+center and the area fixed. A hand-written formula that includes the dependence of `r₀` on the coefficients.
 """
 function sdf_parameter_gradient(s::FourierShape{N,T}, x::SVector{2}) where {N,T}
     v = x - s.center
@@ -98,7 +103,7 @@ function sdf_parameter_gradient(s::FourierShape{N,T}, x::SVector{2}) where {N,T}
     t = dS / S
     g = sqrt(1 + t * t)
     r = s.r0 * S
-    ## r₀ = R / √(1 + Σa²/2) なので ∂r₀/∂a_k = -r₀ (a_k/2) / (1 + Σa²/2)
+    ## r₀ = R / √(1 + Σa²/2), so ∂r₀/∂a_k = -r₀ (a_k/2) / (1 + Σa²/2)
     A = 1 + sum(abs2, s.coefficients; init = zero(T)) / 2
     return SVector{N}(ntuple(Val(N)) do k
         @inline
@@ -114,8 +119,9 @@ end
 """
     FourierBody(center, radius)
 
-パラメータ `a`(係数のベクトル)を受けて [`FourierShape`](@ref)`(center, radius, a)` を返す形状の族。
-[`ShapeDesign`](@ref) に渡すと、SDF のパラメータ微分に手で書いた式を使う。
+A shape family that takes parameters `a` (a vector of coefficients) and returns
+[`FourierShape`](@ref)`(center, radius, a)`. When passed to [`ShapeDesign`](@ref), the parameter
+derivatives of the SDF use a hand-written formula.
 """
 struct FourierBody{T<:AbstractFloat}
     center::SVector{2,T}
@@ -127,8 +133,8 @@ function FourierBody(center::PointLike{2}, radius::Real)
 end
 (b::FourierBody)(a) = FourierShape(b.center, b.radius, a)
 
-# SDF の値と、パラメータについての勾配を点ごとに返す。族が `FourierBody` なら手書きの式、それ以外は
-# パラメータについての中心差分(刻み幅 `step`)。
+# Return the SDF values and their gradients with respect to the parameters at each point. A hand-written
+# formula if the family is `FourierBody`, otherwise central differences in the parameters (step size `step`).
 function sdf_with_gradient(family, p::AbstractVector{<:Real}, xs::AbstractVector{<:SVector}; step::Real = 1e-6)
     shape = family(p)
     n = length(p)
@@ -156,21 +162,24 @@ function sdf_with_gradient(family::FourierBody, p::AbstractVector{<:Real}, xs::A
 end
 
 # ---------------------------------------------------------------------------------------
-# 設計: パラメータから流れの計算への写像
+# Design: the map from parameters to the flow simulation
 # ---------------------------------------------------------------------------------------
 
 """
     ShapeDesign(family, sim; grid = Grid(size(sim)), width = 1, αmax = 1.5, step = 1e-6)
 
-形状の族 `family`(パラメータのベクトル `p` を受けて形状を返す。たとえば [`FourierBody`](@ref))を、
-流れの計算に渡す写像。`sim` は物体を置かない計算(流路の壁と開境界だけ)で、そのただの流体節点が
-物体を置ける領域になる。`grid` は形状の座標と節点の対応(`Simulation` の `grid` と同じもの)。
+The map that passes a shape family `family` (which takes a parameter vector `p` and returns a shape,
+for example [`FourierBody`](@ref)) to the flow simulation. `sim` is a simulation without the body (only
+the channel walls and open boundaries); its plain fluid nodes form the domain where the body may be
+placed. `grid` maps shape coordinates to nodes (the same as the `grid` of `Simulation`).
 
-- 経路A(平滑な多孔度): [`body_fraction`](@ref)、[`inverse_permeability`](@ref)、[`design_gradient`](@ref)。
-  `width` は指示関数 `χ = (1 - tanh(d/ε))/2` の幅 `ε`(格子単位)、`αmax` は物体の中の逆透過率(`< 2`)
-- 経路B(壁までの距離): [`body_mask`](@ref)、[`wall_distances`](@ref)、[`wall_distance_gradient`](@ref)
+- Path A (smooth porosity): [`body_fraction`](@ref), [`inverse_permeability`](@ref), [`design_gradient`](@ref).
+  `width` is the width `ε` (in lattice units) of the indicator function `χ = (1 - tanh(d/ε))/2`, and
+  `αmax` is the inverse permeability inside the body (`< 2`)
+- Path B (wall distances): [`body_mask`](@ref), [`wall_distances`](@ref), [`wall_distance_gradient`](@ref)
 
-`step` は SDF のパラメータ微分を中心差分で求めるときの刻み幅(`FourierBody` では使わない)。
+`step` is the step size of the central differences for the parameter derivatives of the SDF (not used
+for `FourierBody`).
 """
 struct ShapeDesign{D,F,G<:Grid{D}}
     family::F
@@ -183,10 +192,10 @@ end
 
 function ShapeDesign(family, sim::Simulation{D}; grid::Grid{D} = Grid(size(sim)), width::Real = 1,
                      αmax::Real = 1.5, step::Real = 1e-6) where {D}
-    size(grid) == size(sim) || throw(ArgumentError("grid の節点数 $(size(grid)) が計算領域 $(size(sim)) と一致しません"))
-    width > 0 && isfinite(width) || throw(ArgumentError("width は正の有限の値にしてください: $width"))
-    0 <= αmax < 2 || throw(ArgumentError("αmax は 0 ≤ αmax < 2 の範囲で指定してください: $αmax"))
-    step > 0 || throw(ArgumentError("step は正にしてください: $step"))
+    size(grid) == size(sim) || throw(ArgumentError("the size of grid $(size(grid)) does not match the domain $(size(sim))"))
+    width > 0 && isfinite(width) || throw(ArgumentError("width must be a positive finite value: $width"))
+    0 <= αmax < 2 || throw(ArgumentError("αmax must satisfy 0 ≤ αmax < 2: $αmax"))
+    step > 0 || throw(ArgumentError("step must be positive: $step"))
     active = Array(sim.flags) .== FLUID
     return ShapeDesign{D,typeof(family),typeof(grid)}(family, grid, active, Float64(width), Float64(αmax),
                                                       Float64(step))
@@ -199,18 +208,18 @@ function Base.show(io::IO, design::ShapeDesign)
           design.width, ", αmax = ", design.αmax, ")")
 end
 
-# 指示関数の値が丸め誤差より小さくなる範囲(|d/ε| > 20 では sech² < 1e-17)の外は計算しない。
+# Skip the range where the indicator function falls below rounding error (sech² < 1e-17 for |d/ε| > 20).
 const _SMOOTH_CUTOFF = 20.0
 
-# 設計領域の節点の位置と添字。
+# Indices and positions of the nodes of the design domain.
 _nodes(design::ShapeDesign) = [I for I in CartesianIndices(design.active) if design.active[I]]
 _points(design::ShapeDesign, nodes) = [SVector{length(Tuple(I)),Float64}(position(design.grid, I)) for I in nodes]
 
 """
     body_fraction(design, p)
 
-経路Aの、節点ごとの物体の割合 `χ = (1 - tanh(d/ε))/2`(`d` はパラメータ `p` の形状の SDF)。
-物体の中で 1、外で 0。設計領域の外(流路の壁、開境界)では 0。
+The per-node body fraction of path A, `χ = (1 - tanh(d/ε))/2` (`d` is the SDF of the shape with
+parameters `p`). 1 inside the body, 0 outside. 0 outside the design domain (channel walls, open boundaries).
 """
 function body_fraction(design::ShapeDesign, p::AbstractVector{<:Real})
     shape = design.family(p)
@@ -226,21 +235,23 @@ end
 """
     inverse_permeability(design::ShapeDesign, p)
 
-経路Aの逆透過率 `α = αmax χ`([`body_fraction`](@ref))。`Simulation` の `brinkman` や
-[`set_inverse_permeability!`](@ref) に渡す。
+The inverse permeability of path A, `α = αmax χ` ([`body_fraction`](@ref)). Pass it to the `brinkman`
+of `Simulation` or to [`set_inverse_permeability!`](@ref).
 
-開境界の節点では 0 にする(設計領域の外)。物体が開境界に近いと、開境界の隣で `χ` が 0 にならず、
-指示関数が途中で切れる。物体は開境界から `20 ε` 以上離すとよい。
+It is 0 at open boundary nodes (outside the design domain). If the body is close to an open boundary,
+`χ` does not reach 0 next to the open boundary and the indicator function is cut off. Keep the body at
+least `20 ε` away from open boundaries.
 """
 inverse_permeability(design::ShapeDesign, p::AbstractVector{<:Real}) = design.αmax .* body_fraction(design, p)
 
 """
     body_area(design, p)
 
-経路Aの物体の面積(体積) `Σ χ × spacing^D`。指示関数で滑らかにしたぶん、形状の面積
-(`FourierShape` では `π radius²`)より大きい。厳密な SDF なら、2次元の閉曲線で `(π² ε²/24) ∮ κ ds =
-π³ ε²/12`(`κ` は曲率)だけ大きく、`ε²` の次数までは形によらない(円では `π (R² + π² ε²/12)`)。
-`FourierShape` の SDF は表面から離れると距離からずれるので、形によって少し変わる。
+The area (volume) of the body of path A, `Σ χ × spacing^D`. Because of the smoothing by the indicator
+function, it is larger than the area of the shape (`π radius²` for `FourierShape`). With an exact SDF,
+for a closed curve in 2D it is larger by `(π² ε²/24) ∮ κ ds =
+π³ ε²/12` (`κ` is the curvature), independent of the shape up to order `ε²` (for a circle, `π (R² + π² ε²/12)`).
+The SDF of `FourierShape` deviates from the distance away from the surface, so this varies slightly with the shape.
 """
 body_area(design::ShapeDesign{D}, p::AbstractVector{<:Real}) where {D} =
     sum(body_fraction(design, p)) * Float64(design.grid.spacing)^D
@@ -248,19 +259,20 @@ body_area(design::ShapeDesign{D}, p::AbstractVector{<:Real}) where {D} =
 """
     design_gradient(design::ShapeDesign, p, gα)
 
-逆透過率についての感度 `gα`(随伴の `brinkman_field`)を、形状のパラメータ `p` についての勾配に直す:
+Convert the sensitivity `gα` to the inverse permeability (the `brinkman_field` of the adjoint) into the
+gradient with respect to the shape parameters `p`:
 
     dJ/dp = Σ_I gα[I] ∂α_I/∂p,      ∂α/∂p = -(αmax / 2ε) sech²(d/ε) ∂d/∂p
 
-`∂d/∂p` は [`FourierBody`](@ref) では手で書いた式、それ以外の族では中心差分。
+`∂d/∂p` uses a hand-written formula for [`FourierBody`](@ref) and central differences for other families.
 """
 function design_gradient(design::ShapeDesign{D}, p::AbstractVector{<:Real},
                          gα::AbstractArray{<:Real,D}) where {D}
     size(gα) == size(design) || throw(ArgumentError(
-        "gα の大きさ $(size(gα)) が設計領域 $(size(design)) と一致しません"))
+        "the size of gα $(size(gα)) does not match the design domain $(size(design))"))
     shape = design.family(p)
     ε = design.width
-    ## 指示関数が変わる帯の中の節点だけ
+    ## only nodes in the band where the indicator function varies
     nodes = [I for I in _nodes(design) if abs(Float64(sdf(shape, position(design.grid, I)))) < _SMOOTH_CUTOFF * ε]
     grad = zeros(length(p))
     isempty(nodes) && return grad
@@ -275,40 +287,43 @@ function design_gradient(design::ShapeDesign{D}, p::AbstractVector{<:Real},
 end
 
 # ---------------------------------------------------------------------------------------
-# 経路B: 壁までの距離
+# Path B: wall distances
 # ---------------------------------------------------------------------------------------
 
 """
     body_mask(design, p)
 
-経路Bの物体の固体節点: 設計領域の中で、パラメータ `p` の形状の SDF が負の節点(`solid_mask` と同じ規約)。
+The solid nodes of the body of path B: the nodes in the design domain where the SDF of the shape with
+parameters `p` is negative (the same convention as `solid_mask`).
 """
 function body_mask(design::ShapeDesign, p::AbstractVector{<:Real})
     shape = design.family(p)
     return Bool[design.active[I] && sdf(shape, position(design.grid, I)) < 0 for I in CartesianIndices(design.active)]
 end
 
-# 補間bounce-backの計算 `sim` の固体節点の配置が、パラメータ `p` の形状と合っているか。
+# Whether the layout of solid nodes of the interpolated bounce-back simulation `sim` matches the shape
+# with parameters `p`.
 function _check_layout(design::ShapeDesign, p, sim::Simulation)
-    isempty(sim.qw) && throw(ArgumentError("sim は補間bounce-back(shape)の計算にしてください"))
+    isempty(sim.qw) && throw(ArgumentError("sim must be a simulation with interpolated bounce-back (shape)"))
     size(sim) == size(design) || throw(ArgumentError(
-        "計算領域 $(size(sim)) が設計領域 $(size(design)) と一致しません"))
+        "the domain $(size(sim)) does not match the design domain $(size(design))"))
     flags = Array(sim.flags)
     shape = design.family(p)
     for I in CartesianIndices(flags)
         inside = sdf(shape, position(design.grid, I)) < 0
         if design.active[I]
             inside == (flags[I] == SOLID) || throw(ArgumentError(
-                "固体節点の配置がパラメータの形状と合いません(節点 $(Tuple(I)))。配置が変わったら " *
-                "Simulation を作り直してください"))
+                "the layout of solid nodes does not match the shape of the parameters (node $(Tuple(I))); " *
+                "rebuild the Simulation when the layout changes"))
         else
-            inside && throw(ArgumentError("形状が設計領域の外の節点 $(Tuple(I)) にかかっています"))
+            inside && throw(ArgumentError("the shape covers node $(Tuple(I)) outside the design domain"))
         end
     end
     return flags
 end
 
-# 物体へ向かうリンク `(I, q)`(`I` は固体でない節点、上流 `I - c_q` が物体の固体節点)。
+# Links `(I, q)` towards the body (`I` is a non-solid node and the upstream node `I - c_q` is a solid
+# node of the body).
 function _body_links(design::ShapeDesign{D}, flags::Array{UInt8,D}, lat::AbstractLattice{D,Q}) where {D,Q}
     c = velocities(lat)
     sz = size(flags)
@@ -326,12 +341,13 @@ end
 """
     wall_distances(design, p, sim)
 
-経路Bの、パラメータ `p` の形状での壁までの距離。`sim`(補間bounce-backの計算)の `qw` と同じ形の配列で、
-物体へ向かうリンクだけを `p` の形状で計算し直す(ほかのリンクは `sim.qw` のまま)。
-`adjoint_gradient`、`forward_objective`、`wall_force_objective` の `wall_distance` に渡せる。
+The wall distances of path B for the shape with parameters `p`. An array of the same shape as the `qw`
+of `sim` (a simulation with interpolated bounce-back), in which only the links towards the body are
+recomputed with the shape of `p` (other links keep `sim.qw`).
+Can be passed as `wall_distance` to `adjoint_gradient`, `forward_objective` and `wall_force_objective`.
 
-固体節点の配置は `sim` のまま変えないので、`p` の形状の配置([`body_mask`](@ref))が `sim` と違えば
-`ArgumentError`。
+The layout of solid nodes stays that of `sim`, so an `ArgumentError` is thrown if the layout of the
+shape of `p` ([`body_mask`](@ref)) differs from `sim`.
 """
 function wall_distances(design::ShapeDesign{D}, p::AbstractVector{<:Real}, sim::Simulation{D,Q,T}) where {D,Q,T}
     flags = _check_layout(design, p, sim)
@@ -340,7 +356,7 @@ function wall_distances(design::ShapeDesign{D}, p::AbstractVector{<:Real}, sim::
     qw = Array(sim.qw)
     for (I, q) in _body_links(design, flags, sim.lattice)
         t = wall_distance(shape, SVector{D,Float64}(position(design.grid, I)), -c[q], Float64(design.grid.spacing))
-        t <= 1 || throw(ArgumentError("節点 $(Tuple(I)) の方向 $q のリンクで壁が見つかりません"))
+        t <= 1 || throw(ArgumentError("no wall found on the link from node $(Tuple(I)) in direction $q"))
         qw[I, q] = T(t)
     end
     return qw
@@ -349,19 +365,21 @@ end
 """
     wall_distance_gradient(design, p, sim, gq; step = 1e-6)
 
-壁までの距離についての感度 `gq`(随伴の `wall_distance_field`)を、形状のパラメータ `p` についての
-勾配に直す(経路B)。物体へ向かうリンク `(I, q)` の距離 `t = qw[I, q]` は、壁の点
-`x* = x_I - t c_q Δ` で `d(x*; p) = 0` を満たすので、陰関数の定理から
+Convert the sensitivity `gq` to the wall distances (the `wall_distance_field` of the adjoint) into the
+gradient with respect to the shape parameters `p` (path B). The distance `t = qw[I, q]` of a link
+`(I, q)` towards the body satisfies `d(x*; p) = 0` at the wall point `x* = x_I - t c_q Δ`, so by the
+implicit function theorem
 
     ∂t/∂p = -(∂d/∂p)(x*) / (d/dt) d(x_I - t c_q Δ)
 
-`∂d/∂p` は [`design_gradient`](@ref) と同じ方法、リンクに沿った微分は刻み幅 `step`(リンクの長さに
-対する比)の中心差分。固体節点の配置を固定したときの勾配で、配置が変わるところでは目的関数が跳ぶ。
+`∂d/∂p` is computed as in [`design_gradient`](@ref); the derivative along the link uses central
+differences with step size `step` (relative to the link length). The gradient is for a fixed layout of
+solid nodes; the objective jumps where the layout changes.
 """
 function wall_distance_gradient(design::ShapeDesign{D}, p::AbstractVector{<:Real}, sim::Simulation{D,Q},
                                 gq::AbstractArray{<:Real}; step::Real = 1e-6) where {D,Q}
     size(gq) == size(sim.qw) || throw(ArgumentError(
-        "gq の大きさ $(size(gq)) が壁までの距離の配列 $(size(sim.qw)) と一致しません"))
+        "the size of gq $(size(gq)) does not match the wall distance array $(size(sim.qw))"))
     qw = wall_distances(design, p, sim)
     links = _body_links(design, Array(sim.flags), sim.lattice)
     shape = design.family(p)

@@ -1,13 +1,16 @@
-# MPI による halo の交換(issue #44)。
+# Halo exchange with MPI (issue #44).
 #
-# 領域分割、halo つきの局所格子、pack / unpack のカーネルは本体(src/distributed.jl)にあり、MPI に
-# 依存しない。ここにあるのは、直交するプロセス格子(`MPI.Cart_create`、すべての軸が周期)、隣との
-# 送受信、全体の場の収集だけ。
+# The domain decomposition, the local lattice with halo and the pack / unpack kernels are in the package
+# itself (src/distributed.jl) and do not depend on MPI. This file only has the Cartesian process grid
+# (`MPI.Cart_create`, periodic on every axis), the exchange with the neighbours, and the gathering of
+# global fields.
 #
-# 送受信は軸ごとに、両隣への `Isend` と両隣からの `Irecv!` を出してから `Waitall` で待つ。どのランクも
-# 同じ順で同じ軸を処理し、ブロッキングする送信が無いので、デッドロックしない。分割数 2 の軸では
-# 両隣が同じランクになるので、向きでタグを分ける(正の向きに送るものは `2d`、負の向きは `2d + 1`)。
-# バッファはホストの配列。GPU(issue #45)では、ここでホストに写すか、GPU-aware MPI にそのまま渡す。
+# For each axis, `Isend` to both neighbours and `Irecv!` from both neighbours are posted, then `Waitall`
+# waits for them. Every rank handles the same axes in the same order and no send blocks, so there is no
+# deadlock. On an axis with 2 blocks both neighbours are the same rank, so the tags differ by direction
+# (`2d` for what is sent in the positive direction, `2d + 1` for the negative one).
+# The buffers are host arrays. For GPUs (issue #45), copy to the host here or pass them directly to a
+# GPU-aware MPI.
 module LatticeBoltzmannMPIExt
 
 using LatticeBoltzmann
@@ -19,7 +22,7 @@ using MPI
 """
     MPIExchange
 
-MPI の直交プロセス格子と、軸ごとの両隣のランク。要求(request)は使い回す。
+The Cartesian MPI process grid and the two neighbouring ranks along each axis. The requests are reused.
 """
 struct MPIExchange{D}
     comm::MPI.Comm
@@ -33,7 +36,7 @@ function distributed_comm(comm::MPI.Comm, ::Val{D}, procs) where {D}
     nranks = MPI.Comm_size(comm)
     P = procs === nothing ? Tuple(MPI.Dims_create(nranks, zeros(Int, D))) : procs
     length(P) == D && prod(P) == nranks || throw(ArgumentError(
-        "分割数 procs = $P の積がランク数 $nranks と一致しません"))
+        "the product of procs = $P does not match the number of ranks $nranks"))
     cart = MPI.Cart_create(comm, collect(P); periodic = fill(true, D), reorder = false)
     coords = Tuple(MPI.Cart_coords(cart))
     shifts = ntuple(d -> MPI.Cart_shift(cart, d - 1, 1), Val(D))
@@ -43,7 +46,8 @@ end
 
 function exchange!(x::MPIExchange, hb::HaloBuffers, d::Int)
     r = x.requests
-    ## 負の側の隣が正の向きに送ったもの(タグ 2d)を受け、正の側の隣が負の向きに送ったもの(2d + 1)を受ける
+    ## Receive what the neighbour on the negative side sent in the positive direction (tag 2d), and what
+    ## the neighbour on the positive side sent in the negative direction (2d + 1)
     MPI.Irecv!(hb.recv_minus[d], x.comm, r[1]; source = x.minus[d], tag = 2d)
     MPI.Irecv!(hb.recv_plus[d], x.comm, r[2]; source = x.plus[d], tag = 2d + 1)
     MPI.Isend(hb.send_plus[d], x.comm, r[3]; dest = x.plus[d], tag = 2d)
@@ -53,18 +57,18 @@ function exchange!(x::MPIExchange, hb::HaloBuffers, d::Int)
 end
 
 global_any(x::MPIExchange, b::Bool) = MPI.Allreduce(b, |, x.comm)
-# 力の和(`wall_force`)。どのランクも同じ値を受け取る
+# Sum of the forces (`wall_force`). Every rank receives the same value
 global_sum(x::MPIExchange, v::SVector{D,T}) where {D,T} = SVector{D,T}(MPI.Allreduce(Vector(v), +, x.comm))
 
-# バッファをそのまま MPI に渡すので、今はホストのメモリで走るバックエンドだけ(GPU は issue #45)
+# The buffers are passed to MPI as they are, so only backends running in host memory for now (GPUs: issue #45)
 check_backend(::MPIExchange, backend) = backend isa LatticeBoltzmann.CPU || throw(ArgumentError(
-    "DistributedSimulation の MPI での実行は、今は CPU バックエンドだけに対応しています(GPU は issue #45)"))
+    "DistributedSimulation with MPI supports only the CPU backend for now (GPUs: issue #45)"))
 
 function gather(field, dsim::DistributedSimulation{D,S,<:MPIExchange}; root::Integer = 0) where {D,S}
     comm = dsim.comm.comm
     dec = dsim.decomposition
     A = local_field(field, dsim)
-    ## `issolid` の BitArray は、バイトの配列にして送る
+    ## The BitArray of `issolid` is sent as an array of bytes
     A isa AbstractArray{Bool} && return _tobool(_gather(Array{UInt8}(A), dec, comm, root))
     return _gather(A, dec, comm, root)
 end
@@ -73,12 +77,13 @@ _tobool(::Nothing) = nothing
 _tobool(G::Array{UInt8}) = G .!= 0
 
 function _gather(A::Array, dec::Decomposition{D}, comm::MPI.Comm, root::Integer) where {D}
-    ## MPI の要素数と変位は Cint。全体の要素数で決まるので、すべてのランクで同じ判定になる
+    ## MPI counts and displacements are Cint. The test depends only on the global number of elements, so
+    ## it gives the same result on every rank
     total = prod(dec.dims) * prod(size(A)[D+1:end])
     total <= typemax(Cint) || throw(ArgumentError(
-        "gather で集める場の要素数 $total が MPI の上限 $(typemax(Cint)) を超えています。" *
-        "local_field でランクごとに扱ってください"))
-    ## 各ランクの範囲(全体の添字の始まりと節点数)を集める
+        "the field gathered by gather has $total elements, more than the MPI limit $(typemax(Cint)); " *
+        "use local_field on each rank instead"))
+    ## Gather the range of each rank (first global index and number of nodes)
     ranges = MPI.Gather([dec.lo..., dec.n...], comm; root)
     counts = MPI.Gather(Cint(length(A)), comm; root)
     if MPI.Comm_rank(comm) == root

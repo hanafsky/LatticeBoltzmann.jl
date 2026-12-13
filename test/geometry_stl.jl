@@ -151,7 +151,7 @@ end
         @test length(m.vertices) == 4
         @test_throws ArgumentError TriangleMesh([SVector(0.0, 0, 0)], [(1, 1, 2)])
         @test_throws ArgumentError TriangleMesh([SVector(NaN, 0, 0)], NTuple{3,Int}[])
-        @test occursin("面 12", sprint(show, cube))
+        @test occursin("12 faces", sprint(show, cube))
     end
 
     @testset "体積と範囲" begin
@@ -265,11 +265,11 @@ end
             @test_throws ArgumentError read_stl(bad)
             ## 途中で切れたバイナリ。大きさが合わないことを伝える
             write(bad, bytes[1:end-7])
-            @test occursin("バイト", message(() -> read_stl(bad)))
+            @test occursin(r"implies \d+ bytes but the file has \d+ bytes", message(() -> read_stl(bad)))
             ## solid で始まるヘッダーの、途中で切れたバイナリ
             write_stl(good, cube; header = "solid cube")
             write(bad, read(good)[1:end-7])
-            @test occursin("バイト", message(() -> read_stl(bad)))
+            @test occursin(r"implies \d+ bytes but the file has \d+ bytes", message(() -> read_stl(bad)))
             ## 座標が NaN のバイナリ
             nanbytes = copy(bytes)
             nanbytes[84+12+1:84+12+4] .= reinterpret(UInt8, [htol(NaN32)])
@@ -286,7 +286,7 @@ end
             @test occursin("endsolid", message(() -> read_stl(bad)))
             ## 頂点が2つしかない facet。行番号を伝える
             write(bad, join(lines[[1:4; 6:end]], "\n"))
-            @test occursin("7 行目", message(() -> read_stl(bad)))
+            @test occursin("line 7: facet has 2 vertices", message(() -> read_stl(bad)))
             ## 数値でない座標
             write(bad, replace(join(lines, "\n"), "vertex 0.0" => "vertex abc"; count = 1))
             @test occursin("abc", message(() -> read_stl(bad)))

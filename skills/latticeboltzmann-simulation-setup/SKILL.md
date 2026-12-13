@@ -1,6 +1,6 @@
 ---
 name: latticeboltzmann-simulation-setup
-description: LatticeBoltzmann.jl で計算を組むときの選択と制約。格子(D2Q9 / D3Q19 / D3Q27 / D2Q5 / D3Q7)、衝突演算子(BGK / TRT / Regularized / Cumulant など、Smagorinsky / WALE)、streaming、壁と形状(shape、STL、build123d の read_geometry)、開境界(velocity_bc / density_bc、sponge_layer)、wall_force、ScalarField(scalar boundary conditions wall_value / wall_flux / inflow / outflow, source term set_source!)、PhaseField、気液二相流(TwoPhase、表面張力、密度比、two-phase flow)、随伴(adjoint_gradient / steady_adjoint、粘性・Smagorinsky 定数の同定 VelocityMisfit)、per-node body force (force array, set_force!, buoyancy)、電位(PoissonSolver)、Brinkman 多孔度(brinkman)とトポロジー最適化(TopologyDesign / topology_optimize!)、形状最適化(FourierShape / ShapeDesign / wall_distance_gradient)、MPI での分割実行(DistributedSimulation、mpiexec、LocalExchange)、併用できない組み合わせ、coarse-graining of high-resolution reference data (coarse_grain, energy_spectrum, vorticity_correlation, read_fields)。Use when choosing lattice, collision operator, boundaries or coupled fields for a LatticeBoltzmann.jl Simulation, or splitting it across MPI ranks.
+description: LatticeBoltzmann.jl で計算を組むときの選択と制約。格子(D2Q9 / D3Q19 / D3Q27 / D2Q5 / D3Q7)、衝突演算子(BGK / TRT / Regularized / Cumulant など、Smagorinsky / WALE)、streaming、壁と形状(shape、STL、build123d の read_geometry)、開境界(velocity_bc / density_bc、sponge_layer)、wall_force、ScalarField(scalar boundary conditions wall_value / wall_flux / inflow / outflow, source term set_source!)、PhaseField、気液二相流(TwoPhase、表面張力、密度比、two-phase flow)、随伴(adjoint_gradient / steady_adjoint、粘性・Smagorinsky 定数の同定 VelocityMisfit)、per-node force (set_force!, buoyancy)、電位(PoissonSolver、NernstPlanckPoisson)、Brinkman 多孔度(brinkman)とトポロジー最適化(TopologyDesign / topology_optimize!)、形状最適化(FourierShape / ShapeDesign / wall_distance_gradient)、MPI での分割実行(DistributedSimulation、mpiexec、LocalExchange)、併用できない組み合わせ、coarse-graining of high-resolution reference data (coarse_grain, energy_spectrum, vorticity_correlation, read_fields)。Use when choosing lattice, collision operator, boundaries or coupled fields for a LatticeBoltzmann.jl Simulation, or splitting it across MPI ranks.
 metadata:
   compat: "LatticeBoltzmann 0.2"
 ---
@@ -21,7 +21,8 @@ metadata:
 3. **境界**を決める。壁・動く壁・曲がった壁・CAD 形状・開境界・スポンジ層・力の評価は
    [references/boundaries.md](references/boundaries.md)。
 4. 温度・濃度・界面を運ぶなら [references/coupled-fields.md](references/coupled-fields.md)。
-   電位(ポアソン方程式、`PoissonSolver`)と電場の外力も同じファイル。
+   電位(ポアソン方程式、`PoissonSolver`)と電場の外力、イオンと電位と流れの連成
+   (`NernstPlanckPoisson`、電気二重層、電気浸透流)も同じファイル。
    表面張力や密度差が流体に効く気液二相流は `TwoPhase`(実験的。`Simulation` とは別の型)。
    限界が多いので、先に [references/two-phase.md](references/two-phase.md) を読む。
    勾配(最適化・感度解析)が要るなら [references/adjoint.md](references/adjoint.md)(長い展開や 3D でメモリが
@@ -108,7 +109,9 @@ metadata:
 | `DistributedSimulation` + `WALE`・メッシュと CAD の形状(`TriangleMesh`、`read_geometry`)・(MPI で)CPU 以外のバックエンド | 不可 |
 | `DistributedSimulation` + `EsotericPull`・動く壁・`sponge`・`force`・`Smagorinsky`・開境界・`brinkman`・SDF の `shape`(補間 bounce-back) | 可。場は単一領域とビット一致。`wall_force(dsim, body)` は和の順だけ違う(references/distributed.md) |
 | `PoissonSolver` + `DistributedSimulation` | 不可 |
+| `NernstPlanckPoisson` + `DistributedSimulation` | 不可 |
 | `PoissonSolver` + `Simulation` / `ScalarField` (shares the solid nodes), `shape` wall distances, GPU | 可. Uniform `ε`; solid nodes are boundaries (references/coupled-fields.md) |
+| `NernstPlanckPoisson` + `ScalarField` boundary conditions and sources, `wall_value` / `wall_flux` of the potential, GPU | 可. The flow needs a per-node force array; open boundaries and the adjoint are excluded by that (references/coupled-fields.md) |
 | per-node `force` + every collision operator, turbulence models, `EsotericPull`, moving and interpolated walls, `sponge`, `brinkman`, `DistributedSimulation` (global indices), GPU | 可. A uniform force given as an array gives bit-identical results (references/coupled-fields.md) |
 
 ## 初期化

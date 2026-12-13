@@ -33,6 +33,14 @@ Pages = ["poisson.jl"]
 Private = false
 ```
 
+## Electrokinetics
+
+```@autodocs
+Modules = [LatticeBoltzmann]
+Pages = ["electrokinetics.jl"]
+Private = false
+```
+
 ## Output
 
 ```@autodocs

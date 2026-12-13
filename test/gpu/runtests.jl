@@ -716,6 +716,35 @@ end
         end
     end
 
+    @testset "Nernst–Planck–Poisson (electroosmotic flow, 2D)" begin
+        ## Charged plates (fixed potential), an applied field along x, a perturbed initial concentration.
+        ## The Poisson solves reduce in another order on the GPU, so CPU and GPU in Float32 are both
+        ## compared with the CPU in Float64.
+        nx, ny, c₀, λ = 16, 26, 1e-3, 3.0
+        wall(i, j) = j == 1 || j == ny
+        function run(backend, T)
+            sim = Simulation(D2Q9(), (nx, ny); T, backend, collision = TRT(ν = 0.1), solid = wall,
+                             force = zeros(T, nx, ny, 2))
+            init(s) = (i, j) -> c₀ * (1 + s * 0.2 * sin(2π * i / nx) * sin(π * (j - 1.5) / (ny - 2)))
+            cation = ScalarField(sim; κ = 0.05, reference = c₀, initial = init(1))
+            anion = ScalarField(sim; κ = 0.05, Λ = 1 / 4, reference = c₀, initial = init(-1))
+            poisson = PoissonSolver(sim; ε = 2λ^2 * c₀, wall_value = (i, j) -> j == 1 ? 1.0 : 0.5)
+            sys = NernstPlanckPoisson(sim, (cation => 1, anion => -1), poisson; applied_field = (0.05, 0.0))
+            step!(sys, 2000)
+            return (; u = velocity(sim), ψ = potential(sys), c = scalar(cation), sys)
+        end
+        ref, cpu, gpu = run(CPU(), Float64), run(CPU(), Float32), run(GPU, Float32)
+        @test !(gpu.sys.ψ isa Array)
+        rel(a, b) = maximum(abs, a .- b) / maximum(abs, b)
+        for r in (cpu, gpu)
+            @test rel(r.u, ref.u) < 1e-3
+            @test rel(r.ψ, ref.ψ) < 1e-4
+            @test rel(r.c, ref.c) < 1e-4
+            @test r.sys.max_speed ≈ ref.sys.max_speed rtol = 1e-3
+        end
+        @test rel(gpu.u, cpu.u) < 1e-3
+    end
+
     @testset "Float64 を扱えないバックエンドではエラーになる" begin
         if BACKEND_NAME == "Metal"
             @test_throws Exception step!(Simulation(D2Q9(), (8, 8); collision = BGK(ν = 0.1),

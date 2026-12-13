@@ -211,8 +211,8 @@ See [MPI](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/mpi/).
 
 ### Adjoint gradients
 
-The gradient of the kinetic energy after 40 steps with respect to the body force and the viscosity,
-checked against finite differences:
+The gradient of the kinetic energy after 40 steps with respect to the body force and the viscosity;
+the viscosity gradient is checked against finite differences:
 
 ```julia
 using LatticeBoltzmann
@@ -225,7 +225,9 @@ sim = Simulation(D2Q9(), (nx, ny); collision = TRT(ν = 0.1), T = Float64,
 obj = KineticEnergy()
 r = adjoint_gradient(sim, obj, 40)    # r.value, r.force, r.viscosity, r.initial, ...
 
-gradient_check(ν -> forward_objective(sim, obj, 40; collision = TRT(; ν)), 0.1, r.viscosity)
+# compare dJ/dν with central differences of the forward run
+check = gradient_check(ν -> forward_objective(sim, obj, 40; collision = TRT(; ν)), 0.1, r.viscosity)
+minimum(check.relative_error)         # about 1e-10
 ```
 
 See [Adjoint and optimization](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/adjoint_optimization/)
@@ -281,14 +283,22 @@ The skill texts are currently mostly in Japanese; they are being translated.
 - **Combinations rejected by `Simulation`** (with an `ArgumentError`): interpolated bounce-back
   (`shape`) with moving walls or `EsotericPull()`; open boundaries with a body force or with moving
   walls touching them; `brinkman` with a turbulence model; `CentralMoment` and `Cumulant` on D3Q19;
-  `wall_force` with `EsotericPull()` or moving walls.
+  `wall_force` with `EsotericPull()` or moving walls. The inverse permeability `brinkman` must lie in
+  `0 ≤ α < 2` and be zero on open-boundary nodes.
+- **Open boundaries** must lie on flat faces: each open-boundary node needs exactly one ordinary fluid
+  neighbour along an axis (the inward normal) and no ordinary fluid node on its outer side, and a node
+  cannot have both `velocity_bc` and `density_bc`.
 - **MPI**: not supported yet are GPU backends, the `WALE` model, and triangle-mesh and CAD shapes
   (`TriangleMesh`, `read_geometry`). The force on a body (`wall_force`) is summed over the ranks and
   matches a single `Simulation` only to rounding.
 - **Adjoint**: CPU `Array`s, `TwoGrid()`, static walls, periodic edges, open boundaries, `brinkman` and
   interpolated bounce-back. Not supported: moving walls, `EsotericPull()`, sponge layers, the `WALE`
   model and GPU backends. Gradients with respect to the prescribed boundary velocity and density are
-  not computed.
+  not computed. `steady_adjoint` rejects fluid regions that touch only velocity boundaries, and with
+  interpolated bounce-back every fluid region must connect to a density boundary. With `brinkman`, the
+  objective must be `KineticEnergy`, `FlowRate`, `BrinkmanDissipation`, `BrinkmanForce` or
+  `LinearObjective`. A `VelocityMisfit` observed at several times cannot be used with `steady_adjoint`,
+  `objective_value` or `time = :mean`.
 - **Two-phase flow (`TwoPhase`) is experimental.**
   - Only `TwoGrid` streaming, periodic edges, and halfway bounce-back walls with neutral wetting
     (90° contact angle). Open boundaries, `shape`, moving walls, `EsotericPull()` and sponge layers
@@ -307,8 +317,9 @@ The skill texts are currently mostly in Japanese; they are being translated.
   - Rising bubble benchmark (Hysing et al. 2009) at 320 cells across: the centroid height at `t = 3`
     is 0.15% (case 1) and 0.8% (case 2) below the lower end of the reference range.
   - See the docstring of `TwoPhase` for the tested parameter ranges.
-- **Open boundaries** have stability limits in the lattice Reynolds number `U/ν` at the boundary (a
-  warning is printed when a limit is exceeded at construction). Near `τ = 1/2`, add a sponge layer.
+- **Stability of open boundaries**: there are limits in the lattice Reynolds number `U/ν` at the
+  boundary (a warning is printed when a limit is exceeded, as far as it can be estimated at
+  construction). Near `τ = 1/2`, add a sponge layer.
 
 ## License
 

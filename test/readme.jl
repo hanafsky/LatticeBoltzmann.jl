@@ -2,14 +2,17 @@
 #
 # - Every ```julia block that loads no package other than LatticeBoltzmann runs, in order, in one
 #   fresh module (later blocks may use names from earlier ones), inside a temporary directory.
-#   Blocks that load Pkg, Metal, CUDA, MPI or Enzyme are skipped (they are checked by hand).
-# - The Quick start (the first block that runs) is checked against the analytical solution.
+#   Blocks that load other packages (Pkg, Metal, CUDA, MPI, Enzyme) are skipped; they are checked
+#   by hand.
+# - The results of the Quick start, the cylinder and the adjoint examples are checked.
 # - README.ja.md must contain the same code blocks, so that the two versions stay in step.
+module ReadmeTest
+
 using LatticeBoltzmann, Test
 
 const README_DIR = normpath(joinpath(@__DIR__, ".."))
 
-function julia_blocks(path)
+function readme_code_blocks(path)
     blocks = String[]
     current = nothing
     for line in readlines(path)
@@ -26,56 +29,68 @@ function julia_blocks(path)
     return blocks
 end
 
-# Packages loaded by `using` / `import` lines of a block.
+# Top-level packages loaded by the `using` / `import` statements of a block.
 function loaded_packages(code)
-    pkgs = String[]
-    for line in split(code, '\n')
-        m = match(r"^\s*(?:using|import)\s+(.*)$", line)
-        m === nothing && continue
-        for item in split(replace(m[1], r"#.*$" => ""), ',')
-            name = strip(first(split(strip(item), ':')))
-            isempty(name) || push!(pkgs, name)
+    pkgs = Symbol[]
+    visit(x) = nothing
+    function visit(ex::Expr)
+        if ex.head in (:using, :import)
+            for arg in ex.args
+                path = arg.head === :(:) ? arg.args[1] : arg   # `using A: f, g`
+                push!(pkgs, path.args[1])
+            end
+        else
+            foreach(visit, ex.args)
         end
     end
+    visit(Meta.parseall(code))
     return pkgs
 end
 
-runnable(code) = all(==("LatticeBoltzmann"), loaded_packages(code))
+runnable(code) = all(==(:LatticeBoltzmann), loaded_packages(code))
 
 @testset "README examples" begin
-    blocks = julia_blocks(joinpath(README_DIR, "README.md"))
-    @test !isempty(blocks)
-    @test runnable(blocks[3])   # Quick start (after the two installation blocks)
-    @test !runnable(blocks[1])
+    blocks = readme_code_blocks(joinpath(README_DIR, "README.md"))
+    @test loaded_packages("using LatticeBoltzmann: Simulation, step!\nimport Pkg, MPI") ==
+          [:LatticeBoltzmann, :Pkg, :MPI]
+    run = filter(runnable, blocks)
+    ## Guard against examples being skipped silently
+    @test occursin("Poiseuille", read(joinpath(README_DIR, "README.md"), String))
+    @test any(b -> occursin("shape = Sphere", b), run)
+    @test any(b -> occursin("adjoint_gradient", b), run)
+    @test any(b -> occursin("install_skills", b), run)
+    @test !any(b -> occursin("MetalBackend", b) || occursin("MPI.Init", b), run)
 
     @testset "README.ja.md has the same code" begin
-        @test julia_blocks(joinpath(README_DIR, "README.ja.md")) == blocks
+        @test readme_code_blocks(joinpath(README_DIR, "README.ja.md")) == blocks
     end
 
     sandbox = Module(:ReadmeExamples)
-    Core.eval(sandbox, :(include(x) = Base.include($sandbox, x)))
+    results = Dict{Int,Any}()
     mktempdir() do dir
         cd(dir) do
-            first_run = true
             for (k, code) in enumerate(blocks)
                 runnable(code) || continue
                 @testset "block $k" begin
                     ## Hide the @info lines of install_skills; warnings still show
                     logger = Base.CoreLogging.SimpleLogger(stderr, Base.CoreLogging.Warn)
-                    @test (Base.CoreLogging.with_logger(logger) do
+                    @test (results[k] = Base.CoreLogging.with_logger(logger) do
                         Base.include_string(sandbox, code, "README.md block $k")
                     end; true)
                 end
-                if first_run
-                    ## Quick start: centreline velocity of the Poiseuille flow
-                    sim_u, H = Core.eval(sandbox, :(maximum(u[:, :, 1]), ny - 2))
-                    @test sim_u ≈ 1e-5 * H^2 / (8 * 0.1) rtol = 1e-3
-                    first_run = false
-                end
             end
             @test isfile("cylinder.vti")
-            C_D = Core.eval(sandbox, :C_D)
-            @test 5.4 < C_D < 6.0
         end
     end
+
+    ## Quick start (the first block that runs): the last line compares with the analytical solution
+    quick = results[findfirst(runnable, blocks)]
+    @test quick.simulated ≈ quick.analytical rtol = 1e-3
+    ## Cylinder: drag coefficient on the coarse grid
+    @test 5.4 < Core.eval(sandbox, :C_D) < 6.0
+    ## Adjoint: the last line is the smallest relative error of the gradient check
+    adjoint = findfirst(b -> occursin("adjoint_gradient", b), blocks)
+    @test results[adjoint] < 1e-6
 end
+
+end # module

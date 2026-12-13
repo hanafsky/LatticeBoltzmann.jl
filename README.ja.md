@@ -204,7 +204,7 @@ mpiexec -n 4 julia -t 1 --project poiseuille_mpi.jl
 
 ### 随伴による勾配
 
-40 ステップ後の運動エネルギーの、体積力と粘性についての勾配を求め、差分と比べる例です。
+40 ステップ後の運動エネルギーの、体積力と粘性についての勾配を求め、粘性についての勾配を差分と比べる例です。
 
 ```julia
 using LatticeBoltzmann
@@ -217,7 +217,9 @@ sim = Simulation(D2Q9(), (nx, ny); collision = TRT(ν = 0.1), T = Float64,
 obj = KineticEnergy()
 r = adjoint_gradient(sim, obj, 40)    # r.value, r.force, r.viscosity, r.initial, ...
 
-gradient_check(ν -> forward_objective(sim, obj, 40; collision = TRT(; ν)), 0.1, r.viscosity)
+# compare dJ/dν with central differences of the forward run
+check = gradient_check(ν -> forward_objective(sim, obj, 40; collision = TRT(; ν)), 0.1, r.viscosity)
+minimum(check.relative_error)         # about 1e-10
 ```
 
 [Adjoint and optimization](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/adjoint_optimization/)
@@ -265,13 +267,21 @@ LatticeBoltzmann.install_skills(joinpath(pwd(), ".agents", "skills"))  # Codex a
   調整は、まだ CUDA で走らせていません。随伴と MPI は CPU だけです。
 - **`Simulation` が受け付けない組み合わせ**(`ArgumentError`): 補間 bounce-back(`shape`)と動く壁または
   `EsotericPull()`、開境界と体積力、開境界に接する動く壁、`brinkman` と乱流モデル、D3Q19 での
-  `CentralMoment` と `Cumulant`、`EsotericPull()` か動く壁での `wall_force`。
+  `CentralMoment` と `Cumulant`、`EsotericPull()` か動く壁での `wall_force`。逆透過率 `brinkman` は
+  `0 ≤ α < 2` で、開境界の節点では 0 にする。
+- **開境界**は平らな面に置きます。開境界の節点には、軸方向の隣にただの流体節点がちょうど1つ(その向きが
+  内向きの法線)必要で、外側にただの流体節点があってはいけません。1つの節点に `velocity_bc` と
+  `density_bc` の両方は指定できません。
 - **MPI**: GPU バックエンド、`WALE`、三角形メッシュと CAD の形状(`TriangleMesh`、`read_geometry`)には
   まだ対応していません。物体にかかる力(`wall_force`)はランクごとの和を足し合わせるので、1つの
   `Simulation` の計算とは丸め誤差の範囲で違います。
 - **随伴**: CPU の `Array`、`TwoGrid()`、静止壁、周期境界、開境界、`brinkman`、補間 bounce-back。
   動く壁、`EsotericPull()`、スポンジ層、`WALE`、GPU には対応していません。与えた境界の速度と密度に
-  ついての勾配は求めません。
+  ついての勾配は求めません。`steady_adjoint` は、速度を与える境界にしかつながらない流体の領域を扱えず、
+  補間 bounce-back ではすべての流体の領域が密度を与える境界につながっている必要があります。`brinkman`
+  つきの計算の目的関数は `KineticEnergy`、`FlowRate`、`BrinkmanDissipation`、`BrinkmanForce`、
+  `LinearObjective` だけです。複数の時刻で観測した `VelocityMisfit` は
+  `steady_adjoint`、`objective_value`、`time = :mean` には使えません。
 - **気液二相流(`TwoPhase`)は実験的です。**
   - `TwoGrid` の streaming、周期境界、中立濡れ(接触角 90°)の halfway bounce-back の壁だけ。開境界、
     `shape`、動く壁、`EsotericPull()`、スポンジ層は `ArgumentError` になります。`DistributedSimulation`
@@ -286,8 +296,8 @@ LatticeBoltzmann.install_skills(joinpath(pwd(), ".agents", "skills"))  # Codex a
   - 上昇気泡のベンチマーク(Hysing ら 2009)では、格子 320 の重心の高さ(`t = 3`)が参照の範囲の
     下端より 0.15%(ケース1)、0.8%(ケース2)低い。
   - 確かめたパラメータの範囲は `TwoPhase` の docstring を参照してください。
-- **開境界**には、境界での格子 Reynolds 数 `U/ν` による安定限界があります(構築時に分かる範囲で超えて
-  いれば警告が出ます)。緩和時間が 1/2 に近い計算ではスポンジ層を置いてください。
+- **開境界の安定性**: 境界での格子 Reynolds 数 `U/ν` による安定限界があります(構築時に分かる範囲で
+  超えていれば警告が出ます)。緩和時間が 1/2 に近い計算ではスポンジ層を置いてください。
 
 ## ライセンス
 

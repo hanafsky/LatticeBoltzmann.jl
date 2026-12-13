@@ -28,6 +28,33 @@ end
     return 1 + tuplesum(ntuple(q -> @inbounds(f[I, q]), Val(Q)))
 end
 
+"""
+    NodeForce{D,T}(F)
+
+Per-node body force: `F` is an array of shape `(dims..., D)` and `F[I, d]` is the `d`-th
+component of the force density at node `I`. A `Simulation` built with `force` given as an
+array or a function holds its force as this type; a uniform force is held as an
+`SVector{D,T}`. The kernels read the force of a node with [`node_force`](@ref), so the uniform
+case compiles to the same code as before per-node forces existed.
+"""
+struct NodeForce{D,T,A<:AbstractArray{T}}
+    F::A
+end
+NodeForce{D,T}(F::AbstractArray{T}) where {D,T} = NodeForce{D,T,typeof(F)}(F)
+
+# Turn the array into its device-side form when the force is passed to a kernel
+Adapt.adapt_structure(to, nf::NodeForce{D,T}) where {D,T} = NodeForce{D,T}(Adapt.adapt(to, nf.F))
+
+"""
+    node_force(F, I)
+
+The force acting on node `I`: `F` itself for a uniform force (`SVector`), the `I`-th entry of
+the array for a [`NodeForce`](@ref). The array is read unconditionally (no branch), so the node
+loop can still be vectorized on the CPU.
+"""
+@inline node_force(F::SVector, I) = F
+@inline node_force(F::NodeForce{D,T}, I) where {D,T} = node_velocity(F.F, I, T)
+
 # 壁の扱い。カーネルの形を型で選ぶ。
 #
 # CPUバックエンド(PoCL)は節点のループ(work-itemのループ)をまたいでベクトル化する。
@@ -223,8 +250,9 @@ end
 @inline function stream_collide!(fnew, f, flags, ρ, u, lat::AbstractLattice{D,Q}, op, F,
                                  ::StaticWalls, I::CartesianIndex{D}) where {D,Q}
     fl = pull(f, flags, lat, I)
-    δρ, v = moments(fl, lat, F)
-    fo = collide(local_collision(op, I), fl, δρ, v, lat, F)
+    FI = node_force(F, I)
+    δρ, v = moments(fl, lat, FI)
+    fo = collide(local_collision(op, I), fl, δρ, v, lat, FI)
     fluid = @inbounds(flags[I]) == FLUID
     store!(fnew, I, ntuple(q -> ifelse(fluid, fo[q], zero(fo[q])), Val(Q)))
     return nothing
@@ -234,8 +262,9 @@ end
                                  ::MovingWalls, I::CartesianIndex{D}) where {D,Q}
     if @inbounds(flags[I]) == FLUID
         fl = pull(f, flags, u, lat, I)
-        δρ, v = moments(fl, lat, F)
-        store!(fnew, I, collide(local_collision(op, I), fl, δρ, v, lat, F))
+        FI = node_force(F, I)
+        δρ, v = moments(fl, lat, FI)
+        store!(fnew, I, collide(local_collision(op, I), fl, δρ, v, lat, FI))
     end
     return nothing
 end
@@ -244,8 +273,9 @@ end
                                  ::OpenBoundaries, I::CartesianIndex{D}) where {D,Q}
     t = @inbounds flags[I]
     if t != SOLID
-        fl, δρ, v = node_state(pull(f, flags, u, lat, I), t, ρ, u, lat, F, I)
-        store!(fnew, I, collide(local_collision(op, I), fl, δρ, v, lat, F))
+        FI = node_force(F, I)
+        fl, δρ, v = node_state(pull(f, flags, u, lat, I), t, ρ, u, lat, FI, I)
+        store!(fnew, I, collide(local_collision(op, I), fl, δρ, v, lat, FI))
     end
     return nothing
 end
@@ -255,8 +285,9 @@ end
                                               op, F, I::CartesianIndex{D}) where {D,Q}
     t = @inbounds flags[I]
     if t != SOLID
-        fl, δρ, v = node_state(pull_interpolated(f, flags, qw, lat, I), t, ρ, u, lat, F, I)
-        store!(fnew, I, collide(local_collision(op, I), fl, δρ, v, lat, F))
+        FI = node_force(F, I)
+        fl, δρ, v = node_state(pull_interpolated(f, flags, qw, lat, I), t, ρ, u, lat, FI, I)
+        store!(fnew, I, collide(local_collision(op, I), fl, δρ, v, lat, FI))
     end
     return nothing
 end
@@ -271,7 +302,7 @@ end
     t = @inbounds flags[I]
     if t != SOLID
         fl = ntuple(q -> @inbounds(f[I, q]), Val(Q))
-        write_macroscopic!(ρ, u, t, I, moments(fl, lat, -F)...)
+        write_macroscopic!(ρ, u, t, I, moments(fl, lat, -node_force(F, I))...)
     end
     return nothing
 end

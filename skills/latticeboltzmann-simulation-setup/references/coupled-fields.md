@@ -29,7 +29,8 @@ end
 
 流体側の境界がスカラー側でどう扱われるか(どちらの場でも同じ):
 
-- 開境界の節点はただの流体節点。スカラーの流入・流出の境界条件は無く、端は周期のまま。
+- 開境界の節点は、何も指定しなければただの流体節点で、端は周期のまま。`ScalarField` は `inflow` /
+  `outflow` で流入・流出を指定できる(下の "Scalar boundary conditions")。`PhaseField` には無い。
 - 補間 bounce-back の壁距離は使わない。スカラーの壁は halfway で、流体の壁と最大で半格子ずれる。
 - 動く壁は静止壁と同じに扱う。
 
@@ -41,6 +42,49 @@ end
   TRT(`Λ = 1/6` から `1/4`)、壁のない一様流中の移流拡散では BGK の誤差が小さかった(notebooks/12)。
 - 平衡分布が速度について線形なので、流れ方向の拡散係数が `κ (1 - u²/c_s²)` になる(`u = 0.1` で D2Q5 は約3%、D3Q7 は約4%小さい)。
 - `reference`: `φ` が `φ₀` のまわりで小さく変動する単精度の計算で桁落ちを防ぐ基準値。
+
+### Scalar boundary conditions and sources
+
+Each keyword takes a function of the node indices (`nothing` for nodes without the condition) or an
+array; `wall_value` and `wall_flux` apply to solid nodes, `inflow` and `outflow` to open fluid nodes on
+the edges of the box.
+
+```julia
+nx, ny = 96, 22
+wall(i, j) = j == 1 || j == ny
+sim = Simulation(D2Q9(), (nx, ny); collision = TRT(ν = 0.05), solid = wall,
+                 velocity_bc = (i, j) -> i == 1 ? (0.05, 0.0) : nothing,
+                 density_bc = (i, j) -> i == nx ? 1.0 : nothing)
+field = ScalarField(sim; κ = 0.02,
+                    wall_value = (i, j) -> j == 1 ? 1.0 : nothing,    # fixed value (Dirichlet)
+                    wall_flux = (i, j) -> j == ny ? 1e-4 : nothing,   # flux into the fluid (Neumann)
+                    inflow = (i, j) -> i == 1 ? 0.0 : nothing,        # fixed inflow value
+                    outflow = (i, j) -> i == nx,                      # zero gradient
+                    source = 1e-5)                                    # number, array or function
+for _ in 1:1000
+    step!(sim)
+    step!(field, sim)
+end
+```
+
+- `wall_value`: anti-bounce-back, the value on the wall halfway between the solid and the fluid node
+  (second order). `wall_flux`: flux per unit wall area into the fluid, exact on flat walls. Solid
+  nodes without either are impermeable (zero flux).
+- Change values between steps with `set_wall_value!`, `set_wall_flux!` (a number replaces the other
+  kind on those nodes), `set_inflow!`. The kind of open node is fixed at construction.
+- `boundary_flux(field)`: per fluid node, what enters through the boundaries in the next step (mass
+  balance of a channel, flux through an electrode).
+- `source`: second order (half-step shift as Guo's forcing). `set_source!(field, S)` replaces it
+  between steps; start from an array if it will vary per node. On a GPU, a device array of the field's
+  own type is copied on the device.
+- Reactions that depend on `φ` or couple several fields: operator splitting, advance each field with
+  `step!`, solve the reaction per node, write back with `set_scalar!(field, φ)` (keeps the
+  non-equilibrium part). Example A + B → C: `scripts/33_scalar_source.jl` in the repository.
+- Use D2Q5 / D3Q7 with `wall_value`, `inflow`, `outflow` in shear flows (D2Q9 has about 1% error at
+  outflow corners). With the fluid's open boundaries, weak compressibility makes the outflow `Σu`
+  differ from the inflow by about 2% at `Ma ≈ 0.09`, which shows up as the same difference in `φ`
+  at the outlet; the scalar mass balance itself closes to rounding.
+- Not used by `adjoint_gradient` / `DistributedSimulation` (they do not handle `ScalarField`).
 
 ## Buoyancy and other per-node forces
 
@@ -69,9 +113,10 @@ end
   effect at the next `step!`).
 - On a GPU, pass a device array of the simulation's own type (`similar(sim.u)`); it is copied on the
   device. Host arrays and functions are transferred.
-- `ScalarField` walls are adiabatic only (no fixed-temperature wall). `scripts/30_boussinesq_cavity.jl`
-  imposes the wall temperatures of the de Vahl Davis cavity by editing the distributions next to the
-  walls (anti-bounce-back) and reproduces Nu = 2.245 (Ra = 1e4) and 4.525 (Ra = 1e5) at H = 128.
+- Fixed wall temperatures: `ScalarField(sim; κ, wall_value = (i, j) -> i == 1 ? 1.0 : i == N ? 0.0 : nothing)`.
+  `scripts/30_boussinesq_cavity.jl` reproduces Nu = 2.245 (Ra = 1e4) and 4.525 (Ra = 1e5) at H = 128
+  for the de Vahl Davis cavity by editing the distributions by hand; `wall_value` gives bitwise the
+  same fields (`scripts/34_boussinesq_wall_value.jl`).
 - Not with open boundaries or the adjoint. A linear friction `-γ ρ u` is `brinkman = γ` (`0 ≤ γ < 2`).
 - Validation (Kolmogorov flow, second order; bitwise checks): `scripts/29_force_field_validation.jl`.
 

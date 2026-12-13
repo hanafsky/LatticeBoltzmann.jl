@@ -882,6 +882,52 @@ velocity(sim::Simulation) = Array(macroscopic!(sim).u)
 issolid(sim::Simulation) = Array(sim.flags) .== SOLID
 
 """
+    distribution(sim)
+
+Return the current (post-collision, time `sim.nsteps`) distribution `f` as a host `Array` of shape
+`(dims..., Q)`. Internally the weights are subtracted; the returned `f` has them added back. Values at solid
+nodes are meaningless. Only for `streaming = TwoGrid()`.
+"""
+distribution(sim::Simulation) = _distribution(sim.streaming, sim)
+function _distribution(::TwoGrid, sim::Simulation{D,Q,T}) where {D,Q,T}
+    f = Array{T}(undef, size(sim.flags)..., Q)
+    R = CartesianIndices(f)
+    copyto!(f, R, Array(sim.f), R)
+    w = weights(sim.lattice, T)
+    for q in 1:Q
+        selectdim(f, D + 1, q) .+= w[q]
+    end
+    return f
+end
+_distribution(::AbstractStreaming, sim) =
+    throw(ArgumentError("distribution is only available with streaming = TwoGrid()"))
+
+"""
+    set_distribution!(sim, f)
+
+Replace the distribution by `f` (shape `(dims..., Q)`, a post-collision distribution with the weights
+included, as returned by [`distribution`](@ref)). Values at solid nodes are ignored. Used to start from a
+coarse-grained distribution. Macroscopic fields are recomputed from `f` by the next `velocity(sim)` etc.
+(`sim.u` and `sim.ρ` are not overwritten). Only for `streaming = TwoGrid()`.
+"""
+set_distribution!(sim::Simulation, f::AbstractArray{<:Real}) = _set_distribution!(sim.streaming, sim, f)
+function _set_distribution!(::TwoGrid, sim::Simulation{D,Q,T}, f) where {D,Q,T}
+    size(f) == (size(sim.flags)..., Q) || throw(ArgumentError(
+        "the size $(size(f)) of f does not match (dims..., Q) = $((size(sim.flags)..., Q))"))
+    f = Array(f)                     # one transfer if f lives on a device
+    w = weights(sim.lattice, T)
+    flags = Array(sim.flags)
+    h = zeros(T, size(sim.f))
+    for q in 1:Q, I in CartesianIndices(flags)
+        flags[I] == SOLID || (h[I, q] = T(f[I, q] - w[q]))
+    end
+    copyto!(sim.f, h)
+    return sim
+end
+_set_distribution!(::AbstractStreaming, sim, f) =
+    throw(ArgumentError("set_distribution! is only available with streaming = TwoGrid()"))
+
+"""
     wall_force(sim, body)
 
 流体が物体に及ぼす力(格子単位、1ステップあたりの運動量)。`body` は物体の固体節点を選ぶ

@@ -23,7 +23,8 @@ const MIN_TAU_MARGIN = 0.01
 
 Scales that map a flow given in physical units onto the lattice, and back.
 
-All physical inputs are plain numbers in SI units (metre, second, kilogram):
+The physical inputs are numbers in SI units (metre, second, kilogram), or quantities with
+units when Unitful.jl is loaded (see below):
 
 - `L`: characteristic length [m] (for example the diameter of a cylinder)
 - `U`: characteristic velocity [m/s] (for example the inflow speed)
@@ -240,7 +241,7 @@ With Unitful.jl loaded, a fourth argument gives the result as a quantity in `uni
 must have the dimension of `kind`:
 
 ```julia
-to_physical(uc, :velocity, 0.05, u"cm/s")   # 1.0 cm s^-1 for the water cylinder above
+to_physical(uc, :velocity, 0.05, u"cm/s")   # ≈ 1 cm/s for the water cylinder above
 ```
 
 See also [`to_lattice`](@ref).

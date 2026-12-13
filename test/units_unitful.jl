@@ -55,11 +55,15 @@ using LatticeBoltzmann: QUANTITY_KINDS
         @test_throws ArgumentError to_physical(uc, :velocity, 0.05, u"m")
         @test_throws ArgumentError to_physical(uc, :temperature, 1.0, u"K")
         # in two dimensions a force is per metre of depth
-        @test_throws ArgumentError to_physical(uc, :force, 1.0, u"N")
+        @test_throws "force per metre of depth" to_physical(uc, :force, 1.0, u"N")
+        @test_throws "force per metre of depth" to_lattice(uc, :force, 1u"N")
+        # a plain number in an array of quantities becomes a dimensionless quantity
+        @test_throws "give every element with units" to_lattice(uc, :acceleration, [0, -9.81u"m/s^2"])
         # to_physical takes lattice values, which have no units
         @test_throws "Use to_lattice" to_physical(uc, :velocity, 1u"m/s")
         @test_throws "Use to_lattice" to_physical(uc, :velocity, (1u"m/s", 0u"m/s"), u"m/s")
         @test_throws "Use to_lattice" to_physical(uc, :length, [1u"m"])
+        @test_throws "Use to_lattice" to_physical(uc, :velocity, (0.0, 1u"m/s"))
     end
 
     @testset "conversions" begin
@@ -78,8 +82,13 @@ using LatticeBoltzmann: QUANTITY_KINDS
         @test v isa NTuple{2,<:Quantity} && all(v .≈ (1u"cm/s", 0u"cm/s"))
         @test to_lattice(uc, :velocity, v) isa NTuple{2,Float64}
         @test all(to_lattice(uc, :velocity, v) .≈ (0.05, 0.0))
-        # a tuple with mixed units of the same dimension
+        # a tuple with mixed units of the same dimension, and with plain numbers (SI)
         @test all(to_lattice(uc, :length, (1u"cm", 10u"mm")) .≈ (20, 20))
+        g = to_lattice(uc, :acceleration, (0, -981u"cm/s^2"))
+        @test g isa NTuple{2,Float64} && all(g .≈ to_lattice(uc, :acceleration, (0.0, -9.81)))
+        # tuples and arrays of plain numbers keep the methods of the core
+        @test to_lattice(uc, :velocity, (0.01, 0.0)) === LatticeBoltzmann._convert((0.01, 0.0), 1 / (uc.Δx / uc.Δt))
+        @test to_physical(uc, :velocity, (0.05, 0.0)) === LatticeBoltzmann._convert((0.05, 0.0), uc.Δx / uc.Δt)
         A = rand(3, 4)
         Aq = to_physical(uc, :velocity, A, u"mm/s")
         @test Aq isa Matrix{<:Quantity} && unit(eltype(Aq)) == u"mm/s"
@@ -119,6 +128,9 @@ using LatticeBoltzmann: QUANTITY_KINDS
         kind = Ref(:velocity)   # not a constant, as in user code
         @test (@inferred to_lattice(uc, kind[], 1u"cm/s")) isa Float64
         @test (@inferred to_lattice(uc, kind[], (1u"cm/s", 2u"cm/s"))) isa NTuple{2,Float64}
+        @test (@inferred to_lattice(uc, kind[], (0, 2u"cm/s"))) isa NTuple{2,Float64}
+        @test (@inferred to_lattice(uc, kind[], (0.0, 1.0))) isa NTuple{2,Float64}
+        @test (@inferred to_physical(uc, kind[], (0.0, 1.0))) isa NTuple{2,Float64}
         @test (@inferred to_lattice(uc, kind[], [1u"cm/s", 2u"cm/s"])) isa Vector{Float64}
         @test (@inferred to_physical(uc, kind[], 0.05, u"cm/s")) isa Quantity{Float64}
         @test (@inferred to_physical(uc, kind[], [0.05, 0.0], u"cm/s")) isa Vector{<:Quantity{Float64}}

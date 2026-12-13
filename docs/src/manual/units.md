@@ -118,8 +118,8 @@ in that unit:
 ```julia
 nx = round(Int, to_lattice(uc, :length, 20u"cm"))       # 400 cells
 nsteps = round(Int, to_lattice(uc, :time, 1u"minute"))  # 24000 steps
-g = to_lattice(uc, :acceleration, (0.0u"m/s^2", -9.81u"m/s^2"))
-to_physical(uc, :velocity, 0.05, u"cm/s")                # 1.0 cm s^-1
+g = to_lattice(uc, :acceleration, (0, -981u"cm/s^2"))     # plain numbers are SI
+to_physical(uc, :velocity, 0.05, u"cm/s")                # ≈ 1 cm/s
 to_physical(uc, :velocity, velocity(sim), u"mm/s")       # an array of quantities
 to_physical(uc, :force, wall_force(sim, cylinder), u"mN/m")
 ```

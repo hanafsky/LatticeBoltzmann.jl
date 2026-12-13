@@ -61,9 +61,9 @@ These apply to every measurement in this document.
 
 ## 1. Speed (MLUPS)
 
-MLUPS = million lattice-node updates per second = `nodes × steps / time / 10⁶`. All nodes count,
-including solid ones (this is how most LBM codes report it; codes that count fluid nodes only must
-be converted).
+MLUPS = million lattice-node updates per second = `nodes × steps / time / 10⁶`. In this protocol
+all nodes count, including solid ones. A code that reports fluid nodes only is converted to this
+definition before comparison (and the conversion is written down).
 
 ### Cases
 
@@ -107,9 +107,9 @@ something else (arithmetic, latency, occupancy, irregular access) limits it. A c
 kernel differ in access pattern and cache use, so the fraction can even exceed 1. Establishing the
 actual limit needs hardware counters or a profiler.
 
-Other codes count the traffic differently (some include the flags, some count only the
-distributions, FluidX3D-style compressed storage moves fewer bytes per node). Compare bandwidths
-only after converting to the same definition, and always compare MLUPS directly as well.
+Other codes may count the traffic differently (with or without flags, or with a storage format of
+fewer bytes per distribution). Compare bandwidths only after converting to the same definition,
+and always compare MLUPS directly as well.
 
 ## 2. Cost per accuracy
 
@@ -266,8 +266,9 @@ the same fields, plus the code's name, version (release or commit), licence, bui
 ### Codes
 
 Licences were checked on 2026-12-13 against the repository metadata and licence files (GitHub,
-GitLab). Statements marked *unverified* are from memory and must be checked in the code's
-documentation before the comparison and corrected here.
+GitLab). Statements marked "(README)" were checked in the code's README on the same date.
+Statements marked *unverified* are from memory and must be checked in the code's documentation
+before the comparison and corrected here.
 
 | Code | Language, hardware | Licence | Notes on matching the conditions |
 |---|---|---|---|
@@ -275,8 +276,8 @@ documentation before the comparison and corrected here.
 | Lettuce | Python, PyTorch; optional native CUDA extension (README) | MIT | Has a `lettuce benchmark` command (README); what it times must be checked before using its numbers. Operators (BGK, TRT, KBC, regularized) and lattices *unverified*. Measure with and without the native extension. |
 | Palabos | C++, MPI; a GPU version *unverified* | AGPL-3.0 | CPU comparison with MPI at the same core count as our threads. Operators and boundary conditions *unverified*. Run only; no code is taken into this repository. |
 | OpenLB | C++, MPI, GPU (CUDA) *unverified* | GPL-2.0-or-later | As Palabos. |
-| WaterLily.jl | Julia; incompressible finite-volume solver with immersed boundaries (not LBM); KernelAbstractions GPUs *unverified* | MIT | MLUPS is not comparable. Compare cost per accuracy only, on the cylinder cases of #115 (C_D at Re = 20, Strouhal number at Re = 100). State the differences: incompressible vs weakly compressible, time step set by a CFL condition vs fixed by the lattice. |
-| FluidX3D | C++, OpenCL | "Free for non-commercial use" (repository description); not an OSI licence | Its code is not read, run or ported (repository policy). Only its published numbers are quoted, with the source (URL, date, version) and labelled as published values. It stores distributions in compressed 16-bit formats in some modes; record which mode a quoted number uses. |
+| WaterLily.jl | Julia; unsteady incompressible Navier–Stokes on a Cartesian grid, pressure Poisson equation by geometric multigrid, solid bodies by the Boundary Data Immersion Method, serial, multi-threaded CPU or GPU backends (README). Not LBM. | MIT | MLUPS is not comparable. Compare cost per accuracy only, on the cylinder cases of #115 (C_D at Re = 20, Strouhal number at Re = 100). State the differences: incompressible vs weakly compressible, and how the time step is chosen (adaptive from a CFL-type condition *unverified*, vs fixed by the lattice). |
+| FluidX3D | OpenCL on GPUs and CPUs (repository description) | "Free for non-commercial use" (repository description); not an OSI licence | Its code is not read, run or ported (repository policy). Only its published numbers are quoted, with the source (URL, date, version) and labelled as published values. Its published numbers may use reduced-precision storage of the distributions (*unverified*); record the storage precision that the source states for each quoted number. |
 
 ## 6. Publishing the results
 

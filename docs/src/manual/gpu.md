@@ -21,6 +21,10 @@ The Metal backend is tested; `CUDABackend()` from CUDA.jl is accepted but has no
 run on NVIDIA hardware yet. Metal does not support `Float64`, so keep the default
 `T = Float32` there.
 
+Changing a per-node body force between steps with [`set_force!`](@ref) does not need a
+transfer through the host when the new force is a device array of the simulation's own type
+(`similar(sim.u)`); see [Body forces](@ref).
+
 Two streaming schemes are available: `TwoGrid()` (two arrays, the default) and
 `EsotericPull()`, which updates a single array in place and halves the memory used by
 the distributions. Their docstrings are in the [API reference](@ref).

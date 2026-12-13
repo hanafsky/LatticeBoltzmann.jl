@@ -34,7 +34,7 @@ end
 Per-node body force: `F` is an array of shape `(dims..., D)` and `F[I, d]` is the `d`-th
 component of the force density at node `I`. A `Simulation` built with `force` given as an
 array or a function holds its force as this type; a uniform force is held as an
-`SVector{D,T}`. The kernels read the force of a node with [`node_force`](@ref), so the uniform
+`SVector{D,T}`. The kernels read the force of a node with `node_force`, so the uniform
 case compiles to the same code as before per-node forces existed.
 """
 struct NodeForce{D,T,A<:AbstractArray{T}}

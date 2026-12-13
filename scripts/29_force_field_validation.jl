@@ -88,3 +88,32 @@ for ν in (0.02, 0.5)
     @printf("  ν = %-5g %s   次数 %.2f\n", ν, join((@sprintf("%.3e", e) for e in errs), "  "),
             log2(errs[end-1] / errs[end]))
 end
+
+# ## 3. 線形の摩擦を足した Kolmogorov 流れ
+#
+# 参照データの計算(issue #54)では、Kolmogorov 流れに線形の摩擦 `-γ ρ u` を足した形を使う。
+# 摩擦は既存の Brinkman 多孔度(`brinkman = γ`、一様な数)で表せる。節点ごとの外力と組んだときの
+# 定常解は `u_x = A / (ν k² + γ) sin(k y)`。摩擦の強さ `γ` は `ν k²` と同じ割合で格子に合わせる
+# (`γ = 0.5 ν k²`。拡散スケーリング)。
+
+function kolmogorov_friction(L, op; ν, T = Float64)
+    k = 2π / L
+    γ = 0.5 * ν * k^2
+    U = 0.02 * 16 / L
+    A = U * (ν * k^2 + γ)
+    sim = Simulation(D2Q9(), (4, L); T, collision = op, brinkman = γ,
+                     force = (i, j) -> (A * sin(k * (j - 1)), 0.0),
+                     velocity = (i, j) -> (U * sin(k * (j - 1)), 0.0))
+    step!(sim, round(Int, 8 / (ν * k^2 + γ)))
+    exact = [U * sin(k * (j - 1)) for j in 1:L]
+    u = velocity(sim)
+    return sqrt(sum(abs2, u[1, :, 1] .- exact) / sum(abs2, exact))
+end
+
+println()
+println("摩擦つき Kolmogorov 流れ(γ = ν k²/2、ν = 0.1): 相対 L2 誤差")
+for (name, op) in (("BGK", BGK(ν = 0.1)), ("TRT(Λ=3/16)", TRT(ν = 0.1)))
+    errs = [kolmogorov_friction(L, op; ν = 0.1) for L in (16, 32, 64)]
+    @printf("  %-14s %s   次数 %.2f\n", name, join((@sprintf("%.3e", e) for e in errs), "  "),
+            log2(errs[end-1] / errs[end]))
+end

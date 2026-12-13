@@ -140,6 +140,19 @@ end
         @test maximum(abs, u[:, :, 2]) < 1e-12
     end
 
+    @testset "Kolmogorov flow with linear friction (brinkman)" begin
+        ## F_x = A sin(k y) - γ ρ u: steady state u_x = A / (ν k² + γ) sin(k y)
+        L, ν, γ, U = 32, 0.1, 0.002, 0.01
+        k = 2π / L
+        A = U * (ν * k^2 + γ)
+        sim = Simulation(D2Q9(), (4, L); T = Float64, collision = TRT(ν = ν), brinkman = γ,
+                         force = (i, j) -> (A * sin(k * (j - 1)), 0.0),
+                         velocity = (i, j) -> (U * sin(k * (j - 1)), 0.0))
+        step!(sim, 3000)
+        u = velocity(sim)
+        @test maximum(abs, u[1, :, 1] .- [U * sin(k * (j - 1)) for j in 1:L]) / U < 3e-3
+    end
+
     @testset "MPI decomposition (LocalExchange) $(nameof(typeof(streaming))) $form" for
         streaming in (TwoGrid(), EsotericPull()), form in (:array, :function)
 

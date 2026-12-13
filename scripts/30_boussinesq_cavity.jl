@@ -95,27 +95,30 @@ function cavity(Ra, H; Pr = 0.71, U0 = 0.1, T = Float64, maxsteps = 2_000_000, v
         abs(Nu[1] - Nu_old) < 1e-7 && break
         Nu_old = Nu[1]
     end
+    ## de Vahl Davis の表と同じく、u の最大は鉛直の中心線 x = 1/2 の上、v の最大は水平の中心線 y = 1/2 の
+    ## 上で取り、`κ/H` で無次元化する。中心線は節点 H/2 + 1 と H/2 + 2 の中間なので、2つの平均を取る
+    ## (節点の値の最大で、中心線に沿った補間はしない)
     u = velocity(sim)
-    umax = maximum(abs, u[:, :, 1]) * H / κ      # de Vahl Davis の無次元化(κ/H)
-    vmax = maximum(abs, u[:, :, 2]) * H / κ
+    c = H ÷ 2 + 1
+    umax = maximum(abs, (u[c, :, 1] .+ u[c+1, :, 1]) ./ 2) * H / κ
+    vmax = maximum(abs, (u[:, c, 2] .+ u[:, c+1, 2]) ./ 2) * H / κ
     return (; Nu_hot = Nu[1], Nu_cold = Nu[2], umax, vmax, steps = n, ν, κ)
 end
 
 # ## 結果
 #
-# de Vahl Davis の表の速度の最大値(無次元 `u H/κ`)は、記憶による、未照合の値として
-# Ra = 10⁴ で u_max ≈ 16.18、v_max ≈ 19.62、Ra = 10⁵ で u_max ≈ 34.73、v_max ≈ 68.59。
-# (ここでの最大は格子点の値の最大で、補間していない。)
+# de Vahl Davis の表の速度の最大値(無次元 `u H/κ`、中心線の上)は、記憶による、未照合の値として
+# Ra = 10³ で u_max ≈ 3.65、v_max ≈ 3.70、Ra = 10⁴ で 16.18、19.62、Ra = 10⁵ で 34.73、68.59。
 
 println("差温キャビティ(Pr = 0.71、D2Q9 TRT + D2Q5 TRT、Float64)")
 println("   Ra      H     Nu(高温)  Nu(低温)  u_max   v_max   steps    ν")
 results = Dict{Tuple{Float64,Int},Any}()
 for (Ra, Hs) in ((1e3, (32, 64)), (1e4, (32, 64, 128)), (1e5, (64, 128)))
     for H in Hs
-        r = cavity(Ra, H)
-        results[(Ra, H)] = r
-        @printf("  %.0e  %4d   %.4f    %.4f   %6.2f  %6.2f  %7d  %.4f\n", Ra, H, r.Nu_hot, r.Nu_cold,
-                r.umax, r.vmax, r.steps, r.ν)
+        res = cavity(Ra, H)
+        results[(Ra, H)] = res
+        @printf("  %.0e  %4d   %.4f    %.4f   %6.2f  %6.2f  %7d  %.4f\n", Ra, H, res.Nu_hot, res.Nu_cold,
+                res.umax, res.vmax, res.steps, res.ν)
     end
 end
 
@@ -123,3 +126,10 @@ end
 r32, r64, r128 = (results[(1e4, H)].Nu_hot for H in (32, 64, 128))
 @printf("\nRa = 1e4: Nu(32) - Nu(64) = %.2e, Nu(64) - Nu(128) = %.2e, 比 = %.2f, Richardson 外挿 = %.4f\n",
         r32 - r64, r64 - r128, (r32 - r64) / (r64 - r128), r128 + (r128 - r64) / 3)
+
+# 参照値との比較(最も細かい格子)
+for (Ra, H, dvd, hort) in ((1e4, 128, 2.243, 2.245), (1e5, 128, 4.519, 4.522))
+    Nu = results[(Ra, H)].Nu_hot
+    @printf("Ra = %.0e, H = %d: Nu = %.4f, de Vahl Davis との差 %+.2f%%, Hortmann et al. との差 %+.2f%%\n",
+            Ra, H, Nu, 100 * (Nu / dvd - 1), 100 * (Nu / hort - 1))
+end

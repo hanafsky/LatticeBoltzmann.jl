@@ -1,6 +1,6 @@
 ---
 name: latticeboltzmann-simulation-setup
-description: LatticeBoltzmann.jl で計算を組むときの選択と制約。格子(D2Q9 / D3Q19 / D3Q27 / D2Q5 / D3Q7)、衝突演算子(BGK / TRT / Regularized / Cumulant など、Smagorinsky / WALE)、streaming、壁と形状(shape、STL、build123d の read_geometry)、開境界(velocity_bc / density_bc、sponge_layer)、wall_force、ScalarField、PhaseField、気液二相流(TwoPhase、表面張力、密度比、two-phase flow)、随伴(adjoint_gradient / steady_adjoint、粘性・Smagorinsky 定数の同定 VelocityMisfit)、Brinkman 多孔度(brinkman)とトポロジー最適化(TopologyDesign / topology_optimize!)、形状最適化(FourierShape / ShapeDesign / wall_distance_gradient)、MPI での分割実行(DistributedSimulation、mpiexec、LocalExchange)、併用できない組み合わせ。Use when choosing lattice, collision operator, boundaries or coupled fields for a LatticeBoltzmann.jl Simulation, or splitting it across MPI ranks.
+description: LatticeBoltzmann.jl で計算を組むときの選択と制約。格子(D2Q9 / D3Q19 / D3Q27 / D2Q5 / D3Q7)、衝突演算子(BGK / TRT / Regularized / Cumulant など、Smagorinsky / WALE)、streaming、壁と形状(shape、STL、build123d の read_geometry)、開境界(velocity_bc / density_bc、sponge_layer)、wall_force、ScalarField、PhaseField、気液二相流(TwoPhase、表面張力、密度比、two-phase flow)、随伴(adjoint_gradient / steady_adjoint、粘性・Smagorinsky 定数の同定 VelocityMisfit)、per-node body force (force array, set_force!, buoyancy)、Brinkman 多孔度(brinkman)とトポロジー最適化(TopologyDesign / topology_optimize!)、形状最適化(FourierShape / ShapeDesign / wall_distance_gradient)、MPI での分割実行(DistributedSimulation、mpiexec、LocalExchange)、併用できない組み合わせ。Use when choosing lattice, collision operator, boundaries or coupled fields for a LatticeBoltzmann.jl Simulation, or splitting it across MPI ranks.
 metadata:
   compat: "LatticeBoltzmann 0.2"
 ---
@@ -70,6 +70,8 @@ metadata:
 | 組み合わせ | 可否 |
 |---|---|
 | 開境界(`velocity_bc` / `density_bc`)+ `force` | 不可 |
+| per-node `force` (array or function) + open boundaries (`velocity_bc` / `density_bc`) | 不可 |
+| `set_force!` with an array or function on a `Simulation` built with a uniform (tuple) `force` | 不可 |
 | 開境界に接する壁が動く(構築時、`set_wall_velocity!`) | 不可 |
 | 1つの節点に `velocity_bc` と `density_bc` の両方 | 不可 |
 | 動く壁 + 1 から離れた初期密度(`density`) | 可。ただし壁の補正は基準の密度 1 で行うので、密度 ρ0 の流体には速度が 1/ρ0 倍の壁として働く(references/boundaries.md) |
@@ -91,6 +93,7 @@ metadata:
 | 随伴 + `Smagorinsky`(`EnzymeVJP()` が既定、`using Enzyme` が要る。モデル定数 `C` についての勾配も返す) | 可 |
 | 随伴 + 開境界(`velocity_bc` / `density_bc`)、`brinkman`、補間 bounce-back(`shape`) | 可 |
 | 随伴 + 開境界 + 外力(`force` を差し替えた評価) | 不可 |
+| adjoint with a per-node `force`, or right after `set_force!` (before the next `step!`) | 不可 |
 | `steady_adjoint` + 速度境界にしかつながらない流体領域 | 不可 |
 | 随伴 + `checkpoints`(`:auto`・整数・`BinomialCheckpoints(s)`。長い展開・3D のメモリ対策) | 可。結果は全保存とビット一致(references/adjoint.md) |
 | 複数時刻の `VelocityMisfit(targets, times)` + `time = :mean`・`steady_adjoint`・`objective_value` | 不可 |
@@ -99,6 +102,7 @@ metadata:
 | `TwoPhase` と固体節点の壁(`solid`)、`gravity`、`force`、GPU | 可。壁は halfway、接触角 90°(references/two-phase.md) |
 | `DistributedSimulation` + `WALE`・メッシュと CAD の形状(`TriangleMesh`、`read_geometry`)・(MPI で)CPU 以外のバックエンド | 不可 |
 | `DistributedSimulation` + `EsotericPull`・動く壁・`sponge`・`force`・`Smagorinsky`・開境界・`brinkman`・SDF の `shape`(補間 bounce-back) | 可。場は単一領域とビット一致。`wall_force(dsim, body)` は和の順だけ違う(references/distributed.md) |
+| per-node `force` + every collision operator, turbulence models, `EsotericPull`, moving and interpolated walls, `sponge`, `brinkman`, `DistributedSimulation` (global indices), GPU | 可. A uniform force given as an array gives bit-identical results (references/coupled-fields.md) |
 
 ## 初期化
 

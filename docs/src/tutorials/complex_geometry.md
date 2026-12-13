@@ -24,8 +24,9 @@ and `notebooks/` folders of the repository.
 ## Resolution
 
 - Count nodes across the **smallest feature that matters for the flow**: a gap, a wire, the
-  body whose drag you want. In the tutorials, 10 nodes across a cylinder gave the drag
-  coefficient within about 2 % and 5 nodes were clearly too few
+  body whose drag you want. In the tutorials, with interpolated bounce-back, 10 nodes across
+  a cylinder gave the drag coefficient within 1.9 % of the reference (2D benchmark) or
+  within 0.8 % of a twice finer grid (CAD channel), and 5 nodes were clearly too few
   ([Cylinder in a channel](@ref), [From build123d to a flow simulation](@ref)).
 - A feature thinner than the spacing may disappear in the voxelization, or a narrow gap may
   close. Compare `count(issolid(sim))` with the volume you expect, and look at the `solid`

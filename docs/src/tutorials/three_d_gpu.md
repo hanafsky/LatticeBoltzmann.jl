@@ -78,7 +78,8 @@ difference shows when the grid is refined (`scripts/31_tutorial_figures.jl`):
 ![Error of K against the grid size, φ = 0.125](../assets/tutorials/sphere_convergence.svg)
 
 The error of interpolated bounce-back falls roughly with the square of the grid spacing,
-while the staircase keeps an error of 1–2 % that does not go away.
+while the error of the staircase stays between 1.5 and 2.5 % for this volume fraction and
+does not decrease steadily over the grids tested.
 
 ## Moving the computation to a GPU
 

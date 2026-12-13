@@ -86,7 +86,9 @@ F = wall_force(c.sim, c.body)
 ### Where the remaining error comes from
 
 The script `scripts/31_tutorial_figures.jl` repeats the computation for twenty flow-through
-times with different resolutions, wall treatments and inflow speeds:
+times with different resolutions, wall treatments and inflow speeds. It starts from a fluid
+at rest instead of the inflow profile, which changes only the transient: at `N = 10` the two drag
+coefficients differ by about 0.01 %.
 
 | `N` | wall | `umax` | ``\tau`` | ``C_D`` | ``C_L`` |
 |---|---|---|---|---|---|

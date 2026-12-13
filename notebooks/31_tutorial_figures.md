@@ -273,7 +273,7 @@ end
 cad_study (generic function with 1 method)
 ````
 
-Mid-plane speed of the finest run. Nodes `k` and `k + 1` straddle z = 0.1.
+Mid-plane speed of the run with h = 0.01. Nodes `k` and `k + 1` straddle z = 0.1.
 
 ````julia
 function cad_midplane_figure(r)
@@ -453,7 +453,8 @@ function sphere_array(L, φ; interpolated = true, T = Float64, backend = CPU(), 
         Unew = sum(view(velocity(sim), :, :, :, 1)) / L^3
         converged = abs(Unew - U) < tol * abs(Unew)
         U = Unew
-        (converged || sim.nsteps >= 200_000) && break
+        converged && break
+        sim.nsteps >= 200_000 && error("not converged after $(sim.nsteps) steps")
     end
     return (; K = g * L^3 / (6π * ν * a * U), a, nsteps = sim.nsteps)
 end
@@ -481,8 +482,9 @@ function sphere_figure(results)
              [(; series = [(; x = Ls, y = err(false), colour = "#c2541b", label = "halfway bounce-back", marker = true),
                            (; x = Ls, y = err(true), colour = "#1f5fa8", label = "interpolated bounce-back", marker = true),
                            (; x = Ls, y = 3 .* (16 ./ Ls) .^ 2, colour = "#777", label = "slope −2", dash = true)],
-               ylabel = "|K / K_ref − 1| (%)", ylim = (0.1, 5.0), ylog = true,
-               yticks = [(0.1, "0.1"), (0.2, "0.2"), (0.5, "0.5"), (1.0, "1"), (2.0, "2"), (5.0, "5")])];
+               ylabel = "|K / K_ref − 1| (%)", ylim = (0.1, 20.0), ylog = true,
+               yticks = [(0.1, "0.1"), (0.2, "0.2"), (0.5, "0.5"), (1.0, "1"), (2.0, "2"), (5.0, "5"),
+                         (10.0, "10")])];
              xlabel = "cells per side L (φ = 0.125, sphere diameter ≈ 0.62 L)", xlim = (14, 54), xlog = true,
              xticks = [(L, string(L)) for L in Ls], width = 520, panel_height = 240)
 end
@@ -501,8 +503,10 @@ function make_all()
     mkpath(dirname(figure_path("x")))
     cad = cad_study()
     cad_midplane_figure(cad[(0.01, true)])
-    @printf("MLUPS for h = 0.01 (D3Q19, Float32, interpolated): CPU (%d threads) %.0f, GPU %.0f\n",
-            Threads.nthreads(), mlups(0.01, CPU()), mlups(0.01, gpu_backend(); nsteps = 5000))
+    # without a GPU, `gpu_backend()` is the CPU again, and the label says so
+    @printf("MLUPS for h = 0.01 (D3Q19, Float32, interpolated): CPU (%d threads) %.0f, %s %.0f\n",
+            Threads.nthreads(), mlups(0.01, CPU()), gpu_backend() isa CPU ? "CPU" : "GPU",
+            mlups(0.01, gpu_backend(); nsteps = 5000))
     steady = cylinder_steady_study()
     cylinder_speed_figure(steady[(20, true, 0.06)])
     shedding = shedding_study()

@@ -288,8 +288,10 @@ the name; otherwise write `--region left:inlet=xmin`.
 **Open boundaries.** [`region_nodes`](@ref) needs a planar region whose normal is along a
 coordinate axis. The open-boundary nodes must form a flat layer with exactly one ordinary
 fluid neighbour along the axis (the inward direction), and nothing fluid outside it;
-otherwise `Simulation` throws an `ArgumentError` that names the offending node. Placing the
-inlets and outlets on the sides of the bounding box, as above, satisfies this automatically.
+otherwise `Simulation` throws an `ArgumentError` that names the offending node. In this example
+the inlet and the outlet cover whole sides of the bounding box with straight channel behind
+them, which satisfies these rules. A partial opening in a side, or an obstacle right behind
+the boundary, may not; check the placement when you build your own geometry.
 Open boundaries also have stability limits; see
 [Complex geometries: troubleshooting](@ref).
 
@@ -304,8 +306,9 @@ The fixture used here has 1e-3, which is 0.1 of the spacing for `h = 0.01` and 0
 tolerance.
 
 **Resolution.** Choose the spacing from the smallest feature that matters for the flow (here
-the cylinder). In this tutorial and in the [Cylinder in a channel](@ref) benchmark, 10 nodes
-across the cylinder give the drag coefficient within about 2 %, and 5 nodes are clearly not
+the cylinder). With interpolated bounce-back and 10 nodes across the cylinder, the steady
+benchmark of [Cylinder in a channel](@ref) is within 1.9 % of its reference value, and the
+drag in this tutorial within 0.8 % of the result with 20 nodes; 5 nodes are clearly not
 enough. Then check the relaxation time and the Mach number
 as in section 5; the [Complex geometries: troubleshooting](@ref) page lists what to look at
 when the simulation diverges.

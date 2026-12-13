@@ -73,7 +73,7 @@ g = wall_distance_gradient(design, p, sim, r.wall_distance_field)
 - The route B optimization stopped at the shape constraint `Σ|a_k| ≤ 0.8`. The shape has small bumps on top and bottom. Its physical meaning has not been checked.
 - Open-boundary flow leaves a period-2 component near the density outflow (eigenvalue about -1 + 1e-8, #79).
   - Since #79, `steady_state!` removes it by averaging two consecutive steps (scripts/42_steady_open_boundary.jl).
-    scripts/22_shape_optimization.jl did the same in its own `steady!`, so its results are unchanged.
+    scripts/22_shape_optimization.jl already did the same in a helper function, so its results are unchanged.
   - The floor of the route A steady gradient check (about 1e-6) is not caused by this component.
 - No comparison with known optimal shapes. The minimum-drag shape in Stokes flow is, in 3D, tangent to a cone with a 120° apex angle at the tips
   (Pironneau 1973, checked in the original), and in 2D has an interior angle of 102.5° at both front and rear tips (Richardson 1995, checked in secondary sources).

@@ -119,6 +119,59 @@ end
         @test dρ < RTOL
     end
 
+    @testset "per-node force $(nameof(typeof(lat))) $(nameof(typeof(streaming)))" for lat in (D2Q9(), D3Q19()),
+        streaming in (TwoGrid(), EsotericPull())
+
+        ## A force that varies across the channel and along it, then replaced with set_force!
+        D, n = spacedim(lat), 14
+        dims = (16, ntuple(_ -> 4, D - 2)..., n)
+        Ffun = (I...) -> ntuple(d -> d == 1 ? 1.0f-5 * (1 + sinpi(I[1] / 8)) : d == D ? 2.0f-6 * cospi(I[end] / 7) : 0.0f0, D)
+        F2 =[d == 1 ? -5.0f-6 * cospi(Tuple(J)[D] / 7) : 0.0f0 for J in CartesianIndices(dims), d in 1:D]
+        kw = (; nsteps = 600, collision = TRT(ν = 0.1), streaming, force = Ffun,
+              solid = (I...) -> I[end] == 1 || I[end] == n)
+        cpu, gpu = both(lat, dims; kw...)
+        @test gpu.force isa LatticeBoltzmann.NodeForce && !(gpu.force.F isa Array)
+        du, dρ = compare(cpu, gpu)
+        @test du < RTOL
+        @test dρ < RTOL
+        ## Host array (transferred) on the CPU run, device array (copied on the device) on the GPU run
+        u0 = velocity(gpu)
+        set_force!(cpu, F2)
+        Fdev = similar(gpu.u)
+        copyto!(Fdev, F2)
+        Fdev0 = copy(Fdev)
+        set_force!(gpu, Fdev)
+        @test velocity(gpu) == u0
+        for _ in 1:2
+            step!(cpu, 151)
+            step!(gpu, 151)
+            du, dρ = compare(cpu, gpu)
+            @test du < RTOL
+            @test dρ < RTOL
+        end
+        ## A force updated on the device every step, without reading anything back in between
+        for n in 1:60
+            s = Float32(cospi(n / 30))
+            Fdev .= s .* Fdev0
+            set_force!(gpu, Fdev)
+            step!(gpu)
+            set_force!(cpu, s .* F2)
+            step!(cpu)
+        end
+        du, dρ = compare(cpu, gpu)
+        @test du < RTOL
+        @test dρ < RTOL
+        ## A uniform force as an array matches the uniform force on the GPU too
+        uni = ntuple(d -> d == 1 ? 1.0f-5 : 0.0f0, D)
+        Fu = similar(gpu.u)
+        copyto!(Fu, [uni[d] for _ in CartesianIndices(dims), d in 1:D])
+        ref = step!(Simulation(lat, dims; T = Float32, backend = GPU, collision = TRT(ν = 0.1), streaming,
+                               force = uni, solid = (I...) -> I[end] == 1 || I[end] == n), 50)
+        arr = step!(Simulation(lat, dims; T = Float32, backend = GPU, collision = TRT(ν = 0.1), streaming,
+                               force = Array(Fu), solid = (I...) -> I[end] == 1 || I[end] == n), 50)
+        @test velocity(arr) == velocity(ref)
+    end
+
     @testset "Taylor-Green $(nameof(typeof(op)))" for op in (BGK(ν = 0.05), TRT(ν = 0.05))
         ## 壁のない周期領域で、一様でない初期場から
         N, u0 = 64, 0.02

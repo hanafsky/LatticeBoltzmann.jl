@@ -22,9 +22,8 @@ cell_center(j, n, L = 2π) = (j - 1 // 2) * L / n
 
 Kolmogorov-flow body force `g_x = amplitude ⋅ sin(k y_j)`, `g_y = 0` on an `n × n` periodic domain, as an
 `(n, n, 2)` array (`y_j` is the cell centre, with domain length `2π`). `amplitude` is in lattice units
-(force per unit density per step). The array has the layout of a per-node force (`(dims..., D)`); passing it
-as the `force` of `Simulation` needs per-node forces (issue #101). The current `Simulation` takes only a
-uniform force.
+(force per unit density per step). The array has the layout of a per-node force (`(dims..., D)`), so it
+can be passed as the `force` of `Simulation` or to `set_force!`.
 """
 function kolmogorov_force(n::Integer; k::Integer = 4, amplitude::Real, T::Type{<:AbstractFloat} = Float64)
     g = zeros(T, n, n, 2)

@@ -84,7 +84,7 @@ sim = Simulation(D3Q19(), size(grid); collision = TRT(ν = 0.04), solid,
 
 - 境界の節点は平らな面に並べる。軸方向の隣に、ただの流体節点がちょうど1つ(それが内向き)。
 - 面の外側が流体であってはならない。流入と流出を両端に置けば、端の周期は断ち切られる。
-- 外力 `force` と併用できない。境界に接する壁は静止させる。
+- 外力 `force` と併用できない(a per-node force is rejected even if it is zero)。境界に接する壁は静止させる。
 - 1つの節点に両方を指定しない。壁の節点(`solid`)を境界から除く: `i == 1 && !wall(i, j)`。
 
 ### 安定限界(格子 Reynolds 数 `U/ν`)

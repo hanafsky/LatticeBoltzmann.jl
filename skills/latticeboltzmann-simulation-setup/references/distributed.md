@@ -74,6 +74,8 @@ F = wall_force(dsim, (i, j) -> 14 <= i <= 28 && !wall(i, j))   # すべてのラ
 - `local_field(velocity, dsim)`: このランクの内部(halo を除く)だけ。全体の添字での範囲は
   `dsim.decomposition` の `lo` と `n`。大きな計算ではこちらでランクごとに書き出す。
 - `set_wall_velocity!(dsim, f)`: 壁の速度の入れ直し(`f` は全体の添字で呼ばれる)。すべてのランクで呼ぶ。
+- `set_force!(dsim, F)`: replace the body force. A per-node force (at construction or here) is a function of
+  the global indices or an array of the global shape `(dims..., D)`. Call it on every rank.
 - `set_inverse_permeability!(dsim, α)`: 逆透過率の入れ直し(数、全体の添字の関数、全体の寸法の配列)。
   すべてのランクで呼ぶ。範囲外の値があれば、どのランクも書き換えずに例外になる。
 - `wall_force(dsim, body)`: 物体にかかる力。`body` は全体の寸法の `Bool` 配列か全体の添字の関数。
@@ -90,7 +92,7 @@ F = wall_force(dsim, (i, j) -> 14 <= i <= 28 && !wall(i, j))   # すべてのラ
 
 ## 使えるもの、使えないもの
 
-使える: `TwoGrid()` と `EsotericPull()`、静止壁と動く壁(halfway bounce-back)、一様な `force`、
+使える: `TwoGrid()` と `EsotericPull()`、静止壁と動く壁(halfway bounce-back)、一様な `force` と per-node `force`(global indices)、
 `sponge`、開境界(`velocity_bc` / `density_bc`)、`brinkman`、SDF の形状(`Sphere`、`Box`、`Cylinder`
 などとその合成)と補間 bounce-back、`wall_force`、`BGK`・`TRT`・`Regularized`・`RecursiveRegularized`・
 `CentralMoment`・`Cumulant`、`Smagorinsky`、CPU。場はどれも単一領域とビット一致する(2D と 3D、

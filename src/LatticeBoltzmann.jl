@@ -15,7 +15,7 @@ const KA = KernelAbstractions
 
 export D2Q9, D3Q19, D3Q27, D2Q5, D3Q7, velocities, weights, opposite, nq, spacedim
 export BGK, TRT, Regularized, RecursiveRegularized, CentralMoment, Cumulant, viscosity
-export Simulation, step!, macroscopic!, density, velocity, issolid, wall_force, set_wall_velocity!
+export Simulation, step!, macroscopic!, density, velocity, issolid, wall_force, set_wall_velocity!, set_force!
 export sponge_layer, distribution, set_distribution!
 export kolmogorov_force, cell_center, block_average, coarse_grain, fourier_resample
 export vorticity, vorticity_correlation, decorrelation_time, energy_spectrum, random_velocity_field
@@ -41,9 +41,11 @@ export DensityFilter, filter_density, filter_density_transpose
 export TopologyDesign, filtered_density, physical_density, design_gradient
 export volume_fraction, volume_gradient
 export MMA, mma_update!, steady_state!, topology_optimize!
+export UnitConverter, to_lattice, to_physical, scalar_parameters
 
 include("lattices.jl")
 include("collision.jl")
+include("units.jl")
 include("moments.jl")
 include("cumulant.jl")
 include("sponge.jl")

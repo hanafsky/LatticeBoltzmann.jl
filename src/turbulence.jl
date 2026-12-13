@@ -312,7 +312,7 @@ attach_fields(lv::LocalViscosity{<:WALE}, flags, u) = LocalViscosity(attach_fiel
 @inline before_step!(::Union{WALE,LocalViscosity{<:WALE}}, sim, step) = refresh_velocity!(sim, step)
 
 function refresh_velocity!(sim::Simulation{D,Q,T,L,C,TwoGrid}, step::Int) where {D,Q,T,L,C}
-    macroscopic_kernel!(sim.backend)(sim.ρ, sim.u, sim.f, sim.flags, sim.lattice, sim.force;
+    macroscopic_kernel!(sim.backend)(sim.ρ, sim.u, sim.f, sim.flags, sim.lattice, _macroscopic_force(sim);
                                      ndrange = size(sim.flags))
     return nothing
 end
@@ -321,9 +321,9 @@ function refresh_velocity!(sim::Simulation{D,Q,T,L,C,EsotericPull}, step::Int) w
     kernel! = esoteric_macroscopic_kernel!(sim.backend)
     nd = size(sim.flags)
     if isodd(step)
-        kernel!(sim.ρ, sim.u, sim.f, sim.flags, sim.lattice, sim.force, Val(true); ndrange = nd)
+        kernel!(sim.ρ, sim.u, sim.f, sim.flags, sim.lattice, _macroscopic_force(sim), Val(true); ndrange = nd)
     else
-        kernel!(sim.ρ, sim.u, sim.f, sim.flags, sim.lattice, sim.force, Val(false); ndrange = nd)
+        kernel!(sim.ρ, sim.u, sim.f, sim.flags, sim.lattice, _macroscopic_force(sim), Val(false); ndrange = nd)
     end
     return nothing
 end
@@ -358,17 +358,20 @@ function _eddy_viscosity(::Smagorinsky, sim::Simulation{D,Q,T}, flags::Array{UIn
                          u::Array{T}) where {D,Q,T}
     incoming = _incoming(sim, Array(sim.f), flags, u, Array(sim.qw))
     op = Adapt.adapt(Array, sim.collision)
-    return _smagorinsky_field(op, incoming, flags, Array(sim.ρ), u, sim.lattice, sim.force)
+    ## The eddy viscosity of the next step: the force of the next step (`sim.force`), on the host
+    return _smagorinsky_field(op, incoming, flags, Array(sim.ρ), u, sim.lattice, _host_copy(sim.force))
 end
 
 function _smagorinsky_field(op, incoming::F, flags::Array{UInt8,D}, ρ::Array{T,D}, u::Array{T},
-                            lat::AbstractLattice{D,Q}, force::SVector{D,T}) where {F,D,Q,T}
+                            lat::AbstractLattice{D,Q},
+                            force::Union{SVector{D,T},NodeForce{D,T}}) where {F,D,Q,T}
     νt = zeros(T, size(flags))
     for I in CartesianIndices(flags)
         t = flags[I]
         t == SOLID && continue
-        fl, δρ, v = node_state(incoming(I), t, ρ, u, lat, force, I)
-        νt[I] = eddy_viscosity(local_collision(op, I), fl, δρ, v, lat, force)
+        FI = node_force(force, I)
+        fl, δρ, v = node_state(incoming(I), t, ρ, u, lat, FI, I)
+        νt[I] = eddy_viscosity(local_collision(op, I), fl, δρ, v, lat, FI)
     end
     return νt
 end

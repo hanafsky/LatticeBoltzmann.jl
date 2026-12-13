@@ -1,7 +1,8 @@
 # スカラー場と phase field
 
 どちらも流体とは別の分布で、与えられた速度場に運ばれる(一方向の連成)。流体への反作用
-(浮力、表面張力、密度差)は無い。表面張力と密度差が流体に効く気液二相流は `TwoPhase`
+(浮力、表面張力、密度差)は自動では入らない。Buoyancy can be fed back by hand through a per-node
+force (see "Buoyancy" below).表面張力と密度差が流体に効く気液二相流は `TwoPhase`
 ([two-phase.md](two-phase.md))。
 
 ## 共通の使い方
@@ -40,6 +41,39 @@ end
   TRT(`Λ = 1/6` から `1/4`)、壁のない一様流中の移流拡散では BGK の誤差が小さかった(notebooks/12)。
 - 平衡分布が速度について線形なので、流れ方向の拡散係数が `κ (1 - u²/c_s²)` になる(`u = 0.1` で D2Q5 は約3%、D3Q7 は約4%小さい)。
 - `reference`: `φ` が `φ₀` のまわりで小さく変動する単精度の計算で桁落ちを防ぐ基準値。
+
+## Buoyancy and other per-node forces
+
+`Simulation(...; force = F)` takes a per-node force: an array of shape `(dims..., D)` or a function of
+the indices returning a tuple (`nothing` means zero). It enters through Guo's forcing term, like the
+uniform force, and `velocity(sim)` includes the half-step shift `F/(2ρ)` with the force of each node. `set_force!(sim, F)`
+replaces it between steps (array, function, or a tuple for the same force everywhere). The kind of
+force is fixed at construction: start from `zeros(dims..., D)` if the force will vary later.
+
+```julia
+H = 64; N = H + 2; Pr = 0.71; Ra = 1e4
+ν = 0.1 * H * sqrt(Pr / Ra); κ = ν / Pr; gβ = Ra * ν * κ / H^3   # ΔT = 1, U0 = sqrt(gβΔT H) = 0.1
+wall(i, j) = i == 1 || i == N || j == 1 || j == N
+F = zeros(Float64, N, N, 2)
+sim = Simulation(D2Q9(), (N, N); T = Float64, collision = TRT(ν = ν), solid = wall, force = F)
+field = ScalarField(sim; κ, initial = (i, j) -> 1 - (i - 1.5) / H, reference = 0.5)
+for n in 1:1000
+    F[:, :, 2] = map(θ -> gβ * (θ - 0.5), scalar(field))   # Boussinesq: F_y = g β (T - T_m)
+    set_force!(sim, F)
+    step!(sim)
+    step!(field, sim)
+end
+```
+
+- `velocity(sim)` right after `set_force!` still uses the force of the last step (the new one takes
+  effect at the next `step!`).
+- On a GPU, pass a device array of the simulation's own type (`similar(sim.u)`); it is copied on the
+  device. Host arrays and functions are transferred.
+- `ScalarField` walls are adiabatic only (no fixed-temperature wall). `scripts/30_boussinesq_cavity.jl`
+  imposes the wall temperatures of the de Vahl Davis cavity by editing the distributions next to the
+  walls (anti-bounce-back) and reproduces Nu = 2.245 (Ra = 1e4) and 4.525 (Ra = 1e5) at H = 128.
+- Not with open boundaries or the adjoint. A linear friction `-γ ρ u` is `brinkman = γ` (`0 ≤ γ < 2`).
+- Validation (Kolmogorov flow, second order; bitwise checks): `scripts/29_force_field_validation.jl`.
 
 ## PhaseField(界面の輸送、conservative Allen-Cahn)
 

@@ -29,8 +29,8 @@ mpiexec -n 4 julia -t 1 --project poiseuille_mpi.jl
 
 The distributed flow fields match those of a single `Simulation` bit for bit; the force
 on a body (`wall_force`) is summed over the ranks and can differ by rounding errors.
-Open boundaries, sponge layers, porosity, Smagorinsky and interpolated bounce-back on
-signed-distance shapes are supported. Not supported yet: GPU backends, WALE, and
+Open boundaries, sponge layers, porosity, Smagorinsky, per-node body forces (given with
+global indices) and interpolated bounce-back on signed-distance shapes are supported. Not supported yet: GPU backends, WALE, and
 triangle-mesh or CAD shapes.
 
 ```@autodocs

@@ -185,6 +185,56 @@ const NODE_UPDATE_CASES = [
         end
     end
 
+    @testset "JET: node update with a per-node force $(nameof(typeof(lat))) $(nameof(typeof(op))) $T" for
+        (lat, op) in NODE_UPDATE_CASES, T in (Float32, Float64)
+
+        D, Q = spacedim(lat), nq(lat)
+        dims = ntuple(_ -> 4, D)
+        f = rand(T, dims..., Q) ./ 10
+        fnew = similar(f)
+        flags = zeros(UInt8, dims)
+        flags[1] = 0x01
+        u, ρ = zeros(T, dims..., D), ones(T, dims)
+        F = LatticeBoltzmann.NodeForce{D,T}(rand(T, dims..., D) ./ 100)
+        opT = with_precision(T, op)
+        I = CartesianIndex(ntuple(_ -> 2, D))
+        @test_opt LatticeBoltzmann.node_force(F, I)
+        @test LatticeBoltzmann.node_force(F, I) isa SVector{D,T}
+        for walls in (StaticWalls(), MovingWalls())
+            @test_opt stream_collide!(fnew, f, flags, ρ, u, lat, opT, F, walls, I)
+            @test_call stream_collide!(fnew, f, flags, ρ, u, lat, opT, F, walls, I)
+            stream_collide!(fnew, f, flags, ρ, u, lat, opT, F, walls, I)
+            @test (@allocated stream_collide!(fnew, f, flags, ρ, u, lat, opT, F, walls, I)) == 0
+            for par in (Val(false), Val(true))
+                @test_opt esoteric_step!(f, flags, ρ, u, lat, opT, F, walls, I, par)
+                esoteric_step!(f, flags, ρ, u, lat, opT, F, walls, I, par)
+                @test (@allocated esoteric_step!(f, flags, ρ, u, lat, opT, F, walls, I, par)) == 0
+            end
+        end
+        @test_opt LatticeBoltzmann.macroscopic!(ρ, u, f, flags, lat, F, I)
+        LatticeBoltzmann.macroscopic!(ρ, u, f, flags, lat, F, I)
+        @test (@allocated LatticeBoltzmann.macroscopic!(ρ, u, f, flags, lat, F, I)) == 0
+    end
+
+    @testset "allocations of step! and set_force! with a per-node force" begin
+        allocated(sim, n) = (step!(sim, n); @allocated step!(sim, n))
+        for lat in (D2Q9(), D3Q19()), T in (Float32, Float64), streaming in (TwoGrid(), EsotericPull())
+            D = spacedim(lat)
+            dims = ntuple(_ -> 8, D)
+            F = zeros(T, dims..., D)
+            F[ntuple(_ -> Colon(), D)..., 1] .= T(1e-5)
+            sim = Simulation(lat, dims; collision = TRT(ν = 0.1), T, streaming, force = F,
+                             solid = (J...) -> J[end] == 1 || J[end] == 8)
+            allocated(sim, 9)
+            @test allocated(sim, 9) == 0
+            ## An array of the simulation's own type is copied without allocating
+            set_force!(sim, F)
+            @test (@allocated set_force!(sim, F)) == 0
+            macroscopic!(sim)
+            @test (@allocated macroscopic!(sim)) < 2000
+        end
+    end
+
     @testset "多孔度つきの step! と随伴のアロケーション" begin
         allocated(sim, n) = (step!(sim, n); @allocated step!(sim, n))
         adjoint_allocated(ws, f) = (adjoint_step!(ws, f); @allocated adjoint_step!(ws, f))

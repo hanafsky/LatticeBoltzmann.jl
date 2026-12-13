@@ -1,6 +1,6 @@
 ---
 name: latticeboltzmann-quickstart
-description: LatticeBoltzmann.jl(格子ボルツマン法、LBM)で流れの計算を初めて書くときの入門。Simulation の組み立て、step!、velocity / density、write_vti、格子単位(ν と τ、Re、Mach 数)、CPU と GPU(Metal / CUDA)の切り替え。Use when writing a first lattice Boltzmann simulation with LatticeBoltzmann.jl.
+description: LatticeBoltzmann.jl(格子ボルツマン法、LBM)で流れの計算を初めて書くときの入門。Simulation の組み立て、step!、velocity / density、write_vti、格子単位(ν と τ、Re、Mach 数)、物理単位との換算(UnitConverter、to_lattice / to_physical)、CPU と GPU(Metal / CUDA)の切り替え。Use when writing a first lattice Boltzmann simulation with LatticeBoltzmann.jl.
 metadata:
   compat: "LatticeBoltzmann 0.2"
 ---
@@ -55,7 +55,7 @@ u = velocity(sim)   # 大きさ (nx, ny, 2) の Array。固体節点には壁の
 | `collision` | 必須 | `BGK(ν = …)`、`TRT(ν = …)` など。`τ = …` でも指定できる(`τ = 3ν + 1/2`) |
 | `T` | `Float32` | 計算の精度。解析解との比較や検証は `T = Float64` |
 | `backend` | `CPU()` | `MetalBackend()`、`CUDABackend()` |
-| `force` | ゼロ | 一様な体積力(長さ `D` のタプル) |
+| `force` | zero | Body force. A tuple of length `D` is uniform; an array `(dims..., D)` or a function of the indices returning a tuple is per node. Change it between steps with `set_force!(sim, F)` |
 | `solid` | なし | 固体節点。`Bool` 配列か、添字 `(i, j[, k])` を受けて `Bool` を返す関数 |
 | `wall_velocity` | 静止 | 固体節点の壁の速度。添字を受けて速度のタプルを返す関数 |
 | `velocity`, `density` | 静止、1 | 初期場。添字を受ける関数(`density` は数でもよい) |
@@ -99,6 +99,27 @@ write_pvd("out/series.pvd", files, times)
    衝突演算子を替える(`latticeboltzmann-simulation-setup`)。
 
 例: Re = 20、直径 `L = 10`、平均流速 `U = 0.04` → `ν = 0.02`、`τ = 0.56`。
+
+### From physical units (`UnitConverter`)
+
+`UnitConverter` does the steps above from SI inputs. Give the characteristic length, velocity,
+kinematic viscosity, density and the cells per length, plus exactly one of `u_lattice` (or `Ma`;
+acoustic scaling) and `τ` (diffusive scaling). It warns when `u_lattice > 0.1` or `τ < 0.51`.
+
+```julia
+# water past a 1 cm cylinder at 1 cm/s (Re = 100), 20 cells across the diameter
+uc = UnitConverter(D2Q9(); L = 0.01, U = 0.01, ν = 1.0e-6, ρ = 1000.0, N = 20, u_lattice = 0.05)
+uc.Δx, uc.Δt, uc.τ, uc.Re                         # 5e-4 m, 2.5e-3 s, 0.53, 100
+sim = Simulation(D2Q9(), (400, 100); collision = TRT(ν = viscosity(uc)))
+nsteps = round(Int, to_lattice(uc, :time, 10.0))  # steps for 10 s
+u = to_physical(uc, :velocity, velocity(sim))     # m/s
+p = to_physical(uc, :pressure, (density(sim) .- 1) ./ 3)   # gauge pressure, Pa
+```
+
+- `:force` converts `wall_force` (N in 3D, N per metre of depth in 2D); the `force` keyword of
+  `Simulation` is a `:force_density` (N/m³). The other kinds are listed in `?to_physical`.
+- `scalar_parameters(uc, κ)` gives the lattice `κ` of a `ScalarField` and `Pe`, `Sc`.
+- Inputs are plain numbers in SI units (no Unitful.jl quantities yet).
 
 ## バックエンドと精度
 

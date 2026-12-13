@@ -5,15 +5,15 @@
 `test/data/kolmogorov_tiny.{bin,json}` に置いている。読み書き・粗視化・評価指標の関数は
 `src/reference.jl`(`read_fields`、`coarse_grain`、`vorticity_correlation`、`energy_spectrum` など)。
 
-生成と解析のスクリプト(`scripts/32_reference_data.jl`、ノート `notebooks/32_reference_data.md`)は、
-場所ごとの外力の配列(issue #101、`Simulation(...; force = 配列)`)が main に入ってから加える。
-強制 Kolmogorov 流れの外力 `sin(k y) x̂` は場所によるので、一様な外力しか受けない今の main では
-生成できない。線形の摩擦 `-γ ρ u` は既存の Brinkman 多孔度(`brinkman = γ`、一様な数)で表す。
+生成と解析のスクリプト(`scripts/32_reference_data.jl`、ノート `notebooks/32_reference_data.md`)は
+別の PR で加える。強制 Kolmogorov 流れの外力 `sin(k y) x̂` は場所ごとの外力の配列
+(`Simulation(...; force = 配列)`、issue #101)で、線形の摩擦 `-γ ρ u` は Brinkman 多孔度
+(`brinkman = γ`、一様な数)で与える。
 
 ## 再生成
 
 ```julia
-# リポジトリのルートで、scripts 環境の Julia から(#101 のマージ後)
+# リポジトリのルートで、scripts 環境の Julia から(スクリプトは後続の PR で加える)
 include("scripts/32_reference_data.jl")
 ```
 
@@ -95,7 +95,6 @@ data/kolmogorov/
 方法(速度の相対誤差が 1 ステップ後に 1.1e-2、平衡分布だけでは 3.0e-2)。細かい格子の応力を粗視化して
 非平衡部分を作るとさらに小さい(6.1e-3)が、その応力はデータセットに入れていない。
 
-次の例は #101 の外力の配列を使う(main にはまだない)。
 
 ```julia
 using LatticeBoltzmann

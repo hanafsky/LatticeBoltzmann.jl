@@ -17,8 +17,8 @@ already gets right untouched:
   density and fixed scales;
 - its outputs are mapped into a fixed interval inside `(0, 2)` (default `(0.05, 1.95)`), so
   the rates stay bounded whatever the weights;
-- with a zero last layer the rates are exactly 1, and the operator reproduces `Cumulant`
-  bit for bit, so training starts from the baseline.
+- with a zero last layer and bounds symmetric about 1 (the default), the rates are exactly 1
+  and the operator reproduces `Cumulant` bit for bit, so training starts from the baseline.
 
 The operator works on `D2Q9` only.
 
@@ -62,8 +62,10 @@ This works because [`relaxation_rates`](@ref) of a `LearnedCumulant` lists the s
 rates followed by every weight of the network: the adjoint accumulates the sensitivity of each
 node collision to each weight, and their sum over nodes and steps is the gradient. The cost of
 one gradient is one forward and one backward sweep, independently of the number of weights
-(finite differences would need two forward runs per weight). The adjoint runs on the CPU only,
-so training is done on the CPU; the trained operator runs on any backend.
+(finite differences would need two forward runs per weight). The adjoint stores the per-node
+sensitivities of every rate, so its memory grows with the number of nodes times the number of
+weights (132 values per node for a 4-8-8-2 network). The adjoint runs on the CPU only, so
+training is done on the CPU; the trained operator runs on any backend.
 
 The adjoint supports what the forced Kolmogorov flow of the reference data
 ([`kolmogorov_force`](@ref), a linear drag through `brinkman`) needs: a per-node force, and a
@@ -74,6 +76,43 @@ part of the package. A complete example, with the reference data of issue #54, t
 the input scales, a finite-difference check of the gradient, the training and the evaluation
 against the constant-rate `Cumulant`, is `scripts/38_learned_closure.jl` (notebook
 `notebooks/38_learned_closure.md`).
+
+## Results on the forced Kolmogorov flow
+
+A small experiment (`scripts/38_learned_closure.jl`): a 4-8-8-2 network (130 weights), the
+64² coarse-grained data of issue #54, rollouts of 32 and then 64 coarse steps, 120 Adam updates
+of 4 samples each (about one minute on the CPU per training run). The score is the time at
+which the vorticity correlation with the coarse-grained reference drops below 0.95, on two test
+trajectories × three start times, rolled out in single precision (median and range):
+
+| Collision                                                  | Test             | Validation       |
+|:-----------------------------------------------------------|:-----------------|:-----------------|
+| `Cumulant` (`ωh = 1`)                                      | 3.04 (2.80–3.33) | 3.56 (2.64–4.15) |
+| network, learning rate `1e-3` (the first run)              | 3.34 (3.05–3.68) | 3.86 (2.83–4.49) |
+| constant `ω₃`, `ω₄` (only the two output biases trained)   | 3.90 (3.52–4.24) | 4.46 (3.64–5.31) |
+| network, learning rate chosen on validation (`3e-2`)       | 3.91 (3.52–4.24) | 4.49 (3.64–5.37) |
+
+- The adjoint gradient agrees with central differences to a relative error of 5e-10. One
+  gradient (64², 32 steps) takes 0.08 s after compilation, against 0.02 s for the forward run.
+- The gain comes from the **constant** rates, not from varying them per node. With the
+  learning rate chosen on the validation loss for both, the network converges to uniform rates
+  (`ω₃ ≈ 0.051`, `ω₄ ≈ 1.945` at every node; the pre-activations are uniform too) that sit at
+  the edges of the default interval `(0.05, 1.95)`, and it scores the same as the constant-rate
+  ablation. Within these bounds no benefit of per-node rates was found; at the edges the `tanh`
+  saturates, which also leaves little gradient to learn per-node variation.
+- With those rates the tail of the energy spectrum is much closer to the reference (ratio to
+  the reference at `k = 24`: 0.12 → 0.82; at `k = 31`: 0.02 → 0.46). No run diverged over the
+  records (about 5000 coarse steps). The rate `ω₃ → 0` keeps the third-order cumulants instead
+  of discarding them every step.
+- Caveats: one flow at one Reynolds number; both learning rates were selected at the top of
+  the tried range and the validation loss was still decreasing at the last update; the test set
+  was first looked at with the learning rate `1e-3`, before the learning rates were selected on
+  validation. The behaviour with wider bounds (stability included) and on other flows is left
+  for the validation of issue #56.
+
+On a GPU (Metal, single precision), the learned operator agrees with the CPU to a relative
+velocity difference of 5e-7 after 160 steps, and costs about 2.5× the `Cumulant` step at 64²
+(0.033 ms against 0.013 ms; a grid this small is not representative of GPU throughput).
 
 ## Reference
 

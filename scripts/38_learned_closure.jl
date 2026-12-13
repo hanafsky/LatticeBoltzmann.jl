@@ -15,7 +15,7 @@
 # **再生成**: `include("scripts/38_learned_closure.jl")`(`scripts` 環境)。参照データは `scripts/36` が作る
 # `data/kolmogorov/`(または環境変数 `LBM_REFERENCE_DIR` の場所)の `train`、`val`、`test` を使う。学習の結果は
 # 出力先の `cache/` に置き、2回目からは読み直す(学習を変えたら `cache/learned_*.jls` を消す)。
-# 学習は CPU で数十分、評価は数分(下の「計測」)。
+# 学習 1 回(120 反復)は CPU で約 1 分、学習率を変えた 8 回と評価を合わせて約 10 分(CPU 4 スレッドで計った目安)。
 
 using LatticeBoltzmann
 using LatticeBoltzmann: SVector
@@ -248,10 +248,10 @@ println()
 # ## 4. 学習
 #
 # 学習用の 8 本から、開始のスナップショット `k0 ∈ 1:10:291` を選んで標本にする(8 × 30 = 240 標本)。
-# 1 回の更新で `B = 4` 標本の勾配を平均し、Adam(学習率 `1e-3`)で重みを更新する。展開の長さは 32 ステップ
+# 1 回の更新で `B = 4` 標本の勾配を平均し、Adam(学習率は最初 `1e-3`。下で検証用の損失で選び直す)で重みを更新する。展開の長さは 32 ステップ
 # (2 スナップショット)から始め、後半は 64 ステップに伸ばす。検証用(2 本 × 開始 8 時刻、64 ステップ)の損失を
-# 10 回ごとに測り、最も小さいときの重みを残す。反復の数や長さは、検証用の損失だけを見て決めた
-# (試験用は最後に1回だけ見る)。
+# 10 回ごとに測り、最も小さいときの重みを残す。反復の数や長さは、検証用の損失だけを見て決めた。試験用は
+# 学習率 `1e-3` の結果で一度見ており、そのあと学習率を検証用の損失で選び直した(下の「経緯」)。
 
 const STARTS_TRAIN = 1:10:291
 const VAL_PROBLEMS = [sample_problem(d, k0, 4) for (d, _) in VAL for k0 in 1:40:281]
@@ -331,7 +331,7 @@ end
 #
 # (経緯: 最初は学習率 `1e-3` のネットワークだけを学習し、試験用まで評価した。そのあと、この対照で学習率を
 # 上げると定数の緩和率のほうが検証用の損失が小さいことが分かったので、ネットワークの学習率も `1e-3`、`3e-3`、
-# `1e-2` から検証用の損失で選ぶことにした。下の評価には、最初の学習率 `1e-3` のネットワークも残す。)
+# `1e-2`、`3e-2` から検証用の損失で選ぶことにした。下の評価には、最初の学習率 `1e-3` のネットワークも残す。)
 
 const CONSTANT_MASK = let n = length(network_parameters(StaticMLP(initial_parameters(Xoshiro(0)))))
     [i > n - 2 ? 1.0 : 0.0 for i in 1:n]
@@ -350,7 +350,7 @@ end
 constant_lr, constant_training = argmin(r -> last(r).best.val, constant_runs)
 
 # ネットワークの学習率の選択(学習率 `1e-3` は上の `training` と同じもの)
-network_runs = vcat([1e-3 => training], map([3e-3, 1e-2]) do lr
+network_runs = vcat([1e-3 => training], map([3e-3, 1e-2, 3e-2]) do lr
     name = @sprintf("learned_training_lr%.0e_v1", lr)
     lr => cached(() -> train(name; lr), name)
 end)
@@ -360,7 +360,9 @@ end
 network_lr, network_training = argmin(r -> last(r).best.val, network_runs)
 @printf("選んだ学習率: 定数 %.0e、ネットワーク %.0e\n", constant_lr, network_lr)
 
-# **学習した閉包の緩和率の分布**: 試験用の1本目の時刻 2 から 32 ステップ進めた状態で、節点ごとの `ω₃`、`ω₄`。
+# **学習した閉包の緩和率の分布**: 試験用の1本目の時刻 2 から 32 ステップ進めた状態で、節点ごとの `ω₃`、`ω₄` と、
+# 有界にする前のネットワークの出力 `z`(`ω = lo + (hi - lo)(1 + tanh(z/2))/2`)。`ω` が区間の端に近いと tanh が
+# 飽和し、`z` が節点ごとに違っても `ω` はほとんど変わらない(勾配も小さくなる)ので、両方を見る。
 
 function node_rates(sim, op)
     lat, f = D2Q9(), LatticeBoltzmann._state(sim)
@@ -370,19 +372,21 @@ function node_rates(sim, op)
         F = LatticeBoltzmann.node_force(sim.force, I)
         δρ, u = LatticeBoltzmann.moments(fl, lat, F)
         x = LatticeBoltzmann.to_relaxed(base, LatticeBoltzmann.to_moments(base, fl, δρ, u, lat, F), u, 1 / (1 + δρ))
-        closure_rates(op, x, 1 / (1 + δρ))
+        (closure_rates(op, x, 1 / (1 + δρ)), op.model(closure_features(op, x, 1 / (1 + δρ))))
     end
-    return first.(rates), last.(rates)
+    return [r[1][1] for r in rates], [r[1][2] for r in rates], [r[2][1] for r in rates], [r[2][2] for r in rates]
 end
 
 let (data, _) = TEST[1], op = closure(network_training.best.ps, SCALE)
     sim = closure_sim(Float64.(data[:, :, 1, 65]), Float64.(data[:, :, 2:3, 65]), op)
     step!(sim, 32)
     q(v) = join([@sprintf("%.3f", sort(vec(v))[max(1, round(Int, p * length(v)))]) for p in (0.01, 0.1, 0.5, 0.9, 0.99)], "  ")
-    r3, r4 = node_rates(sim, op)
+    r3, r4, z3, z4 = node_rates(sim, op)
     println("節点ごとの緩和率の分位点(1, 10, 50, 90, 99 %)")
     println("  ω₃: ", q(r3), "(平均 ", @sprintf("%.3f", sum(r3) / length(r3)), ")")
     println("  ω₄: ", q(r4), "(平均 ", @sprintf("%.3f", sum(r4) / length(r4)), ")")
+    println("  z₃: ", q(z3))
+    println("  z₄: ", q(z4))
 end
 
 # ## 5. 評価: 相関が 0.95 を切る時刻
@@ -399,7 +403,7 @@ const OPERATORS = [("Cumulant(ωh = 1)", ν -> Cumulant(ν = ν)),
                    ("ネットワーク(lr 1e-3)", learned_make(training.best.ps)),
                    ("ネットワーク(選択)", learned_make(network_training.best.ps))]
 
-evaluation = cached("learned_evaluation_v4") do
+evaluation = cached("learned_evaluation_v5") do
     res = Dict{Any,Any}()
     for (split, set) in (("val", VAL), ("test", TEST)), (k, (data, meta)) in enumerate(set),
         (name, make) in OPERATORS, k0 in EVAL_STARTS
@@ -428,6 +432,10 @@ for (split, set) in (("val", VAL), ("test", TEST))
         ts = [Ref36.t95(evaluation[(split, k, name, k0)].corr)[1] for (name, _) in OPERATORS]
         @printf("    本 %d、開始 t = %.0f: %s\n", k, (k0 - 1) * Ref36.DT_SNAP, join([@sprintf("%.2f", t) for t in ts], "  "))
     end
+    a, b = OPERATORS[2][1], OPERATORS[4][1]
+    @printf("  「%s」と「%s」の相関の差の最大値: %.1e\n", a, b,
+            maximum(maximum(abs, evaluation[(split, k, a, k0)].corr .- evaluation[(split, k, b, k0)].corr)
+                    for k in eachindex(set), k0 in EVAL_STARTS))
 end
 
 # 試験用の6組で平均した渦度の相関(発散した組は無い)
@@ -447,21 +455,23 @@ nothing #hide
 # **結果のまとめ**(上の出力):
 #
 # - 随伴の勾配は差分と相対誤差 5e-10 で一致する(重み 130 個、64²、32 ステップ)。1 回の勾配は順方向と逆方向の
-#   1 回ずつで、重みの数によらない(衝突の VJP を割り当てなしにしたあと、64² の 32 ステップで 1 秒未満)。
+#   1 回ずつで、重みの数によらない(64² の 32 ステップで 0.08 秒。順方向だけなら 0.02 秒)。
 # - 最初に決めた条件(学習率 `1e-3`、120 回)では、検証用の損失が 38% 減り、試験用の相関が 0.95 を切る時刻が
 #   3.04 → 3.34 に延びた(6 組すべてで延びた)。
 # - ところが、同じ手順で緩和率を定数にした対照(出力層のバイアス2つだけを学習)でも、学習率を上げると検証用の
-#   損失はもっと小さくなった。ネットワークの学習率も検証用の損失で選ぶと(`1e-2`)、**ネットワークは定数を
-#   学んだ**: 節点ごとの `ω₃` は 0.060〜0.063、`ω₄` は 1.91〜1.92 とほぼ一様で、評価の数値も定数の対照と
-#   同じになった。この設定では、節点ごとに緩和率を変える意味は見つからなかった。
-# - その定数(`ω₃ ≈ 0.06`、`ω₄ ≈ 1.9`)で、試験用の時刻は **3.04 → 3.90**(6 組すべてで延びた。範囲 3.52〜4.24)、
-#   検証用は 3.56 → 4.46。解像度を上げた参照の頭打ち(約 6.0、#54)までの差の 3 割ほどを埋める。スペクトルは
-#   高い波数で大きく改善する(`k = 24` で参照の 0.12 倍 → 0.82 倍、`k = 31` で 0.02 → 0.46)。`ωh = 1` の
-#   Cumulant の高い波数の不足は、3次の cumulant を毎ステップ捨てる散逸が主な原因だったと読める。
-# - 学習した定数は区間 `(0.05, 1.95)` の端に張り付いている(`ω₃ → 0`、`ω₄ → 2` の向き)。区間を広げたときの
-#   振る舞い(安定性を含む)と、別の Re や流れへの汎化は #56 で調べる。せん断の緩和率が 2 に近いときに `ω₃` を
-#   0 に近づける向きは、Geier et al. (2017) のパラメータ化された cumulant の式(4次の精度の条件から決まる高次の
-#   緩和率)と同じ向きに見える(式の形は記憶によるもので、原典と照合していない)。
+#   損失はもっと小さくなった。ネットワークの学習率も検証用の損失で選ぶと(`3e-2`)、**ネットワークは定数を
+#   学んだ**: 節点ごとの `ω₃` は 0.051、`ω₄` は 1.945 で一様、有界にする前の出力 `z` もほぼ一様
+#   (`z₃ ≈ -7.26`、`z₄ ≈ 5.93`、ばらつきは 0.06 以下)で、区間 `(0.05, 1.95)` の端に張り付いている。
+#   評価の数値は定数の対照とほぼ同じ(試験用の時刻 3.91 と 3.90)。
+# - つまり、この設定での最適は区間の端にある定数で、ネットワークもそこへ向かった。tanh が飽和するので、端では
+#   隠れ層に届く勾配も小さく、節点ごとの違いを表す余地は少ない。**この区間の中では**、節点ごとに緩和率を変える
+#   意味は見つからなかった、というのが正確な言い方になる。区間を広げたとき(`ω₃ → 0`、`ω₄ → 2`)の振る舞い
+#   (安定性を含む)と、別の Re や流れへの汎化は #56 で調べる。
+# - 学習率はどちらも試した範囲の最大で選ばれ、検証用の損失は 120 回目でもまだ(わずかに)下がっていた。
+# - 学習した定数(`ω₃ ≈ 0.05`、`ω₄ ≈ 1.9`)で、試験用の時刻は **3.04 → 3.90**(6 組すべてで延びた。範囲
+#   3.52〜4.24)、検証用は 3.56 → 4.46。解像度を上げた参照の頭打ち(約 6.0、#54)までの差の 3 割ほどを埋める。
+#   スペクトルは高い波数で大きく改善する(`k = 24` で参照の 0.12 倍 → 0.82 倍、`k = 31` で 0.02 → 0.46)。
+#   `ωh = 1` の Cumulant の高い波数の不足は、3次の cumulant を毎ステップ捨てる散逸が主な原因だったと読める。
 # - 記録の終わり(約 5000 ステップ)まで、どの演算子も発散しなかった。
 
 # ## 6. GPU(Metal)

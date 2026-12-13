@@ -202,6 +202,24 @@ end
         @test minimum(c.relative_error) < 1e-6
     end
 
+    # The adjoint calls these once per node and step inside `Threads.@threads`. Flattening the weights by
+    # splatting long tuples allocated there, and the training crashed (garbage values, then a segfault)
+    @testset "flattening the weights and the node VJP do not allocate" begin
+        lat = D2Q9()
+        op = LearnedCumulant(ν = 0.002, model = random_mlp(rng, Float64; H = 8), scale = SCALE)
+        fl = random_node(rng, Float64)
+        F = SVector(1e-5, -2e-5)
+        λ = ntuple(_ -> randn(rng), 9)
+        rates(op) = relaxation_rates(op)
+        params(m) = network_parameters(m)
+        vjp(op, fl, F, λ) = collision_vjp(EnzymeVJP(), op, fl, lat, F, λ)
+        rates(op), params(op.model), vjp(op, fl, F, λ)
+        @test length(rates(op)) == 2 + nparameters(op.model) == 132
+        @test @allocated(rates(op)) == 0
+        @test @allocated(params(op.model)) == 0
+        @test @allocated(vjp(op, fl, F, λ)) == 0
+    end
+
     @testset "adjoint: per-node force, drag and the weights" begin
         N = 8
         u0(i, j) = (0.03 * sin(2π * j / N) + 0.01 * cos(4π * i / N), 0.02 * cos(2π * i / N))

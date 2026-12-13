@@ -46,7 +46,7 @@ end
 
 `Simulation(...; force = F)` takes a per-node force: an array of shape `(dims..., D)` or a function of
 the indices returning a tuple (`nothing` means zero). It enters through Guo's forcing term, like the
-uniform force, and `velocity(sim)` is shifted by half the force of each node. `set_force!(sim, F)`
+uniform force, and `velocity(sim)` includes the half-step shift `F/(2ρ)` with the force of each node. `set_force!(sim, F)`
 replaces it between steps (array, function, or a tuple for the same force everywhere). The kind of
 force is fixed at construction: start from `zeros(dims..., D)` if the force will vary later.
 

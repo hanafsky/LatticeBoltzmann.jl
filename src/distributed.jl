@@ -452,7 +452,7 @@ function DistributedSimulation(lattice::AbstractLattice{D,Q}, dims; comm = nothi
             WindowGrid(grid, dec)
     return _distributed(lattice, dec, xcomm; collision, solid, velocity, density, wall_velocity, sponge,
                         velocity_bc, density_bc, brinkman, shape, grid = wgrid, interpolated,
-                        T, backend, streaming, force = _localize_force(force, dec), nonequilibrium)
+                        T, backend, streaming, force, nonequilibrium)
 end
 
 # ランクごとの処理 `f` を実行する。どこかのランクで例外が起きたら、すべてのランクで例外を投げる
@@ -471,7 +471,8 @@ function collectively(f, xcomm)
 end
 
 function _distributed(lattice::AbstractLattice{D}, dec::Decomposition{D}, xcomm; collision, solid, velocity,
-                      density, wall_velocity, sponge, velocity_bc, density_bc, brinkman, kwargs...) where {D}
+                      density, wall_velocity, sponge, velocity_bc, density_bc, brinkman, force,
+                      kwargs...) where {D}
     check_backend(xcomm, get(kwargs, :backend, CPU()))
     T = get(kwargs, :T, Float32)
     ## スポンジ層は、全体のどこかで倍率が 1 でなければ、すべてのランクで LocalViscosity にする。
@@ -491,7 +492,7 @@ function _distributed(lattice::AbstractLattice{D}, dec::Decomposition{D}, xcomm;
                          velocity = _localize(velocity, dec), density = _localize(density, dec),
                          wall_velocity = _localize(wall_velocity, dec), sponge = lsponge,
                          velocity_bc = _localize(velocity_bc, dec), density_bc = _localize(density_bc, dec),
-                         brinkman = _localize(brinkman, dec), kwargs...)
+                         brinkman = _localize(brinkman, dec), force = _localize_force(force, dec), kwargs...)
     end
     return _distributed(sim::Simulation, dec, xcomm)
 end

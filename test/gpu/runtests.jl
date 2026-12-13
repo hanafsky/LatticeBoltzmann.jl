@@ -139,6 +139,7 @@ end
         set_force!(cpu, F2)
         Fdev = similar(gpu.u)
         copyto!(Fdev, F2)
+        Fdev0 = copy(Fdev)
         set_force!(gpu, Fdev)
         @test velocity(gpu) == u0
         for _ in 1:2
@@ -148,6 +149,18 @@ end
             @test du < RTOL
             @test dρ < RTOL
         end
+        ## A force updated on the device every step, without reading anything back in between
+        for n in 1:60
+            s = Float32(cospi(n / 30))
+            Fdev .= s .* Fdev0
+            set_force!(gpu, Fdev)
+            step!(gpu)
+            set_force!(cpu, s .* F2)
+            step!(cpu)
+        end
+        du, dρ = compare(cpu, gpu)
+        @test du < RTOL
+        @test dρ < RTOL
         ## A uniform force as an array matches the uniform force on the GPU too
         uni = ntuple(d -> d == 1 ? 1.0f-5 : 0.0f0, D)
         Fu = similar(gpu.u)

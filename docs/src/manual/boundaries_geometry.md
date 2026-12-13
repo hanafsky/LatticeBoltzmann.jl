@@ -52,7 +52,8 @@ The keyword `force` of [`Simulation`](@ref) sets a body force density. A tuple s
 `force = (1e-5, 0)` is the same on every node. An array of shape `(dims..., D)`, or a
 function of the node indices that returns a tuple, gives a force that varies from node to
 node, for example buoyancy or an electric force. Both enter through Guo's forcing term, and
-`velocity(sim)` returns the velocity shifted by half the force of each node.
+`velocity(sim)` includes the half-step shift `F/(2ρ)` with the force of each node (as for the
+uniform force, `ρu = Σ c f + F/2`).
 
 ```julia
 L = 64

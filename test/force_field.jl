@@ -106,6 +106,51 @@ end
         @test !(velocity(sim) ≈ velocity(step!(build(F1), 9)))
     end
 
+    @testset "set_force! history: $kind" for kind in (:uniform, :array)
+        FA, FB, FC = (1e-5, 0.0), (-2e-6, 3e-6), (4e-6, -1e-6)
+        dims = (6, 12)
+        conv(F) = kind === :uniform ? F : ff_array(F, dims, Float64)
+        build(F) = ff_channel(D2Q9(), conv(F); collision = TRT(ν = 0.05))
+        ## reference: A for 3 steps, then C for 3 steps
+        ref = build(FA)
+        step!(ref, 3)
+        set_force!(ref, conv(FC))
+        step!(ref, 3)
+        ## A → B → C → step: C is applied, and the velocity before the step uses A
+        sim = build(FA)
+        step!(sim, 3)
+        u0 = velocity(sim)
+        set_force!(sim, conv(FB))
+        set_force!(sim, conv(FC))
+        @test ff_bitequal(velocity(sim), u0)
+        ## a failed call and a zero-step step! keep C pending
+        @test_throws ArgumentError set_force!(sim, kind === :uniform ? (1.0, 2.0, 3.0) : zeros(2, 2, 2))
+        step!(sim, 0)
+        @test sim.force_pending && ff_bitequal(velocity(sim), u0)
+        step!(sim, 3)
+        @test ff_bitequal(velocity(sim), velocity(ref))
+        ## after the step, a failed call keeps C applied
+        @test_throws ArgumentError set_force!(sim, kind === :uniform ? (1.0, 2.0, 3.0) : zeros(2, 2, 2))
+        @test !sim.force_pending && ff_bitequal(velocity(sim), velocity(ref))
+        step!(ref, 2)
+        step!(sim, 2)
+        @test ff_bitequal(velocity(sim), velocity(ref))
+    end
+
+    @testset "ScalarField after set_force! uses the velocity of the current state" begin
+        dims = (6, 12)
+        a = ff_channel(D2Q9(), ff_array((1e-5, 0.0), dims, Float64); collision = TRT(ν = 0.05))
+        b = ff_channel(D2Q9(), ff_array((1e-5, 0.0), dims, Float64); collision = TRT(ν = 0.05))
+        fa = ScalarField(a; κ = 0.05, initial = (i, j) -> i)
+        fb = ScalarField(b; κ = 0.05, initial = (i, j) -> i)
+        step!(a, 4)
+        step!(b, 4)
+        set_force!(a, ff_array((-3e-5, 2e-5), dims, Float64))   # not yet applied
+        step!(fa, a)
+        step!(fb, b)
+        @test ff_bitequal(scalar(fa), scalar(fb))
+    end
+
     @testset "set_force! with WALE and ScalarField read the force of the last step" begin
         F1, F2 = (1e-5, 0.0), (-2e-5, 1e-5)
         dims = (6, 12)
@@ -174,6 +219,8 @@ end
         step!(dsim, 4)
         @test ff_bitequal(gather(velocity, dsim), velocity(ref))
         @test_throws ArgumentError set_force!(dsim, zeros(3, 3, 2))
+        @test_throws ArgumentError DistributedSimulation(D2Q9(), dims; comm = LocalExchange(), halo = :all,
+                                                         force = zeros(3, 3, 2), kw...)
     end
 
     @testset "errors" begin

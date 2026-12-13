@@ -648,14 +648,25 @@ function set_force!(sim::Simulation{D,Q,T}, force) where {D,Q,T}
     return sim
 end
 
-# Keep the force of the last step in `last_force` (for a `NodeForce`, the buffer that holds it) and write
-# the new force into the other one. While a force is already pending, overwrite it.
-function _commit_force!(sim::Simulation, new)
-    if !sim.force_pending
-        sim.force, sim.last_force = sim.last_force, sim.force
-    end
-    _write_force!(sim, new)
+# Keep the force of the last step in `last_force` and make `new` the force of the next step. While a force is
+# already pending, overwrite it. For a `NodeForce`, the new values are written into the buffer that is not in
+# use (`last_force` holds a stale copy when nothing is pending) before the buffers are swapped, so a failed copy
+# leaves the force of the last step intact.
+function _commit_force!(sim::Simulation, new::SVector)
+    sim.force_pending || (sim.last_force = sim.force)
+    sim.force = new
     sim.force_pending = true
+    return nothing
+end
+
+function _commit_force!(sim::Simulation, new::AbstractArray)
+    if sim.force_pending
+        copyto!(sim.force.F, new)
+    else
+        copyto!(sim.last_force.F, new)
+        sim.force, sim.last_force = sim.last_force, sim.force
+        sim.force_pending = true
+    end
     return nothing
 end
 
@@ -681,9 +692,6 @@ end
 
 _filled_force(F::SVector{D,T}, sz::NTuple{D,Int}) where {D,T} =
     cat(ntuple(d -> fill(F[d], sz), Val(D))...; dims = D + 1)
-
-_write_force!(sim::Simulation, F::SVector) = (sim.force = F; nothing)
-_write_force!(sim::Simulation, F::AbstractArray) = (copyto!(sim.force.F, F); nothing)
 
 # The force on the host (for computations done on the host, e.g. `eddy_viscosity`)
 _host_copy(F::SVector) = F

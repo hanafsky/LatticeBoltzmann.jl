@@ -20,6 +20,9 @@
 # その転置(`adjoint_stream_interpolated!`)を手で書き、`qw` についての感度 `(∂P/∂qw)ᵀ μ` も求める
 # (issue #51)。固体節点の配置は固定したまま、距離だけを動かしたときの感度。
 #
+# The force may be uniform or given per node (`NodeForce`, issue #55): the node collision and the objectives
+# read the force of their node with `node_force(F, I)`, as the forward kernels do.
+#
 # 対象は CPU の `Array`、`TwoGrid`、静止壁、周期境界、開境界、補間bounce-back。動く壁、
 # `EsotericPull`、スポンジ層は扱わない。
 #
@@ -463,6 +466,10 @@ end
     return nothing
 end
 
+# Zero the components of `v` at a non-fluid node. Written with `ntuple` rather than `map`, which is not type
+# stable for tuples longer than 32 (the weights of a `LearnedCumulant` in `relaxation_rates`).
+@inline _masked(fluid::Bool, v::NTuple{N,T}) where {N,T} = ntuple(k -> ifelse(fluid, @inbounds(v[k]), zero(T)), Val(N))
+
 @inline accumulate_brinkman!(gα, ::AbstractCollision, I, v) = nothing
 @inline accumulate_brinkman!(gα, ::Brinkman, I, v) = (@inbounds gα[I] += v; nothing)
 
@@ -481,11 +488,11 @@ end
                                   vjp, ::StaticWalls, I::CartesianIndex{D}) where {D,Q}
     fl = pull(f, flags, lat, I)
     λl = ntuple(q -> @inbounds(λ[I, q]), Val(Q))
-    λin, dω, dF, dα = node_vjp(vjp, local_collision(op, I), fl, lat, F, λl)
+    λin, dω, dF, dα = node_vjp(vjp, local_collision(op, I), fl, lat, node_force(F, I), λl)
     fluid = @inbounds(flags[I]) == FLUID
-    store!(μ, I, map(x -> ifelse(fluid, x, zero(x)), λin))
-    accumulate!(gω, I, map(x -> ifelse(fluid, x, zero(x)), dω))
-    accumulate!(gF, I, map(x -> ifelse(fluid, x, zero(x)), Tuple(dF)))
+    store!(μ, I, _masked(fluid, λin))
+    accumulate!(gω, I, _masked(fluid, dω))
+    accumulate!(gF, I, _masked(fluid, Tuple(dF)))
     accumulate_brinkman!(gα, op, I, ifelse(fluid, dα, zero(dα)))
     return nothing
 end
@@ -496,7 +503,7 @@ end
     t = @inbounds flags[I]
     λl = ntuple(q -> @inbounds(λ[I, q]), Val(Q))
     if t == FLUID
-        λin, dω, dF, dα = node_vjp(vjp, local_collision(op, I), pull(f, flags, lat, I), lat, F, λl)
+        λin, dω, dF, dα = node_vjp(vjp, local_collision(op, I), pull(f, flags, lat, I), lat, node_force(F, I), λl)
         store!(μ, I, λin)
         accumulate!(gω, I, dω)
         accumulate!(gF, I, Tuple(dF))
@@ -504,7 +511,7 @@ end
     elseif t != SOLID
         ## 開境界の節点では α = 0 なので、包んでいない演算子を使う
         λin, dω = open_collision_vjp(vjp, base_collision(op), pull(f, flags, lat, I), t,
-                                     node_velocity(u, I, T), @inbounds(ρ[I]) - 1, lat, F, λl)
+                                     node_velocity(u, I, T), @inbounds(ρ[I]) - 1, lat, node_force(F, I), λl)
         store!(μ, I, λin)
         accumulate!(gω, I, dω)
     else
@@ -533,14 +540,14 @@ Adapt.adapt_structure(to, w::InterpolatedAdjoint) = InterpolatedAdjoint(Adapt.ad
     λl = ntuple(q -> @inbounds(λ[I, q]), Val(Q))
     if t == FLUID
         λin, dω, dF, dα = node_vjp(vjp, local_collision(op, I), pull_interpolated(f, flags, walls.qw, lat, I),
-                                   lat, F, λl)
+                                   lat, node_force(F, I), λl)
         store!(μ, I, λin)
         accumulate!(gω, I, dω)
         accumulate!(gF, I, Tuple(dF))
         accumulate_brinkman!(gα, op, I, dα)
     elseif t != SOLID
         λin, dω = open_collision_vjp(vjp, base_collision(op), pull_interpolated(f, flags, walls.qw, lat, I), t,
-                                     node_velocity(u, I, T), @inbounds(ρ[I]) - 1, lat, F, λl)
+                                     node_velocity(u, I, T), @inbounds(ρ[I]) - 1, lat, node_force(F, I), λl)
         store!(μ, I, λin)
         accumulate!(gω, I, dω)
     else
@@ -698,7 +705,7 @@ _in_kernel(::AbstractVJP) = false
 # 最後の軸で分けてスレッドに配る。書き込みは節点 `I` の成分だけなので、スレッドどうしで重ならない。
 function _adjoint_collide_host!(μ::Array{T}, gω::Array{T}, gF::Array{T}, gα::Array{T}, λ::Array{T},
                                 f::Array{T}, flags::Array{UInt8,D}, ρ::Array{T}, u::Array{T},
-                                lat::AbstractLattice{D}, op, F::SVector{D,T}, vjp, walls) where {T,D}
+                                lat::AbstractLattice{D}, op, F, vjp, walls) where {T,D}
     Threads.@threads for k in axes(flags, D)
         for I in CartesianIndices(ntuple(d -> d == D ? (k:k) : axes(flags, d), Val(D)))
             adjoint_collide!(μ, gω, gF, gα, λ, f, flags, ρ, u, lat, op, F, vjp, walls, I)
@@ -800,7 +807,9 @@ end
 
 観測データから衝突演算子のパラメータ(粘性、Smagorinsky 定数など)を同定するための目的関数(issue #53)。
 `adjoint_gradient(sim, VelocityMisfit(u_obs), nsteps)` が、`nsteps` ステップ後の速度を観測と比べたときの
-勾配を返す。多孔度(`brinkman`)つきの計算には対応していない。
+勾配を返す。With `brinkman` (porous nodes, or a uniform linear drag such as the friction of the forced
+Kolmogorov flow) the velocity is corrected as in [`velocity`](@ref), and the gradient includes the explicit
+dependence on the inverse permeability.
 
 2つ目の形は複数の時刻の観測: `targets[k]` が `times[k]` ステップ後の速度場で、
 `J = Σ_k (1/2) Σ |u(times[k]) - targets[k]|²`。`times` は重複のない 0 以上の整数(0 は初期状態)で、
@@ -1038,22 +1047,22 @@ end
 目的関数 `obj` が多孔度(`brinkman`)つきの計算で使えるか。
 """
 supports_brinkman(::AbstractObjective) = false
-supports_brinkman(::Union{KineticEnergy,FlowRate,BrinkmanDissipation,BrinkmanForce,LinearObjective}) = true
+supports_brinkman(::Union{KineticEnergy,FlowRate,BrinkmanDissipation,BrinkmanForce,LinearObjective,VelocityMisfit}) = true
 
 # 目的関数の値。和は倍精度で取る。
 function _objective(obj::AbstractObjective, f::Array{T}, flags::Array{UInt8,D},
-                    lat::AbstractLattice{D,Q}, F::SVector{D,T}, op) where {T,D,Q}
+                    lat::AbstractLattice{D,Q}, F, op) where {T,D,Q}
     J = 0.0
     for I in CartesianIndices(flags)
         (flags[I] == FLUID && _inregion(obj.region, I)) || continue
         fl = ntuple(q -> @inbounds(f[I, q]), Val(Q))
-        J += Float64(node_value(obj, fl, lat, F, local_collision(op, I)))
+        J += Float64(node_value(obj, fl, lat, node_force(F, I), local_collision(op, I)))
     end
     return J
 end
 
 function _objective(obj::LinearObjective, f::Array{T}, flags::Array{UInt8,D},
-                    lat::AbstractLattice{D,Q}, F::SVector{D,T}, op) where {T,D,Q}
+                    lat::AbstractLattice{D,Q}, F, op) where {T,D,Q}
     J = 0.0
     for q in 1:Q, I in CartesianIndices(flags)
         flags[I] == FLUID || continue
@@ -1064,13 +1073,13 @@ end
 
 # `g` に `a ∂J/∂f` を、`gα` に `a ∂J/∂α`(逆透過率への陽な依存)を足し、`a ∂J/∂F`(外力への陽な依存)を返す。
 function _add_objective_gradient!(g::Array{T}, gα::Array{T}, obj::AbstractObjective, f::Array{T},
-                                  flags::Array{UInt8,D}, lat::AbstractLattice{D,Q}, F::SVector{D,T},
+                                  flags::Array{UInt8,D}, lat::AbstractLattice{D,Q}, F,
                                   op, a::Real) where {T,D,Q}
     dF = zero(SVector{D,Float64})
     for I in CartesianIndices(flags)
         (flags[I] == FLUID && _inregion(obj.region, I)) || continue
         fl = ntuple(q -> @inbounds(f[I, q]), Val(Q))
-        df, dFI, dα = node_gradient(obj, fl, lat, F, local_collision(op, I))
+        df, dFI, dα = node_gradient(obj, fl, lat, node_force(F, I), local_collision(op, I))
         for q in 1:Q
             g[I, q] += T(a) * df[q]
         end
@@ -1081,7 +1090,7 @@ function _add_objective_gradient!(g::Array{T}, gα::Array{T}, obj::AbstractObjec
 end
 
 function _add_objective_gradient!(g::Array{T}, gα::Array{T}, obj::LinearObjective, f::Array{T},
-                                  flags::Array{UInt8,D}, lat::AbstractLattice{D,Q}, F::SVector{D,T},
+                                  flags::Array{UInt8,D}, lat::AbstractLattice{D,Q}, F,
                                   op, a::Real) where {T,D,Q}
     for q in 1:Q, I in CartesianIndices(flags)
         flags[I] == FLUID || continue
@@ -1091,47 +1100,55 @@ function _add_objective_gradient!(g::Array{T}, gα::Array{T}, obj::LinearObjecti
 end
 
 # 観測した速度との2乗誤差。目標が節点ごとに違うので、節点の関数(`node_objective`)の口は使わない。
+# At a porous node (`BrinkmanNode`) the velocity is `s u₀` with `s = 1/(1 - α/2)` and `u₀ = (Σ c h - F/2)/ρ`,
+# as returned by `velocity(sim)` (porosity.jl). Elsewhere `s = 1`.
+@inline _misfit_velocity_factor(::AbstractCollision, ::Type{T}) where {T} = one(T)
+@inline _misfit_velocity_factor(b::BrinkmanNode, ::Type{T}) where {T} = T(brinkman_velocity_factor(b.α))
+
 function _objective(obj::SingleVelocityMisfit, f::Array{T}, flags::Array{UInt8,D}, lat::AbstractLattice{D,Q},
-                    F::SVector{D,T}, op) where {T,D,Q}
+                    F, op) where {T,D,Q}
     J = 0.0
     for I in CartesianIndices(flags)
         (flags[I] == FLUID && _inregion(obj.region, I)) || continue
         fl = ntuple(q -> @inbounds(f[I, q]), Val(Q))
-        _, u = moments(fl, lat, -F)
-        J += sum(d -> abs2(Float64(u[d]) - Float64(obj.target[I, d])), 1:D) / 2
+        _, u0 = moments(fl, lat, -node_force(F, I))
+        s = _misfit_velocity_factor(local_collision(op, I), Float64)
+        J += sum(d -> abs2(s * Float64(u0[d]) - Float64(obj.target[I, d])), 1:D) / 2
     end
     return J
 end
 
 function _add_objective_gradient!(g::Array{T}, gα::Array{T}, obj::SingleVelocityMisfit, f::Array{T},
-                                  flags::Array{UInt8,D}, lat::AbstractLattice{D,Q}, F::SVector{D,T},
+                                  flags::Array{UInt8,D}, lat::AbstractLattice{D,Q}, F,
                                   op, a::Real) where {T,D,Q}
-    ## e = |u - t|²/2、u = j/ρ、j = Σ c h - F/2、ρ = 1 + Σ h なので
-    ## ∂e/∂h_q = r·(c_q - u)/ρ、∂e/∂F = -r/(2ρ)(r = u - t)
+    ## e = |s u₀ - t|²/2、u₀ = j/ρ、j = Σ c h - F/2、ρ = 1 + Σ h なので(r = s u₀ - t)
+    ## ∂e/∂h_q = s r·(c_q - u₀)/ρ、∂e/∂F = -s r/(2ρ)、∂e/∂α = r·u₀ ds/dα = r·u₀ s²/2
     c = velocities(lat)
     dF = zero(SVector{D,Float64})
     for I in CartesianIndices(flags)
         (flags[I] == FLUID && _inregion(obj.region, I)) || continue
         fl = ntuple(q -> @inbounds(f[I, q]), Val(Q))
-        δρ, uT = moments(fl, lat, -F)
+        δρ, uT = moments(fl, lat, -node_force(F, I))
+        s = _misfit_velocity_factor(local_collision(op, I), Float64)
         ## 残差は目的関数の値と同じく倍精度で取る(観測を計算の精度に丸めてから引かない)
-        u = SVector{D,Float64}(uT)
-        r = u - SVector{D,Float64}(ntuple(d -> Float64(obj.target[I, d]), Val(D)))
+        u0 = SVector{D,Float64}(uT)
+        r = s * u0 - SVector{D,Float64}(ntuple(d -> Float64(obj.target[I, d]), Val(D)))
         ρ = 1 + Float64(δρ)
         for q in 1:Q
-            g[I, q] += T(a * sdot(r, SVector{D,Float64}(c[q]) - u) / ρ)
+            g[I, q] += T(a * s * sdot(r, SVector{D,Float64}(c[q]) - u0) / ρ)
         end
-        dF -= a * r / (2 * ρ)
+        accumulate_brinkman!(gα, op, I, T(a * sdot(r, u0) * s * s / 2))
+        dF -= a * s * r / (2 * ρ)
     end
     return dF
 end
 
 _objective(obj::InterpolatedWallForce, f::Array{T}, flags::Array{UInt8,D}, lat::AbstractLattice{D,Q},
-           F::SVector{D,T}, op) where {T,D,Q} = _wall_force(f, flags, obj.qw, lat, obj.body)[obj.direction]
+           F, op) where {T,D,Q} = _wall_force(f, flags, obj.qw, lat, obj.body)[obj.direction]
 
 # 力 `Σ c_o (f[I, o] + fl_q)`(`fl_q` は補間bounce-backで戻ってくる分布)の、分布についての勾配。
 function _add_objective_gradient!(g::Array{T}, gα::Array{T}, obj::InterpolatedWallForce, f::Array{T},
-                                  flags::Array{UInt8,D}, lat::AbstractLattice{D,Q}, F::SVector{D,T},
+                                  flags::Array{UInt8,D}, lat::AbstractLattice{D,Q}, F,
                                   op, a::Real) where {T,D,Q}
     c = velocities(lat)
     sz = size(flags)
@@ -1185,8 +1202,9 @@ end
 # 順方向の計算(sim を書き換えずに、自前の配列で進める)
 # ---------------------------------------------------------------------------------------
 
+# Used by `topology_optimize!`, whose steady-state path is tested with uniform forces only
 _check_uniform_force(sim::Simulation) = sim.force isa SVector || throw(ArgumentError(
-    "the adjoint does not support a per-node force (force given as an array or a function); " *
+    "topology_optimize! does not support a per-node force (force given as an array or a function); " *
     "build the Simulation with a uniform force"))
 
 function _check_adjoint(sim::Simulation)
@@ -1196,7 +1214,6 @@ function _check_adjoint(sim::Simulation)
     has_sponge(sim.collision) && throw(ArgumentError("随伴はスポンジ層(sponge)に対応していません"))
     _check_adjoint_collision(base_collision(sim.collision))
     sim.f isa Array || throw(ArgumentError("随伴は CPU の Array でだけ使えます(GPUは未対応)"))
-    _check_uniform_force(sim)
     ## The objective of the current state would need the force of the last step, the forward steps the new one
     sim.force_pending && throw(ArgumentError(
         "the adjoint cannot start right after set_force!; advance the Simulation with step! first"))
@@ -1303,9 +1320,10 @@ function _parameters(sim::Simulation{D,Q,T}, collision, force, brinkman) where {
     _check_adjoint_collision(base)
     ## 差し替えた衝突演算子も、構築時と同じく格子に合うかを調べる
     check_collision(base, sim.lattice)
-    length(force) == D || throw(ArgumentError("force の長さは格子の次元 $D と一致させてください"))
-    F = SVector{D,T}(force)
-    sim.open_boundaries && !iszero(F) && throw(ArgumentError(
+    ## A uniform force (tuple or vector of length D) or a per-node force (an array of size `(dims..., D)`,
+    ## or the `NodeForce` of `sim.force`); the per-node force is copied to the host
+    F = _host_force(T, force isa NodeForce ? Array(force.F) : force, size(sim.flags))
+    sim.open_boundaries && !(F isa SVector && iszero(F)) && throw(ArgumentError(
         "開境界(velocity_bc、density_bc)と外力 force は併用できません"))
     op = with_precision(T, base)
     ## 外から渡した逆透過率は、構築時と同じ検査(大きさ、範囲、開境界でゼロ)を通す
@@ -1441,10 +1459,11 @@ end
 [`adjoint_step!`](@ref) で1ステップずつ逆向きに進める。
 """
 mutable struct AdjointWorkspace{T,D,L<:AbstractLattice{D},C<:AbstractCollision,V<:AbstractVJP,B,W,
-                                A<:Array{T}}
+                                A<:Array{T},FF<:Union{SVector{D,T},NodeForce{D,T}}}
     const lattice::L
     const collision::C
-    const force::SVector{D,T}
+    ## uniform force (`SVector`) or per-node force (`NodeForce` holding a host `Array`)
+    const force::FF
     const vjp::V
     const backend::B
     ## 順方向のカーネルと同じ壁の扱い(`StaticWalls()`、`OpenBoundaries()`、`InterpolatedAdjoint`)
@@ -1559,7 +1578,8 @@ end
 
 - `value`: `J`
 - `initial`: 初期状態(衝突後の分布 `f^0`)についての勾配 `∂J/∂f^0`。形は `(格子寸法..., Q)`
-- `force`: 一様な外力 `F` についての勾配(`SVector{D}`)
+- `force`: 一様な外力 `F` についての勾配(`SVector{D}`)。With a per-node force, the gradient with respect to
+  a uniform increment added to every node
 - `force_field`: 節点ごとに外力を変えたときの勾配(`(格子寸法..., D)`)。目的関数の外力への
   陽な依存(速度の定義に入る `F/2`)は含まない
 - `relaxation`: 緩和率についての勾配([`relaxation_rates`](@ref) の並び。`Smagorinsky` では末尾がモデル定数 `C`)

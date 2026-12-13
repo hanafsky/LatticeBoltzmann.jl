@@ -287,9 +287,7 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                 ## a tuple is accepted
                 @test set_force!(flow(; solid = wall), (1e-6, 0.0)) isa Simulation
             end,
-            "adjoint with a per-node `force`" => function ()
-                @test_throws r"per-node force" adjoint_gradient(adjoint_sim(; solid = wall, force = zeros(16, 8, 2)),
-                                                               KineticEnergy(), 1)
+            "adjoint right after `set_force!`" => function ()
                 sim = set_force!(adjoint_sim(; solid = wall), (1e-6, 0.0))
                 @test_throws r"set_force!" adjoint_gradient(sim, KineticEnergy(), 1)
                 @test isfinite(adjoint_gradient(step!(sim), KineticEnergy(), 1).value)

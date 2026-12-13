@@ -47,7 +47,7 @@ references/shape-optimization.md)。補間 bounce-back の `steady_adjoint` は�
 `wall_force_objective(sim, body, direction)`(物体にかかる力の成分)、`pressure_objective(sim, region)`
 (`region` の流体節点の平均圧力。流入のすぐ内側の列を選べば、流出を基準にした圧力損失)、
 `BrinkmanDissipation(; region)`(多孔質の抵抗による散逸)、`VelocityMisfit(target; region)`(観測した速度場
-`target`(`velocity(sim)` と同じ形)との2乗誤差 `Σ|u - target|²/2`。`brinkman` とは併用不可。複数の時刻の観測は
+`target`(`velocity(sim)` と同じ形)との2乗誤差 `Σ|u - target|²/2`。`brinkman` とも併用できる(速度は `velocity(sim)` と同じく補正する)。複数の時刻の観測は
 `VelocityMisfit(targets, times)`(`targets[k]` が `times[k]` ステップ後の速度場。`time = :mean` とは併用不可、
 `objective_value`・`steady_adjoint` には使えない))。
 

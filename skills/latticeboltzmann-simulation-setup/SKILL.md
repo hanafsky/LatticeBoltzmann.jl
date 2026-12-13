@@ -57,6 +57,7 @@ metadata:
 | `RecursiveRegularized(ν = …)` | 低粘性で安定。D3Q19 でも使える |
 | `CentralMoment(ν = …)` | D2Q9 / D3Q27。散逸が大きめ。乱流モデルとは重ねない |
 | `Cumulant(ν = …)` | D2Q9 / D3Q27。低粘性で安定、Galilei 不変性が良い |
+| `LearnedCumulant(ν = …, model = StaticMLP(ps), scale)` | D2Q9。Cumulant の3次・4次の緩和率を節点ごとの小さな MLP で決める学習した閉包(粘性は固定)。GPU 可。学習は随伴(`EnzymeVJP()`)で |
 | `Smagorinsky(op; C = 0.1)`, `WALE(op; C = 0.325)` | 上のどれかを包む渦粘性モデル。解像できない高 Re の流れ |
 
 ## streaming
@@ -91,14 +92,15 @@ metadata:
 | `Smagorinsky` / `WALE` + `EsotericPull`・開境界・`shape`・`sponge`・`force` | 可 |
 | `ScalarField` / `PhaseField` + 開境界・`shape`・動く壁 | 可。スカラー側の端は周期のまま(`ScalarField` は `inflow` / `outflow` で流入・流出を指定できる)、壁は halfway、壁の速度は無視(references/coupled-fields.md) |
 | `brinkman` + `WALE` | 不可 |
-| `brinkman` + `Smagorinsky`(with a per-node `force`; also in the adjoint, which takes only a uniform force) | 可 |
+| `brinkman` + `Smagorinsky`(with a per-node `force`; also in the adjoint) | 可 |
 | `brinkman` の値が `0 ≤ α < 2` の外、または開境界の節点で 0 でない | 不可 |
 | `set_inverse_permeability!` を `brinkman` なしで作った計算に | 不可 |
 | 随伴 + `EsotericPull`・動く壁・`sponge`・`WALE`・GPU | 不可 |
 | 随伴 + `Smagorinsky`(`EnzymeVJP()` が既定、`using Enzyme` が要る。モデル定数 `C` についての勾配も返す) | 可 |
 | 随伴 + 開境界(`velocity_bc` / `density_bc`)、`brinkman`、補間 bounce-back(`shape`) | 可 |
 | 随伴 + 開境界 + 外力(`force` を差し替えた評価) | 不可 |
-| adjoint with a per-node `force`, or right after `set_force!` (before the next `step!`) | 不可 |
+| adjoint right after `set_force!` (before the next `step!`) | 不可 |
+| adjoint with a per-node `force` (array or function), and `VelocityMisfit` + `brinkman` | 可 |
 | `steady_adjoint` + 速度境界にしかつながらない流体領域 | 不可 |
 | 随伴 + `checkpoints`(`:auto`・整数・`BinomialCheckpoints(s)`。長い展開・3D のメモリ対策) | 可。結果は全保存とビット一致(references/adjoint.md) |
 | 複数時刻の `VelocityMisfit(targets, times)` + `time = :mean`・`steady_adjoint`・`objective_value` | 不可 |

@@ -31,6 +31,7 @@ makedocs(;
             "MPI" => "manual/mpi.md",
             "Two-phase flow" => "manual/twophase.md",
             "Adjoint and optimization" => "manual/adjoint_optimization.md",
+            "Learned closures" => "manual/learned_closure.md",
             "Physical units" => "manual/units.md",
             "Poisson equation" => "manual/poisson.md",
         ],

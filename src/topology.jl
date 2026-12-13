@@ -580,7 +580,7 @@ function topology_optimize!(γ::AbstractArray{<:Real}, sim::Simulation, obj::Abs
     _check_design_size(design, γ)
     size(sim) == size(design) || throw(ArgumentError(
         "設計領域の大きさ $(size(design)) が計算領域 $(size(sim)) と一致しません"))
-    ## Reject a per-node force before the first forward run (the adjoint would reject it only afterwards)
+    ## Reject a per-node force before the first forward run (this path is tested with uniform forces only)
     _check_uniform_force(sim)
     values, volumes, changes, flags = Float64[], Float64[], Float64[], Bool[]
     λ = nothing

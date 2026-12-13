@@ -11,6 +11,10 @@ with optional checkpointing; [`steady_adjoint`](@ref) handles steady flows;
 [`gradient_check`](@ref) compares a gradient with finite differences.
 BGK and TRT work with the package alone; the other collision operators need
 `using Enzyme` (package extension). The WALE model is not supported by the adjoint.
+The force may be uniform or given per node, and [`VelocityMisfit`](@ref) works with
+`brinkman` (porous nodes or a uniform linear drag). The weights of a [`LearnedCumulant`](@ref)
+are among the parameters, which is how a learned closure is trained (see
+[Learned closures](@ref)).
 
 On top of the adjoint, the package provides topology optimization (density filter,
 Heaviside projection, Brinkman interpolation and the method of moving asymptotes) and

@@ -51,11 +51,15 @@ function min_allocated(f::F, args::Vararg{Any,N}; warmup::Int = 2, samples::Int 
     end
     best = typemax(Int)
     for _ in 1:samples
-        best = min(best, @allocated f(args...))
+        best = min(best, @allocated kept_call(f, args...))
         best == 0 && break
     end
     return best
 end
+
+# `f(args...)` with its result kept: the compiler may delete a call without side effects whose result
+# is unused (`@allocated f(args...)` alone measures 0 B for `f(x) = [x]` on Julia 1.12)
+kept_call(f::F, args::Vararg{Any,N}) where {F,N} = (Base.donotdelete(f(args...)); nothing)
 
 # The Poisson solver starts from the given potential: reset it, so that every measured call does the
 # same iterations

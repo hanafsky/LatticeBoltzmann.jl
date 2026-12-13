@@ -25,6 +25,24 @@ function both(lattice, dims; nsteps, kwargs...)
     return run(CPU()), run(GPU)
 end
 
+# CPU の Float64 を基準にした、CPU と GPU の Float32 の誤差。緩和時間が 1/2 に近い計算などでは、
+# CPU の Float32 自身の丸め誤差が `RTOL` に届くことがあり、CPU と GPU の差はおよそ2つの誤差の和に
+# なる(issue #23 の CUDA での実測)。そこでは差を直接比べず、GPU の誤差が CPU の Float32 の誤差の
+# `FLOAT32_FACTOR` 倍以内(下限 `FLOAT32_FLOOR`)であることを確かめる。
+const FLOAT32_FACTOR = 3
+const FLOAT32_FLOOR = 1.0e-6
+
+function float64_reference(lattice, dims; nsteps, kwargs...)
+    run(backend, T) = step!(Simulation(lattice, dims; T, backend, kwargs...), nsteps)
+    ref, cpu, gpu = run(CPU(), Float64), run(CPU(), Float32), run(GPU, Float32)
+    uref, ρref = velocity(ref), density(ref)
+    scale = maximum(abs, uref)
+    err(sim) = (maximum(abs, velocity(sim) .- uref) / scale, maximum(abs, density(sim) .- ρref))
+    return cpu, gpu, err(cpu), err(gpu)
+end
+
+within_float32(gpu_error, cpu_error) = gpu_error <= max(FLOAT32_FACTOR * cpu_error, FLOAT32_FLOOR)
+
 function compare(cpu, gpu)
     uc, ug = velocity(cpu), velocity(gpu)
     ρc, ρg = density(cpu), density(gpu)
@@ -227,16 +245,33 @@ end
         wall(I...) = I[D] == 1 || I[D] == n
         y(I) = (I[D] - 1.5f0) / (n - 2)
         profile(I...) = ntuple(d -> d == 1 ? 0.24f0 * y(I) * (1 - y(I)) : 0.0f0, D)
-        cpu, gpu = both(lat, dims; nsteps = 1501, collision = op, streaming, solid = wall,
-                        sponge = sponge_layer(nx, 12, 5), velocity = profile,
-                        velocity_bc = (I...) -> I[1] == 1 && !wall(I...) ? profile(I...) : nothing,
-                        density_bc = (I...) -> I[1] == nx && !wall(I...) ? 1.0f0 : nothing)
+        kw = (; collision = op, streaming, solid = wall, sponge = sponge_layer(nx, 12, 5), velocity = profile,
+              velocity_bc = (I...) -> I[1] == 1 && !wall(I...) ? profile(I...) : nothing,
+              density_bc = (I...) -> I[1] == nx && !wall(I...) ? 1.0f0 : nothing)
+        ## 最初の数ステップは丸め誤差が育つ前なので、CPU と GPU の Float32 を直接比べる
+        ## (隣の節点を読む時刻のずれや競合は、ここで大きな差になる)
+        early = compare(both(lat, dims; nsteps = 20, kw...)...)
+        @test early[1] < RTOL
+        @test early[2] < RTOL
+        if lat isa D3Q19 && !(op isa Regularized)
+            ## D3Q19 の BGK と TRT では、τ ≈ 0.512 のため CPU の Float32 自身が Float64 から `RTOL`
+            ## 程度ずれ、1501 ステップ後の CPU と GPU の差が `RTOL` を超える。RTX A2000(CUDA)での
+            ## 実測(issue #23)は、BGK で CPU32 の誤差 1.06e-5、CUDA32 の誤差 1.25e-5、両者の差
+            ## 1.87e-5(TRT は 4.95e-6、8.01e-6、1.11e-5)。ここは Float64 を基準に比べ、GPU の誤差に
+            ## 固定の上限も置く。入力は Float32 の値のままなので、基準は同じ離散問題を解いている。
+            cpu, gpu, (ucpu, ρcpu), (ugpu, ρgpu) = float64_reference(lat, dims; nsteps = 1501, kw...)
+            @test ucpu < 5.0e-5 && ρcpu < 5.0e-5
+            @test within_float32(ugpu, ucpu) && ugpu < 5.0e-5
+            @test within_float32(ρgpu, ρcpu) && ρgpu < 5.0e-5
+        else
+            cpu, gpu = both(lat, dims; nsteps = 1501, kw...)
+            du, dρ = compare(cpu, gpu)
+            @test du < RTOL
+            @test dρ < RTOL
+        end
         @test cpu.collision isa LatticeBoltzmann.LocalViscosity
         @test !(gpu.collision.scale isa Array)
         @test all(isfinite, velocity(gpu))
-        du, dρ = compare(cpu, gpu)
-        @test du < RTOL
-        @test dρ < RTOL
     end
 
     @testset "乱流モデル $(Model) $(nameof(typeof(lat))) $(nameof(typeof(op))) $(nameof(typeof(streaming)))" for

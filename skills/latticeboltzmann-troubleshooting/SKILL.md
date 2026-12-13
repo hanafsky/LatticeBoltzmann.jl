@@ -119,7 +119,7 @@ metadata:
 
 メッセージに理由が書いてある(日本語)。多いもの:
 
-- 開境界と `force` の併用、開境界の法線が決まらない(軸方向の隣の流体節点がちょうど1つでない)。
+- 開境界と `force` の併用(per-node force included)、`set_force!` with an array on a `Simulation` built with a uniform force、開境界の法線が決まらない(軸方向の隣の流体節点がちょうど1つでない)。
 - 補間 bounce-back(`shape` の既定)と動く壁・`EsotericPull` の併用、`CentralMoment` / `Cumulant` と `D3Q19()`。
 - 随伴の対象外(動く壁、`sponge`、`WALE`、GPU、`EsotericPull`)。開境界・補間 bounce-back・`Smagorinsky` は扱えるが、
   外力との併用と、速度境界にしかつながらない流体領域の `steady_adjoint` は不可。

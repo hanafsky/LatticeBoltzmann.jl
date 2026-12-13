@@ -55,7 +55,7 @@ u = velocity(sim)   # 大きさ (nx, ny, 2) の Array。固体節点には壁の
 | `collision` | 必須 | `BGK(ν = …)`、`TRT(ν = …)` など。`τ = …` でも指定できる(`τ = 3ν + 1/2`) |
 | `T` | `Float32` | 計算の精度。解析解との比較や検証は `T = Float64` |
 | `backend` | `CPU()` | `MetalBackend()`、`CUDABackend()` |
-| `force` | ゼロ | 一様な体積力(長さ `D` のタプル) |
+| `force` | zero | Body force. A tuple of length `D` is uniform; an array `(dims..., D)` or a function of the indices returning a tuple is per node. Change it between steps with `set_force!(sim, F)` |
 | `solid` | なし | 固体節点。`Bool` 配列か、添字 `(i, j[, k])` を受けて `Bool` を返す関数 |
 | `wall_velocity` | 静止 | 固体節点の壁の速度。添字を受けて速度のタプルを返す関数 |
 | `velocity`, `density` | 静止、1 | 初期場。添字を受ける関数(`density` は数でもよい) |

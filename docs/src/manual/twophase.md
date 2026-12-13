@@ -18,6 +18,28 @@ ratios up to 1000.
     pressure, but the bulk viscosity added when the densities differ makes fast flows at
     low viscosity diverge more easily; see the docstring of `TwoPhase`.
 
+## Buoyancy (Boussinesq approximation)
+
+A temperature carried by a [`ScalarField`](@ref) drives the flow back through a per-node
+force: build the `Simulation` with an array for `force` and refresh it every step with
+[`set_force!`](@ref). With `ρ₀ = 1`, the buoyancy is `F_y = g β (T - T_m)`.
+
+```julia
+F = zeros(Float32, size(sim)..., 2)
+for n in 1:nsteps
+    F[:, :, 2] .= gβ .* (scalar(field) .- Tm)
+    set_force!(sim, F)
+    step!(sim)
+    step!(field, sim)
+end
+```
+
+On a GPU, compute `F` from `macroscopic!(field).φ` in a device array (`similar(sim.u)`), so
+that nothing goes through the host. The differentially heated cavity of de Vahl Davis is
+reproduced in `scripts/30_boussinesq_cavity.jl` in the repository; `ScalarField` has no
+fixed-temperature wall yet, so that script imposes the wall temperatures by editing the
+distributions next to the walls.
+
 ## Advection–diffusion of a scalar
 
 ```@autodocs

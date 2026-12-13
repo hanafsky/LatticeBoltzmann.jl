@@ -19,7 +19,8 @@ jobs:
     name: Julia ${{ matrix.version }} - ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     # The MPI tests (test/mpi.jl) start mpiexec with 2 and 4 ranks, which adds several minutes.
-    timeout-minutes: 45
+    # The macOS runner took about 45 minutes after the per-node force tests (#123) were added.
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:

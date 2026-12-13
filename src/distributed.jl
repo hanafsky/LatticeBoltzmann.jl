@@ -114,6 +114,25 @@ _localize(::Nothing, dec) = nothing
 _localize(x::Number, dec) = x
 _localize(x, dec) = GlobalIndexed(x, dec)
 
+# A per-node force given with global indices (an array of shape `(dims..., D)` or a function), called
+# with the indices of the local window. Halo nodes get the value of the node they mirror, as in the
+# global computation.
+struct GlobalForce{F,D}
+    f::F
+    dec::Decomposition{D}
+end
+(g::GlobalForce{F,D})(I::Vararg{Int,D}) where {F,D} = _force_value(g.f, CartesianIndex(global_index(g.dec, I)))
+_force_value(f::AbstractArray, I::CartesianIndex{D}) where {D} = ntuple(d -> f[I, d], Val(D))
+_force_value(f, I::CartesianIndex) = f(Tuple(I)...)
+
+# A uniform force (or anything that is not a per-node force; `Simulation` reports invalid input) passes as is
+function _localize_force(force, dec::Decomposition{D}) where {D}
+    (_isuniform(force) || force isa Number) && return force
+    force isa AbstractArray && size(force) != (dec.dims..., D) && throw(ArgumentError(
+        "the force array must have size $((dec.dims..., D)) (global dims..., D), got $(size(force))"))
+    return GlobalForce(force, dec)
+end
+
 """
     WindowGrid(grid, dec)
 
@@ -362,6 +381,9 @@ mpiexec -n 4 julia --project script.jl
 関数は**全体の添字**で呼ばれる。配列で与える場合は全体の寸法の配列を各ランクに渡す。`grid` は全体の
 格子(既定は `Grid(dims)`)で、`shape` の座標は全体の座標のまま与える。
 
+A per-node `force` (a function, or an array of the global shape `(dims..., D)`) is also given with
+global indices; change it with `set_force!(dsim, force)` on every rank.
+
 対応していないもの(`ArgumentError` になる): 乱流モデル `WALE`(隣の節点の速度を読むので、速度の
 halo の交換が要る)、メッシュと CAD の形状(`TriangleMesh`、`read_geometry`。`shape` は SDF の形状
 だけ)、上に挙げていない引数。CPU 以外のバックエンドと MPI の組み合わせ(issue #45)。
@@ -449,7 +471,8 @@ function collectively(f, xcomm)
 end
 
 function _distributed(lattice::AbstractLattice{D}, dec::Decomposition{D}, xcomm; collision, solid, velocity,
-                      density, wall_velocity, sponge, velocity_bc, density_bc, brinkman, kwargs...) where {D}
+                      density, wall_velocity, sponge, velocity_bc, density_bc, brinkman, force,
+                      kwargs...) where {D}
     check_backend(xcomm, get(kwargs, :backend, CPU()))
     T = get(kwargs, :T, Float32)
     ## スポンジ層は、全体のどこかで倍率が 1 でなければ、すべてのランクで LocalViscosity にする。
@@ -469,7 +492,7 @@ function _distributed(lattice::AbstractLattice{D}, dec::Decomposition{D}, xcomm;
                          velocity = _localize(velocity, dec), density = _localize(density, dec),
                          wall_velocity = _localize(wall_velocity, dec), sponge = lsponge,
                          velocity_bc = _localize(velocity_bc, dec), density_bc = _localize(density_bc, dec),
-                         brinkman = _localize(brinkman, dec), kwargs...)
+                         brinkman = _localize(brinkman, dec), force = _localize_force(force, dec), kwargs...)
     end
     return _distributed(sim::Simulation, dec, xcomm)
 end
@@ -479,8 +502,9 @@ function _distributed(sim::Simulation{D}, dec::Decomposition{D}, xcomm) where {D
     ## 動く壁と開境界があるかは全体で揃える(カーネルの形が揃い、全体で組んだ計算と同じになる)
     sim.moving_walls = global_any(xcomm, sim.moving_walls)
     if global_any(xcomm, sim.open_boundaries) && !sim.open_boundaries
-        sim = typeof(sim)(sim.lattice, sim.collision, sim.streaming, sim.force, sim.backend, sim.f, sim.ftmp,
-                          sim.flags, sim.ρ, sim.u, sim.qw, sim.moving_walls, true, sim.nsteps)
+        sim = typeof(sim)(sim.lattice, sim.collision, sim.streaming, sim.force, sim.last_force,
+                          sim.force_pending, sim.backend, sim.f, sim.ftmp, sim.flags, sim.ρ, sim.u, sim.qw,
+                          sim.moving_walls, true, sim.nsteps)
     end
     hb = HaloBuffers(sim.backend, eltype(sim), sim.lattice, dec)
     return DistributedSimulation{D,typeof(sim),typeof(xcomm),typeof(hb)}(sim, dec, xcomm, hb)
@@ -574,6 +598,23 @@ function set_wall_velocity!(dsim::DistributedSimulation, wall_velocity)
     end
     copyto!(sim.u, u)
     sim.moving_walls = global_any(dsim.comm, moving)
+    return dsim
+end
+
+"""
+    set_force!(dsim::DistributedSimulation, force)
+
+Replace the body force used from the next step on, as [`set_force!`](@ref) for a `Simulation`. A per-node
+force is a function of the global indices or an array of the global shape `(dims..., D)` (the same on every
+rank). Call it on every rank.
+"""
+function set_force!(dsim::DistributedSimulation, force)
+    sim = dsim.sim
+    ## Build and check the new force on every rank before any rank writes it
+    new = collectively(dsim.comm) do
+        _new_force(sim, sim.force, _localize_force(force, dsim.decomposition))
+    end
+    _commit_force!(sim, new)
     return dsim
 end
 

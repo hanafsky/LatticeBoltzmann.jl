@@ -1,0 +1,59 @@
+{
+  "Re": 1000.0,
+  "U": 0.02,
+  "byte_order": "little",
+  "coarse": {
+    "N": 16,
+    "dt_physical": 0.007853981633974483,
+    "force_amplitude": 0.00015707963267948965,
+    "friction": 0.0007853981633974483,
+    "nu": 5.092958178940651e-5,
+    "tau": 0.5001527887453682
+  },
+  "coarse_graining": {
+    "factor": 64,
+    "positions": "cell centres x_j = (j - 1/2) L / N",
+    "space": "block average, u = <rho u>/<rho>",
+    "time": "acoustic scaling (same U): 1 coarse step (16^2) = 64 fine steps"
+  },
+  "data_file": "kolmogorov_tiny.bin",
+  "domain_length": 6.283185307179586,
+  "drag_physical": 0.1,
+  "dtype": "float32",
+  "fields": [
+    "rho",
+    "ux",
+    "uy"
+  ],
+  "flow": "forced Kolmogorov flow f = sin(k y) x - drag u",
+  "forcing_amplitude_physical": 1.0,
+  "forcing_wavenumber": 4,
+  "format": "LatticeBoltzmann.jl fields v1",
+  "initial_distribution": "equilibrium + Chapman-Enskog non-equilibrium from central differences (Simulation(...; density = rho, velocity = (i, j) -> (u[i, j, 1], u[i, j, 2]), nonequilibrium = true))",
+  "name": "seed011",
+  "note": "first 3 snapshots of test/seed011, block-averaged from 64^2 to 16^2 (test fixture)",
+  "nsnapshots": 3,
+  "order": "column-major",
+  "reference": {
+    "N": 1024,
+    "burn_in_N": 512,
+    "burn_in_time": 40.0,
+    "collision": "Cumulant",
+    "nu": 0.003259493234522017,
+    "precision": "Float32",
+    "spin_up_time": 1.0053096491487339,
+    "tau": 0.509778479703566
+  },
+  "seed": 11,
+  "shape": [
+    16,
+    16,
+    3,
+    3
+  ],
+  "snapshot_dt_physical": 0.031415926535897934,
+  "snapshot_every_coarse_steps": 4,
+  "split": "test",
+  "units": "coarse lattice units",
+  "viscosity_physical": 0.001
+}

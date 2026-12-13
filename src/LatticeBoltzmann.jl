@@ -15,8 +15,11 @@ const KA = KernelAbstractions
 
 export D2Q9, D3Q19, D3Q27, D2Q5, D3Q7, velocities, weights, opposite, nq, spacedim
 export BGK, TRT, Regularized, RecursiveRegularized, CentralMoment, Cumulant, viscosity
-export Simulation, step!, macroscopic!, density, velocity, issolid, wall_force, set_wall_velocity!
-export sponge_layer
+export Simulation, step!, macroscopic!, density, velocity, issolid, wall_force, set_wall_velocity!, set_force!
+export sponge_layer, distribution, set_distribution!
+export kolmogorov_force, cell_center, block_average, coarse_grain, fourier_resample
+export vorticity, vorticity_correlation, decorrelation_time, energy_spectrum, random_velocity_field
+export write_fields, read_fields
 export Smagorinsky, WALE, eddy_viscosity
 export TwoGrid, EsotericPull
 export DistributedSimulation, LocalExchange, gather, local_field
@@ -56,6 +59,7 @@ include("phasefield.jl")
 include("twophase.jl")
 include("porosity.jl")
 include("checkpointing.jl")
+include("reference.jl")
 include("adjoint.jl")
 include("topology.jl")
 include("geometry/sdf.jl")

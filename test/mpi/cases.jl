@@ -26,6 +26,10 @@ function distributed_cases(lat)
         (name = "Taylor-Green", kw = (; velocity = tg)),
         (name = "動く壁", kw = (; solid = walls, wall_velocity = lid)),
         (name = "スポンジ層", kw = (; solid = obstacle, force, sponge = sponge_layer(dims[1], 3, 4))),
+        ## Per-node force given with global indices (issue #101)
+        (name = "per-node force", kw = (; solid = obstacle,
+                                         force = (I...) -> ntuple(d -> d == 1 ? 1e-5 * (1 + sin(2π * I[2] / dims[2])) :
+                                                                  d == 2 ? 1e-6 * cos(2π * I[1] / dims[1]) : 0.0, D))),
         open_cases(lat)...,
     ]
 end

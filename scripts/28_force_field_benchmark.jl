@@ -52,9 +52,10 @@ mlups_old(sim, c) = prod(c.dims) * c.steps / (@belapsed $(Old.step!)($sim, $(c.s
 #
 # 1回の測定で「変更前の一様」「変更後の一様」「変更後の配列(同じ値の一様な外力を配列で与えたもの)」を
 # 順に測り、それを `rounds` 回繰り返す。
-function compare(; rounds = 4)
+function compare(; rounds = 4, only = nothing)
     results = Dict{String,Vector{NTuple{3,Float64}}}()
     for c in cases()
+        only === nothing || occursin(only, c.name) || continue
         old, new = build(Old, c), build(LatticeBoltzmann, c)
         D = length(c.dims)
         Farr = zeros(Float32, c.dims..., D)
@@ -75,13 +76,17 @@ end
 function report(results)
     println("Julia threads: ", Threads.nthreads())
     for c in cases()
+        haskey(results, c.name) || continue
         r = results[c.name]
         @printf("%-28s  old %s\n", c.name, join((@sprintf("%6.1f", x[1]) for x in r), " "))
         @printf("%-28s  new %s\n", "", join((@sprintf("%6.1f", x[2]) for x in r), " "))
         @printf("%-28s  arr %s\n", "", join((@sprintf("%6.1f", x[3]) for x in r), " "))
-        med = ntuple(k -> median(getindex.(r, k)), 3)
-        @printf("%-28s  median: old %.1f, new %.1f (%+.1f%%), array %.1f (%+.1f%%)\n", "",
-                med[1], med[2], 100 * (med[2] / med[1] - 1), med[3], 100 * (med[3] / med[1] - 1))
+        ## The best (noise only slows a run down, as in benchmark/mlups.jl) and the median
+        for (label, stat) in (("best", maximum), ("median", median))
+            m = ntuple(k -> stat(getindex.(r, k)), 3)
+            @printf("%-28s  %-6s: old %.1f, new %.1f (%+.1f%%), array %.1f (%+.1f%%)\n", "", label,
+                    m[1], m[2], 100 * (m[2] / m[1] - 1), m[3], 100 * (m[3] / m[1] - 1))
+        end
     end
 end
 
@@ -137,14 +142,20 @@ end
 # 節点更新の LLVM IR は、壁の扱い 3 種類 × streaming 2 種類(esoteric は静止壁と動く壁)× D2Q9・D3Q19 ×
 # Float32・Float64 のすべてで、変更前と一致した(NodeForce の版とは一致しない)。
 #
-# MLUPS の中央値(6 回):
+# MLUPS(6 回交互に測った、最良値 / 中央値):
 #
 # | ケース | 変更前 | 変更後(一様) | 変更後(同じ値の配列) |
 # |---|---|---|---|
-# | D2Q9 1000² TwoGrid | 245.4 | 246.0 (+0.2%) | 227.0 (-7.5%) |
-# | D2Q9 1000² EsotericPull | 221.0 | 229.8 (+4.0%) | 211.2 (-4.5%) |
-# | D3Q19 120³ TwoGrid | 83.8 | 84.7 (+1.1%) | 75.3 (-10.2%) |
-# | D2Q9 64² TwoGrid | 112.2 | 116.5 (+3.8%) | 108.4 (-3.4%) |
+# | D2Q9 1000² TwoGrid | 259.1 / 245.4 | 281.5 / 246.0 (+8.7% / +0.2%) | 238.8 / 227.0 (-7.8% / -7.5%) |
+# | D2Q9 1000² EsotericPull | 233.2 / 221.0 | 237.6 / 229.8 (+1.9% / +4.0%) | 224.9 / 211.2 (-3.5% / -4.5%) |
+# | D3Q19 120³ TwoGrid | 102.2 / 83.8 | 101.0 / 84.7 (-1.2% / +1.1%) | 83.8 / 75.3 (-18.0% / -10.2%) |
+# | D2Q9 64² TwoGrid | 145.5 / 112.2 | 126.7 / 116.5 (-12.9% / +3.8%) | 139.4 / 108.4 (-4.2% / -3.4%) |
+#
+# 64² の最良値の差(-12.9%)は、変更前の1回目だけが 145.5 と外れていたため(変更前の2番目は 122.3 で、
+# 変更後の最良値 126.7 より小さい)。64² だけ 10 回測り直すと、最良値は変更前 123.3、変更後 161.0(+30.6%)、
+# 配列 134.0、中央値は 110.0、110.7(+0.6%)、106.0(-3.7%)で、小さな格子の最良値は外れ値で上下どちらにも
+# 大きく振れる。1ステップあたりに増えたホスト側の処理は `Bool` のフィールドへの書き込み1つだけで、
+# 節点更新の IR は同じ。
 #
 # 一様な外力の経路は雑音の範囲で変わらない。節点ごとの外力は、1節点あたり D 個の読み込みが増える分
 # (D2Q9 の Float32 で 1 節点 72 バイトの読み書きに 8 バイト、D3Q19 で 152 バイトに 12 バイト)遅くなる。

@@ -96,8 +96,42 @@ gives the records they come from. Pass `warn = false` to silence them, for examp
 
 ## Quantities with units
 
-Inputs are plain numbers in SI units. Accepting `Unitful.jl` or `DynamicQuantities.jl`
-quantities is planned as a package extension.
+Without further packages, the physical inputs are plain numbers in SI units. With
+[Unitful.jl](https://github.com/PainterQubits/Unitful.jl) loaded, a package extension lets
+them carry units. Add Unitful to your environment (`] add Unitful`), then:
+
+```julia
+using LatticeBoltzmann, Unitful
+
+uc = UnitConverter(D2Q9(); L = 1u"cm", U = 1u"cm/s", ν = 1u"mm^2/s", ρ = 1u"g/cm^3",
+                   N = 20, u_lattice = 0.05)   # the same scales as the water cylinder above
+```
+
+`L`, `U`, `ν` and `ρ` (and the diffusivity of [`scalar_parameters`](@ref)) are converted to
+SI units; plain numbers can still be mixed in and are taken as SI. `N`, `u_lattice`, `Ma`
+and `τ` are dimensionless and stay plain numbers.
+
+[`to_lattice`](@ref) takes quantities in any unit of the right dimension, and returns plain
+lattice values. A fourth argument of [`to_physical`](@ref) gives the result as a quantity
+in that unit:
+
+```julia
+nx = round(Int, to_lattice(uc, :length, 20u"cm"))       # 400 cells
+nsteps = round(Int, to_lattice(uc, :time, 1u"minute"))  # 24000 steps
+g = to_lattice(uc, :acceleration, (0.0u"m/s^2", -9.81u"m/s^2"))
+to_physical(uc, :velocity, 0.05, u"cm/s")                # 1.0 cm s^-1
+to_physical(uc, :velocity, velocity(sim), u"mm/s")       # an array of quantities
+to_physical(uc, :force, wall_force(sim, cylinder), u"mN/m")
+```
+
+A quantity of the wrong dimension throws an `ArgumentError` that names the expected unit.
+A dynamic viscosity, such as `1u"mPa*s"` for `ν`, is a common slip; the message says to
+divide it by the density. Lattice values have no units, so passing a quantity to
+`to_physical` is an error too.
+
+These blocks are not run when the documentation is built (Unitful.jl is not a dependency of
+the documentation); the same conversions are checked in the test suite.
+`DynamicQuantities.jl` is not supported yet.
 
 ## Reference
 

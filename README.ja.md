@@ -1,0 +1,294 @@
+# LatticeBoltzmann.jl
+
+[English README](README.md)
+
+[![CI](https://github.com/hanafsky/LatticeBoltzmann.jl/actions/workflows/CI.yml/badge.svg)](https://github.com/hanafsky/LatticeBoltzmann.jl/actions/workflows/CI.yml)
+[![Documentation](https://github.com/hanafsky/LatticeBoltzmann.jl/actions/workflows/Documentation.yml/badge.svg)](https://github.com/hanafsky/LatticeBoltzmann.jl/actions/workflows/Documentation.yml)
+[![Docs: stable](https://img.shields.io/badge/docs-stable-blue.svg)](https://hanafsky.com/LatticeBoltzmann.jl/stable/)
+[![Docs: dev](https://img.shields.io/badge/docs-dev-blue.svg)](https://hanafsky.com/LatticeBoltzmann.jl/dev/)
+
+Julia で書いた格子ボルツマン法(LBM)の流体ソルバーです。
+[KernelAbstractions.jl](https://github.com/JuliaGPU/KernelAbstractions.jl) で書いた同じカーネルが、
+2次元・3次元、CPU・GPU で動きます。
+
+> [!NOTE]
+> バージョン 0.2 は全面的な書き直しです。旧実装はタグ
+> [`v0.1.0`](https://github.com/hanafsky/LatticeBoltzmann.jl/tree/v0.1.0) に残してあります。
+> 0.x の間は API が変わることがあります。docstring の多くはまだ日本語です(英語化を進めています)。
+
+この文書は英語版 README の日本語訳です。内容が食い違う場合は英語版を正とします。
+コード例のコメントは英語版と同じものにしてあります(テストで両方の例が一致することを確かめています)。
+
+## 機能
+
+**格子と衝突**
+
+- 流体の格子は D2Q9、D3Q19、D3Q27。スカラーの格子は D2Q5、D3Q7。
+- 衝突演算子は `BGK`、`TRT`、`Regularized`、`RecursiveRegularized`、`CentralMoment`(cascaded)、
+  `Cumulant`。`CentralMoment` と `Cumulant` は D2Q9 と D3Q27 で使え、BGK が発散する低粘性の条件でも走る。
+- 渦粘性モデル `Smagorinsky(op)` と `WALE(op)`。6つの衝突演算子のどれでも包める。
+- 一様な体積力(Guo の方法)。
+- streaming は2通り: `TwoGrid()`(配列2本、既定)と `EsotericPull()`(配列1本をその場で書き換える。
+  メモリが半分)。
+- 既定は `Float32`、`Float64` も指定できる。分布を格子の重みからの偏差として持ち、単精度での丸め誤差を
+  抑えている。
+
+**境界と形状**
+
+- 領域の端は既定で周期境界。壁は固体節点で作る halfway bounce-back で、動かせる
+  (`wall_velocity`、`set_wall_velocity!`)。
+- 曲がった壁を正しい位置に置く補間 bounce-back(線形 Bouzidi)。
+- 開境界: 速度を与える流入(`velocity_bc`)と、密度(圧力)を与える流出(`density_bc`)。
+  スポンジ層(`sponge`、`sponge_layer`)は、緩和時間が 1/2 に近い計算の流出を安定にする。
+- 多孔質: 節点ごとの逆透過率による Brinkman の抵抗 `-α ρ u`(`brinkman`)。
+- 形状: 符号付き距離関数(`Sphere`、`Box`、`HalfSpace`、`Cylinder` と、`∪`、`∩`、`\`、`!` による合成)、
+  STL ファイル(`read_stl`。メッシュは3次元だけ)、[build123d](https://github.com/gumyr/build123d) で
+  作った CAD の形状(`python/lbm_export.py` が領域ごとの STL と `geom.json` を書き出し、
+  `read_geometry` で読む。形式は [docs/geom_json.md](docs/geom_json.md))。
+- 出力: 物体にかかる力(`wall_force`)と ParaView のファイル(`write_vti`、`write_pvd`)。
+
+**GPU**
+
+- `backend` キーワードで KernelAbstractions のバックエンドを選ぶ: `CPU()`(既定)、
+  `MetalBackend()`(Metal.jl)、`CUDABackend()`(CUDA.jl)。Metal.jl と CUDA.jl はこのパッケージの
+  依存ではないので、使うものを各自で入れる。
+
+**MPI**(パッケージ拡張。`using MPI` で有効になる)
+
+- `DistributedSimulation` が全体の格子を直交するブロックに分け、ブロックの面を横切る分布だけを
+  交換する。流れの場は1つの `Simulation` で進めた計算とビット単位で一致する。
+- 対応: 2通りの streaming、静止壁と動く壁、体積力、開境界、スポンジ層、多孔度(`brinkman`)、
+  `Smagorinsky`、符号付き距離関数の形状での補間 bounce-back。
+
+**スカラーと気液二相流**
+
+- `ScalarField`: 温度や濃度の移流拡散。流体の速度を受け取る一方向の連成。
+- `PhaseField`: conservative Allen–Cahn 方程式による界面の輸送(既定の格子は D2Q9 / D3Q19)。
+- `TwoPhase`(**実験的**): phase field と圧力・速度ベースの流体ソルバーの連成。表面張力、重力。
+  密度比は 1000 まで確かめてある。
+
+**随伴と最適化**
+
+- 離散随伴: `adjoint_gradient`(非定常。checkpointing も選べる)、`steady_adjoint`(定常)、
+  `gradient_check`(差分との比較)。目的関数は運動エネルギー、流量、物体にかかる力、平均圧力、
+  Brinkman の散逸、速度場との誤差など。初期状態、体積力、粘性などの緩和のパラメータ、節点ごとの
+  逆透過率、補間 bounce-back の壁までの距離についての勾配を求める。
+- パラメータの同定: TRT の magic parameter と Smagorinsky 定数についての勾配
+  (`magic_parameter_gradient`、`smagorinsky_gradient`)と、観測した速度場との誤差(`VelocityMisfit`)。
+- 定常流れのトポロジー最適化: 密度フィルタ、Heaviside 射影、Brinkman の補間(`TopologyDesign`)、
+  MMA(`MMA`、制約1本)、`topology_optimize!`。
+- 少数のパラメータで表した物体(`FourierShape`)の形状最適化。平滑な多孔度を経る経路(`ShapeDesign`)と、
+  補間 bounce-back の壁までの距離を経る経路(`wall_distance_gradient`)。
+- これらはすべてパッケージ本体にある。BGK と TRT は手書きの微分で動き、ほかの衝突演算子
+  (`Smagorinsky` を含む)は `using Enzyme`(パッケージ拡張)が要る。
+
+## インストール
+
+Julia 1.10 以降が必要です。General レジストリへの登録後は次のとおりです。
+
+```julia
+using Pkg
+Pkg.add("LatticeBoltzmann")
+```
+
+登録までは GitHub から入れてください。
+
+```julia
+using Pkg
+Pkg.add(url = "https://github.com/hanafsky/LatticeBoltzmann.jl")
+```
+
+追加の機能に要るパッケージは各自で入れてください: GPU には Metal.jl か CUDA.jl、分割実行には MPI.jl、
+BGK と TRT 以外の衝突演算子の随伴には Enzyme.jl。
+
+## 使い方
+
+平行平板間の流れ(Poiseuille 流れ)を体積力で駆動する例です。上下の端の節点を固体にし、壁は固体節点と
+流体節点の中間に置かれます。`x` 方向は周期境界です。
+
+```julia
+using LatticeBoltzmann
+
+nx, ny = 4, 19
+wall(i, j) = j == 1 || j == ny        # the first and last rows are solid nodes
+
+sim = Simulation(D2Q9(), (nx, ny);
+                 collision = TRT(ν = 0.1),
+                 force = (1e-5, 0),   # uniform body force
+                 solid = wall)
+
+step!(sim, 10_000)
+
+u = velocity(sim)   # Array of size (nx, ny, 2)
+ρ = density(sim)    # Array of size (nx, ny)
+
+H = ny - 2          # channel width
+(simulated = maximum(u[:, :, 1]), analytical = 1e-5 * H^2 / (8 * 0.1))
+```
+
+`Simulation` のほかのよく使うキーワード引数: `T = Float64`(既定は `Float32`)、
+`streaming = EsotericPull()`、動く壁の `wall_velocity`、`backend`(下記)。
+
+### 円柱まわりの流れ
+
+曲がった壁、開境界、物体にかかる力の例です。Schäfer & Turek の定常のケース 2D-1(Re = 20)を、
+円柱の直径 10 格子の粗い格子で計算します。
+
+```julia
+using LatticeBoltzmann
+
+N, H = 10, 41                  # cylinder diameter and channel width (lattice units)
+nx, ny = 22N + 1, H + 2
+umax = 0.06                    # peak inflow velocity
+ū = 2umax / 3                  # mean inflow velocity
+
+grid = Grid((nx, ny); origin = (-0.5, -1.0))   # node (i, j) sits at (i - 1, j - 1.5)
+wall(i, j) = j == 1 || j == ny
+inflow(i, j) = (4umax * (j - 1.5) * (H - (j - 1.5)) / H^2, 0.0)   # parabolic profile
+
+sim = Simulation(D2Q9(), (nx, ny);
+                 collision = TRT(ν = ū * N / 20),         # Re = ū N / ν = 20
+                 grid,
+                 shape = Sphere((2.0N, 2.0N), N / 2),     # interpolated bounce-back
+                 solid = wall,
+                 velocity = inflow,                       # initial field
+                 velocity_bc = (i, j) -> i == 1 && !wall(i, j) ? inflow(i, j) : nothing,
+                 density_bc = (i, j) -> i == nx && !wall(i, j) ? 1.0 : nothing)
+
+step!(sim, 10_000)
+
+body = issolid(sim) .& [abs(i - 1 - 2N) <= N && abs(j - 1.5 - 2N) <= N for i in 1:nx, j in 1:ny]
+Fx, Fy = wall_force(sim, body)     # force on the cylinder
+C_D = 2Fx / (ū^2 * N)              # about 5.7 here; the reference range is 5.57–5.59
+write_vti("cylinder.vti", sim; grid)   # open in ParaView
+```
+
+### GPU
+
+GPU のパッケージを読み込み、そのバックエンドを渡します。結果はホストに戻ります。
+
+```julia
+using LatticeBoltzmann, Metal         # or: using CUDA, and backend = CUDABackend()
+
+sim = Simulation(D3Q19(), (128, 128, 128); collision = TRT(ν = 0.01), backend = MetalBackend())
+step!(sim, 1_000)
+u = velocity(sim)                     # an Array on the host
+```
+
+GPU では `T = Float32` のままにしてください(Metal は `Float64` を扱えません)。
+[GPU backends](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/gpu/) も参照してください。
+
+### MPI
+
+`DistributedSimulation` は `Simulation` と同じ引数を取ります。設定を与える関数は全体の添字で呼ばれます。
+
+```julia
+# poiseuille_mpi.jl
+using MPI, LatticeBoltzmann
+MPI.Init()
+
+nx, ny = 64, 18
+sim = DistributedSimulation(D2Q9(), (nx, ny); collision = TRT(ν = 0.1), force = (1e-5, 0),
+                            solid = (i, j) -> j == 1 || j == ny)
+step!(sim, 10_000)
+u = gather(velocity, sim)   # the global array on rank 0, `nothing` on the other ranks
+```
+
+MPI.jl が同梱する `mpiexec`(`MPI.mpiexec()` が返すコマンド)で起動します。
+
+```
+mpiexec -n 4 julia -t 1 --project poiseuille_mpi.jl
+```
+
+[MPI](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/mpi/) も参照してください。
+
+### 随伴による勾配
+
+40 ステップ後の運動エネルギーの、体積力と粘性についての勾配を求め、差分と比べる例です。
+
+```julia
+using LatticeBoltzmann
+
+nx, ny = 16, 12
+solid(i, j) = j == 1 || j == ny || (6 <= i <= 8 && 4 <= j <= 7)   # walls and a square obstacle
+sim = Simulation(D2Q9(), (nx, ny); collision = TRT(ν = 0.1), T = Float64,
+                 force = (5e-4, 0.0), solid)
+
+obj = KineticEnergy()
+r = adjoint_gradient(sim, obj, 40)    # r.value, r.force, r.viscosity, r.initial, ...
+
+gradient_check(ν -> forward_objective(sim, obj, 40; collision = TRT(; ν)), 0.1, r.viscosity)
+```
+
+[Adjoint and optimization](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/adjoint_optimization/)
+と [Two-phase flow](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/twophase/) も参照してください。
+
+## エージェント向けスキル
+
+AI エージェント(Claude Code、Codex など)向けの Agent Skills を `skills/` に同梱しています。パッケージと
+同じバージョンで配布されます。スキルの `scripts/` の例はテストで実行し、文章中のコードは構文と、呼んでいる
+関数・キーワード引数が実在するかを検査しているので、API とずれると CI が落ちます。
+
+- `latticeboltzmann-quickstart`: 最小の計算の組み方、`Simulation` の主な引数、格子単位、CPU / GPU の切り替え
+- `latticeboltzmann-simulation-setup`: 格子・衝突演算子・境界・形状・スカラー場・phase field・気液二相流・
+  随伴・多孔度とトポロジー最適化・MPI の選び方と、併用できない組み合わせ。実行できる例つき
+- `latticeboltzmann-troubleshooting`: 発散、結果のずれ、速度、GPU のエラー、拡張や `mpiexec` の問題の切り分け
+
+明示的に呼んだときだけコピーされます。`using LatticeBoltzmann` しただけでは何も書き込みません。
+
+```julia
+using LatticeBoltzmann
+LatticeBoltzmann.install_skills()                                      # ./.claude/skills (Claude Code)
+LatticeBoltzmann.install_skills(joinpath(pwd(), ".agents", "skills"))  # Codex and others
+```
+
+- 同名のスキルが既にあれば飛ばします。パッケージを更新したら `force = true` で入れ直してください
+  (そのフォルダは置き換わります)。
+- シンボリックリンクではなくコピーです。各スキルのフォルダの `.installed-from` に、入れたときの
+  バージョンを記録します。
+- コピーするのは `latticeboltzmann-` で始まるフォルダだけで、中のスクリプトは実行しません。
+
+スキルの文書は今は主に日本語です(英語化を進めています)。
+
+## ドキュメント
+
+- [ドキュメント(dev)](https://hanafsky.com/LatticeBoltzmann.jl/dev/)(英語): 入門、機能ごとの説明、
+  API リファレンス。
+- 検証の計算は [`scripts/`](scripts/)、実行結果つきの出力は [`notebooks/`](notebooks/) にあります。
+  検証に使った文献の値と照合の状態は [docs/references.md](docs/references.md)。
+- 速さの記録(CPU、Metal、CUDA の MLUPS): [benchmark/README.md](benchmark/README.md)。
+
+## 現状と制約
+
+- **GPU**: GPU のテスト(`test/gpu`)は手動で走らせ、CI では走りません。Metal(Apple M2)で通っています。
+  CUDA は利用者が NVIDIA の GPU 1台で走らせました(速さは `benchmark/README.md`)。その後に行ったテストの
+  調整は、まだ CUDA で走らせていません。随伴と MPI は CPU だけです。
+- **`Simulation` が受け付けない組み合わせ**(`ArgumentError`): 補間 bounce-back(`shape`)と動く壁または
+  `EsotericPull()`、開境界と体積力、開境界に接する動く壁、`brinkman` と乱流モデル、D3Q19 での
+  `CentralMoment` と `Cumulant`、`EsotericPull()` か動く壁での `wall_force`。
+- **MPI**: GPU バックエンド、`WALE`、三角形メッシュと CAD の形状(`TriangleMesh`、`read_geometry`)には
+  まだ対応していません。物体にかかる力(`wall_force`)はランクごとの和を足し合わせるので、1つの
+  `Simulation` の計算とは丸め誤差の範囲で違います。
+- **随伴**: CPU の `Array`、`TwoGrid()`、静止壁、周期境界、開境界、`brinkman`、補間 bounce-back。
+  動く壁、`EsotericPull()`、スポンジ層、`WALE`、GPU には対応していません。与えた境界の速度と密度に
+  ついての勾配は求めません。
+- **気液二相流(`TwoPhase`)は実験的です。**
+  - `TwoGrid` の streaming、周期境界、中立濡れ(接触角 90°)の halfway bounce-back の壁だけ。開境界、
+    `shape`、動く壁、`EsotericPull()`、スポンジ層は `ArgumentError` になります。`DistributedSimulation`
+    で `TwoPhase` は分割できません。
+  - 3次元の動く界面は検証していません(3次元は静止した液滴と、CPU と GPU の一致だけ)。
+  - 既定の圧力の扱いでは、結果は圧力の基準(初期の圧力に足した定数)によりません。両相の密度が違うと
+    安定のために体積粘性が入り、粘性が小さく速い流れが発散しやすくなります(特に `collision = :trt`)。
+    `Float32` では基準を流れの中の圧力の変化と同じ桁にしてください。重い相の圧力は、最大の圧力の
+    1% 程度の丸め誤差を持ちます。
+  - 速さは単相の `Simulation` の 1/5 前後。既定の圧力の扱いは、以前の形より Metal の D3Q19 で約 35%
+    (D2Q9 で約 1 割)遅くなります(隣の節点の圧力も読むため)。
+  - 上昇気泡のベンチマーク(Hysing ら 2009)では、格子 320 の重心の高さ(`t = 3`)が参照の範囲の
+    下端より 0.15%(ケース1)、0.8%(ケース2)低い。
+  - 確かめたパラメータの範囲は `TwoPhase` の docstring を参照してください。
+- **開境界**には、境界での格子 Reynolds 数 `U/ν` による安定限界があります(構築時に分かる範囲で超えて
+  いれば警告が出ます)。緩和時間が 1/2 に近い計算ではスポンジ層を置いてください。
+
+## ライセンス
+
+MIT。[LICENSE](LICENSE) を参照してください。

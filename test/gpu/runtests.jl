@@ -1,10 +1,11 @@
-# GPUバックエンドのテスト。GPUのあるマシンで手動で走らせる(CIでは走らない)。
+# Tests of the GPU backends. Run by hand on a machine with a GPU (they do not run on CI).
 #
-# 物理的な正しさは本体のテスト(test/runtests.jl、CPU)が解析解と比べて確かめている。
-# ここでは同じ計算をGPUで走らせ、CPUのFloat32の結果と一致することを確かめる。
+# Physical correctness is checked by the main tests (test/runtests.jl, CPU) against analytical solutions.
+# Here the same simulations run on the GPU and must agree with the CPU Float32 results.
 #
-# バックエンドは環境変数 `LBM_TEST_BACKEND`(`Metal` か `CUDA`)で選ぶ。既定はmacOSでMetal、
-# それ以外でCUDA。そのパッケージと LatticeBoltzmann が入った環境から include する。
+# The backend is chosen with the environment variable `LBM_TEST_BACKEND` (`Metal` or `CUDA`). The default is
+# Metal on macOS and CUDA elsewhere. Include this file from an environment that has that package and
+# LatticeBoltzmann.
 
 using LatticeBoltzmann
 using Test
@@ -13,11 +14,12 @@ const BACKEND_NAME = get(ENV, "LBM_TEST_BACKEND", Sys.isapple() ? "Metal" : "CUD
 @eval using $(Symbol(BACKEND_NAME))
 const GPU = getfield(@__MODULE__, Symbol(BACKEND_NAME, "Backend"))()
 
-# 演算の順序はCPUとGPUで同じだが、積和の融合(FMA)の有無まではそろえられないので、
-# 一致は丸め誤差の範囲で見る。速度の代表値に対する相対差で測る。
+# The order of operations is the same on CPU and GPU, but fused multiply-add (FMA) cannot be made to match,
+# so agreement is checked to rounding error, as a difference relative to a typical velocity.
 const RTOL = 1.0f-5
-# phase field は、法線 ∇φ/|∇φ| の向きが丸め誤差に敏感なので(界面から遠い所では勾配そのものが
-# 丸め誤差の大きさ)、CPUとGPUの差が移流拡散より大きい。
+# For phase field the direction of the normal ∇φ/|∇φ| is sensitive to rounding error (far from the interface
+# the gradient itself is of the size of rounding error), so CPU and GPU differ more than for
+# advection-diffusion.
 const PHASE_TOL = 1.0f-4
 
 function both(lattice, dims; nsteps, kwargs...)
@@ -25,10 +27,11 @@ function both(lattice, dims; nsteps, kwargs...)
     return run(CPU()), run(GPU)
 end
 
-# CPU の Float64 を基準にした、CPU と GPU の Float32 の誤差。緩和時間が 1/2 に近い計算などでは、
-# CPU の Float32 自身の丸め誤差が `RTOL` に届くことがあり、CPU と GPU の差はおよそ2つの誤差の和に
-# なる(issue #23 の CUDA での実測)。そこでは差を直接比べず、GPU の誤差が CPU の Float32 の誤差の
-# `FLOAT32_FACTOR` 倍以内(下限 `FLOAT32_FLOOR`)であることを確かめる。
+# The errors of CPU and GPU Float32 relative to CPU Float64. In simulations with a relaxation time close to
+# 1/2, among others, the rounding error of CPU Float32 itself can reach `RTOL`, and the CPU-GPU difference is
+# about the sum of the two errors (measured on CUDA in issue #23). There, instead of comparing the difference
+# directly, check that the GPU error is within `FLOAT32_FACTOR` times the CPU Float32 error (with a floor
+# of `FLOAT32_FLOOR`).
 const FLOAT32_FACTOR = 3
 const FLOAT32_FLOOR = 1.0e-6
 
@@ -67,7 +70,7 @@ gpucompiler(::Val{:Metal}) = Metal.GPUCompiler
 gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompiler : CUDA.GPUCompiler
 
 @testset "$BACKEND_NAME" begin
-    @testset "結果の配列はホストに戻る" begin
+    @testset "result arrays come back to the host" begin
         sim = Simulation(D2Q9(), (8, 8); collision = BGK(ν = 0.1), backend = GPU)
         @test eltype(sim) == Float32
         @test !(sim.f isa Array)
@@ -76,11 +79,12 @@ gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompil
         @test issolid(sim) isa AbstractArray{Bool,2}
     end
 
-    @testset "流路 $(nameof(typeof(lat))) $(nameof(typeof(op))) U = $U $(nameof(typeof(streaming)))" for
+    @testset "channel $(nameof(typeof(lat))) $(nameof(typeof(op))) U = $U $(nameof(typeof(streaming)))" for
         lat in (D2Q9(), D3Q19(), D3Q27()), op in (BGK(τ = 0.9), TRT(τ = 0.8)), U in (0.0, 0.05),
         streaming in (TwoGrid(), EsotericPull())
 
-        ## 体積力で駆動し、上の壁を速度 U で動かす。U = 0 は静止壁用のカーネルを通る
+        ## driven by a body force, with the top wall moving at velocity U. U = 0 goes through the
+        ## stationary-wall kernel
         D, n = spacedim(lat), 18
         dims = (ntuple(_ -> 4, D - 1)..., n)
         cpu, gpu = both(lat, dims; nsteps = 2000, collision = op, streaming,
@@ -88,7 +92,8 @@ gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompil
                         solid = (I...) -> I[end] == 1 || I[end] == n,
                         wall_velocity = (I...) -> ntuple(d -> d == 1 && I[end] == n ? U : 0.0, D))
         @test cpu.moving_walls == gpu.moving_walls == (U != 0)
-        ## EsotericPull は偶数ステップ後と奇数ステップ後で配置が違うので、両方から巨視量を取る
+        ## EsotericPull has a different layout after even and odd steps, so take the macroscopic fields
+        ## after both
         for _ in 1:2
             du, dρ = compare(cpu, gpu)
             @test du < RTOL
@@ -98,10 +103,11 @@ gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompil
         end
     end
 
-    @testset "多孔度 $(nameof(typeof(lat))) $(nameof(typeof(streaming)))" for lat in (D2Q9(), D3Q19()),
+    @testset "porosity $(nameof(typeof(lat))) $(nameof(typeof(streaming)))" for lat in (D2Q9(), D3Q19()),
         streaming in (TwoGrid(), EsotericPull())
 
-        ## 流路の一部を多孔質にして体積力で流す(順方向だけ。随伴はCPUのみ)
+        ## part of the channel is porous and the flow is driven by a body force (forward only; the adjoint
+        ## is CPU only)
         D = spacedim(lat)
         dims = ntuple(d -> d == 1 ? 24 : 12, D)
         kw = (; nsteps = 801, collision = TRT(ν = 0.1), streaming, force = ntuple(d -> d == 1 ? 1e-5 : 0, D),
@@ -112,7 +118,7 @@ gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompil
         du, dρ = compare(cpu, gpu)
         @test du < RTOL
         @test dρ < RTOL
-        ## 逆透過率の出し入れ
+        ## reading and setting the inverse permeability
         @test inverse_permeability(gpu) == inverse_permeability(cpu)
         set_inverse_permeability!(gpu, 0.1)
         set_inverse_permeability!(cpu, 0.1)
@@ -177,7 +183,7 @@ gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompil
     end
 
     @testset "Taylor-Green $(nameof(typeof(op)))" for op in (BGK(ν = 0.05), TRT(ν = 0.05))
-        ## 壁のない周期領域で、一様でない初期場から
+        ## a periodic domain without walls, starting from a non-uniform initial field
         N, u0 = 64, 0.02
         k = 2π / N
         cpu, gpu = both(D2Q9(), (N, N); nsteps = 1000, collision = op,
@@ -189,11 +195,12 @@ gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompil
         @test dρ < RTOL
     end
 
-    @testset "Regularized系 $(nameof(typeof(lat))) $(nameof(typeof(op))) $(nameof(typeof(streaming)))" for
+    @testset "Regularized family $(nameof(typeof(lat))) $(nameof(typeof(op))) $(nameof(typeof(streaming)))" for
         lat in (D2Q9(), D3Q19(), D3Q27()), op in (Regularized(τ = 0.7), RecursiveRegularized(τ = 0.7)),
         streaming in (TwoGrid(), EsotericPull())
 
-        ## 障害物のある周期領域を体積力で流す。一様でない初期場から始め、高次の項にも値が入るようにする
+        ## flow driven by a body force through a periodic domain with an obstacle. Starts from a non-uniform
+        ## initial field, so that the higher-order terms are non-zero too
         D = spacedim(lat)
         dims = ntuple(d -> d == 1 ? 32 : 24, D)
         cpu, gpu = both(lat, dims; nsteps = 501, collision = op, streaming,
@@ -205,10 +212,10 @@ gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompil
         @test dρ < RTOL
     end
 
-    @testset "Regularized系: 開境界と補間bounce-back $(nameof(typeof(op)))" for
+    @testset "Regularized family: open boundaries and interpolated bounce-back $(nameof(typeof(op)))" for
         op in (Regularized(ν = 0.05), RecursiveRegularized(ν = 0.05))
 
-        ## 速度流入・密度流出の流路に、格子に沿わない位置の円柱を置く
+        ## a channel with velocity inflow and density outflow, and a cylinder at a position off the lattice
         nx, ny = 48, 22
         wall(i, j) = j == 1 || j == ny
         y(j) = (j - 1.5f0) / (ny - 2)
@@ -222,12 +229,12 @@ gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompil
         @test dρ < RTOL
     end
 
-    @testset "central-moment と cumulant $(nameof(typeof(lat))) $(nameof(typeof(op))) $(nameof(typeof(streaming)))" for
+    @testset "central-moment and cumulant $(nameof(typeof(lat))) $(nameof(typeof(op))) $(nameof(typeof(streaming)))" for
         lat in (D2Q9(), D3Q27()),
         op in (CentralMoment(τ = 0.7), Cumulant(τ = 0.7), Cumulant(τ = 0.7, ωb = 1.2, ωh = 0.9)),
         streaming in (TwoGrid(), EsotericPull())
 
-        ## Regularized系と同じ配置。D3Q27 の cumulant は節点の更新がいちばん大きいカーネルになる
+        ## same layout as the Regularized family. D3Q27 cumulant has the largest node-update kernel
         D = spacedim(lat)
         dims = ntuple(d -> d == 1 ? 32 : 24, D)
         cpu, gpu = both(lat, dims; nsteps = 501, collision = op, streaming,
@@ -239,7 +246,7 @@ gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompil
         @test dρ < RTOL
     end
 
-    @testset "central-moment と cumulant: 開境界と補間bounce-back $(nameof(typeof(op)))" for
+    @testset "central-moment and cumulant: open boundaries and interpolated bounce-back $(nameof(typeof(op)))" for
         op in (CentralMoment(ν = 0.05), Cumulant(ν = 0.05))
 
         nx, ny = 48, 22
@@ -255,7 +262,7 @@ gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompil
         @test dρ < RTOL
     end
 
-    @testset "central-moment と cumulant: 3次元の開境界 $(nameof(typeof(op)))" for
+    @testset "central-moment and cumulant: 3D open boundaries $(nameof(typeof(op)))" for
         op in (CentralMoment(τ = 0.8), Cumulant(τ = 0.8))
 
         nx, n = 24, 12
@@ -272,8 +279,8 @@ gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompil
         @test dρ < RTOL
     end
 
-    @testset "3Dの障害物まわりの流れ" begin
-        ## 壁が格子に沿わない形(球)と周期境界の組み合わせ
+    @testset "3D flow around an obstacle" begin
+        ## a wall not aligned with the lattice (a sphere) combined with periodic boundaries
         dims = (32, 24, 24)
         sphere = (i, j, k) -> (i - 10)^2 + (j - 12.5)^2 + (k - 12.5)^2 < 5^2
         cpu, gpu = both(D3Q19(), dims; nsteps = 500, collision = TRT(ν = 0.05), streaming = EsotericPull(),
@@ -284,10 +291,10 @@ gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompil
         @test issolid(gpu) == issolid(cpu)
     end
 
-    @testset "開境界 $(nameof(typeof(lat))) $(nameof(typeof(streaming)))" for
+    @testset "open boundaries $(nameof(typeof(lat))) $(nameof(typeof(streaming)))" for
         lat in (D2Q9(), D3Q19(), D3Q27()), streaming in (TwoGrid(), EsotericPull())
 
-        ## 速度流入と密度流出のある流路
+        ## a channel with velocity inflow and density outflow
         D = spacedim(lat)
         nx, n = 24, 12
         dims = ntuple(d -> d == 1 ? nx : d == D ? n : 4, D)
@@ -303,11 +310,12 @@ gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompil
         @test dρ < RTOL
     end
 
-    @testset "スポンジ層 $(nameof(typeof(lat))) $(nameof(typeof(op))) $(nameof(typeof(streaming)))" for
+    @testset "sponge layer $(nameof(typeof(lat))) $(nameof(typeof(op))) $(nameof(typeof(streaming)))" for
         lat in (D2Q9(), D3Q19()), op in (BGK(ν = 0.004), TRT(ν = 0.004, Λ = 1 / 100), Regularized(ν = 0.004)),
         streaming in (TwoGrid(), EsotericPull())
 
-        ## 緩和時間が 1/2 に近い開境界の流路。流出の手前で粘性を上げる(倍率の配列がGPUに載る)
+        ## an open-boundary channel with a relaxation time close to 1/2. The viscosity is raised before the
+        ## outflow (the array of factors is on the GPU)
         D = spacedim(lat)
         nx, n = 48, 22
         dims = ntuple(d -> d == 1 ? nx : d == D ? n : 4, D)
@@ -317,17 +325,18 @@ gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompil
         kw = (; collision = op, streaming, solid = wall, sponge = sponge_layer(nx, 12, 5), velocity = profile,
               velocity_bc = (I...) -> I[1] == 1 && !wall(I...) ? profile(I...) : nothing,
               density_bc = (I...) -> I[1] == nx && !wall(I...) ? 1.0f0 : nothing)
-        ## 最初の数ステップは丸め誤差が育つ前なので、CPU と GPU の Float32 を直接比べる
-        ## (隣の節点を読む時刻のずれや競合は、ここで大きな差になる)
+        ## the first few steps come before rounding error grows, so compare CPU and GPU Float32 directly
+        ## (reading a neighbour node at the wrong time, or a race, shows up here as a large difference)
         early = compare(both(lat, dims; nsteps = 20, kw...)...)
         @test early[1] < RTOL
         @test early[2] < RTOL
         if lat isa D3Q19 && !(op isa Regularized)
-            ## D3Q19 の BGK と TRT では、τ ≈ 0.512 のため CPU の Float32 自身が Float64 から `RTOL`
-            ## 程度ずれ、1501 ステップ後の CPU と GPU の差が `RTOL` を超える。RTX A2000(CUDA)での
-            ## 実測(issue #23)は、BGK で CPU32 の誤差 1.06e-5、CUDA32 の誤差 1.25e-5、両者の差
-            ## 1.87e-5(TRT は 4.95e-6、8.01e-6、1.11e-5)。ここは Float64 を基準に比べ、GPU の誤差に
-            ## 固定の上限も置く。入力は Float32 の値のままなので、基準は同じ離散問題を解いている。
+            ## for D3Q19 BGK and TRT, τ ≈ 0.512, so CPU Float32 itself is off from Float64 by about `RTOL`,
+            ## and after 1501 steps the CPU-GPU difference exceeds `RTOL`. Measured on an RTX A2000 (CUDA)
+            ## (issue #23): for BGK, CPU32 error 1.06e-5, CUDA32 error 1.25e-5, difference between them
+            ## 1.87e-5 (TRT: 4.95e-6, 8.01e-6, 1.11e-5). Here compare against Float64, and also put a fixed
+            ## upper bound on the GPU error. The inputs keep their Float32 values, so the reference solves
+            ## the same discrete problem.
             cpu, gpu, (ucpu, ρcpu), (ugpu, ρgpu) = float64_reference(lat, dims; nsteps = 1501, kw...)
             @test ucpu < 5.0e-5 && ρcpu < 5.0e-5
             @test within_float32(ugpu, ucpu) && ugpu < 5.0e-5
@@ -343,13 +352,14 @@ gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompil
         @test all(isfinite, velocity(gpu))
     end
 
-    @testset "乱流モデル $(Model) $(nameof(typeof(lat))) $(nameof(typeof(op))) $(nameof(typeof(streaming)))" for
+    @testset "turbulence model $(Model) $(nameof(typeof(lat))) $(nameof(typeof(op))) $(nameof(typeof(streaming)))" for
         Model in (Smagorinsky, WALE),
         (lat, op) in ((D2Q9(), BGK(ν = 0.002)), (D2Q9(), Cumulant(ν = 0.002)), (D3Q19(), TRT(ν = 0.002)),
                       (D3Q19(), RecursiveRegularized(ν = 0.002)), (D3Q27(), CentralMoment(ν = 0.002))),
         streaming in (TwoGrid(), EsotericPull())
 
-        ## 壁と外力のある領域の渦。渦粘性が効く条件(C を大きめにする)
+        ## a vortex in a domain with a wall and a body force, under conditions where the eddy viscosity
+        ## matters (C is set large)
         D, N = spacedim(lat), 16
         dims = ntuple(_ -> N, D)
         k = 2.0f0 * Float32(π) / N
@@ -357,7 +367,7 @@ gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompil
                                 d == 2 ? -0.05f0 * cos(k * I[1]) * sin(k * I[2]) : 0.0f0, D)
         cpu, gpu = both(lat, dims; nsteps = 101, collision = Model(op; C = 0.4), streaming, velocity = vel,
                         solid = (I...) -> I[end] == 1, force = ntuple(d -> d == 1 ? 1e-5 : 0, D))
-        ## WALE が持つ速度の配列はGPUに載っている(計算の配列そのもの)
+        ## the velocity array held by WALE is on the GPU (it is the simulation's own array)
         Model === WALE && @test gpu.collision.u === gpu.u && !(gpu.collision.u isa Array)
         for _ in 1:2
             du, dρ = compare(cpu, gpu)
@@ -372,7 +382,7 @@ gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompil
         end
     end
 
-    @testset "乱流モデル: 開境界・補間bounce-back・スポンジ層 $(Model) $(nameof(typeof(op)))" for
+    @testset "turbulence model: open boundaries, interpolated bounce-back, sponge layer $(Model) $(nameof(typeof(op)))" for
         Model in (Smagorinsky, WALE), op in (TRT(ν = 0.004, Λ = 1 / 100), Cumulant(ν = 0.004))
 
         nx, ny, U = 48, 26, 0.04f0
@@ -393,8 +403,8 @@ gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompil
         @test maximum(abs, νc .- νg) / maximum(νc) < 1.0f-3
     end
 
-    @testset "補間bounce-backと力 $(nameof(typeof(lat)))" for lat in (D2Q9(), D3Q19())
-        ## 格子に沿わない位置に置いた円柱・球。壁距離の配列がGPUに載る
+    @testset "interpolated bounce-back and force $(nameof(typeof(lat)))" for lat in (D2Q9(), D3Q19())
+        ## a cylinder or sphere placed off the lattice. The wall-distance array is on the GPU
         D = spacedim(lat)
         dims = D == 2 ? (40, 32) : (32, 24, 24)
         shape = D == 2 ? Sphere((14.3, 16.2), 4.6) : Sphere((10.3, 12.2, 12.4), 4.6)
@@ -410,8 +420,8 @@ gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompil
         @test maximum(abs, Fc .- Fg) < 1e-4 * abs(Fc[1])
     end
 
-    @testset "CADの形状(メッシュからの壁距離)" begin
-        ## build123d のフィクスチャ。壁距離はホストで求めてGPUに載せる
+    @testset "CAD geometry (wall distances from a mesh)" begin
+        ## the build123d fixture. The wall distances are computed on the host and moved to the GPU
         geom = read_geometry(joinpath(@__DIR__, "..", "data", "channel_cylinder"))
         grid = Grid(geom; spacing = 0.02)
         cpu, gpu = both(D3Q19(), size(grid); nsteps = 300, collision = TRT(ν = 0.05), shape = geom, grid,
@@ -422,8 +432,8 @@ gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompil
         @test dρ < RTOL
     end
 
-    @testset "壁の速度の変更 $(nameof(typeof(streaming)))" for streaming in (TwoGrid(), EsotericPull())
-        ## 静止壁で進めてから動かし、向きを変え、止める
+    @testset "changing the wall velocity $(nameof(typeof(streaming)))" for streaming in (TwoGrid(), EsotericPull())
+        ## advance with stationary walls, then move them, reverse the direction and stop
         n, U = 18, 0.05f0
         sims = map((CPU(), GPU)) do backend
             Simulation(D2Q9(), (4, n); T = Float32, backend, collision = TRT(τ = 0.8), streaming,
@@ -440,10 +450,10 @@ gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompil
         @test dρ < RTOL
     end
 
-    @testset "スカラーの移流拡散 $(nameof(typeof(lat))) Λ = $Λ" for lat in (D2Q5(), D3Q7()),
+    @testset "scalar advection-diffusion $(nameof(typeof(lat))) Λ = $Λ" for lat in (D2Q5(), D3Q7()),
         Λ in (nothing, 1 / 4)
 
-        ## 与えた速度場(一様でない)と固体の障害物
+        ## a given (non-uniform) velocity field and a solid obstacle
         D = spacedim(lat)
         dims = ntuple(_ -> 24, D)
         fields = map((CPU(), GPU)) do backend
@@ -462,15 +472,15 @@ gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompil
         φc, φg = scalar.(fields)
         @test φg isa Array{Float32,D}
         @test maximum(abs, φc .- φg) < RTOL
-        ## 場は変化していて、総量は保存している
+        ## the field has changed and the total is conserved
         @test maximum(abs, φg[fluid] .- φ0[fluid]) > 0.1
         @test abs(sum(Float64, φg[fluid]) / total0 - 1) < 1e-5
     end
 
-    @testset "流体とスカラーの連成 $(nameof(typeof(lat))) $(nameof(typeof(streaming)))" for
+    @testset "fluid-scalar coupling $(nameof(typeof(lat))) $(nameof(typeof(streaming)))" for
         lat in (D2Q9(), D3Q19()), streaming in (TwoGrid(), EsotericPull())
 
-        ## 流路の流れにスカラーを乗せる。固体のフラグと速度場はGPU上の配列を共有する
+        ## a scalar carried by channel flow. The solid flags and the velocity field share arrays on the GPU
         D, n = spacedim(lat), 14
         dims = (24, ntuple(_ -> 4, D - 2)..., n)
         pairs = map((CPU(), GPU)) do backend
@@ -489,7 +499,7 @@ gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompil
         @test du < RTOL
         φc, φg = scalar(pairs[1][2]), scalar(pairs[2][2])
         @test maximum(abs, φc .- φg) < RTOL
-        ## 流れに運ばれて、塊が下流へずれている(下流へずれると位相は負になる)
+        ## carried by the flow, the blob has moved downstream (a downstream shift gives a negative phase)
         shift = angle(sum(φg[I] * cis(-2.0f0 * π * (I[1] - 8) / 24) for I in CartesianIndices(φg)))
         @test shift < -0.05
     end
@@ -553,11 +563,11 @@ gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompil
         @test maximum(φg) > 0.1
     end
 
-    @testset "phase field $(nameof(typeof(lat))) 固体 = $walls" for lat in (D2Q9(), D2Q5(), D3Q19(), D3Q7()),
+    @testset "phase field $(nameof(typeof(lat))) solid = $walls" for lat in (D2Q9(), D2Q5(), D3Q19(), D3Q7()),
         walls in (false, true)
 
-        ## 一様でない速度場(せん断流)で界面を運ぶ。固体のある場合は、界面が壁に触れている。
-        ## 速度は壁に沿う成分だけ(最後の軸の成分はゼロ)
+        ## an interface carried by a non-uniform velocity field (shear flow). With solids, the interface
+        ## touches the wall. The velocity has only components along the wall (zero along the last axis)
         D = spacedim(lat)
         dims = ntuple(_ -> 32, D)
         fields = map((CPU(), GPU)) do backend
@@ -576,16 +586,16 @@ gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompil
         φc, φg = scalar.(fields)
         @test φg isa Array{Float32,D}
         @test maximum(abs, φc .- φg) < PHASE_TOL
-        ## 界面は動いていて、総量は保存している
+        ## the interface has moved and the total is conserved
         @test maximum(abs, φg[fluid] .- φ0[fluid]) > 0.5
         @test abs(sum(Float64, φg[fluid]) / total0 - 1) < 1e-5
         @test -0.01 < minimum(φg) && maximum(φg) < 1.01
     end
 
-    @testset "流体と phase field の連成 $(nameof(typeof(lat))) $(nameof(typeof(streaming)))" for
+    @testset "fluid-phase field coupling $(nameof(typeof(lat))) $(nameof(typeof(streaming)))" for
         lat in (D2Q9(), D3Q19()), streaming in (TwoGrid(), EsotericPull())
 
-        ## 流路の流れに滴を乗せる。固体のフラグと速度場はGPU上の配列を共有する
+        ## a droplet carried by channel flow. The solid flags and the velocity field share arrays on the GPU
         D, n = spacedim(lat), 18
         dims = (32, ntuple(_ -> 4, D - 2)..., n)
         pairs = map((CPU(), GPU)) do backend
@@ -605,20 +615,21 @@ gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompil
         @test du < RTOL
         φc, φg = scalar(pairs[1][2]), scalar(pairs[2][2])
         @test maximum(abs, φc .- φg) < PHASE_TOL
-        ## 流れに運ばれて、滴が下流へずれている(下流へずれると位相は負になる)
+        ## carried by the flow, the droplet has moved downstream (a downstream shift gives a negative phase)
         shift = angle(sum(φg[I] * cis(-2.0f0 * π * (I[1] - 10) / 32) for I in CartesianIndices(φg)))
         @test shift < -0.05
     end
 
     ## Pressure coupling: the default :invariant (replaces the pressure part of arriving populations) and
     ## the paper's :force (pressure-correction force; overwrites the node density in place)
-    @testset "二相流 $(nameof(typeof(lat))) $collision $pressure_coupling 固体 = $walls" for
+    @testset "two-phase flow $(nameof(typeof(lat))) $collision $pressure_coupling solid = $walls" for
         (lat, collision, pressure_coupling) in ((D2Q9(), :trt, :invariant), (D2Q9(), :regularized, :invariant),
                                                 (D3Q19(), :trt, :invariant), (D3Q27(), :bgk, :invariant),
                                                 (D2Q9(), :regularized, :force)),
         walls in (false, true)
 
-        ## 密度比 1000 の滴が、重力と初期速度のある流体の中を動く。固体のある場合は床と天井がある
+        ## a droplet with density ratio 1000 moves through fluid with gravity and an initial velocity.
+        ## With solids there is a floor and a ceiling
         D = spacedim(lat)
         dims = ntuple(d -> d == D ? 34 : 28, D)
         make(backend, T) = TwoPhase(lat, dims; density = (1000, 1), viscosity = (0.05, 0.1), surface_tension = 2.0f-3,
@@ -657,7 +668,7 @@ gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompil
         ## differed in the last bit and grew into a 0.5% pressure difference). On Metal the arithmetic matches
         ## the CPU, so the results agree bitwise
         BACKEND_NAME == "Metal" && @test pressure(cpu) == pressure(gpu) && φc == φg
-        ## 滴は動いていて、総量は保存している
+        ## the droplet has moved and the total is conserved
         @test maximum(abs, φg .- φ0) > 0.3
         @test abs(sum(Float64, φg) / sum(Float64, φ0) - 1) < 1e-5
     end
@@ -764,7 +775,7 @@ gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompil
         test_kernel_calls(gpucompiler(Val(Symbol(BACKEND_NAME))), GPU)
     end
 
-    @testset "Float64 を扱えないバックエンドではエラーになる" begin
+    @testset "backends that cannot handle Float64 raise an error" begin
         if BACKEND_NAME == "Metal"
             @test_throws Exception step!(Simulation(D2Q9(), (8, 8); collision = BGK(ν = 0.1),
                                                     T = Float64, backend = GPU))

@@ -1,4 +1,5 @@
-# 静的解析と品質検査。JETが新しいJuliaを要求するので、本体のテストとは別の環境で動かす。
+# Static analysis and quality checks. JET requires a newer Julia, so these run in an environment separate
+# from the main tests.
 #
 #     julia --project=test/qa test/qa/runtests.jl
 
@@ -15,8 +16,8 @@ using Test
 using JET
 using Aqua
 
-# カーネルの中身(節点1つ分の更新)。`@kernel` の殻を除いた普通の関数として調べる。
-# 壁が静止している場合と動く場合で pull の形が違うので、両方を調べる。
+# The body of a kernel (the update of one node), checked as a plain function without the `@kernel` shell.
+# The pull differs between stationary and moving walls, so check both.
 function node_update(walls, f, flags, ρ, u, lat, op, F, I)
     fl, δρ, v = LatticeBoltzmann.node_state(pull(walls, f, flags, u, lat, I), flags[I], ρ, u, lat, F, I)
     return collide(op, fl, δρ, v, lat, F)
@@ -67,8 +68,9 @@ kept_call(f::F, args::Vararg{Any,N}) where {F,N} = (Base.donotdelete(@noinline f
 # same iterations
 solve_from_zero!(s, ψ, f) = (fill!(ψ, 0); solve_poisson!(s, ψ, f))
 
-# 格子と衝突演算子の組。central-moment と cumulant は、速度集合が直積の格子(D2Q9、D3Q27)だけ。
-# 緩和率を既定の 1 以外にして、高次の項が定数として消えない形で調べる。
+# Pairs of lattice and collision operator. central-moment and cumulant are only for lattices whose velocity
+# set is a tensor product (D2Q9, D3Q27). The relaxation rates are set away from the default 1, so that the
+# higher-order terms do not vanish as constants.
 const CENTRAL_OPERATORS = (CentralMoment(τ = 0.8, ωb = 1.2, ωh = 0.9), Cumulant(τ = 0.8, ωb = 1.2, ωh = 0.9))
 const NODE_UPDATE_CASES = [
     [(lat, op) for lat in (D2Q9(), D3Q19(), D3Q27()),
@@ -80,11 +82,11 @@ const NODE_UPDATE_CASES = [
         Aqua.test_all(LatticeBoltzmann)
     end
 
-    @testset "JET: パッケージ全体" begin
+    @testset "JET: whole package" begin
         JET.test_package(LatticeBoltzmann; target_modules = (LatticeBoltzmann,))
     end
 
-    @testset "JET: 節点更新 $(nameof(typeof(lat))) $(nameof(typeof(op))) $T $(nameof(typeof(walls)))" for
+    @testset "JET: node update $(nameof(typeof(lat))) $(nameof(typeof(op))) $T $(nameof(typeof(walls)))" for
         (lat, op) in NODE_UPDATE_CASES,
         T in (Float32, Float64), walls in (StaticWalls(), MovingWalls(), OpenBoundaries())
 
@@ -98,17 +100,17 @@ const NODE_UPDATE_CASES = [
         F = zero(SVector{D,T})
         opT = with_precision(T, op)
         I = CartesianIndex(ntuple(_ -> 2, D))
-        ## 開境界の経路は、開境界の節点そのもので確かめる
+        ## check the open-boundary path on an open-boundary node itself
         walls isa OpenBoundaries && (flags[I] = open_flag(0x02, 2))
 
-        ## 型が確定していて動的ディスパッチが無いこと
+        ## types are inferred and there is no runtime dispatch
         @test_opt node_update(walls, f, flags, ρ, u, lat, opT, F, I)
         @test_call node_update(walls, f, flags, ρ, u, lat, opT, F, I)
-        ## 精度が保たれ、アロケーションが無いこと
+        ## precision is kept and nothing is allocated
         @test node_update(walls, f, flags, ρ, u, lat, opT, F, I) isa NTuple{Q,T}
         @test min_allocated(node_update, walls, f, flags, ρ, u, lat, opT, F, I) == 0
 
-        ## 配列をその場で書き換えるstreaming。偶数ステップと奇数ステップは別の関数になる
+        ## in-place streaming. Even and odd steps are different functions
         for par in (Val(false), Val(true))
             @test_opt esoteric_step!(f, flags, ρ, u, lat, opT, F, walls, I, par)
             @test_call esoteric_step!(f, flags, ρ, u, lat, opT, F, walls, I, par)
@@ -116,7 +118,7 @@ const NODE_UPDATE_CASES = [
         end
     end
 
-    @testset "JET: スカラーの節点更新 $(nameof(typeof(lat))) $T" for
+    @testset "JET: scalar node update $(nameof(typeof(lat))) $T" for
         lat in (D2Q5(), D3Q7(), D2Q9(), D3Q19()), T in (Float32, Float64)
 
         D, Q = spacedim(lat), nq(lat)
@@ -158,9 +160,10 @@ const NODE_UPDATE_CASES = [
         end
     end
 
-    # 随伴の節点演算(手書きのVJP)。Enzyme 版は本体のテスト(test/adjoint.jl、test/porosity.jl)で調べる。
-    # 多孔度つき(Brinkman)と、開境界の節点(速度、密度)も調べる。
-    @testset "JET: 随伴の節点演算 $(nameof(typeof(lat))) $(nameof(typeof(op))) $T $case" for
+    # Adjoint node operations (hand-written VJP). The Enzyme version is checked in the main tests
+    # (test/adjoint.jl, test/porosity.jl). Also check with porosity (Brinkman) and on open-boundary nodes
+    # (velocity, density).
+    @testset "JET: adjoint node operations $(nameof(typeof(lat))) $(nameof(typeof(op))) $T $case" for
         lat in (D2Q9(), D3Q19(), D3Q27()), op in (BGK(τ = 0.8), TRT(τ = 0.8)), T in (Float32, Float64),
         case in (:plain, :brinkman, :velocity_bc, :density_bc)
 
@@ -182,10 +185,10 @@ const NODE_UPDATE_CASES = [
             opT.α[I] = 0
             u[I, 1] = T(0.02)
         end
-        ## 開境界のある計算では外力はゼロ
+        ## simulations with open boundaries have zero body force
         F = open ? zero(SVector{D,T}) : SVector{D,T}(ntuple(d -> T(0.01) * d, D))
         vjp = AnalyticVJP()
-        ## 開境界の形では、ただの流体節点も調べる
+        ## with open boundaries, also check a plain fluid node
         for J in (open ? (I, CartesianIndex(ntuple(_ -> 3, D))) : (I,))
             @test_opt adjoint_collide!(μ, gω, gF, gα, λ, f, flags, ρ, u, lat, opT, F, vjp, walls, J)
             @test_call adjoint_collide!(μ, gω, gF, gα, λ, f, flags, ρ, u, lat, opT, F, vjp, walls, J)
@@ -195,7 +198,7 @@ const NODE_UPDATE_CASES = [
         @test_call adjoint_stream!(λ, μ, flags, lat, I)
         @test min_allocated(adjoint_stream!, λ, μ, flags, lat, I) == 0
 
-        ## 補間bounce-back(issue #51)。距離は 1/2 の前後を両方含む
+        ## interpolated bounce-back (issue #51). The distances include values on both sides of 1/2
         qw = T(0.3) .+ T(0.4) .* rand(T, dims..., Q)
         iw = InterpolatedAdjoint(qw)
         for J in (open ? (I, CartesianIndex(ntuple(_ -> 3, D))) : (I,))
@@ -212,8 +215,9 @@ const NODE_UPDATE_CASES = [
         @test min_allocated(adjoint_wall_distance!, gq, μ, f, flags, qw, lat, I) == 0
     end
 
-    # 多孔度つきの節点更新。演算子を包んだ `Brinkman` から節点の演算子を取り出して衝突させる。
-    @testset "JET: 多孔質の節点更新 $(nameof(typeof(lat))) $(nameof(typeof(op))) $T" for
+    # Node update with porosity. Takes the per-node operator out of `Brinkman`, which wraps the operator,
+    # and collides with it.
+    @testset "JET: porous node update $(nameof(typeof(lat))) $(nameof(typeof(op))) $T" for
         (lat, op) in NODE_UPDATE_CASES, T in (Float32, Float64)
 
         D, Q = spacedim(lat), nq(lat)
@@ -283,7 +287,7 @@ const NODE_UPDATE_CASES = [
         end
     end
 
-    @testset "多孔度つきの step! と随伴のアロケーション" begin
+    @testset "allocations of step! and the adjoint with porosity" begin
         for lat in (D2Q9(), D3Q19()), T in (Float32, Float64), collision in (BGK(ν = 0.1), TRT(ν = 0.1))
             D = spacedim(lat)
             dims = ntuple(_ -> 8, D)
@@ -294,7 +298,7 @@ const NODE_UPDATE_CASES = [
                 @test min_allocated(step!, sim, 9) == 0
                 @test min_allocated(macroscopic!, sim) < 2000
             end
-            ## 開境界つき(多孔度は開境界の節点を除いて入れる)
+            ## with open boundaries (porosity everywhere except the open-boundary nodes)
             sim = Simulation(lat, dims; collision, T, solid = wall,
                              brinkman = (J...) -> 1 < J[1] < 8 ? 0.2 : 0.0,
                              velocity_bc = (J...) -> J[1] == 1 && !wall(J...) ? ntuple(d -> d == 1 ? 0.01 : 0.0, D) : nothing,
@@ -306,7 +310,7 @@ const NODE_UPDATE_CASES = [
         end
     end
 
-    @testset "随伴の1ステップのアロケーション" begin
+    @testset "allocations of one adjoint step" begin
         for lat in (D2Q9(), D3Q19()), T in (Float32, Float64), collision in (BGK(ν = 0.1), TRT(ν = 0.1))
             D = spacedim(lat)
             sim = Simulation(lat, ntuple(_ -> 8, D); collision, T, solid = (I...) -> I[end] == 1,
@@ -316,7 +320,7 @@ const NODE_UPDATE_CASES = [
         end
     end
 
-    @testset "ScalarField の step! のアロケーション" begin
+    @testset "allocations of ScalarField step!" begin
         for (lat, fluid) in ((D2Q5(), D2Q9()), (D3Q7(), D3Q19())), T in (Float32, Float64),
             Λ in (nothing, 1 / 4)
 
@@ -326,9 +330,9 @@ const NODE_UPDATE_CASES = [
             field = ScalarField(lat, dims; κ = 0.1, Λ, T, solid, velocity = ntuple(_ -> 0.02, D),
                                 initial = (I...) -> I[1] / 8)
             @test min_allocated(step!, field, 9) == 0
-            ## 速度場を配列で渡す形
+            ## velocity field given as an array
             @test min_allocated(step!, field, field.u, 3) == 0
-            ## 流体の計算から速度を受け取る形
+            ## velocity taken from the fluid simulation
             for streaming in (TwoGrid(), EsotericPull())
                 sim = Simulation(fluid, dims; collision = TRT(ν = 0.1), T, solid, streaming,
                                  force = ntuple(d -> d == 1 ? 1e-5 : 0, D))
@@ -383,7 +387,7 @@ const NODE_UPDATE_CASES = [
         end
     end
 
-    @testset "JET: phase field の節点更新 $(nameof(typeof(lat))) $T 固体 = $(walls isa Val{true})" for
+    @testset "JET: phase field node update $(nameof(typeof(lat))) $T solid = $(walls isa Val{true})" for
         lat in (D2Q9(), D2Q5(), D3Q19(), D3Q7(), D3Q27()), T in (Float32, Float64),
         walls in (Val(false), Val(true))
 
@@ -393,7 +397,8 @@ const NODE_UPDATE_CASES = [
         g = rand(T, dims..., Q)
         gnew = similar(g)
         flags = zeros(UInt8, dims)
-        ## 固体のある形は、軸方向の隣と斜めの隣が固体の節点(折り返しの分岐を通る節点)で調べる
+        ## with solids, check a node whose axial neighbour and diagonal neighbour are solid nodes (nodes that
+        ## go through the bounce-back branch)
         if walls isa Val{true}
             flags[CartesianIndex(ntuple(d -> d == 1 ? 3 : 2, D))] = 0x01
             flags[CartesianIndex(ntuple(d -> d <= 2 ? 3 : 2, D))] = 0x01
@@ -411,7 +416,7 @@ const NODE_UPDATE_CASES = [
         @test min_allocated(phase_stream_collide!, gnew, g, φ, flags, u, lat, stencil, walls, ωs, ωa, a, I) == 0
     end
 
-    @testset "PhaseField の step! のアロケーション" begin
+    @testset "allocations of PhaseField step!" begin
         for lat in (D2Q9(), D2Q5(), D3Q19(), D3Q7()), T in (Float32, Float64), Λ in (nothing, 1 / 12),
             solid in (nothing, (I...) -> I[end] == 1)
 
@@ -422,9 +427,9 @@ const NODE_UPDATE_CASES = [
                                initial = (I...) -> interface_profile(2 - abs(I[1] - 4.5), 3))
             @test phase.walls === Val(solid !== nothing)
             @test min_allocated(step!, phase, 9) == 0
-            ## 速度場を配列で渡す形
+            ## velocity field given as an array
             @test min_allocated(step!, phase, phase.u, 3) == 0
-            ## 流体の計算から速度を受け取る形
+            ## velocity taken from the fluid simulation
             for streaming in (TwoGrid(), EsotericPull())
                 sim = Simulation(D == 2 ? D2Q9() : D3Q19(), dims; collision = TRT(ν = 0.1), T, solid, streaming,
                                  force = ntuple(d -> d == 1 ? 1e-5 : 0, D))
@@ -436,7 +441,7 @@ const NODE_UPDATE_CASES = [
         end
     end
 
-    @testset "JET: 二相流の節点更新 $(nameof(typeof(lat))) $T $collision $interpolation $dg $pc 固体 = $(walls isa Val{true})" for
+    @testset "JET: two-phase node update $(nameof(typeof(lat))) $T $collision $interpolation $dg $pc solid = $(walls isa Val{true})" for
         lat in (D2Q9(), D3Q19(), D3Q27()), T in (Float32, Float64),
         (collision, interpolation, dg) in ((:trt, :dynamic, :log), (:bgk, :harmonic, :linear),
                                            (:regularized, :kinematic, :log), (:trt, :kinematic_harmonic, :log)),
@@ -453,7 +458,7 @@ const NODE_UPDATE_CASES = [
         @test isbits(prm)
         g, gnew, p, pnew, ρ = tp.g, tp.gtmp, tp.p, tp.ptmp, tp.ρ
         u, φ, flags = tp.phase.u, tp.phase.φ, tp.phase.flags
-        ## 壁に面した節点(勾配の差分が折り返しの分岐を通る)
+        ## a node next to a wall (the gradient stencil goes through the bounce-back branch)
         I = CartesianIndex(ntuple(_ -> 2, D))
         @test_opt twophase_stream_collide!(gnew, pnew, u, g, p, ρ, φ, flags, lat, st, walls, prm, I)
         @test_call twophase_stream_collide!(gnew, pnew, u, g, p, ρ, φ, flags, lat, st, walls, prm, I)
@@ -461,7 +466,7 @@ const NODE_UPDATE_CASES = [
         @test all(isfinite, gnew[I, :]) && isfinite(pnew[I])
     end
 
-    @testset "TwoPhase の step! のアロケーション" begin
+    @testset "allocations of TwoPhase step!" begin
         for lat in (D2Q9(), D3Q19(), D3Q27()), T in (Float32, Float64),
             collision in (:bgk, :trt, :regularized), solid in (nothing, (I...) -> I[end] == 1)
 
@@ -475,7 +480,7 @@ const NODE_UPDATE_CASES = [
         end
     end
 
-    @testset "スポンジ層 $(nameof(typeof(lat))) $(nameof(typeof(op))) $T" for lat in (D2Q9(), D3Q19()),
+    @testset "sponge layer $(nameof(typeof(lat))) $(nameof(typeof(op))) $T" for lat in (D2Q9(), D3Q19()),
         op in (BGK(τ = 0.8), TRT(τ = 0.8), Regularized(τ = 0.8), RecursiveRegularized(τ = 0.8)),
         T in (Float32, Float64)
 
@@ -483,12 +488,12 @@ const NODE_UPDATE_CASES = [
         dims = ntuple(_ -> 8, D)
         I = CartesianIndex(ntuple(_ -> 2, D))
         lv = LatticeBoltzmann.LocalViscosity(with_precision(T, op), fill(T(2), dims))
-        ## 節点ごとの演算子は元と同じ型で、取り出しにアロケーションが無い
+        ## the per-node operator has the same type as the original, and taking it out allocates nothing
         @test_opt LatticeBoltzmann.local_collision(lv, I)
         @test_call LatticeBoltzmann.local_collision(lv, I)
         @test LatticeBoltzmann.local_collision(lv, I) isa typeof(lv.op)
         @test min_allocated(LatticeBoltzmann.local_collision, lv, I) == 0
-        ## 開境界と組み合わせた step!
+        ## step! combined with open boundaries
         wall(J...) = J[end] == 1 || J[end] == 8
         for streaming in (TwoGrid(), EsotericPull())
             sim = Simulation(lat, dims; collision = op, T, streaming, solid = wall,
@@ -500,7 +505,7 @@ const NODE_UPDATE_CASES = [
         end
     end
 
-    @testset "スポンジ層 $(nameof(typeof(lat))) $(nameof(typeof(op))) $T" for lat in (D2Q9(), D3Q27()),
+    @testset "sponge layer $(nameof(typeof(lat))) $(nameof(typeof(op))) $T" for lat in (D2Q9(), D3Q27()),
         op in (CentralMoment(τ = 0.8), Cumulant(τ = 0.8)), T in (Float32, Float64)
 
         D = spacedim(lat)
@@ -518,9 +523,9 @@ const NODE_UPDATE_CASES = [
         end
     end
 
-    ## 乱流モデル。Smagorinsky は衝突演算子として節点更新にそのまま入る。WALE は節点ごとの演算子を
-    ## `local_collision` で取り出す(速度の配列を読む)
-    @testset "乱流モデル $(nameof(typeof(lat))) $(nameof(typeof(op))) $T" for (lat, op) in NODE_UPDATE_CASES,
+    ## turbulence models. Smagorinsky enters the node update directly as a collision operator. WALE takes the
+    ## per-node operator out with `local_collision` (reading the velocity array)
+    @testset "turbulence model $(nameof(typeof(lat))) $(nameof(typeof(op))) $T" for (lat, op) in NODE_UPDATE_CASES,
         T in (Float32, Float64)
 
         D, Q = spacedim(lat), nq(lat)
@@ -540,7 +545,7 @@ const NODE_UPDATE_CASES = [
             @test node_update(walls, f, flags, ρ, u, lat, sm, F, I) isa NTuple{Q,T}
             @test min_allocated(node_update, walls, f, flags, ρ, u, lat, sm, F, I) == 0
         end
-        ## スポンジ層と重ねた形。節点ごとの演算子は Smagorinsky のまま
+        ## stacked with a sponge layer. The per-node operator stays Smagorinsky
         lv = LatticeBoltzmann.LocalViscosity(sm, fill(T(2), dims))
         @test_opt LatticeBoltzmann.local_collision(lv, I)
         @test LatticeBoltzmann.local_collision(lv, I) isa typeof(sm)
@@ -555,14 +560,14 @@ const NODE_UPDATE_CASES = [
             @test min_allocated(LatticeBoltzmann.local_collision, model, I) == 0
         end
         @test LatticeBoltzmann.eddy_viscosity(w, I) isa T
-        ## カーネルの中身ごと(節点の1ステップ)
+        ## the whole kernel body (one step of a node)
         for par in (Val(false), Val(true)), model in (sm, w)
             @test_opt esoteric_step!(f, flags, ρ, u, lat, model, F, StaticWalls(), I, par)
             @test min_allocated(esoteric_step!, f, flags, ρ, u, lat, model, F, StaticWalls(), I, par) == 0
         end
     end
 
-    @testset "乱流モデルの step! のアロケーション" begin
+    @testset "allocations of turbulence-model step!" begin
         for Model in (Smagorinsky, WALE), lat in (D2Q9(), D3Q19(), D3Q27()), T in (Float32, Float64),
             streaming in (TwoGrid(), EsotericPull()), collision in (TRT(ν = 0.01), CENTRAL_OPERATORS[2]),
             sponge in (nothing, sponge_layer(8, 4, 3))
@@ -575,7 +580,7 @@ const NODE_UPDATE_CASES = [
                                  wall_velocity = (I...) -> (U, ntuple(_ -> 0, D - 1)...))
                 @test min_allocated(step!, sim, 9) == 0
             end
-            ## 開境界
+            ## open boundaries
             wall(J...) = J[end] == 1 || J[end] == 8
             sim = Simulation(lat, ntuple(_ -> 8, D); collision = Model(collision), T, streaming, sponge,
                              solid = wall,
@@ -586,12 +591,12 @@ const NODE_UPDATE_CASES = [
         end
     end
 
-    @testset "領域分割した計算(1プロセスでの交換)" begin
+    @testset "domain-decomposed simulation (exchange within one process)" begin
         for lat in (D2Q9(), D3Q19()), T in (Float32, Float64), streaming in (TwoGrid(), EsotericPull())
             D = spacedim(lat)
             dsim = DistributedSimulation(lat, ntuple(_ -> 6, D); comm = LocalExchange(), halo = :all,
                                          collision = TRT(ν = 0.1), T, streaming, solid = (I...) -> I[end] == 1)
-            ## カーネルの起動(KernelAbstractions の内側)は調べない
+            ## kernel launches (inside KernelAbstractions) are not checked
             @test_opt target_modules = (LatticeBoltzmann,) LatticeBoltzmann.exchange_halos!(dsim)
             @test_call target_modules = (LatticeBoltzmann,) LatticeBoltzmann.exchange_halos!(dsim)
             @test_opt target_modules = (LatticeBoltzmann,) step!(dsim, 3)
@@ -599,7 +604,7 @@ const NODE_UPDATE_CASES = [
         end
     end
 
-    @testset "step! のアロケーション" begin
+    @testset "allocations of step!" begin
         for lat in (D2Q9(), D3Q19(), D3Q27()), T in (Float32, Float64), U in (0, 0.05),
             streaming in (TwoGrid(), EsotericPull()),
             collision in (TRT(ν = 0.1), Regularized(ν = 0.1), RecursiveRegularized(ν = 0.1), CENTRAL_OPERATORS...)

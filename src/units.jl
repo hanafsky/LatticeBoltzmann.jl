@@ -23,13 +23,19 @@ const MIN_TAU_MARGIN = 0.01
 
 Scales that map a flow given in physical units onto the lattice, and back.
 
-All physical inputs are plain numbers in SI units (metre, second, kilogram):
+The physical inputs are numbers in SI units (metre, second, kilogram), or quantities with
+units when Unitful.jl is loaded (see below):
 
 - `L`: characteristic length [m] (for example the diameter of a cylinder)
 - `U`: characteristic velocity [m/s] (for example the inflow speed)
 - `ν`: kinematic viscosity [m²/s]
 - `ρ`: density [kg/m³]
 - `N`: number of lattice cells per `L`, so that the grid spacing is `Δx = L / N`
+
+With Unitful.jl loaded, `L`, `U`, `ν` and `ρ` can also be quantities with units, such as
+`L = 1u"cm"` or `ν = 1u"mm^2/s"`. They are converted to SI units, and a quantity of the
+wrong dimension (for example a dynamic viscosity in Pa s for `ν`) throws an
+`ArgumentError`. `N`, `u_lattice`, `Ma` and `τ` are plain numbers.
 
 The time step `Δt` is chosen by exactly one of
 
@@ -101,8 +107,8 @@ struct UnitConverter{D,T<:AbstractFloat}
 end
 
 # Physical inputs pass through `_si` so that a package extension can accept quantities with
-# units (Unitful.jl, DynamicQuantities.jl) by adding a method that checks the dimension of
-# `x` against `kind` and returns the value in SI units.
+# units by adding a method that checks the dimension of `x` against `kind` and returns the
+# value in SI units (ext/LatticeBoltzmannUnitfulExt.jl for Unitful.jl).
 _si(x::Real, ::Symbol) = Float64(x)
 _si(x, kind::Symbol) =
     throw(ArgumentError("$kind must be a real number in SI units, got $(typeof(x))"))
@@ -229,6 +235,15 @@ a gravity-like body force on a fluid of density about 1 it equals the accelerati
 In two dimensions the lattice describes a slab of unit depth, so `:force` gives a force per
 metre of depth.
 
+    to_physical(uc::UnitConverter, kind::Symbol, x, unit)
+
+With Unitful.jl loaded, a fourth argument gives the result as a quantity in `unit`, which
+must have the dimension of `kind`:
+
+```julia
+to_physical(uc, :velocity, 0.05, u"cm/s")   # ≈ 1 cm/s for the water cylinder above
+```
+
 See also [`to_lattice`](@ref).
 """
 to_physical(uc::UnitConverter, kind::Symbol, x) = _convert(x, _scale(uc, kind))
@@ -243,6 +258,15 @@ same `kind`s. Times become (fractional) numbers of steps and lengths numbers of 
 nsteps = round(Int, to_lattice(uc, :time, 2.0))         # steps for 2 s
 F = to_lattice(uc, :force_density, (0.0, -9.81 * 1000))  # gravity on water, N/m³
 ```
+
+With Unitful.jl loaded, `x` can also be a quantity with units (or a tuple or an array of
+them), in any unit of the dimension of `kind`; a quantity of another dimension throws an
+`ArgumentError`:
+
+```julia
+nx = round(Int, to_lattice(uc, :length, 20u"cm"))
+nsteps = round(Int, to_lattice(uc, :time, 2u"minute"))
+```
 """
 to_lattice(uc::UnitConverter, kind::Symbol, x) = _convert(x, 1 / _scale(uc, kind))
 
@@ -252,7 +276,8 @@ _convert(x, s) = x .* s
     scalar_parameters(uc::UnitConverter, κ; lattice, warn = true)
 
 Lattice parameters of a passive scalar (temperature, concentration) with physical
-diffusivity `κ` [m²/s], carried by the flow described by `uc`. Returns a named tuple
+diffusivity `κ` [m²/s], carried by the flow described by `uc`. With Unitful.jl loaded, `κ`
+can also be a quantity with units. Returns a named tuple
 
 - `κ`: lattice diffusivity `κ Δt / Δx²`, to pass as `ScalarField(sim; κ = …)`
 - `τ`: relaxation time of the scalar, `κ_lattice / c_s² + 1/2`

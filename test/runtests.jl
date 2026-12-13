@@ -359,6 +359,7 @@ if ingroup("core")
     include("cumulant.jl")
     include("sponge.jl")
     include("units.jl")
+    include("units_unitful.jl")   # after units.jl, which runs without Unitful loaded
     include("skills.jl")
     include("readme.jl")
 end

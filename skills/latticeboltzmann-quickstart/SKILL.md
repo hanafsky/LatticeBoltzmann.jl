@@ -120,7 +120,8 @@ p = to_physical(uc, :pressure, (density(sim) .- 1) ./ 3)   # gauge pressure, Pa
 - `:force` converts `wall_force` (N in 3D, N per metre of depth in 2D); the `force` keyword of
   `Simulation` is a `:force_density` (N/m³). The other kinds are listed in `?to_physical`.
 - `scalar_parameters(uc, κ)` gives the lattice `κ` of a `ScalarField` and `Pe`, `Sc`.
-- Inputs are plain numbers in SI units (no Unitful.jl quantities yet).
+- Inputs are plain numbers in SI units. With Unitful.jl loaded they can carry units (`L = 1u"cm"`,
+  `ν = 1u"mm^2/s"`), `to_lattice` takes quantities, and `to_physical(uc, :velocity, x, u"cm/s")` returns them.
 
 ## Backends and precision
 

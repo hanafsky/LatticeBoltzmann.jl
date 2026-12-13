@@ -1,12 +1,13 @@
-# 符号付き距離関数(SDF)による形状の定義。形状は物理座標で与え、`Grid` を通して節点に落とす。
-# 形状はどれも isbits な構造体で、合成は子の型をパラメータに持つ。`sdf` は多重ディスパッチで
-# 静的に解決されるので、型安定でアロケーションが無い。
+# Shapes defined by signed distance functions (SDF). Shapes are given in physical coordinates and
+# mapped onto nodes through `Grid`.
+# Every shape is an isbits struct, and a composite has the types of its children as parameters. `sdf`
+# is resolved statically by multiple dispatch, so it is type stable and does not allocate.
 
 """
     AbstractShape{D}
 
-`D` 次元の形状。`sdf(shape, x)` が符号付き距離を返す。
-`∪`、`∩`、`\\`、`!` で合成できる。
+A shape in `D` dimensions. `sdf(shape, x)` returns the signed distance.
+Shapes can be combined with `∪`, `∩`, `\\` and `!`.
 """
 abstract type AbstractShape{D} end
 
@@ -16,21 +17,22 @@ _floattype(xs...) = float(promote_type(map(typeof, xs)...))
 _floattype(p::PointLike, xs...) = _floattype(Tuple(p)..., xs...)
 _floattype(p::PointLike, q::PointLike, xs...) = _floattype(Tuple(p)..., Tuple(q)..., xs...)
 
-# ノルム。LinearAlgebraに依存しないよう自前で持つ。
+# Norm. Defined here to avoid depending on LinearAlgebra.
 @inline _norm(v::SVector) = sqrt(sdot(v, v))
 
-# --- プリミティブ ---
+# --- primitives ---
 
 """
     Sphere(center, radius)
 
-中心 `center`、半径 `radius` の球。次元は `center` の長さで決まり、2次元では円になる。
+A sphere with center `center` and radius `radius`. The dimension is the length of `center`; in 2D it
+is a circle.
 """
 struct Sphere{D,T<:AbstractFloat} <: AbstractShape{D}
     center::SVector{D,T}
     radius::T
     function Sphere{D,T}(center, radius) where {D,T<:AbstractFloat}
-        radius > 0 || throw(ArgumentError("radius は正にしてください"))
+        radius > 0 || throw(ArgumentError("radius must be positive"))
         return new{D,T}(center, radius)
     end
 end
@@ -43,13 +45,13 @@ end
 """
     Box(lo, hi)
 
-軸に沿った箱。向かい合う頂点 `lo` と `hi`(各成分で `lo < hi`)で与える。
+An axis-aligned box, given by opposite corners `lo` and `hi` (`lo < hi` in every component).
 """
 struct Box{D,T<:AbstractFloat} <: AbstractShape{D}
     lo::SVector{D,T}
     hi::SVector{D,T}
     function Box{D,T}(lo, hi) where {D,T<:AbstractFloat}
-        all(lo .< hi) || throw(ArgumentError("各成分で lo < hi にしてください"))
+        all(lo .< hi) || throw(ArgumentError("lo < hi must hold in every component"))
         return new{D,T}(lo, hi)
     end
 end
@@ -62,17 +64,17 @@ end
 """
     HalfSpace(point, normal)
 
-`point` を通る平面で区切った半空間。`normal` は外向き(内部から外へ向かう向き)の法線で、
-長さは1でなくてよい。内部は `(x - point) ⋅ normal < 0` の側。
+A half-space bounded by the plane through `point`. `normal` is the outward normal (pointing from the
+inside to the outside) and need not have unit length. The inside is the side with `(x - point) ⋅ normal < 0`.
 """
 struct HalfSpace{D,T<:AbstractFloat} <: AbstractShape{D}
     point::SVector{D,T}
-    ## 単位法線
+    ## unit normal
     normal::SVector{D,T}
     function HalfSpace{D,T}(point, normal) where {D,T<:AbstractFloat}
         n = SVector{D,T}(normal)
         len = _norm(n)
-        (len > 0 && isfinite(len)) || throw(ArgumentError("normal は零でない有限のベクトルにしてください"))
+        (len > 0 && isfinite(len)) || throw(ArgumentError("normal must be a nonzero finite vector"))
         return new{D,T}(point, n / len)
     end
 end
@@ -85,16 +87,17 @@ end
 """
     Cylinder(center, radius; axis = 3)
 
-座標軸 `axis`(1, 2, 3)に平行な、無限に長い円柱(3次元)。中心軸は `center` を通り、
-`center` の `axis` 成分は使わない。有限の長さにするには `Box` や `HalfSpace` との積をとる。
+An infinitely long cylinder (3D) parallel to the coordinate axis `axis` (1, 2 or 3). Its axis passes
+through `center`; the `axis` component of `center` is not used. For a finite length, intersect it with
+a `Box` or a `HalfSpace`.
 """
 struct Cylinder{T<:AbstractFloat} <: AbstractShape{3}
     center::SVector{3,T}
     radius::T
     axis::Int
     function Cylinder{T}(center, radius, axis) where {T<:AbstractFloat}
-        radius > 0 || throw(ArgumentError("radius は正にしてください"))
-        axis in 1:3 || throw(ArgumentError("axis は 1, 2, 3 のいずれかにしてください"))
+        radius > 0 || throw(ArgumentError("radius must be positive"))
+        axis in 1:3 || throw(ArgumentError("axis must be 1, 2 or 3"))
         return new{T}(center, radius, axis)
     end
 end
@@ -104,32 +107,32 @@ function Cylinder(center::PointLike{3}, radius::Real; axis::Integer = 3)
     return Cylinder{T}(SVector{3,T}(Tuple(center)), T(radius), Int(axis))
 end
 
-# --- 合成 ---
+# --- composition ---
 
-"""2つの形状の和。`a ∪ b` で作る。"""
+"""Union of two shapes. Built with `a ∪ b`."""
 struct ShapeUnion{D,A<:AbstractShape{D},B<:AbstractShape{D}} <: AbstractShape{D}
     a::A
     b::B
 end
 
-"""2つの形状の積(共通部分)。`a ∩ b` で作る。"""
+"""Intersection of two shapes. Built with `a ∩ b`."""
 struct ShapeIntersection{D,A<:AbstractShape{D},B<:AbstractShape{D}} <: AbstractShape{D}
     a::A
     b::B
 end
 
-"""形状の差(`a` から `b` を除く)。`a \\ b` か `setdiff(a, b)` で作る。"""
+"""Difference of two shapes (`a` with `b` removed). Built with `a \\ b` or `setdiff(a, b)`."""
 struct ShapeDifference{D,A<:AbstractShape{D},B<:AbstractShape{D}} <: AbstractShape{D}
     a::A
     b::B
 end
 
-"""形状の反転(補集合)。`!a` で作る。"""
+"""Complement of a shape. Built with `!a`."""
 struct ShapeComplement{D,A<:AbstractShape{D}} <: AbstractShape{D}
     a::A
 end
 
-# 次元の違う形状どうしは既定のコンストラクタに合わず、MethodErrorになる。
+# Shapes of different dimensions do not match the default constructor and give a MethodError.
 Base.union(a::AbstractShape, b::AbstractShape) = ShapeUnion(a, b)
 Base.union(a::AbstractShape, b::AbstractShape, rest::AbstractShape...) = union(union(a, b), rest...)
 Base.intersect(a::AbstractShape, b::AbstractShape) = ShapeIntersection(a, b)
@@ -140,26 +143,29 @@ Base.:\(a::AbstractShape, b::AbstractShape) = ShapeDifference(a, b)
 Base.:!(a::AbstractShape) = ShapeComplement(a)
 Base.:!(s::ShapeComplement) = s.a
 
-# --- 評価 ---
+# --- evaluation ---
 
 """
     sdf(shape, x)
 
-点 `x`(`SVector{D}`)から形状の表面までの符号付き距離。内部が負、外部が正。
+Signed distance from the point `x` (an `SVector{D}`) to the surface of the shape: negative inside,
+positive outside.
 
-プリミティブでは厳密な距離を返す。合成(和・積・差)の値は `min`/`max` で作るので、
-厳密な距離ではない: 符号と零点(表面の位置)は正しく、絶対値は真の距離を超えないが、
-小さくなることがある(たとえば和の内部や、積の角の外側)。
+Primitives return the exact distance. Composites (union, intersection, difference) are built with
+`min`/`max`, so their values are not exact distances: the sign and the zero level (the position of the
+surface) are correct, and the magnitude never exceeds the true distance, but it can be smaller (for
+example inside a union, or outside a corner of an intersection).
 
-戻り値の型は形状と `x` の要素型を昇格したもの。`Float32` で計算するなら形状も
-`Float32` で作る。
+The return type is the promotion of the element types of the shape and of `x`. To compute in `Float32`,
+build the shape in `Float32` too.
 """
 function sdf end
 
 @inline sdf(s::Sphere{D}, x::SVector{D}) where {D} = _norm(x - s.center) - s.radius
 
 @inline function sdf(s::Box{D}, x::SVector{D}) where {D}
-    ## 各軸で面からはみ出した量。外では正の成分のノルム、中では最も近い面までの距離。
+    ## How far the point lies beyond the faces along each axis. Outside: the norm of the positive
+    ## components; inside: the distance to the nearest face.
     q = abs.(x - (s.lo + s.hi) / 2) - (s.hi - s.lo) / 2
     return _norm(max.(q, 0)) + min(maximum(q), 0)
 end
@@ -180,8 +186,8 @@ end
 """
     solid_mask(shape, grid) -> Array{Bool,D}
 
-格子の各節点が固体かどうか。節点の位置(セルの中心)で `sdf < 0` なら固体とする。
-`Simulation(...; solid = mask)` にそのまま渡せる。
+Whether each node of the lattice is solid. A node is solid if `sdf < 0` at its position (the cell
+center). The result can be passed directly to `Simulation(...; solid = mask)`.
 """
 function solid_mask(shape::AbstractShape{D}, grid::Grid{D}) where {D}
     mask = Array{Bool,D}(undef, grid.dims)
@@ -194,19 +200,20 @@ end
 """
     wall_distance(shape, x, c, spacing)
 
-流体側の点 `x` から方向 `c`(格子の速度、整数の `SVector`)へ1リンク進む間に、形状の表面と
-交わる位置の割合 `q`。リンクは `x` から `x + c * spacing` までで、交点は
-`x + q * c * spacing` にある。補間bounce-backに使う。
+The fraction `q` of one link, going from the fluid-side point `x` in direction `c` (a lattice velocity,
+an integer `SVector`), at which the link crosses the surface of the shape. The link runs from `x` to
+`x + c * spacing`, and the crossing lies at `x + q * c * spacing`. Used by interpolated bounce-back.
 
-# 規約
-- 始点が流体側(`sdf ≥ 0`)、終点が固体側(`sdf < 0`)のときに交わるとみなし、`0 < q ≤ 1` を返す。
-  これは `solid_mask` の固体の判定と一致する。
-- それ以外(交わらない、始点が固体の中、`c` が零)では `2` を返す。交わるかどうかは `q ≤ 1` で判定する。
-- 戻り値の型は常に `x` の要素型と `spacing` を昇格した浮動小数点型 `T`。
+# Conventions
+- The link counts as crossing when its start is on the fluid side (`sdf ≥ 0`) and its end on the solid
+  side (`sdf < 0`); then `0 < q ≤ 1` is returned. This agrees with the solid test of `solid_mask`.
+- Otherwise (no crossing, start inside the solid, or `c` zero) `2` is returned. Test for a crossing with `q ≤ 1`.
+- The return type is always the floating-point type `T` promoted from the element type of `x` and `spacing`.
 
-交点は二分法で求めるので、合成した形状のように `sdf` が厳密な距離でなくてもよい。
-リンクの両端の符号だけを見るので、両端がともに流体側なら、途中で1リンクより薄い形状を
-横切っていても交わらない扱いになる。交点が複数あるときは、そのどれか1つに収束する。
+The crossing is found by bisection, so `sdf` need not be an exact distance (as for composite shapes).
+Only the signs at the two ends of the link are checked: if both ends are on the fluid side, the link
+counts as not crossing even if it passes through a shape thinner than one link. When there are several
+crossings, the result converges to one of them.
 """
 function wall_distance(shape::AbstractShape{D}, x::SVector{D,<:Real}, c::SVector{D,<:Integer},
                        spacing::Real) where {D}
@@ -214,7 +221,8 @@ function wall_distance(shape::AbstractShape{D}, x::SVector{D,<:Real}, c::SVector
     x0 = SVector{D,T}(x)
     link = SVector{D,T}(c) * T(spacing)
     (sdf(shape, x0) >= 0 && sdf(shape, x0 + link) < 0) || return T(2)
-    ## 不変条件: lo は流体側、hi は固体側。区間が浮動小数点の分解能に達したら止まる。
+    ## Invariant: lo is on the fluid side, hi on the solid side. Stop when the interval reaches the
+    ## floating-point resolution.
     lo, hi = zero(T), one(T)
     for _ in 1:precision(T)
         mid = (lo + hi) / 2

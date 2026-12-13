@@ -1,14 +1,14 @@
-# CADから受け渡された形状(領域別のSTLと geom.json)。形式は docs/geom_json.md。
-# 書き出す側は python/lbm_export.py(build123d)。
+# Geometry handed over from CAD (one STL per region plus geom.json). The format is in docs/geom_json.md.
+# The exporter is python/lbm_export.py (build123d).
 
 import JSON
 
 """
     Region
 
-境界の領域。`name` と種別 `kind`(`:wall`、`:inlet`、`:outlet`)、その領域の三角形 `mesh`
-(単独では閉じていない)を持つ。領域全体が1枚の平面に載っていれば、`plane` に平面上の点と
-外向きの単位法線が入る(なければ `nothing`)。
+A boundary region. It holds a `name`, a kind `kind` (`:wall`, `:inlet`, `:outlet`) and the triangles
+of the region `mesh` (not closed on its own). If the whole region lies in one plane, `plane` holds a
+point on the plane and the outward unit normal (otherwise `nothing`).
 """
 struct Region{T<:AbstractFloat}
     name::String
@@ -22,9 +22,10 @@ end
 """
     CADGeometry
 
-`read_geometry` が返す形状。`regions` が領域の一覧、`mesh` が全領域を合わせた閉曲面。
-`interior` は閉曲面の内側が流体(`:fluid`)か固体(`:solid`)か。座標はファイルの単位のままで、
-`unit_to_m` を掛けるとメートルになる。
+The geometry returned by `read_geometry`. `regions` is the list of regions, and `mesh` is the closed
+surface formed by all regions together. `interior` says whether the inside of the closed surface is
+fluid (`:fluid`) or solid (`:solid`). Coordinates stay in the units of the file; multiply by
+`unit_to_m` to get metres.
 """
 struct CADGeometry{T<:AbstractFloat}
     name::String
@@ -45,38 +46,39 @@ end
 const _REGION_KINDS = ("wall", "inlet", "outlet")
 
 _need(obj, key, where) = haskey(obj, key) ? obj[key] :
-    throw(ArgumentError("geom.json: $where に必須のキー \"$key\" がありません"))
+    throw(ArgumentError("geom.json: required key \"$key\" is missing in $where"))
 
 """
     read_geometry(dir; T = Float64)
 
-`dir` にある `geom.json` と領域別のSTLを読む。全領域を合わせたメッシュが水密でなければ
-エラーにする。知らない `format_version` や領域の種別もエラーにする(知らないキーは無視する)。
+Read `geom.json` and the per-region STL files in `dir`. It is an error if the mesh of all regions
+together is not watertight. An unknown `format_version` or region kind is also an error (unknown keys
+are ignored).
 """
 function read_geometry(dir::AbstractString; T::Type{<:AbstractFloat} = Float64)
     path = joinpath(dir, "geom.json")
-    isfile(path) || throw(ArgumentError("geom.json がありません: $path"))
+    isfile(path) || throw(ArgumentError("geom.json not found: $path"))
     meta = JSON.parsefile(path)
-    _need(meta, "format", "最上位") == "lbm-geom" ||
-        throw(ArgumentError("geom.json: format が \"lbm-geom\" ではありません"))
-    version = _need(meta, "format_version", "最上位")
-    version == 1 || throw(ArgumentError("geom.json: 形式のバージョン $version は読めません(対応は 1)"))
-    interior = _need(meta, "interior", "最上位")
+    _need(meta, "format", "the top level") == "lbm-geom" ||
+        throw(ArgumentError("geom.json: format is not \"lbm-geom\""))
+    version = _need(meta, "format_version", "the top level")
+    version == 1 || throw(ArgumentError("geom.json: cannot read format version $version (only 1 is supported)"))
+    interior = _need(meta, "interior", "the top level")
     interior in ("fluid", "solid") ||
-        throw(ArgumentError("geom.json: interior は \"fluid\" か \"solid\" です: $interior"))
+        throw(ArgumentError("geom.json: interior must be \"fluid\" or \"solid\": $interior"))
 
     regions = Region{T}[]
     triangles = NTuple{3,SVector{3,T}}[]
-    for (k, r) in enumerate(_need(meta, "regions", "最上位"))
+    for (k, r) in enumerate(_need(meta, "regions", "the top level"))
         where = "regions[$k]"
         name, kind = String(_need(r, "name", where)), String(_need(r, "kind", where))
         kind in _REGION_KINDS ||
-            throw(ArgumentError("geom.json: 領域 $name の種別 \"$kind\" は扱えません"))
+            throw(ArgumentError("geom.json: region $name has unsupported kind \"$kind\""))
         file = String(_need(r, "file", where))
         (isabspath(file) || occursin("..", file)) &&
-            throw(ArgumentError("geom.json: 領域 $name のファイル名が不正です: $file"))
+            throw(ArgumentError("geom.json: region $name has an invalid file name: $file"))
         mesh = read_stl(joinpath(dir, file); T)
-        isempty(mesh.faces) && throw(ArgumentError("領域 $name のSTLに三角形がありません"))
+        isempty(mesh.faces) && throw(ArgumentError("the STL of region $name has no triangles"))
         plane = if haskey(r, "plane")
             p, n = _need(r["plane"], "point", where), _need(r["plane"], "normal", where)
             (SVector{3,T}(p...), SVector{3,T}(n...))
@@ -87,31 +89,31 @@ function read_geometry(dir::AbstractString; T::Type{<:AbstractFloat} = Float64)
         push!(regions, Region{T}(name, Symbol(kind), mesh, plane, lo, hi))
         append!(triangles, (ntuple(v -> mesh.vertices[f[v]], 3) for f in mesh.faces))
     end
-    isempty(regions) && throw(ArgumentError("geom.json: 領域がありません"))
+    isempty(regions) && throw(ArgumentError("geom.json: no regions"))
     allunique(lowercase(r.name) for r in regions) ||
-        throw(ArgumentError("geom.json: 領域の名前が重複しています"))
+        throw(ArgumentError("geom.json: duplicate region names"))
     whole = TriangleMesh(triangles)
     iswatertight(whole) ||
-        throw(ArgumentError("全領域を合わせたメッシュが水密ではありません: $dir"))
+        throw(ArgumentError("the mesh of all regions together is not watertight: $dir"))
     lo, hi = bounding_box(whole)
-    return CADGeometry{T}(String(get(meta, "name", "")), String(_need(meta, "unit", "最上位")),
-                          Float64(_need(meta, "unit_to_m", "最上位")), Symbol(interior), regions,
+    return CADGeometry{T}(String(get(meta, "name", "")), String(_need(meta, "unit", "the top level")),
+                          Float64(_need(meta, "unit_to_m", "the top level")), Symbol(interior), regions,
                           whole, lo, hi)
 end
 
 """
     Grid(geometry::CADGeometry; spacing, padding = 1)
 
-形状のバウンディングボックスを覆う格子。下端をバウンディングボックスの下端に合わせ、
-外側に `padding` 節点ぶんの余白を付ける。内側が流体の形状では、余白の節点は固体になり、
-壁と開境界の外側を閉じる。
+A lattice covering the bounding box of the geometry. Its lower end is aligned with the lower end of
+the bounding box, with a margin of `padding` nodes added outside. For a geometry whose inside is fluid,
+the margin nodes become solid and close off the outside of the walls and open boundaries.
 """
 function Grid(g::CADGeometry{T}; spacing::Real, padding::Integer = 1) where {T}
-    spacing > 0 || throw(ArgumentError("spacing は正の数にしてください"))
-    padding >= 0 || throw(ArgumentError("padding は0以上にしてください"))
+    spacing > 0 || throw(ArgumentError("spacing must be positive"))
+    padding >= 0 || throw(ArgumentError("padding must be nonnegative"))
     h = T(spacing)
-    ## STLの座標は単精度なので、寸法が格子幅のちょうど整数倍でも、わずかに超えて見えることがある。
-    ## 格子幅の1万分の1までの超過は丸め誤差とみなす
+    ## STL coordinates are single precision, so a size that is an exact multiple of the spacing can
+    ## appear slightly larger. An excess up to 1/10000 of the spacing counts as rounding error
     n = ntuple(d -> max(1, ceil(Int, (g.hi[d] - g.lo[d]) / h - 1e-4)) + 2padding, 3)
     return Grid(n; origin = Tuple(g.lo .- padding * h), spacing = h)
 end
@@ -119,7 +121,8 @@ end
 """
     solid_mask(geometry::CADGeometry, grid)
 
-固体の節点。形状の内側が流体なら閉曲面の外側が、内側が固体なら内側が固体になる。
+The solid nodes. If the inside of the geometry is fluid, the outside of the closed surface is solid;
+if the inside is solid, the inside is solid.
 """
 function solid_mask(g::CADGeometry, grid::Grid{3}; kwargs...)
     inside = solid_mask(g.mesh, grid; kwargs...)
@@ -129,43 +132,45 @@ end
 """
     region(geometry, name)
 
-名前で領域を引く(大文字小文字は区別しない)。
+Look up a region by name (case-insensitive).
 """
 function region(g::CADGeometry, name::AbstractString)
     k = findfirst(r -> lowercase(r.name) == lowercase(name), g.regions)
     k === nothing && throw(ArgumentError(
-        "領域 \"$name\" はありません。あるのは: " * join((r.name for r in g.regions), ", ")))
+        "no region \"$name\"; available regions: " * join((r.name for r in g.regions), ", ")))
     return g.regions[k]
 end
 
 """
     region_nodes(geometry, grid, name)
 
-平面の領域(流入・流出)に接する流体節点の `Bool` 配列。`Simulation` の `velocity_bc` や
-`density_bc` で、開境界にする節点を選ぶのに使う。
+A `Bool` array of the fluid nodes next to a planar region (inlet or outlet). Use it to choose the open
+boundary nodes for `velocity_bc` or `density_bc` of `Simulation`.
 
-領域の平面から内側へ1格子幅までにある、固体でない節点を選ぶ(節点はセルの中心にあるので、
-開境界は平面から最大で1格子幅、格子を平面に合わせれば半格子幅だけ内側になる)。
-領域は平面で、法線が座標軸に沿っていなければならない。内側が流体の形状でだけ使える。
+It selects the non-solid nodes within one lattice spacing inward from the plane of the region (nodes
+lie at cell centers, so the open boundary is at most one spacing inside the plane, or half a spacing
+if the lattice is aligned with the plane).
+The region must be planar, with its normal along a coordinate axis. Only available for a geometry
+whose inside is fluid.
 """
 function region_nodes(g::CADGeometry{T}, grid::Grid{3}, name::AbstractString;
                       solid = solid_mask(g, grid)) where {T}
     g.interior === :fluid ||
-        throw(ArgumentError("region_nodes は内側が流体の形状(interior = \"fluid\")でだけ使えます"))
+        throw(ArgumentError("region_nodes is only available for a geometry whose inside is fluid (interior = \"fluid\")"))
     r = region(g, name)
-    r.plane === nothing && throw(ArgumentError("領域 \"$name\" は平面ではありません"))
+    r.plane === nothing && throw(ArgumentError("region \"$name\" is not planar"))
     p, n = r.plane
     axis = findfirst(d -> abs(abs(n[d]) - 1) < 1e-6, 1:3)
     axis === nothing && throw(ArgumentError(
-        "領域 \"$name\" の法線 $(Tuple(n)) が座標軸に沿っていません"))
+        "the normal $(Tuple(n)) of region \"$name\" is not along a coordinate axis"))
     h = grid.spacing
     nodes = falses(size(grid))
     for I in CartesianIndices(size(grid))
         solid[I] && continue
         x = position(grid, I)
-        depth = -sdot(x - p, n)               # 平面から内側へ測った距離
+        depth = -sdot(x - p, n)               # distance measured inward from the plane
         (0 < depth <= h * (1 + 1e-6)) || continue
-        ## 平面のうち、この領域が占める範囲だけ
+        ## only the part of the plane this region occupies
         all(d -> d == axis || r.lo[d] <= x[d] <= r.hi[d], 1:3) && (nodes[I] = true)
     end
     return nodes

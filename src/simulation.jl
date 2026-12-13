@@ -34,7 +34,14 @@ struct EsotericPull <: AbstractStreaming end
 - `T = Float32`: 計算の精度
 - `backend = CPU()`: KernelAbstractionsのバックエンド。`MetalBackend()` や `CUDABackend()` も渡せる
 - `streaming = TwoGrid()`: streamingの方式。`EsotericPull()` でメモリを節約できる
-- `force`: 一様な体積力。長さ `D` のタプルやベクトル
+- `force`: body force density. A tuple or vector of length `D` gives a uniform force. An array
+  of shape `(dims..., D)`, or a function that takes the indices `(i, j[, k])` and returns a tuple
+  of length `D` (or `nothing` for zero), gives a per-node force (e.g. buoyancy or an electric
+  force). The force enters through Guo's forcing term as the uniform force does, and `velocity(sim)`
+  includes the half-step shift with the force of the node. Change it between steps with
+  [`set_force!`](@ref). A per-node force cannot be combined with open boundaries or with the
+  adjoint, and it doubles the memory for the force (`2 D` numbers per node, to keep
+  `velocity(sim)` consistent across [`set_force!`](@ref))
 - `solid`: 固体節点。`Bool` の配列か、添字 `(i, j[, k])` を受けて `Bool` を返す関数
 - `wall_velocity`: 固体節点の壁の速度。添字を受けて長さ `D` のタプルを返す関数。壁の補正は
   基準の密度 1 で行うので、流体の密度は 1 の近くで使う(密度 ρ0 の流体には速度 `U/ρ0` の壁として働く)
@@ -85,11 +92,18 @@ BGK で 7〜8、`Regularized` で 5〜6、TRT(`Λ = 3/16`)で約 20。TRT では
 """
 mutable struct Simulation{D,Q,T<:AbstractFloat,L<:AbstractLattice{D,Q},C<:AbstractCollision,
                           S<:AbstractStreaming,B,
-                          AF<:AbstractArray{T},AG<:AbstractArray{UInt8,D},AR<:AbstractArray{T,D}}
+                          AF<:AbstractArray{T},AG<:AbstractArray{UInt8,D},AR<:AbstractArray{T,D},
+                          FF<:Union{SVector{D,T},NodeForce{D,T}}}
     const lattice::L
     const collision::C
     const streaming::S
-    const force::SVector{D,T}
+    ## Force of the next step: `SVector{D,T}` (uniform) or `NodeForce` (per node). `set_force!` writes it
+    force::FF
+    ## Force used by the last completed step, while `set_force!` has set a new one that no step has used
+    ## yet (`force_pending`). `macroscopic!` needs it to subtract the half-step shift of that step.
+    ## For a `NodeForce`, `set_force!` swaps the two buffers instead of copying.
+    last_force::FF
+    force_pending::Bool
     const backend::B
     f::AF
     ## `TwoGrid` の書き込み先。`EsotericPull` では使わないので長さ0
@@ -138,9 +152,9 @@ function build_simulation(lattice::AbstractLattice{D,Q}, dims, owned; collision:
                           brinkman = nothing, shape = nothing, grid = nothing,
                           interpolated::Bool = shape !== nothing) where {D,Q}
     length(dims) == D || throw(ArgumentError("dims の長さは格子の次元 $D と一致させてください"))
-    length(force) == D || throw(ArgumentError("force の長さは格子の次元 $D と一致させてください"))
     check_collision(collision, lattice)
     sz = ntuple(d -> Int(dims[d]), Val(D))
+    Fh = _host_force(T, force, sz)
 
     ## 形状(SDF)から固体の節点を決める。`solid` と両方あれば和を取る
     usersolid = nothing
@@ -201,8 +215,7 @@ function build_simulation(lattice::AbstractLattice{D,Q}, dims, owned; collision:
     open_boundaries = _set_normals!(flags, lattice, owned)
     if open_boundaries
         ## 開境界の作り直しは外力を考慮していない
-        iszero(SVector{D,T}(force)) || throw(ArgumentError(
-            "開境界(velocity_bc、density_bc)と外力 force は併用できません"))
+        _check_open_force(Fh)
         _check_open_neighbors(flags, u, lattice, owned)
     end
 
@@ -215,7 +228,7 @@ function build_simulation(lattice::AbstractLattice{D,Q}, dims, owned; collision:
         Array{T}(undef, ntuple(_ -> 0, Val(D + 1)))
     end
 
-    op, F = with_precision(T, collision), SVector{D,T}(force)
+    op = with_precision(T, collision)
     scale = _viscosity_scale(T, sponge, sz)
     open_boundaries && _check_open_stability(flags, u, lattice, op, scale, owned)
     if scale !== nothing
@@ -228,10 +241,53 @@ function build_simulation(lattice::AbstractLattice{D,Q}, dims, owned; collision:
     α === nothing || turbulence_model(op) === nothing || throw(ArgumentError(
         "多孔度(brinkman)は乱流モデル(Smagorinsky、WALE)と併用できません"))
     α === nothing || (op = Brinkman(op, α))
-    _to_postcollision!(f, u, flags, lattice, op, F, nonequilibrium && velocity !== nothing)
-    return _simulation(lattice, op, streaming, F, backend, f, flags, ρ, u, qw, moving_walls,
+    _to_postcollision!(f, u, flags, lattice, op, Fh, nonequilibrium && velocity !== nothing)
+    return _simulation(lattice, op, streaming, Fh, backend, f, flags, ρ, u, qw, moving_walls,
                        open_boundaries)
 end
+
+# A uniform force: a tuple, an `SVector` or a vector (a per-node force array has `D + 1` dimensions)
+_isuniform(force) = force isa Union{Tuple,AbstractVector}
+
+# The force on the host: `SVector{D,T}` for a uniform force, `NodeForce` holding an `Array{T}` of shape
+# `(sz..., D)` for an array or a function of the indices. Values at solid nodes are kept but never used.
+function _host_force(::Type{T}, force, sz::NTuple{D,Int}) where {T,D}
+    if _isuniform(force)
+        length(force) == D || throw(ArgumentError(
+            "a uniform force must have length $D (the lattice dimension), got $(length(force))"))
+        return SVector{D,T}(force)
+    end
+    force isa Number && throw(ArgumentError(
+        "force must be a tuple of length $D, an array of size $((sz..., D)), or a function of the indices"))
+    F = if force isa AbstractArray
+        size(force) == (sz..., D) || throw(ArgumentError(
+            "the force array must have size $((sz..., D)) (dims..., D), got $(size(force))"))
+        Array{T}(Array(force))
+    else
+        A = Array{T}(undef, sz..., D)
+        for I in CartesianIndices(sz)
+            v = force(Tuple(I)...)
+            v === nothing || length(v) == D || throw(ArgumentError(
+                "the force function must return a tuple of length $D or nothing: got $v at node $(Tuple(I))"))
+            vI = v === nothing ? zero(SVector{D,T}) : SVector{D,T}(Tuple(v))
+            for d in 1:D
+                A[I, d] = vI[d]
+            end
+        end
+        A
+    end
+    all(isfinite, F) || throw(ArgumentError("the force must be finite"))
+    return NodeForce{D,T}(F)
+end
+
+# Open boundaries are rebuilt without a force (`open_boundary` in kernels.jl), so a force must not act there.
+# A per-node force is rejected as a whole: checking that it vanishes on the boundary nodes would need a
+# pass over the array at every `set_force!`, which the device-array path is meant to avoid.
+_check_open_force(F::SVector) = iszero(F) || throw(ArgumentError(
+    "開境界(velocity_bc、density_bc)と外力 force は併用できません"))
+_check_open_force(::NodeForce) = throw(ArgumentError(
+    "open boundaries (velocity_bc, density_bc) cannot be combined with a per-node force " *
+    "(force given as an array or a function); the open-boundary reconstruction does not include a force"))
 
 # `grid` に渡せる型(分割実行の窓の格子は distributed.jl で足す)と、形状の固体の節点
 _isgrid(::Grid{D}, ::Val{D}) where {D} = true
@@ -414,7 +470,7 @@ end
 # - 衝突演算子が3次以上の成分を持つなら(`RecursiveRegularized`)、それも足す(`initial_higher`)。
 #   一様な流れが衝突で変わらない分布になる。
 function _to_postcollision!(f::Array{T}, u::Array{T}, flags::Array{UInt8,D},
-                            lattice::AbstractLattice{D,Q}, op, F::SVector{D,T},
+                            lattice::AbstractLattice{D,Q}, op, F::Union{SVector{D,T},NodeForce{D,T}},
                             nonequilibrium::Bool) where {T,D,Q}
     c, w = velocities(lattice), weights(lattice, T)
     for I in CartesianIndices(flags)
@@ -430,7 +486,7 @@ function _to_postcollision!(f::Array{T}, u::Array{T}, flags::Array{UInt8,D},
                     Val(D))
         high = initial_higher(opI, lattice, ρI, Πo, node_velocity(u, I, T))
         ## 多孔質の節点では、抵抗力も含めた力を使う(porosity.jl)
-        FI = local_force(opI, F, ρI, node_velocity(u, I, T))
+        FI = local_force(opI, node_force(F, I), ρI, node_velocity(u, I, T))
         for q in 1:Q
             cgc = sum(ntuple(a -> c[q][a] * sdot(c[q], g[a]), Val(D)))
             f[I, q] += w[q] * (3 * sdot(c[q], FI) / 2 - (1 - ω) / ω * 3 * ρI * (cgc - divu / 3)) + high[q]
@@ -440,7 +496,7 @@ function _to_postcollision!(f::Array{T}, u::Array{T}, flags::Array{UInt8,D},
 end
 
 # 関数バリア: ここから先は型が確定している。
-function _simulation(lattice::L, collision::C, streaming::S, force::SVector{D,T}, backend::B,
+function _simulation(lattice::L, collision::C, streaming::S, forceh, backend::B,
                      fh::Array{T}, flagsh::Array{UInt8,D}, ρh::Array{T,D},
                      uh::Array{T}, qwh::Array{T}, moving_walls::Bool,
                      open_boundaries::Bool) where {D,Q,T,L<:AbstractLattice{D,Q},C,S,B}
@@ -462,9 +518,28 @@ function _simulation(lattice::L, collision::C, streaming::S, force::SVector{D,T}
     isempty(qwh) || copyto!(qw, qwh)
     ## 速度の配列を読む演算子(WALE)に配列を持たせる。ふつうの演算子では何もしない(turbulence.jl)
     collision = attach_fields(collision, flags, u)
-    return Simulation{D,Q,T,L,typeof(collision),S,B,typeof(f),typeof(flags),typeof(ρ)}(
-        lattice, collision, streaming, force, backend, f, ftmp, flags, ρ, u, qw, moving_walls,
-        open_boundaries, 0)
+    force, last_force = _force_to_backend(backend, forceh), _force_to_backend(backend, forceh)
+    return Simulation{D,Q,T,L,typeof(collision),S,B,typeof(f),typeof(flags),typeof(ρ),typeof(force)}(
+        lattice, collision, streaming, force, last_force, false, backend, f, ftmp, flags, ρ, u, qw,
+        moving_walls, open_boundaries, 0)
+end
+
+_force_to_backend(backend, F::SVector) = F
+function _force_to_backend(backend, F::NodeForce{D,T}) where {D,T}
+    A = KA.allocate(backend, T, size(F.F))
+    copyto!(A, F.F)
+    return NodeForce{D,T}(A)
+end
+
+# The force of the last completed step (what `macroscopic!` must subtract half of)
+@inline _macroscopic_force(sim::Simulation) = sim.force_pending ? sim.last_force : sim.force
+
+# Called before each kernel launch of `step!`: the hook of the collision operator (WALE recomputes the
+# velocity with the force of the last step), then the pending force (if any) becomes the applied one.
+@inline function _before_kernel!(sim::Simulation, step::Int)
+    before_step!(sim, step)
+    sim.force_pending = false
+    return nothing
 end
 
 # 衝突演算子が持つ配列(スポンジ層の倍率)をバックエンドに送る
@@ -482,7 +557,8 @@ function Base.show(io::IO, sim::Simulation{D,Q,T}) where {D,Q,T}
     print(io, "Simulation(", nameof(typeof(sim.lattice)), ", ", join(size(sim), "×"), ", ", T,
           ", ", nameof(typeof(base_collision(sim.collision))),
           has_sponge(sim.collision) ? " + sponge" : "",
-          sim.collision isa Brinkman ? " + brinkman" : "", ", ", nameof(typeof(sim.backend)),
+          sim.collision isa Brinkman ? " + brinkman" : "", sim.force isa NodeForce ? " + force field" : "",
+          ", ", nameof(typeof(sim.backend)),
           ", ", sim.nsteps, " steps)")
 end
 
@@ -534,6 +610,92 @@ function set_wall_velocity!(sim::Simulation, wall_velocity)
     sim.moving_walls = moving
     return sim
 end
+
+"""
+    set_force!(sim, force)
+
+Replace the body force used from the next step on. Call it between steps.
+
+- A `Simulation` built with a uniform force (a tuple, the default) takes a tuple or vector of
+  length `D`.
+- A `Simulation` built with a per-node force (`force` given as an array of shape `(dims..., D)`
+  or as a function of the indices) takes an array of that shape, a function of the indices
+  (returning a tuple of length `D` or `nothing`), or a tuple (the same force on every node).
+  An array of the same type as the simulation's own arrays (on a GPU, the device array type,
+  e.g. `similar(sim.u)`) is copied on the device without a transfer through the host and without
+  checking its values. Any other array or a function is evaluated on the host, checked to be
+  finite and copied to the backend.
+
+The kind of force (uniform or per node) is fixed when the `Simulation` is built.
+
+`velocity(sim)` and `density(sim)` keep returning the state of the current time after
+`set_force!`: the half-step shift of the velocity uses the force of the step that produced the
+current state until the next `step!`.
+
+```julia
+## Boussinesq buoyancy from a coupled ScalarField (temperature θ), updated every step
+F = zeros(Float32, size(sim)..., 2)
+for n in 1:nsteps
+    F[:, :, 2] .= gβ .* (scalar(field) .- θ0)
+    set_force!(sim, F)
+    step!(sim)
+    step!(field, sim)
+end
+```
+"""
+function set_force!(sim::Simulation{D,Q,T}, force) where {D,Q,T}
+    _commit_force!(sim, _new_force(sim, sim.force, force))
+    return sim
+end
+
+# Keep the force of the last step in `last_force` and make `new` the force of the next step. While a force is
+# already pending, overwrite it. For a `NodeForce`, the new values are written into the buffer that is not in
+# use (`last_force` holds a stale copy when nothing is pending) before the buffers are swapped, so a failed copy
+# leaves the force of the last step intact.
+function _commit_force!(sim::Simulation, new::SVector)
+    sim.force_pending || (sim.last_force = sim.force)
+    sim.force = new
+    sim.force_pending = true
+    return nothing
+end
+
+function _commit_force!(sim::Simulation, new::AbstractArray)
+    if sim.force_pending
+        copyto!(sim.force.F, new)
+    else
+        copyto!(sim.last_force.F, new)
+        sim.force, sim.last_force = sim.last_force, sim.force
+        sim.force_pending = true
+    end
+    return nothing
+end
+
+# Check and prepare the new force without writing anything (a failed call leaves `sim` unchanged)
+function _new_force(sim::Simulation{D,Q,T}, ::SVector, force) where {D,Q,T}
+    _isuniform(force) || throw(ArgumentError(
+        "this Simulation was built with a uniform force, so set_force! takes a tuple of length $D. " *
+        "To use a per-node force, pass `force` as an array or a function when building the Simulation"))
+    F = _host_force(T, force, size(sim))
+    sim.open_boundaries && _check_open_force(F)
+    return F
+end
+
+function _new_force(sim::Simulation{D,Q,T}, nf::NodeForce, force) where {D,Q,T}
+    if force isa typeof(nf.F)
+        size(force) == size(nf.F) || throw(ArgumentError(
+            "the force array must have size $(size(nf.F)) (dims..., D), got $(size(force))"))
+        return force
+    end
+    F = _host_force(T, force, size(sim))
+    return F isa NodeForce ? F.F : _filled_force(F, size(sim))
+end
+
+_filled_force(F::SVector{D,T}, sz::NTuple{D,Int}) where {D,T} =
+    cat(ntuple(d -> fill(F[d], sz), Val(D))...; dims = D + 1)
+
+# The force on the host (for computations done on the host, e.g. `eddy_viscosity`)
+_host_copy(F::SVector) = F
+_host_copy(F::NodeForce{D,T}) where {D,T} = NodeForce{D,T}(Array(F.F))
 
 # 壁の速度を入れた速度の配列(ホスト)と、動く壁があるかを返す。書き込みはしない。
 # 開境界の配置は `owned` の節点だけ検査する(分割実行では halo を除く)。
@@ -622,7 +784,7 @@ function _step!(sim::Simulation{D,Q,T,L,C,EsotericPull}, walls, n::Int) where {D
     kernel! = esoteric_step_kernel!(sim.backend)
     nd = size(sim.flags)
     for k in 0:n-1
-        before_step!(sim, sim.nsteps + k)
+        _before_kernel!(sim, sim.nsteps + k)
         ## 偶奇は型で渡す。分岐して書くことで、どちらの呼び出しも型が確定する
         if isodd(sim.nsteps + k)
             kernel!(sim.f, sim.flags, sim.ρ, sim.u, sim.lattice, sim.collision, sim.force, walls,
@@ -643,7 +805,7 @@ function _step!(sim::Simulation{D,Q,T,L,C,TwoGrid}, ::InterpolatedWalls, n::Int)
     kernel! = stream_collide_interpolated_kernel!(sim.backend)
     nd = size(sim.flags)
     for _ in 1:n
-        before_step!(sim, sim.nsteps)
+        _before_kernel!(sim, sim.nsteps)
         kernel!(sim.ftmp, sim.f, sim.flags, sim.ρ, sim.u, sim.qw, sim.lattice, sim.collision,
                 sim.force;
                 ndrange = nd)
@@ -658,7 +820,7 @@ function _step!(sim::Simulation{D,Q,T,L,C,TwoGrid}, walls, n::Int) where {D,Q,T,
     kernel! = stream_collide_kernel!(sim.backend)
     nd = size(sim.flags)
     for _ in 1:n
-        before_step!(sim, sim.nsteps)
+        _before_kernel!(sim, sim.nsteps)
         kernel!(sim.ftmp, sim.f, sim.flags, sim.ρ, sim.u, sim.lattice, sim.collision, sim.force,
                 walls;
                 ndrange = nd)
@@ -678,7 +840,7 @@ correct_macroscopic!(sim, ::AbstractCollision) = nothing
 流体節点の密度と速度を計算して `sim.ρ` と `sim.u` に書き込む。
 """
 function macroscopic!(sim::Simulation{D,Q,T,L,C,TwoGrid}) where {D,Q,T,L,C}
-    macroscopic_kernel!(sim.backend)(sim.ρ, sim.u, sim.f, sim.flags, sim.lattice, sim.force;
+    macroscopic_kernel!(sim.backend)(sim.ρ, sim.u, sim.f, sim.flags, sim.lattice, _macroscopic_force(sim);
                                      ndrange = size(sim.flags))
     KA.synchronize(sim.backend)
     correct_macroscopic!(sim, sim.collision)
@@ -689,9 +851,9 @@ function macroscopic!(sim::Simulation{D,Q,T,L,C,EsotericPull}) where {D,Q,T,L,C}
     kernel! = esoteric_macroscopic_kernel!(sim.backend)
     nd = size(sim.flags)
     if isodd(sim.nsteps)
-        kernel!(sim.ρ, sim.u, sim.f, sim.flags, sim.lattice, sim.force, Val(true); ndrange = nd)
+        kernel!(sim.ρ, sim.u, sim.f, sim.flags, sim.lattice, _macroscopic_force(sim), Val(true); ndrange = nd)
     else
-        kernel!(sim.ρ, sim.u, sim.f, sim.flags, sim.lattice, sim.force, Val(false); ndrange = nd)
+        kernel!(sim.ρ, sim.u, sim.f, sim.flags, sim.lattice, _macroscopic_force(sim), Val(false); ndrange = nd)
     end
     KA.synchronize(sim.backend)
     correct_macroscopic!(sim, sim.collision)

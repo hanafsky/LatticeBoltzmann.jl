@@ -277,6 +277,23 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
             "+ `force`" => function ()
                 @test_throws r"force は併用できません" flow(; open..., force = (1e-5, 0))
             end,
+            "per-node `force` (array or function) + open" => function ()
+                @test_throws r"per-node force" flow(; open..., force = zeros(16, 8, 2))
+                @test_throws r"per-node force" flow(; open..., force = (i, j) -> nothing)
+            end,
+            "`set_force!` with an array or function" => function ()
+                @test_throws r"uniform force" set_force!(flow(; solid = wall), zeros(16, 8, 2))
+                @test_throws r"uniform force" set_force!(flow(; solid = wall), (i, j) -> (0.0, 0.0))
+                ## a tuple is accepted
+                @test set_force!(flow(; solid = wall), (1e-6, 0.0)) isa Simulation
+            end,
+            "adjoint with a per-node `force`" => function ()
+                @test_throws r"per-node force" adjoint_gradient(adjoint_sim(; solid = wall, force = zeros(16, 8, 2)),
+                                                               KineticEnergy(), 1)
+                sim = set_force!(adjoint_sim(; solid = wall), (1e-6, 0.0))
+                @test_throws r"set_force!" adjoint_gradient(sim, KineticEnergy(), 1)
+                @test isfinite(adjoint_gradient(step!(sim), KineticEnergy(), 1).value)
+            end,
             "開境界に接する壁が動く" => function ()
                 @test_throws r"動く壁" flow(; open..., wall_velocity = (i, j) -> (0.01, 0.0))
                 @test_throws r"動く壁" set_wall_velocity!(flow(; open...), (i, j) -> (0.01, 0.0))

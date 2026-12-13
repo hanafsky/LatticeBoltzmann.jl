@@ -112,8 +112,9 @@ end
 @inline function esoteric_step!(f, flags, ρ, u, lat::AbstractLattice{D,Q}, op, F,
                                 walls::StaticWalls, I::CartesianIndex{D}, par::Val) where {D,Q}
     fl = esoteric_pull(walls, f, flags, u, lat, I, par)
-    δρ, v = moments(fl, lat, F)
-    fo = collide(local_collision(op, I), fl, δρ, v, lat, F)
+    FI = node_force(F, I)
+    δρ, v = moments(fl, lat, FI)
+    fo = collide(local_collision(op, I), fl, δρ, v, lat, FI)
     esoteric_store!(f, flags, lat, I, fo, par, @inbounds(flags[I]) == FLUID)
     return nothing
 end
@@ -122,8 +123,9 @@ end
                                 walls::MovingWalls, I::CartesianIndex{D}, par::Val) where {D,Q}
     if @inbounds(flags[I]) == FLUID
         fl = esoteric_pull(walls, f, flags, u, lat, I, par)
-        δρ, v = moments(fl, lat, F)
-        esoteric_store!(f, flags, lat, I, collide(local_collision(op, I), fl, δρ, v, lat, F), par, true)
+        FI = node_force(F, I)
+        δρ, v = moments(fl, lat, FI)
+        esoteric_store!(f, flags, lat, I, collide(local_collision(op, I), fl, δρ, v, lat, FI), par, true)
     end
     return nothing
 end
@@ -132,8 +134,9 @@ end
                                 walls::OpenBoundaries, I::CartesianIndex{D}, par::Val) where {D,Q}
     t = @inbounds flags[I]
     if t != SOLID
-        fl, δρ, v = node_state(esoteric_pull(walls, f, flags, u, lat, I, par), t, ρ, u, lat, F, I)
-        esoteric_store!(f, flags, lat, I, collide(local_collision(op, I), fl, δρ, v, lat, F), par, true)
+        FI = node_force(F, I)
+        fl, δρ, v = node_state(esoteric_pull(walls, f, flags, u, lat, I, par), t, ρ, u, lat, FI, I)
+        esoteric_store!(f, flags, lat, I, collide(local_collision(op, I), fl, δρ, v, lat, FI), par, true)
     end
     return nothing
 end
@@ -141,7 +144,8 @@ end
 @inline function esoteric_macroscopic!(ρ, u, f, flags, lat, F, I, par::Val)
     t = @inbounds flags[I]
     if t != SOLID
-        write_macroscopic!(ρ, u, t, I, moments(esoteric_own(f, flags, lat, I, par), lat, -F)...)
+        fl = esoteric_own(f, flags, lat, I, par)
+        write_macroscopic!(ρ, u, t, I, moments(fl, lat, -node_force(F, I))...)
     end
     return nothing
 end

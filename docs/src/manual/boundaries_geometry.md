@@ -46,6 +46,40 @@ Pages = ["geometry/cad.jl"]
 Private = false
 ```
 
+## Body forces
+
+The keyword `force` of [`Simulation`](@ref) sets a body force density. A tuple such as
+`force = (1e-5, 0)` is the same on every node. An array of shape `(dims..., D)`, or a
+function of the node indices that returns a tuple, gives a force that varies from node to
+node, for example buoyancy or an electric force. Both enter through Guo's forcing term, and
+`velocity(sim)` includes the half-step shift `F/(2ρ)` with the force of each node (as for the
+uniform force, `ρu = Σ c f + F/2`).
+
+```julia
+L = 64
+k = 2π / L
+sim = Simulation(D2Q9(), (4, L); collision = TRT(ν = 0.1), T = Float64,
+                 force = (i, j) -> (1e-6 * sin(k * (j - 1)), 0.0))   # Kolmogorov forcing
+step!(sim, 30_000)
+```
+
+[`set_force!`](@ref) replaces the force between steps. Whether the force is uniform or per
+node is fixed when the `Simulation` is built: pass an array or a function (for example
+`zeros(dims..., D)`) to `force` if the force will vary in space later. On a GPU, an array of
+the simulation's own array type (such as `similar(sim.u)`) is copied on the device without
+going through the host. A per-node force keeps two arrays of `D` numbers per node, so that
+`velocity(sim)` still refers to the force of the last step until the next `step!`.
+
+A per-node force works with every collision operator, the turbulence models, both streaming
+schemes, moving and interpolated walls, sponge layers, porosity and `DistributedSimulation`
+(where the array or function uses global indices). Two combinations throw an
+`ArgumentError`: open boundaries, at construction (the open-boundary reconstruction does not
+include a force), and the adjoint (`adjoint_gradient` and related functions), when it is
+called.
+
+A linear friction `-γ ρ u`, uniform or per node, is the Brinkman drag described under
+[Porous media (Brinkman)](@ref) (`brinkman = γ`, with `0 ≤ γ < 2`) and can be combined with a per-node force.
+
 ## Sponge layers
 
 ```@autodocs

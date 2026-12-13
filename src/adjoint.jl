@@ -1185,6 +1185,10 @@ end
 # 順方向の計算(sim を書き換えずに、自前の配列で進める)
 # ---------------------------------------------------------------------------------------
 
+_check_uniform_force(sim::Simulation) = sim.force isa SVector || throw(ArgumentError(
+    "the adjoint does not support a per-node force (force given as an array or a function); " *
+    "build the Simulation with a uniform force"))
+
 function _check_adjoint(sim::Simulation)
     sim.streaming isa TwoGrid ||
         throw(ArgumentError("随伴は streaming = TwoGrid() の計算でだけ使えます"))
@@ -1192,6 +1196,10 @@ function _check_adjoint(sim::Simulation)
     has_sponge(sim.collision) && throw(ArgumentError("随伴はスポンジ層(sponge)に対応していません"))
     _check_adjoint_collision(base_collision(sim.collision))
     sim.f isa Array || throw(ArgumentError("随伴は CPU の Array でだけ使えます(GPUは未対応)"))
+    _check_uniform_force(sim)
+    ## The objective of the current state would need the force of the last step, the forward steps the new one
+    sim.force_pending && throw(ArgumentError(
+        "the adjoint cannot start right after set_force!; advance the Simulation with step! first"))
     return nothing
 end
 

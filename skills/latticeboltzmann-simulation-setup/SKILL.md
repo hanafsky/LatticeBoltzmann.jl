@@ -2,7 +2,7 @@
 name: latticeboltzmann-simulation-setup
 description: LatticeBoltzmann.jl で計算を組むときの選択と制約。格子(D2Q9 / D3Q19 / D3Q27 / D2Q5 / D3Q7)、衝突演算子(BGK / TRT / Regularized / Cumulant など、Smagorinsky / WALE)、streaming、壁と形状(shape、STL、build123d の read_geometry)、開境界(velocity_bc / density_bc、sponge_layer)、wall_force、ScalarField、PhaseField、気液二相流(TwoPhase、表面張力、密度比、two-phase flow)、随伴(adjoint_gradient / steady_adjoint、粘性・Smagorinsky 定数の同定 VelocityMisfit)、Brinkman 多孔度(brinkman)とトポロジー最適化(TopologyDesign / topology_optimize!)、形状最適化(FourierShape / ShapeDesign / wall_distance_gradient)、MPI での分割実行(DistributedSimulation、mpiexec、LocalExchange)、併用できない組み合わせ。Use when choosing lattice, collision operator, boundaries or coupled fields for a LatticeBoltzmann.jl Simulation, or splitting it across MPI ranks.
 metadata:
-  compat: "LatticeBoltzmann 0.1"
+  compat: "LatticeBoltzmann 0.2"
 ---
 
 # LatticeBoltzmann.jl: 計算の組み立て

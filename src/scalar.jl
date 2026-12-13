@@ -705,8 +705,13 @@ end
     scalar_stream_collide!(gnew, g, flags, u, lat, ωs, ωa, φ₀, I)
 end
 
+# `@Const` on the boundary arrays and the source matters: without it the reads through the structs may alias
+# the writes to `gnew` for the compiler, and the node loop of the CPU backend was not vectorized (3-4 times
+# slower; scripts/35_scalar_bc_benchmark.jl). KernelAbstractions constifies the arrays inside the structs
+# through their `Adapt.adapt_structure`.
 @kernel inbounds = true function scalar_stream_collide_bc_kernel!(gnew, @Const(g), @Const(flags),
-                                                                  @Const(u), lat, ωs, ωa, φ₀, bc, src)
+                                                                  @Const(u), lat, ωs, ωa, φ₀, @Const(bc),
+                                                                  @Const(src))
     I = @index(Global, Cartesian)
     scalar_stream_collide!(gnew, g, flags, u, lat, ωs, ωa, φ₀, bc, src, I)
 end
@@ -716,7 +721,8 @@ end
     scalar_macroscopic!(φ, g, φ₀, lat, I)
 end
 
-@kernel inbounds = true function scalar_macroscopic_source_kernel!(φ, @Const(g), @Const(flags), φ₀, src, lat)
+@kernel inbounds = true function scalar_macroscopic_source_kernel!(φ, @Const(g), @Const(flags), φ₀, @Const(src),
+                                                                   lat)
     I = @index(Global, Cartesian)
     scalar_macroscopic!(φ, g, flags, φ₀, src, lat, I)
 end

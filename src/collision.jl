@@ -27,7 +27,7 @@ Guo forcingに合わせて運動量に `F/2` を加える。
 @inline function moments(fl::NTuple{Q,T}, lat::AbstractLattice{D,Q}, F::SVector{D,T}) where {D,Q,T}
     c = velocities(lat)
     δρ = tuplesum(fl)
-    j = tuplesum(ntuple(q -> fl[q] * c[q], Val(Q))) + F / 2
+    j = tuplesum(ntuple(@inline(q -> fl[q] * c[q]), Val(Q))) + F / 2
     return δρ, j / (1 + δρ)
 end
 
@@ -44,7 +44,7 @@ end
 end
 
 @inline equilibrium(δρ::T, u::SVector{D,T}, lat::AbstractLattice{D,Q}) where {D,Q,T} =
-    ntuple(q -> equilibrium(δρ, u, lat, q), Val(Q))
+    ntuple(@inline(q -> equilibrium(δρ, u, lat, q)), Val(Q))
 
 # Guoの外力項を、方向反転に対して対称な部分と反対称な部分に分けて返す。
 @inline function guo_source(u::SVector{D,T}, F::SVector{D,T}, lat::AbstractLattice{D}, q) where {D,T}

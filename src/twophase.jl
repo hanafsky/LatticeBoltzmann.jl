@@ -555,9 +555,9 @@ use no pressure-correction force; for `:force`, the density difference divided b
     k = inv_cs2(st, T)
     φI = @inbounds φ[I]
     ρ = twophase_density(prm, φI)
-    ρn = ntuple(q -> twophase_density(prm, φI + d[q]), Val(Q))
-    ∇φ = k * tuplesum(ntuple(q -> (w[q] * d[q]) * SVector{D,T}(c[q]), Val(Q)))
-    Δφ = 2 * k * tuplesum(ntuple(q -> w[q] * d[q], Val(Q)))
+    ρn = ntuple(@inline(q -> twophase_density(prm, φI + d[q])), Val(Q))
+    ∇φ = k * tuplesum(ntuple(@inline(q -> (w[q] * d[q]) * SVector{D,T}(c[q])), Val(Q)))
+    Δφ = 2 * k * tuplesum(ntuple(@inline(q -> w[q] * d[q]), Val(Q)))
     Gμ = log_density_gradient(prm.density_gradient, ρ, ρn, st)
     Gp = pressure_density_gradient(prm.coupling, ρ, ρn, st)
     return ∇φ, Δφ, Gμ, Gp, ρn
@@ -573,21 +573,21 @@ end
                                            st::AbstractLattice{D,Q}) where {D,Q,T}
     c = velocities(st)
     w = weights(st, T)
-    return inv_cs2(st, T) * tuplesum(ntuple(q -> (w[q] * (1 - ρ / ρn[q])) * SVector{D,T}(c[q]), Val(Q)))
+    return inv_cs2(st, T) * tuplesum(ntuple(@inline(q -> (w[q] * (1 - ρ / ρn[q])) * SVector{D,T}(c[q])), Val(Q)))
 end
 
 @inline function log_density_gradient(::LinearDensityGradient, ρ::T, ρn::NTuple{Q,T},
                                       st::AbstractLattice{D,Q}) where {D,Q,T}
     c = velocities(st)
     w = weights(st, T)
-    return (inv_cs2(st, T) / ρ) * tuplesum(ntuple(q -> (w[q] * (ρn[q] - ρ)) * SVector{D,T}(c[q]), Val(Q)))
+    return (inv_cs2(st, T) / ρ) * tuplesum(ntuple(@inline(q -> (w[q] * (ρn[q] - ρ)) * SVector{D,T}(c[q])), Val(Q)))
 end
 
 @inline function log_density_gradient(::LogDensityGradient, ρ::T, ρn::NTuple{Q,T},
                                       st::AbstractLattice{D,Q}) where {D,Q,T}
     c = velocities(st)
     w = weights(st, T)
-    return inv_cs2(st, T) * tuplesum(ntuple(q -> (w[q] * log_ratio(ρn[q], ρ)) * SVector{D,T}(c[q]), Val(Q)))
+    return inv_cs2(st, T) * tuplesum(ntuple(@inline(q -> (w[q] * log_ratio(ρn[q], ρ)) * SVector{D,T}(c[q])), Val(Q)))
 end
 
 # 各方向の隣との差 `φ(x + c_q) - φ(x)`。固体節点の扱いは `phase_gradient` と同じ。
@@ -614,7 +614,7 @@ end
     c = velocities(st)
     sz = size(flags)
     φI = @inbounds φ[I]
-    return ntuple(q -> @inbounds(φ[upstream(I, -c[q], sz)]) - φI, Val(Q))
+    return ntuple(@inline(q -> @inbounds(φ[upstream(I, -c[q], sz)]) - φI), Val(Q))
 end
 
 # 密度。`φ` のはみ出し(0 より下、1 より上)は切り詰める: 密度比が大きいと、わずかな負の `φ` で
@@ -667,7 +667,7 @@ the trace with a separate rate `ωb`, the trace part uses the factor `1 - ωb/2`
     ρ = twophase_density(prm, φ)
     ω = twophase_relaxation(prm, φ, ρ)
     p = tuplesum(gl)
-    j = tuplesum(ntuple(q -> gl[q] * c[q], Val(Q)))
+    j = tuplesum(ntuple(@inline(q -> gl[q] * c[q]), Val(Q)))
     ## 表面張力、重力、一様な体積力、圧力の補正
     a0 = (twophase_chemical_potential(prm, φ, Δφ) / ρ) * ∇φ + prm.gravity + prm.force / ρ - (p / 3) * Gp
     u0 = j + a0 / 2
@@ -676,17 +676,17 @@ the trace with a separate rate `ωb`, the trace part uses the factor `1 - ωb/2`
         @inline
         SVector{D,T}(ntuple(Val(D)) do b
             @inline
-            tuplesum(ntuple(q -> (c[q][a] * c[q][b]) * gl[q], Val(Q))) - ifelse(a == b, p / 3, zero(T))
+            tuplesum(ntuple(@inline(q -> (c[q][a] * c[q][b]) * gl[q]), Val(Q))) - ifelse(a == b, p / 3, zero(T))
         end)
     end
-    S0 = ntuple(a -> S[a] - u0[a] * u0, Val(D))
+    S0 = ntuple(@inline(a -> S[a] - u0[a] * u0), Val(D))
     ## When the trace is relaxed with a separate rate `ωb`, its factor is `1 - ωb/2`
     tb = bulk_stress(prm.collision, S0, ω)
     ## `(1 - ω/2) S0_dev + (1 - ωb/2) (tr S0/D) I = (1 - ω/2) S0 + tb/2`
-    aμ = -SVector{D,T}(ntuple(a -> sdot((1 - ω / 2) * S0[a] + tb[a] / 2, Gμ), Val(D)))
+    aμ = -SVector{D,T}(ntuple(@inline(a -> sdot((1 - ω / 2) * S0[a] + tb[a] / 2, Gμ)), Val(D)))
     acc = a0 + aμ
     u = j + acc / 2
-    Π = ntuple(a -> S[a] - u[a] * u, Val(D))
+    Π = ntuple(@inline(a -> S[a] - u[a] * u), Val(D))
     return p, u, ω, acc, Π
 end
 
@@ -710,17 +710,17 @@ function twophase_collide end
     geq = pressure_equilibrium(p, u, lat)
     a = 3 * acc
     Πb = bulk_stress(op, Π, ω)
-    return ntuple(q -> gl[q] - ω * (gl[q] - geq[q]) + (1 - ω / 2) * w[q] * sdot(c[q], a) +
-                       stress_projection(Πb, lat, q), Val(Q))
+    return ntuple(@inline(q -> gl[q] - ω * (gl[q] - geq[q]) + (1 - ω / 2) * w[q] * sdot(c[q], a) +
+                               stress_projection(Πb, lat, q)), Val(Q))
 end
 
 # Stress added so that the trace is relaxed with `ωb`: `(ω - ωb) (tr Π / D) I` (turns the trace relaxed
 # with the shear rate `ω` into one relaxed with `ωb`). Zero for `ωb = nothing`.
 @inline bulk_stress(::Union{TwoPhaseBGK{Nothing},TwoPhaseTRT{<:Any,Nothing},TwoPhaseRegularized{Nothing}},
-                    Π::NTuple{D,SVector{D,T}}, ω::T) where {D,T} = ntuple(_ -> zero(SVector{D,T}), Val(D))
+                    Π::NTuple{D,SVector{D,T}}, ω::T) where {D,T} = ntuple(@inline(_ -> zero(SVector{D,T})), Val(D))
 @inline function bulk_stress(op, Π::NTuple{D,SVector{D,T}}, ω::T) where {D,T}
-    s = (ω - op.ωb) * tuplesum(ntuple(a -> Π[a][a], Val(D))) / D
-    return ntuple(a -> s * SVector{D,T}(ntuple(b -> ifelse(a == b, one(T), zero(T)), Val(D))), Val(D))
+    s = (ω - op.ωb) * tuplesum(ntuple(@inline(a -> Π[a][a]), Val(D))) / D
+    return ntuple(@inline(a -> s * SVector{D,T}(ntuple(@inline(b -> ifelse(a == b, one(T), zero(T))), Val(D)))), Val(D))
 end
 
 # 反対称成分の緩和率。Λ = (1/ω - 1/2)(1/ωm - 1/2)
@@ -755,8 +755,8 @@ end
     ## With a separate trace rate `ωb`:
     ## `(1 - ω) Π_dev + (1 - ωb) (tr Π / D) I = (1 - ω) Π + (ω - ωb) (tr Π / D) I`
     Πb = bulk_stress(op, Π, ω)
-    Πr = ntuple(a -> (1 - ω) * Π[a] + Πb[a], Val(D))
-    return ntuple(q -> geq[q] + w[q] * sdot(c[q], a) + stress_projection(Πr, lat, q), Val(Q))
+    Πr = ntuple(@inline(a -> (1 - ω) * Π[a] + Πb[a]), Val(D))
+    return ntuple(@inline(q -> geq[q] + w[q] * sdot(c[q], a) + stress_projection(Πr, lat, q)), Val(Q))
 end
 
 """
@@ -839,7 +839,7 @@ end
     w = weights(lat, T)
     gs = pull(g, flags, lat, I)
     δ = tuplesum(gs) * (@inbounds(ρ[I]) / ρnew - 1)
-    return ntuple(q -> gs[q] + w[q] * δ, Val(Q))
+    return ntuple(@inline(q -> gs[q] + w[q] * δ), Val(Q))
 end
 
 # Whether the populations are stored without their pressure part (couplings that replace it)
@@ -850,7 +850,7 @@ stores_pressure_free(::Union{PressureForce,ReciprocalPressureForce}) = false
 @inline function stored_distribution(pc, go::NTuple{Q,T}, p::T, lat::AbstractLattice{D,Q}) where {D,Q,T}
     stores_pressure_free(pc) || return go
     w = weights(lat, T)
-    return ntuple(q -> go[q] - w[q] * p, Val(Q))
+    return ntuple(@inline(q -> go[q] - w[q] * p), Val(Q))
 end
 # Previous-step density (used only by `:force`); each node reads and writes only its own value
 @inline store_density!(::Union{PressureForce,ReciprocalPressureForce}, ρ, I, ρI) = (@inbounds ρ[I] = ρI; nothing)
@@ -870,7 +870,7 @@ end
     pI, v, ω, acc, Π = twophase_moments(gl, φI, ∇φ, Δφ, Gμ, Gp, lat, prm)
     go = stored_distribution(prm.coupling, twophase_collide(prm.collision, gl, pI, v, ω, acc, Π, lat), pI, lat)
     fluid = @inbounds(flags[I]) != SOLID
-    store!(gnew, I, ntuple(q -> ifelse(fluid, go[q], zero(T)), Val(Q)))
+    store!(gnew, I, ntuple(@inline(q -> ifelse(fluid, go[q], zero(T))), Val(Q)))
     store_velocity!(u, I, ifelse(fluid, v, zero(v)))
     @inbounds pnew[I] = ifelse(fluid, pI * ρI, zero(T))
     store_density!(prm.coupling, ρ, I, ρI)

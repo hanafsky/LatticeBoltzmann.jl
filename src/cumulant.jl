@@ -38,11 +38,11 @@
 
 @inline tensor_stride(d::Int) = d == 1 ? 1 : d == 2 ? 3 : 9
 @inline tensor_digit(p::Int, d::Int) = (p - 1) ÷ tensor_stride(d) % 3
-@inline tensor_digits(p::Int, ::Val{D}) where {D} = ntuple(d -> tensor_digit(p, d), Val(D))
-@inline moment_order(p::Int, v::Val) = sum(tensor_digits(p, v))
+@inline tensor_digits(p::Int, ::Val{D}) where {D} = ntuple(@inline(d -> tensor_digit(p, d)), Val(D))
+@inline moment_order(p::Int, v::Val) = tuplesum(tensor_digits(p, v))
 # 次数がちょうど2の方向(無ければ0)。2次の対角成分の方向を引くのに使う
 @inline squared_axis(p::Int, v::Val{D}) where {D} =
-    sum(ntuple(d -> d * Int(tensor_digit(p, d) == 2), Val(D)))
+    tuplesum(ntuple(@inline(d -> d * Int(tensor_digit(p, d) == 2)), Val(D)))
 
 function _tensor_order(lat::AbstractLattice{D,Q}) where {D,Q}
     c = velocities(lat)
@@ -61,7 +61,7 @@ const LATTICE_ORDER_D3Q27 = _inverse_order(TENSOR_ORDER_D3Q27)
 @inline lattice_order(::D2Q9) = LATTICE_ORDER_D2Q9
 @inline lattice_order(::D3Q27) = LATTICE_ORDER_D3Q27
 
-@inline setat(t::NTuple{N,T}, v::T, i::Int) where {N,T} = ntuple(j -> j == i ? v : @inbounds(t[j]), Val(N))
+@inline setat(t::NTuple{N,T}, v::T, i::Int) where {N,T} = ntuple(@inline(j -> j == i ? v : @inbounds(t[j])), Val(N))
 
 # ---------------------------------------------------------------------------------------
 # 1次元の変換を方向ごとに掛ける
@@ -108,7 +108,7 @@ end
 # 重み(静止状態)の central Hermite モーメント `Π_d (-u_d)^{n_d}`
 @inline rest_power(u::T, n::Int) where {T} = n == 0 ? one(T) : n == 1 ? -u : u * u
 @inline rest_moment(u::SVector{D,T}, p::Int) where {D,T} =
-    prod(ntuple(d -> rest_power(@inbounds(u[d]), tensor_digit(p, d)), Val(D)))
+    prod(ntuple(@inline(d -> rest_power(@inbounds(u[d]), tensor_digit(p, d))), Val(D)))
 
 # ---------------------------------------------------------------------------------------
 # 演算子
@@ -221,8 +221,8 @@ check_collision(op::CentralFamily, lat::AbstractLattice) = throw(ArgumentError(
 @inline function to_moments(::CentralFamily{T}, fl::NTuple{Q,T}, δρ::T, u::SVector{D,T},
                             lat::AbstractLattice{D,Q}, F::SVector{D,T}) where {D,Q,T}
     t = tensor_order(lat)
-    k = sweeps(central_forward, ntuple(p -> @inbounds(fl[t[p]]), Val(Q)), u)
-    return ntuple(p -> moment_order(p, Val(D)) < 2 ? zero(T) : @inbounds(k[p]) + rest_moment(u, p), Val(Q))
+    k = sweeps(central_forward, ntuple(@inline(p -> @inbounds(fl[t[p]])), Val(Q)), u)
+    return ntuple(@inline(p -> moment_order(p, Val(D)) < 2 ? zero(T) : @inbounds(k[p]) + rest_moment(u, p)), Val(Q))
 end
 
 @inline function from_moments(::CentralFamily{T}, m::NTuple{Q,T}, δρ::T, u::SVector{D,T},
@@ -231,12 +231,12 @@ end
     k = ntuple(Val(Q)) do p
         @inline
         o = moment_order(p, Val(D))
-        a = sum(ntuple(d -> d * tensor_digit(p, d), Val(D)))   # 1次の成分の方向(o == 1 のとき)
+        a = tuplesum(ntuple(@inline(d -> d * tensor_digit(p, d)), Val(D)))   # 1次の成分の方向(o == 1 のとき)
         o == 0 ? δρ : o == 1 ? @inbounds(F[a] / 2 + u[a]) : @inbounds(m[p]) - rest_moment(u, p)
     end
     h = sweeps(central_inverse, k, u)
     l = lattice_order(lat)
-    return ntuple(q -> @inbounds(h[l[q]]), Val(Q))
+    return ntuple(@inline(q -> @inbounds(h[l[q]])), Val(Q))
 end
 
 # ---------------------------------------------------------------------------------------
@@ -260,7 +260,7 @@ end
                        lat::AbstractLattice{D,Q}, F::SVector{D,T}) where {D,Q,T}
     ρinv = 1 / (1 + δρ)
     x = to_relaxed(op, m, u, ρinv)
-    normal = SVector{D,T}(ntuple(a -> @inbounds(x[1+2*tensor_stride(a)]), Val(D)))
+    normal = SVector{D,T}(ntuple(@inline(a -> @inbounds(x[1+2*tensor_stride(a)])), Val(D)))
     relaxed = relax_normal(op, normal, u)
     xo = ntuple(Val(Q)) do p
         @inline

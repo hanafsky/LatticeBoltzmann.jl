@@ -15,6 +15,8 @@
 # numbers come from.
 const MAX_LATTICE_SPEED = 0.1
 const MIN_TAU_MARGIN = 0.01
+# Both are compared with a relative tolerance of 1e-5, so that inputs given in Float32
+# (`0.1f0`, `0.51f0`) count as being at the limit.
 
 """
     UnitConverter(lattice; L, U, ν, ρ, N, u_lattice | Ma | τ, warn = true)
@@ -64,11 +66,11 @@ With `warn = true` (the default) the constructor warns when
   inflow speed cut the change of the drag coefficient to about a quarter. Peak speeds in
   the flow are higher than `U` (about 1.5 `U` in the shear layer of `notebooks/15`).
   The limit `|u| ≲ 0.1` is the same as in the bundled agent skills.
-- `τ < 0.51` (`ν_lattice < 1/300`). BGK and TRT diverged in periodic shear flows at
-  `τ ≈ 0.5003–0.501` (double shear layer at Re = 30000 and the Taylor–Green vortex at
-  Re = 1600, `notebooks/11` and `notebooks/15`), where `Cumulant` and
-  `RecursiveRegularized` did not. The cut-off is an empirical margin above those records,
-  not a proven bound: flows with open boundaries diverged at larger `τ` (0.506–0.512 in
+- `τ < 0.51` (`ν_lattice < 1/300`). In periodic flows, BGK and TRT diverged at
+  `τ` = 0.5003–0.5013 and TRT also at 0.5026 (double shear layer at Re = 30000), and both
+  at 0.5005–0.501 (Taylor–Green vortex at Re = 1600 on D3Q27), where `Cumulant` and
+  `RecursiveRegularized` did not (`notebooks/11`, `notebooks/15`). The cut-off is an
+  empirical margin above those records, not a proven bound: flows with open boundaries diverged at larger `τ` (0.506–0.512 in
   `notebooks/11`) through the lattice Reynolds number `u/ν` at the boundary, which
   `Simulation` checks separately.
 
@@ -101,9 +103,14 @@ end
 # Physical inputs pass through `_si` so that a package extension can accept quantities with
 # units (Unitful.jl, DynamicQuantities.jl) by adding a method that checks the dimension of
 # `x` against `kind` and returns the value in SI units.
-_si(x::Real, ::Symbol) = float(x)
+_si(x::Real, ::Symbol) = Float64(x)
 _si(x, kind::Symbol) =
     throw(ArgumentError("$kind must be a real number in SI units, got $(typeof(x))"))
+
+# Dimensionless inputs. Everything is computed in Float64, so that the squares and the
+# ratios of small scales do not underflow in a narrower type.
+_real(x::Real, ::String) = Float64(x)
+_real(x, name::String) = throw(ArgumentError("$name must be a real number, got $(typeof(x))"))
 
 _positive(x, name) = (isfinite(x) && x > 0) ? x :
     throw(ArgumentError("$name must be a positive finite number, got $x"))
@@ -118,18 +125,18 @@ function UnitConverter(lattice::AbstractLattice{D}; L, U, ν, ρ, N, u_lattice =
     U = _positive(_si(U, :velocity), "U")
     ν = _positive(_si(ν, :viscosity), "ν")
     ρ = _positive(_si(ρ, :density), "ρ")
-    N = _positive(float(N), "N")
+    N = _positive(_real(N, "N"), "N")
     cs2 = 1 / inv_cs2(lattice, Float64)
     Δx = L / N
     count(!isnothing, (u_lattice, Ma, τ)) == 1 || throw(ArgumentError(
         "give exactly one of u_lattice, Ma (acoustic scaling) and τ (diffusive scaling)"))
     if τ === nothing
-        ul = u_lattice === nothing ? _positive(float(Ma), "Ma") * sqrt(cs2) :
-             _positive(float(u_lattice), "u_lattice")
+        ul = u_lattice === nothing ? _positive(_real(Ma, "Ma"), "Ma") * sqrt(cs2) :
+             _positive(_real(u_lattice, "u_lattice"), "u_lattice")
         Δt = ul * Δx / U
         scaling = :acoustic
     else
-        τ = float(τ)
+        τ = _real(τ, "τ")
         isfinite(τ) && τ > 0.5 || throw(ArgumentError("τ must be a finite number above 1/2, got $τ"))
         Δt = cs2 * (τ - 0.5) * Δx^2 / ν
         scaling = :diffusive
@@ -138,20 +145,25 @@ function UnitConverter(lattice::AbstractLattice{D}; L, U, ν, ρ, N, u_lattice =
     ul = U * Δt / Δx
     uc = UnitConverter{D,Float64}(L, U, ν, ρ, N, Δx, Δt, νl, νl / cs2 + 0.5, ul, U * L / ν,
                                   ul / sqrt(cs2), scaling)
+    all(x -> isfinite(x) && x > 0, (Δx, Δt, νl, ul)) || throw(ArgumentError(
+        "the scales are not representable in Float64: Δx = $Δx, Δt = $Δt"))
     warn && _warn_stability(uc)
     return uc
 end
 
 function _warn_stability(uc::UnitConverter)
-    if uc.u_lattice > MAX_LATTICE_SPEED * (1 + 1e-12)
+    if uc.u_lattice > MAX_LATTICE_SPEED * (1 + 1e-5)
         @warn "The lattice velocity $(uc.u_lattice) (Ma = $(uc.Ma)) is above $MAX_LATTICE_SPEED: " *
               "the compressibility error grows with Ma², and peak speeds exceed the " *
-              "characteristic one. Lower u_lattice, or use a smaller τ with a finer grid."
+              "characteristic one. " * (uc.scaling === :acoustic ? "Lower u_lattice." :
+              "Lower τ, or refine the grid (larger N), which lowers the lattice velocity.")
     end
-    if uc.τ - 0.5 < MIN_TAU_MARGIN * (1 - 1e-12)
+    if uc.τ - 0.5 < MIN_TAU_MARGIN * (1 - 1e-5)
         @warn "The relaxation time τ = $(uc.τ) is close to 1/2 (ν_lattice = $(uc.ν_lattice)). " *
-              "BGK and TRT diverged in shear flows at τ ≈ 0.5003–0.501. Refine the grid " *
-              "(larger N), raise u_lattice, or use Cumulant or RecursiveRegularized."
+              "BGK and TRT diverged in shear flows at τ ≈ 0.5003–0.5026. " *
+              (uc.scaling === :acoustic ? "Refine the grid (larger N) or raise u_lattice" :
+               "Raise τ (refining the grid keeps the lattice velocity small)") *
+              ", or use RecursiveRegularized or Cumulant (D2Q9 or D3Q27)."
     end
     return nothing
 end
@@ -264,9 +276,11 @@ function scalar_parameters(uc::UnitConverter{D}, κ;
     κ = _positive(_si(κ, :diffusivity), "κ")
     κl = κ * uc.Δt / uc.Δx^2
     τ = κl * inv_cs2(lattice, Float64) + 0.5
-    if warn && τ - 0.5 < MIN_TAU_MARGIN * (1 - 1e-12)
+    if warn && τ - 0.5 < MIN_TAU_MARGIN * (1 - 1e-5)
         @warn "The relaxation time of the scalar τ = $τ is close to 1/2 (κ_lattice = $κl, " *
-              "Sc = $(uc.ν / κ)). Refine the grid or raise u_lattice."
+              "Sc = $(uc.ν / κ)). " * (uc.scaling === :acoustic ?
+              "Refine the grid (larger N) or raise u_lattice." :
+              "Raise τ of the flow; at fixed τ, refining the grid does not change it.")
     end
     return (; κ = κl, τ, Pe = uc.U * uc.L / κ, Sc = uc.ν / κ)
 end

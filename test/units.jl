@@ -103,6 +103,14 @@ using LatticeBoltzmann: QUANTITY_KINDS
         @test diffusivity(ScalarField(D2Q5(), (8, 8); κ = s.κ, T = Float64)) ≈ s.κ
         @test_throws ArgumentError scalar_parameters(uc, κ; lattice = D3Q7())
         @test_throws ArgumentError scalar_parameters(uc, -1.0)
+        # in diffusive scaling the scalar τ does not depend on the resolution
+        sd = map((20, 40, 80)) do N
+            ud = UnitConverter(D2Q9(); water..., N, τ = 0.58, warn = false)
+            scalar_parameters(ud, κ; warn = false).τ
+        end
+        @test sd[1] ≈ sd[2] ≈ sd[3]
+        @test_logs (:warn, r"Raise τ of the flow") scalar_parameters(
+            UnitConverter(D2Q9(); water..., τ = 0.53), κ)
         # no warning for a diffusivity like the viscosity
         @test_logs scalar_parameters(uc, 1.0e-6)
     end
@@ -121,6 +129,12 @@ using LatticeBoltzmann: QUANTITY_KINDS
         # can still give a lattice velocity above 0.1
         @test_logs (:warn, r"lattice velocity") (:warn, r"close to 1/2") UnitConverter(
             D2Q9(); water..., U = 0.1, τ = 0.509)
+        # Float32 inputs at the limits
+        @test_logs UnitConverter(D2Q9(); water..., u_lattice = 0.1f0)
+        @test_logs UnitConverter(D2Q9(); water..., τ = 0.51f0)
+        # the advice depends on the scaling
+        @test_logs (:warn, r"Lower u_lattice") UnitConverter(D2Q9(); water..., N = 100, u_lattice = 0.2)
+        @test_logs (:warn, r"Raise τ") UnitConverter(D2Q9(); water..., τ = 0.505)
         # warnings can be switched off
         @test_logs UnitConverter(D2Q9(); water..., U = 0.1, τ = 0.509, warn = false)
     end
@@ -134,6 +148,23 @@ using LatticeBoltzmann: QUANTITY_KINDS
         @test_throws ArgumentError UnitConverter(D2Q9(); water..., N = Inf, u_lattice = 0.05)
         @test_throws ArgumentError UnitConverter(D2Q5(); water..., u_lattice = 0.05)
         @test_throws ArgumentError UnitConverter(D2Q9(); water..., L = "1 cm", u_lattice = 0.05)
+        @test_throws ArgumentError UnitConverter(D2Q9(); water..., τ = "0.6")
+        @test_throws ArgumentError UnitConverter(D2Q9(); water..., L = 1e-200, N = 1, τ = 0.6)
+    end
+
+    @testset "narrow input types" begin
+        # Float16 inputs must not underflow: everything is computed in Float64
+        uh = UnitConverter(D2Q9(); L = Float16(0.01), U = 0.01f0, ν = 1e-6, ρ = 1000, N = Float16(100),
+                           τ = 0.53)
+        uf = UnitConverter(D2Q9(); L = Float64(Float16(0.01)), U = Float64(0.01f0), ν = 1e-6,
+                           ρ = 1000, N = 100, τ = 0.53)
+        @test uh isa UnitConverter{2,Float64}
+        @test all(isfinite, (uh.Δt, uh.τ, uh.Ma)) && uh.Δt > 0
+        @test uh.Δt == uf.Δt && uh.τ ≈ 0.53
+        @test UnitConverter(D2Q9(); L = 1 // 100, U = 1 // 100, ν = 1e-6, ρ = 1000, N = 20,
+                            u_lattice = 1 // 20).Re ≈ 100
+        @test (@inferred to_physical(uh, :velocity, 0.05)) isa Float64
+        @test (@inferred to_lattice(uh, :force, (1.0, 2.0))) isa NTuple{2,Float64}
     end
 
     @testset "display" begin

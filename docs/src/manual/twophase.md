@@ -13,8 +13,10 @@ ratios up to 1000.
 
 !!! warning "Experimental"
     `TwoPhase` supports only the two-array streaming, periodic edges and halfway
-    bounce-back walls with neutral wetting. At large density ratios the result depends
-    on the reference pressure; see the docstring of `TwoPhase`.
+    bounce-back walls with neutral wetting. Moving interfaces in 3D have not been
+    validated. With the default settings the result does not depend on the reference
+    pressure, but the bulk viscosity added when the densities differ makes fast flows at
+    low viscosity diverge more easily; see the docstring of `TwoPhase`.
 
 ## Advection–diffusion of a scalar
 

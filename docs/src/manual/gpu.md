@@ -17,8 +17,9 @@ step!(sim, 1_000)
 u = velocity(sim)   # copied back to the host as an Array
 ```
 
-The Metal backend is tested; `CUDABackend()` from CUDA.jl is accepted but has not been
-run on NVIDIA hardware yet. Metal does not support `Float64`, so keep the default
+The GPU tests are run by hand (not in CI) and pass on Metal. `CUDABackend()` from CUDA.jl
+has been run by a user on one NVIDIA GPU; the test adjustments made after that run have
+not been re-run on CUDA yet. Metal does not support `Float64`, so keep the default
 `T = Float32` there.
 
 Two streaming schemes are available: `TwoGrid()` (two arrays, the default) and

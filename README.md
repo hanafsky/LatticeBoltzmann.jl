@@ -1,66 +1,193 @@
-# LatticeBoltzmann
+# LatticeBoltzmann.jl
 
-> **書き直し中です。** 旧実装はタグ [`v0.1.0`](https://github.com/hanafsky/LatticeBoltzmann.jl/tree/v0.1.0) に残してあります。
-> 計画は [マイルストーン](https://github.com/hanafsky/LatticeBoltzmann.jl/milestones) を参照してください。
+[日本語版はこちら (Japanese)](README.ja.md)
 
 [![CI](https://github.com/hanafsky/LatticeBoltzmann.jl/actions/workflows/CI.yml/badge.svg)](https://github.com/hanafsky/LatticeBoltzmann.jl/actions/workflows/CI.yml)
+[![Documentation](https://github.com/hanafsky/LatticeBoltzmann.jl/actions/workflows/Documentation.yml/badge.svg)](https://github.com/hanafsky/LatticeBoltzmann.jl/actions/workflows/Documentation.yml)
+[![Docs: stable](https://img.shields.io/badge/docs-stable-blue.svg)](https://hanafsky.com/LatticeBoltzmann.jl/stable/)
+[![Docs: dev](https://img.shields.io/badge/docs-dev-blue.svg)](https://hanafsky.com/LatticeBoltzmann.jl/dev/)
 
-## 概要
+A lattice Boltzmann (LBM) solver for fluid flow in Julia. The same
+[KernelAbstractions.jl](https://github.com/JuliaGPU/KernelAbstractions.jl) kernels run in two and
+three dimensions, on the CPU and on GPUs.
 
-格子ボルツマン法(LBM)の流体ソルバーです。[KernelAbstractions.jl](https://github.com/JuliaGPU/KernelAbstractions.jl) で書かれた同じカーネルが、2次元・3次元、CPU・GPUで動きます。
+> [!NOTE]
+> Version 0.2 is a complete rewrite. The legacy implementation is kept at tag
+> [`v0.1.0`](https://github.com/hanafsky/LatticeBoltzmann.jl/tree/v0.1.0). The API may still change
+> between 0.x releases, and many docstrings are still in Japanese (they are being translated).
 
-## 現状(Phase 3)
+## Features
 
-- 格子: D2Q9、D3Q19、D3Q27
-- 衝突演算子: BGK、TRT、regularized BGK、recursive regularized BGK、central-moment(cascaded)、cumulant。central-moment と cumulant は D2Q9 と D3Q27 で使え、BGK が発散する低粘性の条件でも走る(`scripts/15_cumulant_collision.jl`)
-- 乱流モデル: 衝突演算子を包む渦粘性モデル `Smagorinsky(op)`(非平衡応力から求める局所の形)と `WALE(op)`。6つの演算子のどれとも組み合わせられる(`scripts/19_turbulence_models.jl`)
-- 外力: Guoの方法による一様な体積力
-- 多孔度: 節点ごとの逆透過率 `α` による Brinkman の抵抗力 `-α ρ u`(`Simulation` の `brinkman`)
-- 境界:
-  - 領域の端は周期境界
-  - 壁は固体節点で作るhalfway bounce-back。壁の速度は計算の途中で変えられる
-  - 曲がった壁を正しい位置に置く補間bounce-back(SDFの形状、STL・CADのメッシュ)
-  - 速度流入と密度(圧力)流出の開境界
-  - スポンジ層(開境界の近くで粘性を上げる層。緩和時間が 1/2 に近い計算の流出を安定にする)
-- 形状: 円・球・箱・半空間・円柱とその合成、STLの読み込みとボクセル化
-- CAD連携: [build123d](https://github.com/gumyr/build123d) から領域別STLと `geom.json` を書き出して読み込む([仕様](docs/geom_json.md))
-- 出力: 物体にかかる力、ParaView用の `.vti` / `.pvd`
-- バックエンド: CPUとMetalで動作を確認
-- streaming: 配列2本の `TwoGrid()`(既定)と、配列1本をその場で書き換える `EsotericPull()`
-- 単精度: 分布を重みを引いた形で持ち、Float32でも丸め誤差が流速の大きさに依らない
-- スカラーの移流拡散: 流体とは別の分布(D2Q5、D3Q7)で温度や濃度を運ぶ `ScalarField`。流体から速度を受け取る一方向の連成
-- phase field: conservative Allen-Cahn 方程式で界面を運ぶ `PhaseField`(与えられた速度場での界面の輸送)
-- 気液二相流: `PhaseField` と圧力・速度ベースの流体LBE(表面張力、重力、密度比 1000 まで)を連成する `TwoPhase`。二格子・周期境界・halfway bounce-back の壁(中立濡れ)だけ。**実験的**: 3次元の動く界面は未検証。上昇気泡(Hysing ら)の重心の高さは N = 320 でケース1 が参照の 0.2%、ケース2 が 0.8% 下(圧力の基準への依存 #76 は対策済み、notebooks/27)
-- 離散随伴(最適化の土台): 目的関数(運動エネルギー、流量、物体にかかる力)の、初期状態・外力・粘性についての勾配。非定常は `adjoint_gradient`、定常は `steady_adjoint`、差分との照合は `gradient_check`。CPUの `TwoGrid()`、静止壁、周期境界、開境界(速度流入・密度流出)、補間bounce-back(壁までの距離についての感度も求める)。BGKとTRTは本体だけで動き、ほかの衝突演算子は `using Enzyme`(パッケージ拡張)で動く
-- 衝突演算子のパラメータの同定: 粘性、TRT の `Λ`、Smagorinsky 定数についての勾配(`magic_parameter_gradient`、`smagorinsky_gradient`)と、観測した速度場との誤差 `VelocityMisfit`。Taylor-Green 渦の粘性と double shear layer の Smagorinsky 定数を、勾配法で丸め誤差の水準まで再同定した(`scripts/24_ad_scalar_identification.jl`)
-- トポロジー最適化: 設計変数から逆透過率への写像(密度フィルタ、Heaviside射影、Borrvall-Peterssonの補間)と感度の連鎖 `TopologyDesign`、逆透過率についての感度、制約1本のMMA、定常流れの最適化ループ `topology_optimize!`。pipe bend と double pipe を再現(`scripts/20_topology_optimization.jl`)
-- 形状最適化: 少数パラメータの形(面積を保つ Fourier の星形 `FourierShape`)を、SDF から平滑な多孔度へ写す経路(`ShapeDesign`、物体の力 `BrinkmanForce`)と、SDF から壁までの距離を経て補間bounce-backに渡す経路(補間bounce-backの随伴、`wall_distance_gradient`)の2通りで最適化する。チャネル内の物体の抗力を面積一定で 24〜26% 減らした(`scripts/22_shape_optimization.jl`)
-- MPI(`using MPI` でパッケージ拡張が有効になる): `DistributedSimulation` で全体の格子を直交するブロックに分け、面を横切る分布だけを隣のランクと交換する。CPU の `TwoGrid()` と `EsotericPull()`、静止壁・動く壁、外力、スポンジ層、Smagorinsky。全体を1つの `Simulation` で進めた計算とビット単位で一致する(`scripts/21_mpi_halo_exchange.jl`)。開境界、補間bounce-back、WALE、多孔度(`brinkman`)、GPU はまだ
+**Lattices and collision**
 
-検証の計算は `scripts/` にあり、実行結果つきの出力を `notebooks/` に置いています。
+- Lattices D2Q9, D3Q19 and D3Q27 for the flow; D2Q5 and D3Q7 for scalars.
+- Collision operators `BGK`, `TRT`, `Regularized`, `RecursiveRegularized`, `CentralMoment`
+  (cascaded) and `Cumulant`. `CentralMoment` and `Cumulant` work on D2Q9 and D3Q27 and stay stable at
+  low viscosity where BGK diverges.
+- Eddy-viscosity models `Smagorinsky(op)` and `WALE(op)`, which wrap any of the six operators.
+- Uniform body force (Guo forcing).
+- Two streaming schemes: `TwoGrid()` (two arrays, the default) and `EsotericPull()` (one array
+  updated in place, half the memory).
+- `Float32` by default, `Float64` on request. The distributions are stored as deviations from the
+  lattice weights, which reduces round-off in single precision.
 
-## 使い方
+**Boundaries and geometry**
 
-平行平板間のPoiseuille流れの例です。
+- Periodic edges by default. Walls are solid nodes with halfway bounce-back, and they can move
+  (`wall_velocity`, `set_wall_velocity!`).
+- Curved walls at their true position by interpolated (linear Bouzidi) bounce-back.
+- Open boundaries: velocity inlets (`velocity_bc`) and density/pressure outlets (`density_bc`).
+  Sponge layers (`sponge`, `sponge_layer`) stabilize outflows when the relaxation time is close to 1/2.
+- Porous media by a Brinkman drag `-α ρ u` with a per-node inverse permeability (`brinkman`).
+- Shapes from signed distance functions (`Sphere`, `Box`, `HalfSpace`, `Cylinder`, combined with
+  `∪`, `∩`, `\` and `!`), from STL files (`read_stl`; meshes are 3D only), and from CAD models made with
+  [build123d](https://github.com/gumyr/build123d): `python/lbm_export.py` writes one STL per region
+  plus a `geom.json` file, which `read_geometry` reads (format: [docs/geom_json.md](docs/geom_json.md),
+  in Japanese).
+- Output: forces on bodies (`wall_force`) and ParaView files (`write_vti`, `write_pvd`).
+
+**GPU**
+
+- Any KernelAbstractions backend through the `backend` keyword: `CPU()` (default),
+  `MetalBackend()` (Metal.jl) or `CUDABackend()` (CUDA.jl). Metal.jl and CUDA.jl are not dependencies
+  of this package; install the one you need.
+
+**MPI** (package extension, enabled by `using MPI`)
+
+- `DistributedSimulation` splits the lattice into rectangular blocks and exchanges only the
+  distributions that cross a block face. The flow fields match a single `Simulation` bit for bit.
+- Supports both streaming schemes, static and moving walls, body forces, open boundaries, sponge
+  layers, porosity (`brinkman`), `Smagorinsky`, and interpolated bounce-back on signed-distance shapes.
+
+**Scalars and two-phase flow**
+
+- `ScalarField`: advection–diffusion of a temperature or a concentration, driven one way by the
+  velocity of the flow.
+- `PhaseField`: interface transport by the conservative Allen–Cahn equation (D2Q9 / D3Q19 by default).
+- `TwoPhase` (**experimental**): a phase field coupled with a pressure- and velocity-based flow
+  solver, with surface tension, gravity, and density ratios up to 1000 tested.
+
+**Adjoint and optimization**
+
+- Discrete adjoint: `adjoint_gradient` (unsteady, with optional checkpointing), `steady_adjoint`
+  (steady flows) and `gradient_check` (comparison with finite differences). Objectives include kinetic
+  energy, flow rate, the force on a body, mean pressure, Brinkman dissipation and a velocity misfit.
+  Gradients with respect to the initial state, the body force, the viscosity and other relaxation
+  parameters, the per-node inverse permeability, and the wall distances of interpolated bounce-back.
+- Parameter identification: gradients with respect to the TRT magic parameter and the Smagorinsky
+  constant (`magic_parameter_gradient`, `smagorinsky_gradient`) against observed velocity fields
+  (`VelocityMisfit`).
+- Topology optimization of steady flows: density filter, Heaviside projection, Brinkman
+  interpolation (`TopologyDesign`), the method of moving asymptotes (`MMA`, one constraint) and
+  `topology_optimize!`.
+- Shape optimization of bodies with a few parameters (`FourierShape`), either through a smoothed
+  porosity (`ShapeDesign`) or through the wall distances of interpolated bounce-back
+  (`wall_distance_gradient`).
+- All of this is in the package itself. BGK and TRT use hand-written derivatives; the other collision
+  operators (including `Smagorinsky`) need `using Enzyme`, which enables a package extension.
+
+## Installation
+
+LatticeBoltzmann.jl requires Julia 1.10 or later. Once the package is registered in the General
+registry:
+
+```julia
+using Pkg
+Pkg.add("LatticeBoltzmann")
+```
+
+Until then, install it from GitHub:
+
+```julia
+using Pkg
+Pkg.add(url = "https://github.com/hanafsky/LatticeBoltzmann.jl")
+```
+
+The optional features need packages that you install yourself: Metal.jl or CUDA.jl for GPUs,
+MPI.jl for distributed runs, and Enzyme.jl for the adjoint of collision operators other than BGK and
+TRT.
+
+## Quick start
+
+A body force drives the flow between two parallel plates (Poiseuille flow). The top and bottom rows of
+nodes are solid; the walls sit halfway between a solid node and its fluid neighbour. The domain is
+periodic in `x`.
 
 ```julia
 using LatticeBoltzmann
 
-nx, ny = 4, 18
-wall(i, j) = j == 1 || j == ny              # 上下の端を固体節点にする
+nx, ny = 4, 19
+wall(i, j) = j == 1 || j == ny        # the first and last rows are solid nodes
 
 sim = Simulation(D2Q9(), (nx, ny);
-                 collision = TRT(ν = 0.1),  # BGK(ν = 0.1) も使える
-                 force = (1e-5, 0),         # 一様な体積力
+                 collision = TRT(ν = 0.1),
+                 force = (1e-5, 0),   # uniform body force
                  solid = wall)
 
 step!(sim, 10_000)
 
-u = velocity(sim)   # 大きさ (nx, ny, 2) の Array
-ρ = density(sim)    # 大きさ (nx, ny) の Array
+u = velocity(sim)   # Array of size (nx, ny, 2)
+ρ = density(sim)    # Array of size (nx, ny)
+
+H = ny - 2          # channel width
+(simulated = maximum(u[:, :, 1]), analytical = 1e-5 * H^2 / (8 * 0.1))
 ```
 
-複数のプロセスで分けて進めるには、同じ引数を `DistributedSimulation` に渡し、`mpiexec` で起動します(`mpiexec` は MPI.jl が同梱するもの、`MPI.mpiexec()` が返すコマンドを使います)。関数は全体の添字で呼ばれます。
+Other common keywords of `Simulation`: `T = Float64` (the default is `Float32`),
+`streaming = EsotericPull()`, `wall_velocity` for moving walls, and `backend` (below).
+
+### Flow past a cylinder
+
+Curved walls, open boundaries and the force on a body: the steady 2D-1 case of Schäfer & Turek
+(Re = 20) on a coarse grid, with a cylinder 10 lattice units across.
+
+```julia
+using LatticeBoltzmann
+
+N, H = 10, 41                  # cylinder diameter and channel width (lattice units)
+nx, ny = 22N + 1, H + 2
+umax = 0.06                    # peak inflow velocity
+ū = 2umax / 3                  # mean inflow velocity
+
+grid = Grid((nx, ny); origin = (-0.5, -1.0))   # node (i, j) sits at (i - 1, j - 1.5)
+wall(i, j) = j == 1 || j == ny
+inflow(i, j) = (4umax * (j - 1.5) * (H - (j - 1.5)) / H^2, 0.0)   # parabolic profile
+
+sim = Simulation(D2Q9(), (nx, ny);
+                 collision = TRT(ν = ū * N / 20),         # Re = ū N / ν = 20
+                 grid,
+                 shape = Sphere((2.0N, 2.0N), N / 2),     # interpolated bounce-back
+                 solid = wall,
+                 velocity = inflow,                       # initial field
+                 velocity_bc = (i, j) -> i == 1 && !wall(i, j) ? inflow(i, j) : nothing,
+                 density_bc = (i, j) -> i == nx && !wall(i, j) ? 1.0 : nothing)
+
+step!(sim, 10_000)
+
+body = issolid(sim) .& [abs(i - 1 - 2N) <= N && abs(j - 1.5 - 2N) <= N for i in 1:nx, j in 1:ny]
+Fx, Fy = wall_force(sim, body)     # force on the cylinder
+C_D = 2Fx / (ū^2 * N)              # about 5.7 here; the reference range is 5.57–5.59
+write_vti("cylinder.vti", sim; grid)   # open in ParaView
+```
+
+### GPU
+
+Load the GPU package and pass its backend. Results are copied back to the host.
+
+```julia
+using LatticeBoltzmann, Metal         # or: using CUDA, and backend = CUDABackend()
+
+sim = Simulation(D3Q19(), (128, 128, 128); collision = TRT(ν = 0.01), backend = MetalBackend())
+step!(sim, 1_000)
+u = velocity(sim)                     # an Array on the host
+```
+
+Keep `T = Float32` on GPUs (Metal has no `Float64`). See [GPU backends](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/gpu/).
+
+### MPI
+
+`DistributedSimulation` takes the same arguments as `Simulation`; the functions that define the setup
+are called with global indices.
 
 ```julia
 # poiseuille_mpi.jl
@@ -71,62 +198,129 @@ nx, ny = 64, 18
 sim = DistributedSimulation(D2Q9(), (nx, ny); collision = TRT(ν = 0.1), force = (1e-5, 0),
                             solid = (i, j) -> j == 1 || j == ny)
 step!(sim, 10_000)
-u = gather(velocity, sim)   # ランク 0 では全体の配列、他のランクでは nothing
+u = gather(velocity, sim)   # the global array on rank 0, `nothing` on the other ranks
 ```
+
+Run it with the `mpiexec` that MPI.jl provides (`MPI.mpiexec()`):
 
 ```
 mpiexec -n 4 julia -t 1 --project poiseuille_mpi.jl
 ```
 
-精度は `T = Float64`(既定は `Float32`)、バックエンドは `backend = MetalBackend()`(Metal.jl を別途読み込む)のようにキーワード引数で指定します。`streaming = EsotericPull()` を渡すと、分布に使うメモリが半分になります。動く壁は `wall_velocity` に、添字を受けて速度のタプルを返す関数を渡します。
+See [MPI](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/mpi/).
 
-### 円柱まわりの流れ
+### Adjoint gradients
 
-曲がった壁、開境界、力の評価を組み合わせた例です。
-
-```julia
-nx, ny = 441, 84
-wall(i, j) = j == 1 || j == ny
-H = ny - 2
-profile(i, j) = (0.24 * (j - 1.5) * (H - (j - 1.5)) / H^2, 0.0)   # 放物線の流入
-
-grid = Grid((nx, ny); origin = (-0.5, -1.0))   # 節点 (i, j) の座標は (i - 1, j - 1.5)
-
-sim = Simulation(D2Q9(), (nx, ny);
-                 collision = TRT(ν = 0.04),
-                 shape = Sphere((40.0, 40.0), 10.0),      # 円柱(補間bounce-back)
-                 grid,
-                 solid = wall,
-                 velocity = profile,                       # 初期場
-                 velocity_bc = (i, j) -> i == 1 && !wall(i, j) ? profile(i, j) : nothing,
-                 density_bc = (i, j) -> i == nx && !wall(i, j) ? 1.0 : nothing)
-
-step!(sim, 50_000)
-
-body = issolid(sim) .& [abs(i - 40) <= 12 && abs(j - 40) <= 12 for i in 1:nx, j in 1:ny]
-F = wall_force(sim, body)            # 円柱にかかる力 (Fx, Fy)
-write_vti("cylinder.vti", sim; grid) # ParaViewで開ける
-```
-
-build123d で作った形状から計算する手順は `scripts/09_build123d_to_flow.jl` にあります。
-
-## エージェント向けスキル
-
-AI エージェント(Claude Code、Codex など)向けの Agent Skills を `skills/` に同梱しています。パッケージと同じバージョンで配布されます。スキルの `scripts/` の例はテストで実行し、文章中のコード例は構文と、呼んでいる関数・キーワード引数が実在するかを検査しているので、API とずれると CI が落ちます。
-
-- `latticeboltzmann-quickstart`: 最小の計算の組み方、`Simulation` の主な引数、格子単位、CPU / GPU の切り替え
-- `latticeboltzmann-simulation-setup`: 格子・衝突演算子・境界・形状・スカラー場・phase field・気液二相流(`TwoPhase`)・随伴・多孔度とトポロジー最適化・MPI での分割実行の選び方と、併用できない組み合わせ。実行できる例(`scripts/`)つき
-- `latticeboltzmann-troubleshooting`: 発散、結果のずれ、速度、GPU のエラー、拡張や `mpiexec` の環境の問題の切り分け
-
-使うプロジェクトで、次を明示的に実行するとコピーされます。`using LatticeBoltzmann` しただけでは何も書き込みません。
+The gradient of the kinetic energy after 40 steps with respect to the body force and the viscosity;
+the viscosity gradient is checked against finite differences:
 
 ```julia
 using LatticeBoltzmann
-LatticeBoltzmann.install_skills()                                      # ./.claude/skills(Claude Code)
-LatticeBoltzmann.install_skills(joinpath(pwd(), ".agents", "skills"))  # Codex など
+
+nx, ny = 16, 12
+solid(i, j) = j == 1 || j == ny || (6 <= i <= 8 && 4 <= j <= 7)   # walls and a square obstacle
+sim = Simulation(D2Q9(), (nx, ny); collision = TRT(ν = 0.1), T = Float64,
+                 force = (5e-4, 0.0), solid)
+
+obj = KineticEnergy()
+r = adjoint_gradient(sim, obj, 40)    # r.value, r.force, r.viscosity, r.initial, ...
+
+# compare dJ/dν with central differences of the forward run
+check = gradient_check(ν -> forward_objective(sim, obj, 40; collision = TRT(; ν)), 0.1, r.viscosity)
+minimum(check.relative_error)         # about 1e-10
 ```
 
-- 既定のコピー先はカレントディレクトリの `.claude/skills` です。ホームディレクトリで実行すると、全プロジェクト共通の `~/.claude/skills` に入ります。
-- 同名のスキルが既にあれば飛ばします。パッケージを更新したら `force = true` で入れ直してください(そのフォルダは置き換わります)。
-- シンボリックリンクではなくコピーです。各スキルのフォルダの `.installed-from` に、入れたときのバージョンを記録します。
-- コピーするのは `latticeboltzmann-` で始まるフォルダだけで、スキルの中のスクリプトは実行しません。
+See [Adjoint and optimization](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/adjoint_optimization/)
+and [Two-phase flow](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/twophase/).
+
+## Agent skills
+
+The package ships Agent Skills for AI coding agents (Claude Code, Codex and others) in `skills/`,
+versioned with the package. The examples in their `scripts/` run in the test
+suite, and the code in the text is checked for syntax and for the functions and keyword arguments it
+calls, so CI fails when the skills drift from the API.
+
+- `latticeboltzmann-quickstart`: a first simulation, the main arguments of `Simulation`, lattice
+  units, switching between CPU and GPU.
+- `latticeboltzmann-simulation-setup`: choosing lattices, collision operators, boundaries, shapes,
+  scalars, phase fields, two-phase flow, the adjoint, porosity and topology optimization, and MPI;
+  which combinations are not supported; runnable examples.
+- `latticeboltzmann-troubleshooting`: divergence, wrong results, speed, GPU errors, and problems with
+  the extensions or `mpiexec`.
+
+The skills are copied only when you ask for it; `using LatticeBoltzmann` writes nothing.
+
+```julia
+using LatticeBoltzmann
+LatticeBoltzmann.install_skills()                                      # ./.claude/skills (Claude Code)
+LatticeBoltzmann.install_skills(joinpath(pwd(), ".agents", "skills"))  # Codex and others
+```
+
+- Skills that already exist are skipped. After updating the package, reinstall them with
+  `force = true` (this replaces those folders).
+- The skills are copied, not linked. Each skill folder records the package version it came from in
+  `.installed-from`.
+- Only folders whose names start with `latticeboltzmann-` are copied, and no script in them is run.
+
+The skill texts are currently mostly in Japanese; they are being translated.
+
+## Documentation
+
+- [Documentation (dev)](https://hanafsky.com/LatticeBoltzmann.jl/dev/): getting started, a manual
+  for each part of the package, and the API reference.
+- The validation runs are in [`scripts/`](scripts/), and their outputs with results in
+  [`notebooks/`](notebooks/) (in Japanese). Literature values used in the validation and how they were
+  checked: [docs/references.md](docs/references.md) (in Japanese).
+- Performance records (MLUPS on CPU, Metal and CUDA): [benchmark/README.md](benchmark/README.md)
+  (in Japanese).
+
+## Status and limitations
+
+- **GPU**: the GPU tests (`test/gpu`) are run by hand and not in CI. They pass on Metal (Apple M2).
+  CUDA has been run by a user on one NVIDIA GPU (performance in `benchmark/README.md`); the test
+  adjustments made after that run have not been re-run on CUDA yet. The adjoint and MPI run on the
+  CPU only.
+- **Combinations rejected by `Simulation`** (with an `ArgumentError`): interpolated bounce-back
+  (`shape`) with moving walls or `EsotericPull()`; open boundaries with a body force or with moving
+  walls touching them; `brinkman` with a turbulence model; `CentralMoment` and `Cumulant` on D3Q19;
+  `wall_force` with `EsotericPull()` or moving walls. The inverse permeability `brinkman` must lie in
+  `0 ≤ α < 2` and be zero on open-boundary nodes.
+- **Open boundaries** must lie on flat faces: each open-boundary node needs exactly one ordinary fluid
+  neighbour along an axis (the inward normal) and no ordinary fluid node on its outer side, and a node
+  cannot have both `velocity_bc` and `density_bc`.
+- **MPI**: not supported yet are GPU backends, the `WALE` model, and triangle-mesh and CAD shapes
+  (`TriangleMesh`, `read_geometry`). The force on a body (`wall_force`) is summed over the ranks and
+  matches a single `Simulation` only to rounding.
+- **Adjoint**: CPU `Array`s, `TwoGrid()`, static walls, periodic edges, open boundaries, `brinkman` and
+  interpolated bounce-back. Not supported: moving walls, `EsotericPull()`, sponge layers, the `WALE`
+  model and GPU backends. Gradients with respect to the prescribed boundary velocity and density are
+  not computed. `steady_adjoint` rejects fluid regions that touch only velocity boundaries, and with
+  interpolated bounce-back every fluid region must connect to a density boundary. With `brinkman`, the
+  objective must be `KineticEnergy`, `FlowRate`, `BrinkmanDissipation`, `BrinkmanForce` or
+  `LinearObjective`. A `VelocityMisfit` observed at several times cannot be used with `steady_adjoint`,
+  `objective_value` or `time = :mean`.
+- **Two-phase flow (`TwoPhase`) is experimental.**
+  - Only `TwoGrid` streaming, periodic edges, and halfway bounce-back walls with neutral wetting
+    (90° contact angle). Open boundaries, `shape`, moving walls, `EsotericPull()` and sponge layers
+    raise an `ArgumentError`. `DistributedSimulation` cannot split a `TwoPhase`.
+  - Moving interfaces in 3D have not been validated (3D is checked with a static droplet and CPU–GPU
+    agreement only).
+  - With the default pressure coupling, results do not depend on the reference pressure (a constant
+    added to the initial pressure). When the two densities differ, a bulk viscosity is added for
+    stability; it makes fast flows at low viscosity diverge more easily, especially with
+    `collision = :trt`. In `Float32`, keep the reference pressure on the order of the pressure
+    variations in the flow; the pressure of the heavy phase carries round-off of about 1% of the
+    maximum pressure.
+  - Speed: about 1/5 of a single-phase `Simulation`. The default coupling is about 35% slower than
+    the previous form on Metal with D3Q19 (about 10% with D2Q9), because it also reads the neighbours'
+    pressure.
+  - Rising bubble benchmark (Hysing et al. 2009) at 320 cells across: the centroid height at `t = 3`
+    is 0.15% (case 1) and 0.8% (case 2) below the lower end of the reference range.
+  - See the docstring of `TwoPhase` for the tested parameter ranges.
+- **Stability of open boundaries**: there are limits in the lattice Reynolds number `U/ν` at the
+  boundary (a warning is printed when a limit is exceeded, as far as it can be estimated at
+  construction). Near `τ = 1/2`, add a sponge layer.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

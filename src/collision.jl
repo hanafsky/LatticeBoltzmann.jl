@@ -1,18 +1,18 @@
-# 節点ごとの演算。すべて普通の `@inline` 関数で、バックエンドを知らない。
-# 浮動小数リテラルは使わず `T(...)` から作る(MetalはFloat64を扱えない)。
+# Per-node operations. All are plain `@inline` functions that know nothing about the backend.
+# Floating-point literals are not used; constants are built with `T(...)` (Metal cannot handle Float64).
 #
-# 分布は重みを引いた形 `h_q = f_q - w_q` で持つ(DDF shifting)。静止状態で `h = 0` になり、
-# 密度も `δρ = ρ - 1` で扱うので、`1 + 小さな数` の和で下の桁が落ちることがない。
-# Float32での精度がこれで決まる。衝突は `f - feq` の形なので、`h - heq` でも式は変わらない。
+# The distributions are stored minus the weights, `h_q = f_q - w_q` (DDF shifting). At rest `h = 0`, and
+# the density is also handled as `δρ = ρ - 1`, so sums of the form `1 + small number` do not lose the low digits.
+# This sets the accuracy in Float32. The collision has the form `f - feq`, so the formulas are the same for `h - heq`.
 
 """
     tuplesum(t)
 
-浮動小数点数(とその `SVector`)のタプルの要素を左から順に足した和。32要素以下では
-`sum(::Tuple)` と同じ順序なので、結果はビット単位で同じ(整数の拡幅など、`sum` の
-ほかの振る舞いは真似ない)。
-GPUでは `sum(::Tuple)` が `Base.afoldl` の呼び出しとして残ることがある(D3Q19の19要素の和、
-issue #23 の調査)ので、再帰で完全に展開する。
+Sum of the elements of a tuple of floating-point numbers (and their `SVector`s), added from left to right.
+For up to 32 elements the order is the same as `sum(::Tuple)`, so the result matches bit for bit (other
+behaviour of `sum`, such as widening integers, is not copied).
+On the GPU, `sum(::Tuple)` can remain as a call to `Base.afoldl` (the sum of 19 elements for D3Q19, found
+in issue #23), so the sum is fully unrolled by recursion.
 """
 @inline tuplesum(t::Tuple) = _tuplesum(t...)
 @inline _tuplesum(a) = a
@@ -21,8 +21,8 @@ issue #23 の調査)ので、再帰で完全に展開する。
 """
     moments(hl, lattice, F)
 
-重みを引いた分布 `hl` から密度の偏差 `δρ = ρ - 1` と速度を求める。
-Guo forcingに合わせて運動量に `F/2` を加える。
+Density deviation `δρ = ρ - 1` and velocity from the distributions minus the weights, `hl`.
+`F/2` is added to the momentum, as Guo forcing requires.
 """
 @inline function moments(fl::NTuple{Q,T}, lat::AbstractLattice{D,Q}, F::SVector{D,T}) where {D,Q,T}
     c = velocities(lat)
@@ -34,7 +34,7 @@ end
 """
     equilibrium(δρ, u, lattice, q)
 
-方向 `q` の2次の平衡分布から重み `w_q` を引いたもの。密度は偏差 `δρ = ρ - 1` で渡す。
+Second-order equilibrium distribution in direction `q` minus the weight `w_q`. The density is passed as the deviation `δρ = ρ - 1`.
 """
 @inline function equilibrium(δρ::T, u::SVector{D,T}, lat::AbstractLattice{D}, q) where {D,T}
     c = velocities(lat)[q]
@@ -46,7 +46,7 @@ end
 @inline equilibrium(δρ::T, u::SVector{D,T}, lat::AbstractLattice{D,Q}) where {D,Q,T} =
     ntuple(@inline(q -> equilibrium(δρ, u, lat, q)), Val(Q))
 
-# Guoの外力項を、方向反転に対して対称な部分と反対称な部分に分けて返す。
+# Guo's force term, split into the parts symmetric and antisymmetric under reversal of the direction.
 @inline function guo_source(u::SVector{D,T}, F::SVector{D,T}, lat::AbstractLattice{D}, q) where {D,T}
     c = velocities(lat)[q]
     w = weights(lat, T)[q]
@@ -59,7 +59,7 @@ end
 """
     AbstractCollision
 
-衝突演算子。カーネルに渡すのでisbitsでなければならない。
+Collision operator. It is passed to the kernels, so it must be isbits.
 """
 abstract type AbstractCollision end
 
@@ -69,13 +69,13 @@ _relaxation_time(ν, τ) =
     elseif ν !== nothing && τ === nothing
         3 * float(ν) + 0.5
     else
-        throw(ArgumentError("動粘性係数 ν と緩和時間 τ のどちらか一方を指定してください"))
+        throw(ArgumentError("give exactly one of the kinematic viscosity ν and the relaxation time τ"))
     end
 
 """
     BGK(; ν) / BGK(; τ)
 
-単一緩和時間の衝突。格子単位の動粘性係数 `ν` か緩和時間 `τ = 3ν + 1/2` で指定する。
+Single-relaxation-time collision. Give the kinematic viscosity `ν` in lattice units or the relaxation time `τ = 3ν + 1/2`.
 """
 struct BGK{T<:AbstractFloat} <: AbstractCollision
     ω::T
@@ -85,9 +85,9 @@ BGK(; ν = nothing, τ = nothing) = BGK(1 / _relaxation_time(ν, τ))
 """
     TRT(; ν, Λ = 3/16) / TRT(; τ, Λ = 3/16)
 
-二緩和時間の衝突。対称成分の緩和が粘性を決め、反対称成分の緩和は
-magic parameter `Λ` から決まる。`Λ = 3/16` でhalfway bounce-backの壁が
-ちょうど半格子の位置になる。
+Two-relaxation-time collision. The relaxation of the symmetric part sets the viscosity; the relaxation of
+the antisymmetric part follows from the magic parameter `Λ`. With `Λ = 3/16` the wall of the halfway
+bounce-back lies exactly halfway between nodes.
 """
 struct TRT{T<:AbstractFloat} <: AbstractCollision
     ωp::T
@@ -99,22 +99,22 @@ function TRT(; ν = nothing, τ = nothing, Λ = 3 / 16)
     return TRT(1 / τp, 1 / τm)
 end
 
-"""格子単位の動粘性係数。"""
+"""Kinematic viscosity in lattice units."""
 viscosity(op::BGK) = (1 / op.ω - 1 // 2) / 3
 viscosity(op::TRT) = (1 / op.ωp - 1 // 2) / 3
 
-# せん断応力(分布の非平衡部分のうち粘性を担う成分)の緩和率。
+# Relaxation rate of the shear stress (the component of the non-equilibrium part that carries the viscosity).
 shear_relaxation(op::BGK) = op.ω
 shear_relaxation(op::TRT) = op.ωp
 
-# ユーザーが緩い型で作った演算子を、計算の精度に揃える。
+# Convert an operator built by the user with loose types to the precision of the simulation.
 with_precision(::Type{T}, op::BGK) where {T} = BGK{T}(T(op.ω))
 with_precision(::Type{T}, op::TRT) where {T} = TRT{T}(T(op.ωp), T(op.ωm))
 
 """
     collide(op, hl, δρ, u, lattice, F)
 
-衝突後の分布を `NTuple{Q,T}` で返す。入力も出力も重みを引いた分布で、密度は偏差 `δρ` で渡す。
+Return the post-collision distributions as an `NTuple{Q,T}`. Input and output are distributions minus the weights; the density is passed as the deviation `δρ`.
 """
 function collide end
 

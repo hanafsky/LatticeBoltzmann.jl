@@ -1,41 +1,42 @@
-# モーメント空間の衝突。分布をモーメントに変換し、モーメントを緩和し、分布に戻す。
+# Collisions in moment space: transform the distributions to moments, relax the moments, transform back.
 #
-# 節点ごとの衝突 `collide` を3つの段に分けるだけの薄い層で、カーネルからの呼び出し口は
-# BGK・TRTと同じ。演算子ごとに次の3つを定義する(引数の並びは `collide` に合わせてある):
+# A thin layer that only splits the per-node collision `collide` into three stages; the kernels call it
+# the same way as BGK and TRT. Each operator defines the following three (the arguments follow `collide`):
 #
-#     m  = to_moments(op, hl, δρ, u, lattice, F)      # 変換
-#     m′ = relax(op, m, δρ, u, lattice, F)            # 緩和
-#     h′ = from_moments(op, m′, δρ, u, lattice, F)    # 逆変換
+#     m  = to_moments(op, hl, δρ, u, lattice, F)      # transform
+#     m′ = relax(op, m, δρ, u, lattice, F)            # relax
+#     h′ = from_moments(op, m′, δρ, u, lattice, F)    # inverse transform
 #
-# モーメントの表現 `m` は演算子が決める(isbitsであればよい)。ここにあるregularized系は
-# 非平衡の応力だけを持つ。保存量(`δρ`、`u`)は引数で別に渡るので `m` に含めなくてよい。
+# The operator chooses the representation `m` of the moments (it only has to be isbits). The regularized
+# family here keeps only the non-equilibrium stress. The conserved quantities (`δρ`, `u`) are passed as
+# separate arguments, so `m` need not contain them.
 
 """
     AbstractMomentCollision <: AbstractCollision
 
-モーメント空間で緩和する衝突演算子。`to_moments`、`relax`、`from_moments` を定義すれば
-`collide` はその合成になる。
+Collision operator that relaxes in moment space. Once `to_moments`, `relax` and `from_moments` are
+defined, `collide` is their composition.
 """
 abstract type AbstractMomentCollision <: AbstractCollision end
 
 """
     to_moments(op, hl, δρ, u, lattice, F)
 
-重みを引いた分布 `hl` を、演算子 `op` が緩和するモーメントに変換する。
+Transform the distributions minus the weights, `hl`, to the moments that the operator `op` relaxes.
 """
 function to_moments end
 
 """
     relax(op, m, δρ, u, lattice, F)
 
-モーメント `m` を緩和して、衝突後のモーメントを返す。
+Relax the moments `m` and return the post-collision moments.
 """
 function relax end
 
 """
     from_moments(op, m, δρ, u, lattice, F)
 
-衝突後のモーメント `m` から、衝突後の分布(重みを引いた形)を `NTuple{Q,T}` で組み立てる。
+Build the post-collision distributions (minus the weights) as an `NTuple{Q,T}` from the post-collision moments `m`.
 """
 function from_moments end
 
@@ -46,21 +47,23 @@ function from_moments end
 end
 
 # ---------------------------------------------------------------------------------------
-# 2次のモーメント(応力)
+# Second-order moments (stress)
 #
-# 対称テンソルは行の組 `NTuple{D,SVector{D,T}}` で持つ(`Π[a][b]`)。
+# A symmetric tensor is stored as a tuple of rows `NTuple{D,SVector{D,T}}` (`Π[a][b]`).
 # ---------------------------------------------------------------------------------------
 
 """
     nonequilibrium_stress(hl, δρ, u, lattice, F)
 
-非平衡の応力 `Π = Σ_q c_q c_q (f_q - f^eq_q) + (uF + Fu)/2`。
+Non-equilibrium stress `Π = Σ_q c_q c_q (f_q - f^eq_q) + (uF + Fu)/2`.
 
-`f` は計算で持っている分布(Guo forcingでは、運動量が `ρu - F/2` になる分布)、`S` は外力項。
-`g = f - f^eq + S/2` と置くと、`g` の0次と1次のモーメントは消え、2次のモーメントがこの `Π` になる。
+`f` is the distributions held by the simulation (with Guo forcing, the distributions whose momentum is
+`ρu - F/2`), and `S` is the force term. With `g = f - f^eq + S/2`, the zeroth- and first-order moments of `g`
+vanish and its second-order moment is this `Π`.
 
-2次のHermite多項式 `c_a c_b - δ_ab/3` との内積として求める。平衡分布の寄与は `ρ u u` で、
-重み(静止状態)の寄与は消えるので、重みを引いた分布のまま計算できる。
+It is computed as the inner product with the second-order Hermite polynomial `c_a c_b - δ_ab/3`. The
+equilibrium contributes `ρ u u` and the weights (the rest state) contribute nothing, so the distributions
+minus the weights can be used as they are.
 """
 @inline function nonequilibrium_stress(fl::NTuple{Q,T}, δρ::T, u::SVector{D,T},
                                        lat::AbstractLattice{D,Q}, F::SVector{D,T}) where {D,Q,T}
@@ -82,12 +85,13 @@ end
 """
     stress_projection(Π, lattice, q)
 
-応力 `Π` だけを持つ分布 `(9/2) w_q (c_q c_q - I/3) : Π` の方向 `q` の値。
-2次のHermite多項式への射影で、0次と1次のモーメントは消え、2次のモーメントは `Π` になる。
+Value in direction `q` of the distributions `(9/2) w_q (c_q c_q - I/3) : Π` that carry only the stress `Π`.
+This is the projection onto the second-order Hermite polynomials: the zeroth- and first-order moments
+vanish and the second-order moment is `Π`.
 """
 @inline function stress_projection(Π::Tuple{SVector{D,T},Vararg{SVector{D,T}}}, lat::AbstractLattice{D},
                                    q) where {D,T}
-    ## 引数の型を `NTuple{D,SVector{D,T}}` と書くと、空のタプルで `T` が決まらない
+    ## With the argument type written as `NTuple{D,SVector{D,T}}`, `T` cannot be determined for an empty tuple
     c = velocities(lat)[q]
     w = weights(lat, T)[q]
     cΠc = tuplesum(ntuple(@inline(a -> c[a] * sdot(c, Π[a])), Val(D)))
@@ -102,23 +106,25 @@ end
 """
     Regularized(; ν) / Regularized(; τ)
 
-Regularized BGK(Latt & Chopard, Math. Comput. Simul. 72, 165 (2006))。分布の非平衡部分を
-2次のモーメント(非平衡の応力 `Π`)に射影してから緩和する:
+Regularized BGK (Latt & Chopard, Math. Comput. Simul. 72, 165 (2006)). The non-equilibrium part of the
+distributions is projected onto the second-order moments (the non-equilibrium stress `Π`) before relaxing:
 
     f*_q = f^eq_q + (1 - ω) (9/2) w_q (c_q c_q - I/3) : Π
 
-BGKでは高次の非平衡成分(ghost mode)も応力と同じ緩和率で緩和され、`1 - ω` 倍になって残る
-(緩和時間が 1/2 に近いと、符号を変えてほぼそのまま残る)。ここではそれを毎ステップ捨てる。
-周期領域のせん断層の計算では BGK・TRT より発散しにくいが、常にそうとは限らない
-(scripts/11_regularized_collision.jl)。粘性は BGK と同じ `ν = (τ - 1/2) / 3`。
+In BGK the higher-order non-equilibrium components (ghost modes) relax at the same rate as the stress
+and survive multiplied by `1 - ω` (with a relaxation time close to 1/2 they survive almost unchanged, with
+the sign flipped). Here they are discarded at every step. In simulations of a shear layer in a periodic
+domain it diverges less readily than BGK and TRT, but not always
+(scripts/11_regularized_collision.jl). The viscosity is the same as for BGK, `ν = (τ - 1/2) / 3`.
 
-外力(Guo forcing)と併用できる。外力項を `S` として `g = f - f^eq + S/2` を応力に射影し、
-最後に `S/2` を足す(`g` の1次のモーメントは消えているので、射影で運動量は変わらない)。
+It can be combined with a body force (Guo forcing). With the force term `S`, `g = f - f^eq + S/2` is
+projected onto the stress and `S/2` is added at the end (the first-order moment of `g` vanishes, so the
+projection does not change the momentum).
 
-壁の位置について: 高次の成分を緩和率1で平衡に戻すのは、TRTの反対称成分を緩和時間1で
-緩和するのに近い。halfway bounce-backの壁がちょうど半格子の位置に来る条件
-(magic parameter 3/16)は `τ = 7/8` にあたり、それ以外では壁の位置が `τ` に依存してずれる
-(誤差は格子幅の2乗で減る)。
+On the wall position: returning the higher-order components to equilibrium with relaxation rate 1 is
+close to relaxing the antisymmetric part of TRT with relaxation time 1. The condition for the wall of the
+halfway bounce-back to lie exactly halfway between nodes (magic parameter 3/16) corresponds to `τ = 7/8`;
+for other `τ` the wall position shifts with `τ` (the error decreases with the square of the grid spacing).
 """
 struct Regularized{T<:AbstractFloat} <: AbstractMomentCollision
     ω::T
@@ -128,24 +134,28 @@ Regularized(; ν = nothing, τ = nothing) = Regularized(1 / _relaxation_time(ν,
 """
     RecursiveRegularized(; ν) / RecursiveRegularized(; τ)
 
-Recursive regularized BGK(Malaspinas, arXiv:1505.06900 (2015))。[`Regularized`](@ref) に加えて、
-格子が表せる3次以上のHermite係数も使う。
+Recursive regularized BGK (Malaspinas, arXiv:1505.06900 (2015)). In addition to [`Regularized`](@ref), it
+uses the Hermite coefficients of third and higher order that the lattice can represent.
 
-- 平衡分布: 係数 `a^eq_n = ρ u^n` の項を足す(2次の平衡分布の拡張)。
-- 非平衡部分: 高次の係数を、非平衡の応力 `Π` と速度から再帰式で作る。再帰式を解くと、
-  添字から2つを選んで `Π` に渡し、残りを速度に渡す選び方すべての和になる。たとえば
-  `a_xxy = 2 u_x Π_xy + u_y Π_xx`、`a_xxyy = u_y² Π_xx + u_x² Π_yy + 4 u_x u_y Π_xy`。
+- Equilibrium: the terms with coefficients `a^eq_n = ρ u^n` are added (an extension of the second-order
+  equilibrium).
+- Non-equilibrium part: the higher-order coefficients are built from the non-equilibrium stress `Π` and
+  the velocity by a recursion. Solved, the recursion is the sum over all ways to pick two of the indices
+  for `Π` and give the rest to the velocity. For example
+  `a_xxy = 2 u_x Π_xy + u_y Π_xx`, `a_xxyy = u_y² Π_xx + u_x² Π_yy + 4 u_x u_y Π_xy`.
 
-使う項は格子による。
+The terms used depend on the lattice.
 
-- `D2Q9`: 3次(xxy、xyy)と4次(xxyy)。この格子が表せるすべて。
-- `D3Q27`: 3次(xxy型6個とxyz)と4次(xxyy型3個とxxyz型3個)。5次と6次は使わない。
-- `D3Q19`: 3次の6個の組み合わせ(xxy ± yzz など)。D3Q19では xxy と yzz のHermite多項式が
-  直交しないので、和と差に組み替えて射影する。xyz はこの格子では恒等的にゼロ。4次の多項式は
-  2次以下の多項式と直交しないので、この実装では使わない。
+- `D2Q9`: third order (xxy, xyy) and fourth order (xxyy). Everything this lattice can represent.
+- `D3Q27`: third order (6 of type xxy, and xyz) and fourth order (3 of type xxyy and 3 of type xxyz).
+  Fifth and sixth order are not used.
+- `D3Q19`: 6 combinations of third order (xxy ± yzz and so on). On D3Q19 the Hermite polynomials xxy and
+  yzz are not orthogonal, so they are recombined into sums and differences before projecting. xyz is
+  identically zero on this lattice. The fourth-order polynomials are not orthogonal to the polynomials of
+  second and lower order, so this implementation does not use them.
 
-粘性は BGK と同じ `ν = (τ - 1/2) / 3`。外力(Guo forcing)と併用できるが、外力項は
-2次までのまま(高次の平衡分布に合わせた補正はしていない)。
+The viscosity is the same as for BGK, `ν = (τ - 1/2) / 3`. It can be combined with a body force (Guo
+forcing), but the force term stays at second order (it is not corrected for the higher-order equilibrium).
 """
 struct RecursiveRegularized{T<:AbstractFloat} <: AbstractMomentCollision
     ω::T
@@ -166,8 +176,8 @@ with_precision(::Type{T}, op::RecursiveRegularized) where {T} = RecursiveRegular
 @inline relax(op::RegularizedFamily{T}, Π::NTuple{D,SVector{D,T}}, δρ::T, u::SVector{D,T},
               lat::AbstractLattice{D}, F::SVector{D,T}) where {D,T} = map(@inline(row -> (1 - op.ω) * row), Π)
 
-# BGKの衝突 `f* = f - ω (f - f^eq) + (1 - ω/2) S` は、`g = f - f^eq + S/2` を使うと
-# `f* = f^eq + (1 - ω) g + S/2` と書ける。`g` を応力への射影で置き換えたものがregularized。
+# The BGK collision `f* = f - ω (f - f^eq) + (1 - ω/2) S` can be written with `g = f - f^eq + S/2` as
+# `f* = f^eq + (1 - ω) g + S/2`. Replacing `g` by its projection onto the stress gives the regularized one.
 @inline function from_moments(::Regularized{T}, Π::NTuple{D,SVector{D,T}}, δρ::T, u::SVector{D,T},
                               lat::AbstractLattice{D,Q}, F::SVector{D,T}) where {D,Q,T}
     return ntuple(Val(Q)) do q
@@ -189,15 +199,16 @@ end
     end
 end
 
-# 3次以上の項の、方向 `q` の値。`x` は `higher_coefficients` が返す係数の組。
+# Value in direction `q` of the terms of third and higher order. `x` is the tuple of coefficients returned by `higher_coefficients`.
 @inline higher_part(lat::AbstractLattice, x::Tuple{T,Vararg{T}}, q) where {T} =
     weights(lat, T)[q] * tuplesum(map(*, higher_basis(lat, velocities(lat)[q], T), x))
 
 """
     initial_higher(op, lattice, ρ, Π, u)
 
-初期分布のうち、2次の平衡分布と応力の項のほかに演算子 `op` が持つ成分。`Π` は衝突後の応力。
-`Simulation` の初期化が、構築直後の分布を衝突後の形にそろえるのに使う。
+The part of the initial distributions that the operator `op` carries besides the second-order
+equilibrium and the stress term. `Π` is the post-collision stress. The initialization of `Simulation` uses it
+to bring the distributions right after construction into post-collision form.
 """
 initial_higher(::AbstractCollision, lat::AbstractLattice{D,Q}, ρ::T, Π::NTuple{D,SVector{D,T}},
                u::SVector{D,T}) where {D,Q,T} = ntuple(_ -> zero(T), Val(Q))
@@ -209,14 +220,16 @@ function initial_higher(::RecursiveRegularized, lat::AbstractLattice{D,Q}, ρ::T
 end
 
 # ---------------------------------------------------------------------------------------
-# 3次以上のHermite展開
+# Hermite expansion of third and higher order
 #
-# 多重添字 `n = (n_x, n_y[, n_z])`(各成分は0〜2)のHermite多項式は、1次元の多項式
-# `1, c, c² - 1/3` の積。D2Q9 と D3Q27 ではこれらが重みつき内積で直交し、ノルムの2乗は
-# `Π_d n_d! / 3^|n|`。分布の展開は `f_q = w_q Σ_n a_n H_n(c_q) / ‖H_n‖²`。
+# The Hermite polynomial of the multi-index `n = (n_x, n_y[, n_z])` (each component 0–2) is a product of
+# the one-dimensional polynomials `1, c, c² - 1/3`. On D2Q9 and D3Q27 these are orthogonal in the weighted
+# inner product, with squared norm `Π_d n_d! / 3^|n|`. The distributions expand as
+# `f_q = w_q Σ_n a_n H_n(c_q) / ‖H_n‖²`.
 #
-# 添字は型 `Val{n}` で渡す。添字についての分岐がコンパイル時に決まり、節点の更新には
-# 浮動小数の積和だけが残る(実行時の分岐が残ると、CPUで節点のループがベクトル化されなくなる)。
+# The index is passed as a type `Val{n}`. Branches on the index are resolved at compile time, and the node
+# update is left with floating-point multiply-adds only (a branch left at run time stops the vectorization
+# of the node loop on the CPU).
 # ---------------------------------------------------------------------------------------
 
 @inline hermite1(c::Int, n::Int, ::Type{T}) where {T} =
@@ -225,7 +238,7 @@ end
 @inline hermite(c::SVector{D,Int}, ::Val{n}, ::Type{T}) where {D,n,T} =
     prod(ntuple(@inline(d -> hermite1(c[d], n[d], T)), Val(D)))
 
-# 直交する格子でのノルムの2乗の逆数 `3^|n| / Π_d n_d!`
+# Inverse squared norm on the orthogonal lattices, `3^|n| / Π_d n_d!`
 @inline inverse_norm(::Val{n}, ::Type{T}) where {n,T} =
     prod(map(@inline(m -> m == 0 ? one(T) : m == 1 ? T(3) : T(9) / 2), n))
 
@@ -234,11 +247,13 @@ end
 """
     hermite_coefficient(ρ, Π, u, Val(n))
 
-多重添字 `n` のHermite係数。平衡部分 `ρ u^n` と、応力 `Π` から再帰式で作る非平衡部分の和。
+Hermite coefficient of the multi-index `n`: the sum of the equilibrium part `ρ u^n` and the
+non-equilibrium part built from the stress `Π` by the recursion.
 
-非平衡部分は、添字から2つ `(a, b)` を選んで `Π[a][b]` に、残りを速度に渡したものの和。
-選び方の数は、`a = b` なら `n_a = 2` のとき1通り、`a ≠ b` なら `n_a n_b` 通り。
-`Π` を緩和後の応力にしておけば、和がそのまま衝突後の係数になる(再帰式は `Π` について線形)。
+The non-equilibrium part is the sum over picking two indices `(a, b)` for `Π[a][b]` and giving the rest to
+the velocity. The number of ways is 1 for `a = b` when `n_a = 2`, and `n_a n_b` for `a ≠ b`.
+With `Π` set to the relaxed stress, the sum is directly the post-collision coefficient (the recursion is
+linear in `Π`).
 """
 @inline function hermite_coefficient(ρ::T, Π::NTuple{D,SVector{D,T}}, u::SVector{D,T},
                                      ::Val{n}) where {D,T,n}
@@ -247,7 +262,7 @@ end
         @inline
         tuplesum(ntuple(Val(D)) do b
             @inline
-            ## 対 (a, b) は a ≤ b の側で1回だけ数える
+            ## Count the pair (a, b) once, on the side a ≤ b
             mult = a == b ? Int(n[a] == 2) : a < b ? n[a] * n[b] : 0
             rest = prod(ntuple(@inline(d -> upow(u[d], n[d] - Int(d == a) - Int(d == b))), Val(D)))
             mult == 0 ? zero(T) : mult * Π[a][b] * rest
@@ -256,8 +271,8 @@ end
     return eq + neq
 end
 
-# 格子ごとの高次の項。`higher_basis(lattice, c, T)` が基底関数の値の組、
-# `higher_coefficients(lattice, ρ, Π, u)` がそれに掛ける係数(ノルムで割ったもの)の組を返す。
+# Higher-order terms per lattice. `higher_basis(lattice, c, T)` returns the tuple of basis function values,
+# and `higher_coefficients(lattice, ρ, Π, u)` the tuple of coefficients (divided by the norm) they multiply.
 
 higher_orders(::D2Q9) = (Val((2, 1)), Val((1, 2)), Val((2, 2)))
 higher_orders(::D3Q27) = (Val((2, 1, 0)), Val((1, 2, 0)), Val((2, 0, 1)), Val((1, 0, 2)), Val((0, 2, 1)),
@@ -271,9 +286,10 @@ higher_orders(::D3Q27) = (Val((2, 1, 0)), Val((1, 2, 0)), Val((2, 0, 1)), Val((1
                             u::SVector{D,T}) where {D,T} =
     map(@inline(n -> inverse_norm(n, T) * hermite_coefficient(ρ, Π, u, n)), higher_orders(lat))
 
-# D3Q19 では3次の xxy 型のうち、(xxy, yzz)、(xyy, xzz)、(xxz, yyz) の対がそれぞれ直交しない
-# (内積が -1/27、各々のノルムの2乗は 2/27)。和と差は互いに直交し、2次以下の多項式とも直交する。
-# ノルムの2乗は和が 2/27、差が 6/27。和と差の係数 `a_n ± a_m` に合うように射影する。
+# On D3Q19, among the third-order polynomials of type xxy, the pairs (xxy, yzz), (xyy, xzz) and (xxz, yyz)
+# are not orthogonal (inner product -1/27, each with squared norm 2/27). Their sums and differences are
+# orthogonal to each other and to the polynomials of second and lower order. The squared norm is 2/27 for
+# the sum and 6/27 for the difference. The projection is set up to give the coefficients `a_n ± a_m` of the sum and the difference.
 higher_pairs(::D3Q19) = ((Val((2, 1, 0)), Val((0, 1, 2))), (Val((1, 2, 0)), Val((1, 0, 2))),
                          (Val((2, 0, 1)), Val((0, 2, 1))))
 

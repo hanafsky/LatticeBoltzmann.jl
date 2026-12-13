@@ -322,7 +322,7 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
             end,
             "+ `D3Q19()`" => function ()
                 for op in (CentralMoment(ν = 0.1), Cumulant(ν = 0.1))
-                    @test_throws r"D2Q9 と D3Q27 でだけ" Simulation(D3Q19(), (4, 4, 4); collision = op)
+                    @test_throws r"only available on D2Q9 and D3Q27" Simulation(D3Q19(), (4, 4, 4); collision = op)
                     @test Simulation(D3Q27(), (4, 4, 4); collision = op) isa Simulation
                 end
             end,
@@ -331,8 +331,8 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                 @test_throws r"cannot be used for the flow" Simulation(D3Q7(), (4, 4, 4); collision = BGK(ν = 0.1))
             end,
             "乱流モデルを重ねる" => function ()
-                @test_throws r"重ねられません" Smagorinsky(WALE(TRT(ν = 0.1)))
-                @test_throws r"重ねられません" WALE(Smagorinsky(TRT(ν = 0.1)))
+                @test_throws r"cannot be nested" Smagorinsky(WALE(TRT(ν = 0.1)))
+                @test_throws r"cannot be nested" WALE(Smagorinsky(TRT(ν = 0.1)))
             end,
             "`wall_force` +" => function ()
                 body = (i, j) -> wall(i, j)
@@ -361,11 +361,11 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
             "`0 ≤ α < 2` の外" => function ()
                 @test_throws r"0 ≤ α < 2" flow(; solid = wall, brinkman = 2.0)
                 @test_throws r"0 ≤ α < 2" flow(; solid = wall, brinkman = -0.1)
-                @test_throws r"開境界の節点.*0 にしてください" flow(; open..., brinkman = 0.1)
+                @test_throws r"must be 0 at the open-boundary node" flow(; open..., brinkman = 0.1)
                 @test flow(; open..., brinkman = (i, j) -> i in (1, 16) ? 0 : 0.1) isa Simulation
             end,
             "`set_inverse_permeability!` を" => function ()
-                @test_throws r"brinkman を指定して作った" set_inverse_permeability!(flow(; solid = wall), 0.1)
+                @test_throws r"built with brinkman" set_inverse_permeability!(flow(; solid = wall), 0.1)
                 sim = flow(; solid = wall, brinkman = 0)
                 @test inverse_permeability(set_inverse_permeability!(sim, 0.1))[4, 4] ≈ 0.1
             end,

@@ -16,11 +16,11 @@ permissions:
   contents: read
 jobs:
   test:
-    name: Julia ${{ matrix.version }} - ${{ matrix.os }}
+    name: Julia ${{ matrix.version }} - ${{ matrix.os }} - ${{ matrix.group }}
     runs-on: ${{ matrix.os }}
-    # The MPI tests (test/mpi.jl) start mpiexec with 2 and 4 ranks, which adds several minutes.
-    # The macOS runner took about 45 minutes after the per-node force tests (#123) were added.
-    timeout-minutes: 75
+    # The suite is split into three groups (LBM_TEST_GROUP in test/runtests.jl) that run in parallel.
+    # Before the split one job ran all of them in about 45 minutes (ubuntu and macOS, December 2026).
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -29,9 +29,20 @@ jobs:
           - '1' # latest stable
         os:
           - ubuntu-latest
+        group:
+          - core
+          - physics
+          - adjoint_mpi # includes the mpiexec tests (test/mpi.jl)
         include:
           - version: '1'
             os: macos-latest # Apple Silicon
+            group: core
+          - version: '1'
+            os: macos-latest
+            group: physics
+          - version: '1'
+            os: macos-latest
+            group: adjoint_mpi
     steps:
       - uses: actions/checkout@v7
       - uses: julia-actions/setup-julia@v3
@@ -40,12 +51,15 @@ jobs:
       - uses: julia-actions/cache@v3
       - uses: julia-actions/julia-buildpkg@v1
       - uses: julia-actions/julia-runtest@v1
+        env:
+          LBM_TEST_GROUP: ${{ matrix.group }}
         with:
           coverage: false
   qa:
     name: QA (Aqua, JET)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # About 27 minutes in December 2026 (JET and the zero-allocation checks dominate).
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - uses: julia-actions/setup-julia@v3

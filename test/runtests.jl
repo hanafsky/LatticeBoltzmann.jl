@@ -7,6 +7,15 @@ using Test
 
 const LATTICES = (D2Q9(), D3Q19(), D3Q27())
 
+# The suite is split into groups so that CI can run them in parallel (see .github/workflows/CI.yml).
+# LBM_TEST_GROUP selects one group: "core", "physics" or "adjoint_mpi". Unset or "all" runs everything.
+# Files that share helpers (validation.jl with regularized.jl and cumulant.jl, geometry_stl.jl with
+# mesh_links.jl, scalar_boundaries.jl with electrokinetics.jl) must stay in the same group.
+const TEST_GROUP = get(ENV, "LBM_TEST_GROUP", "all")
+TEST_GROUP in ("all", "core", "physics", "adjoint_mpi") ||
+    error("unknown LBM_TEST_GROUP = $(repr(TEST_GROUP)); use core, physics, adjoint_mpi or all")
+ingroup(g) = TEST_GROUP == "all" || TEST_GROUP == g
+
 # 平行平板間の流れ。最後の軸の両端を固体にし、壁は固体節点と流体節点の中間にある。
 # 流路幅は H = n - 2、壁からの距離は y = j - 3/2。
 function channel(lattice, n; kwargs...)
@@ -36,6 +45,7 @@ function profile(sim)
     return [u[ntuple(_ -> 1, D - 1)..., j, 1] for j in 2:n-1]
 end
 
+if ingroup("core")
 @testset "LatticeBoltzmann.jl" begin
     @testset "格子 $(nameof(typeof(lat)))" for lat in LATTICES
         D, Q = spacedim(lat), nq(lat)
@@ -329,39 +339,46 @@ end
         end
     end
 end
+end # ingroup("core")
 
-include("validation.jl")
-include("open_boundaries.jl")
-include("geometry_sdf.jl")
-include("geometry_stl.jl")
-include("geometry_fixture.jl")
-include("interpolated.jl")
-include("vtk.jl")
-include("moving_walls.jl")
-include("mesh_links.jl")
-include("scalar.jl")
-include("scalar_boundaries.jl")
-include("poisson.jl")
-include("electrokinetics.jl")
-include("phasefield.jl")
-include("twophase.jl")
-include("regularized.jl")
-include("cumulant.jl")
-include("sponge.jl")
-include("turbulence.jl")
-include("adjoint.jl")
-include("parameter_identification.jl")
-include("checkpointing.jl")
-include("porosity.jl")
-include("force_field.jl")
-include("reference.jl")
-include("kolmogorov.jl")
-include("learned.jl")
-include("topology.jl")
-include("shape.jl")
-include("units.jl")
-include("skills.jl")
-include("readme.jl")
+if ingroup("core")
+    include("validation.jl")
+    include("open_boundaries.jl")
+    include("geometry_sdf.jl")
+    include("geometry_stl.jl")
+    include("geometry_fixture.jl")
+    include("interpolated.jl")
+    include("vtk.jl")
+    include("moving_walls.jl")
+    include("mesh_links.jl")
+    include("scalar.jl")
+    include("scalar_boundaries.jl")
+    include("poisson.jl")
+    include("electrokinetics.jl")
+    include("regularized.jl")
+    include("cumulant.jl")
+    include("sponge.jl")
+    include("units.jl")
+    include("skills.jl")
+    include("readme.jl")
+end
+if ingroup("physics")
+    include("phasefield.jl")
+    include("twophase.jl")
+    include("turbulence.jl")
+    include("porosity.jl")
+    include("force_field.jl")
+    include("reference.jl")
+    include("kolmogorov.jl")
+end
+if ingroup("adjoint_mpi")
+    include("adjoint.jl")
+    include("parameter_identification.jl")
+    include("checkpointing.jl")
+    include("learned.jl")
+    include("topology.jl")
+    include("shape.jl")
+end
 
 # MPI は弱い依存。読み込めれば領域分割と halo 交換(パッケージ拡張 LatticeBoltzmannMPIExt)を調べる。
 # `Pkg.test` では `[extras]` から入る。CI では読み込めなければ失敗にする。
@@ -371,7 +388,9 @@ const HAS_MPI = try
 catch
     false
 end
-if HAS_MPI
+if !ingroup("adjoint_mpi")
+    # the MPI tests belong to the adjoint_mpi group
+elseif HAS_MPI
     include("mpi.jl")
 elseif get(ENV, "CI", "false") == "true"
     @test HAS_MPI

@@ -115,7 +115,7 @@ trajectories × three start times, rolled out in single precision (mean and rang
 
 On a GPU (Metal, single precision), the learned operator agrees with the CPU to a relative
 velocity difference of 5e-7 after 160 steps, and costs about 2.5× the `Cumulant` step at 64²
-(0.033 ms against 0.013 ms; a grid this small is not representative of GPU throughput).
+(median 0.034 ms against 0.014 ms; a grid this small is not representative of GPU throughput).
 
 ## Reference
 

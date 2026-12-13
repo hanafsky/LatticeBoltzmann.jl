@@ -1,0 +1,90 @@
+# # 節点ごとの外力の検証(issue #101)
+#
+# `Simulation(...; force = ...)` が、一様な外力(タプル)に加えて、形 `(dims..., D)` の配列と、
+# 添字を受けてタプルを返す関数を受け付けるようにした。外力は一様な場合と同じ Guo の外力項で入り、
+# `velocity(sim)` は節点の外力で半ステップずらした速度 `ρu = Σ c f + F/2` を返す。
+#
+# ここでは
+#
+# 1. 一様な外力を配列で与えると、タプルで与えた計算とビット単位で一致すること
+# 2. 場所によって変わる外力で解析解のある流れ(Kolmogorov 流れ)で2次収束すること
+#
+# を確かめる。Boussinesq 近似の熱対流は scripts/30_boussinesq_cavity.jl。
+
+using LatticeBoltzmann
+using Printf
+
+# ## 1. 一様な外力を配列で与える
+#
+# 上下を壁にした流路に一様な外力。同じ値を配列で与えた計算と、40 ステップ後の速度・密度を
+# ビット単位で比べる(`0.0` と `-0.0` も区別する)。衝突演算子、streaming、精度を変えて調べる。
+# 本体のテスト(test/force_field.jl)では、動く壁、スポンジ層、多孔度、補間 bounce-back、
+# `set_force!`、MPI の分割(`LocalExchange`)も同じように比べている。
+
+bitequal(a, b) = all(reinterpret(UInt8, vec(a)) .== reinterpret(UInt8, vec(b)))
+
+function uniform_vs_array(lat, op, streaming, T; n = 16, steps = 40)
+    D = spacedim(lat)
+    dims = (ntuple(_ -> 6, D - 1)..., n)
+    F = ntuple(d -> d == 1 ? 1e-5 : 1e-7 * d, D)
+    Farr = cat((fill(T(F[d]), dims) for d in 1:D)...; dims = D + 1)
+    kw = (; collision = op, streaming, T, solid = (I...) -> I[end] == 1 || I[end] == n)
+    ref = step!(Simulation(lat, dims; force = F, kw...), steps)
+    arr = step!(Simulation(lat, dims; force = Farr, kw...), steps)
+    return bitequal(velocity(ref), velocity(arr)) && bitequal(density(ref), density(arr))
+end
+
+bitcases = [(D2Q9(), BGK(ν = 0.05)), (D2Q9(), TRT(ν = 0.05)), (D2Q9(), Regularized(ν = 0.05)),
+         (D2Q9(), RecursiveRegularized(ν = 0.05)), (D2Q9(), CentralMoment(ν = 0.05)),
+         (D2Q9(), Cumulant(ν = 0.05)), (D2Q9(), Smagorinsky(TRT(ν = 0.01))), (D2Q9(), WALE(TRT(ν = 0.01))),
+         (D3Q19(), TRT(ν = 0.05)), (D3Q27(), Cumulant(ν = 0.05))]
+for (lat, op) in bitcases, streaming in (TwoGrid(), EsotericPull()), T in (Float32, Float64)
+    ok = uniform_vs_array(lat, op, streaming, T)
+    @printf("%-6s %-22s %-13s %-8s bitwise equal: %s\n", nameof(typeof(lat)), nameof(typeof(op)),
+            nameof(typeof(streaming)), T, ok)
+end
+
+# ## 2. Kolmogorov 流れ
+#
+# 周期的な領域 `L × L`(流れの方向は 4 節点で十分)に外力 `F_x = A sin(k y)`、`k = 2π/L` を掛ける。
+# 定常解は
+#
+#     u_x = A / (ν k²) sin(k y),   u_y = 0
+#
+# 拡散スケーリング: `ν` を固定し、速度の振幅 `U = A/(ν k²)` を `1/L` に比例させる(`U = 0.02 · 16/L`)。
+# 振幅を固定すると、圧縮性の誤差(`U²` の大きさ)が格子によらず残り、収束が頭打ちになる。
+# 初期値に解析解を与え、残る過渡(減衰率 `ν k²`)が十分に減るまで `8/(ν k²)` ステップ進める。
+# 誤差は定常解に対する相対 L2 誤差。
+
+function kolmogorov(L, op; ν, T = Float64)
+    k = 2π / L
+    U = 0.02 * 16 / L
+    A = U * ν * k^2
+    y(j) = j - 1
+    sim = Simulation(D2Q9(), (4, L); T, collision = op, force = (i, j) -> (A * sin(k * y(j)), 0.0),
+                     velocity = (i, j) -> (U * sin(k * y(j)), 0.0))
+    step!(sim, round(Int, 8 / (ν * k^2)))
+    u = velocity(sim)
+    exact = [U * sin(k * y(j)) for j in 1:L]
+    return sqrt(sum(abs2, u[1, :, 1] .- exact) / sum(abs2, exact)), maximum(abs, u[:, :, 2]) / U
+end
+
+println()
+println("Kolmogorov 流れ: 相対 L2 誤差(ν = 0.1)")
+println("  衝突              L=16        L=32        L=64        L=128     次数(最後の2つ)")
+for (name, op) in (("BGK", BGK(ν = 0.1)), ("TRT(Λ=3/16)", TRT(ν = 0.1)), ("TRT(Λ=1/4)", TRT(ν = 0.1, Λ = 1 / 4)),
+                   ("Cumulant", Cumulant(ν = 0.1)))
+    errs = [kolmogorov(L, op; ν = 0.1)[1] for L in (16, 32, 64, 128)]
+    @printf("  %-14s %s   %.2f\n", name, join((@sprintf("%.3e", e) for e in errs), "  "),
+            log2(errs[end-1] / errs[end]))
+end
+println("u_y の最大値 / U (L = 64, TRT): ", kolmogorov(64, TRT(ν = 0.1); ν = 0.1)[2])
+
+# 粘性を変えても2次であることを、TRT(Λ = 3/16)で確かめる。
+println()
+println("Kolmogorov 流れ(TRT, Λ = 3/16): 粘性を変える")
+for ν in (0.02, 0.5)
+    errs = [kolmogorov(L, TRT(; ν); ν)[1] for L in (16, 32, 64)]
+    @printf("  ν = %-5g %s   次数 %.2f\n", ν, join((@sprintf("%.3e", e) for e in errs), "  "),
+            log2(errs[end-1] / errs[end]))
+end

@@ -22,10 +22,10 @@ const DENSITY_BC = 0x03    # 密度(圧力)を与える。値は `ρ` に入っ�
 end
 
 @inline node_velocity(u, I::CartesianIndex{D}, ::Type{T}) where {D,T} =
-    SVector{D,T}(ntuple(d -> @inbounds(u[I, d]), Val(D)))
+    SVector{D,T}(ntuple(@inline(d -> @inbounds(u[I, d])), Val(D)))
 
 @inline function node_density(f, I, ::Val{Q}) where {Q}
-    return 1 + tuplesum(ntuple(q -> @inbounds(f[I, q]), Val(Q)))
+    return 1 + tuplesum(ntuple(@inline(q -> @inbounds(f[I, q])), Val(Q)))
 end
 
 """
@@ -140,12 +140,12 @@ end
 # 書き込みは `for q in 1:Q` で回さず展開する。ループのままだとQ=19では展開されずに残り、
 # タプルがスタックに置かれ、節点のループがベクトル化されなくなる。
 @inline function store!(f, I, fl::NTuple{Q}) where {Q}
-    ntuple(q -> (@inbounds f[I, q] = fl[q]; nothing), Val(Q))
+    ntuple(@inline(q -> (@inbounds f[I, q] = fl[q]; nothing)), Val(Q))
     return nothing
 end
 
 @inline function store_velocity!(u, I, v::SVector{D}) where {D}
-    ntuple(d -> (@inbounds u[I, d] = v[d]; nothing), Val(D))
+    ntuple(@inline(d -> (@inbounds u[I, d] = v[d]; nothing)), Val(D))
     return nothing
 end
 
@@ -210,22 +210,22 @@ Latt & Chopard, Phys. Rev. E 77, 056703 (2008))。
     c = velocities(lat)
     n = SVector{D,T}(@inbounds c[node_normal(t)])
     cn = normal_components(c, node_normal(t))
-    S = tuplesum(ntuple(q -> ifelse(cn[q] == 0, fl[q], ifelse(cn[q] < 0, 2 * fl[q], zero(T))), Val(Q)))
+    S = tuplesum(ntuple(@inline(q -> ifelse(cn[q] == 0, fl[q], ifelse(cn[q] < 0, 2 * fl[q], zero(T)))), Val(Q)))
     isvelocity = node_kind(t) == VELOCITY_BC
     δρ = isvelocity ? (S + sdot(n, ub)) / (1 - sdot(n, ub)) : δρb
     ## 1 に近い数どうしの引き算を避けた形(単精度での桁落ちを防ぐ)
     v = isvelocity ? ub : (δρb - S) / (1 + δρb) * n
     feq = equilibrium(δρ, v, lat)
-    fneq = ntuple(q -> ifelse(cn[q] > 0, fl[opposite(q)] - feq[opposite(q)], fl[q] - feq[q]), Val(Q))
+    fneq = ntuple(@inline(q -> ifelse(cn[q] > 0, fl[opposite(q)] - feq[opposite(q)], fl[q] - feq[q])), Val(Q))
     ## 応力の各行 Π[a, :]
-    Π = ntuple(a -> tuplesum(ntuple(q -> (fneq[q] * c[q][a]) * SVector{D,T}(c[q]), Val(Q))), Val(D))
-    freg = ntuple(q -> feq[q] + stress_projection(Π, lat, q), Val(Q))
+    Π = ntuple(@inline(a -> tuplesum(ntuple(@inline(q -> (fneq[q] * c[q][a]) * SVector{D,T}(c[q])), Val(Q)))), Val(D))
+    freg = ntuple(@inline(q -> feq[q] + stress_projection(Π, lat, q)), Val(Q))
     return freg, δρ, v
 end
 
 # 各格子速度の、法線(格子速度 `k` 番)方向の成分。格子速度の組を引数の型で受けるのは、
 # 格子を抽象型のまま解析する静的解析(JET)が、別々の格子の速度どうしの内積を疑わないようにするため。
-@inline normal_components(c::Tuple, k::Int) = map(cq -> sdot(cq, @inbounds(c[k])), c)
+@inline normal_components(c::Tuple, k::Int) = map(@inline(cq -> sdot(cq, @inbounds(c[k]))), c)
 
 # 節点の種別に応じて、衝突に渡す分布と巨視量を決める。
 @inline function node_state(fl::NTuple{Q,T}, t::UInt8, ρ, u::AbstractArray{T}, lat::AbstractLattice{D,Q}, F,
@@ -254,7 +254,7 @@ end
     δρ, v = moments(fl, lat, FI)
     fo = collide(local_collision(op, I), fl, δρ, v, lat, FI)
     fluid = @inbounds(flags[I]) == FLUID
-    store!(fnew, I, ntuple(q -> ifelse(fluid, fo[q], zero(fo[q])), Val(Q)))
+    store!(fnew, I, ntuple(@inline(q -> ifelse(fluid, fo[q], zero(fo[q]))), Val(Q)))
     return nothing
 end
 
@@ -301,7 +301,7 @@ end
 @inline function macroscopic!(ρ, u, f, flags, lat::AbstractLattice{D,Q}, F, I) where {D,Q}
     t = @inbounds flags[I]
     if t != SOLID
-        fl = ntuple(q -> @inbounds(f[I, q]), Val(Q))
+        fl = ntuple(@inline(q -> @inbounds(f[I, q])), Val(Q))
         write_macroscopic!(ρ, u, t, I, moments(fl, lat, -node_force(F, I))...)
     end
     return nothing

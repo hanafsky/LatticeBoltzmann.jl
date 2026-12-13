@@ -66,13 +66,13 @@ end
 # The component of `c` along the normal of an open node of kind `t` (zero for other nodes, whose axis is 0)
 @inline function bc_inward(c::SVector{D,Int}, t::UInt8) where {D}
     a = bc_axis(t)
-    return bc_sign(t) * sum(ntuple(d -> ifelse(d == a, c[d], 0), Val(D)))
+    return bc_sign(t) * tuplesum(ntuple(@inline(d -> ifelse(d == a, c[d], 0)), Val(D)))
 end
 # What a solid node of kind `t` and value `v` adds to each link leaving it (zero for other nodes)
 @inline function bc_wall_terms(t::UInt8, v::T, lat::AbstractLattice{D,Q}) where {T,D,Q}
     w = weights(lat, T)
     a = ifelse(t == BC_VALUE, 2 * v, ifelse(t == BC_WALL, 2 * inv_cs2(lat, T) * v, zero(T)))
-    return ntuple(q -> w[q] * a, Val(Q))
+    return ntuple(@inline(q -> w[q] * a), Val(Q))
 end
 
 """
@@ -635,7 +635,7 @@ The equilibrium of the scalar, `w_q φ (1 + c_q·u / c_s²)`, minus `w_q φ₀`.
     c = velocities(lat)
     w = weights(lat, T)
     k = inv_cs2(lat, T)
-    return ntuple(q -> w[q] * (δφ + φ * k * sdot(c[q], u)), Val(Q))
+    return ntuple(@inline(q -> w[q] * (δφ + φ * k * sdot(c[q], u))), Val(Q))
 end
 
 """
@@ -682,7 +682,7 @@ antisymmetric and relaxes with `ωa`.
     w = weights(lat, T)
     k = inv_cs2(lat, T)
     as, aa = 1 - ωs / 2, (1 - ωa / 2) * k
-    return ntuple(q -> w[q] * S * (as + aa * sdot(c[q], u)), Val(Q))
+    return ntuple(@inline(q -> w[q] * S * (as + aa * sdot(c[q], u))), Val(Q))
 end
 
 """
@@ -736,14 +736,14 @@ end
 # boundary conditions, and the wall terms on solid nodes with them
 @inline function _scalar_store(go::Tuple, flags, ::Nothing, ::AbstractLattice{D,Q}, I) where {D,Q}
     fluid = @inbounds(flags[I]) != SOLID
-    return ntuple(q -> ifelse(fluid, go[q], zero(go[q])), Val(Q))
+    return ntuple(@inline(q -> ifelse(fluid, go[q], zero(go[q]))), Val(Q))
 end
 
 @inline function _scalar_store(go::Tuple, flags, bc::ScalarBoundaries, lat::AbstractLattice{D,Q}, I) where {D,Q}
     t = @inbounds bc.kind[I]
     wt = bc_wall_terms(t, @inbounds(bc.value[I]), lat)
     solid = bc_issolid(t)
-    return ntuple(q -> ifelse(solid, wt[q], go[q]), Val(Q))
+    return ntuple(@inline(q -> ifelse(solid, wt[q], go[q])), Val(Q))
 end
 
 # Write the wall terms of the solid nodes into `g` (at construction and when the values change)
@@ -768,20 +768,20 @@ end
     δφ = Σ + S / 2
     go = scalar_collide(gl, δφ, φ₀ + δφ, v, lat, ωs, ωa)
     R = scalar_source_term(S, v, lat, ωs, ωa)
-    return ntuple(q -> go[q] + R[q], Val(Q))
+    return ntuple(@inline(q -> go[q] + R[q]), Val(Q))
 end
 
 # Write `φ`. The collision leaves `φ` unchanged, so the post-collision sum is `φ - φ₀` of that time.
 # Solid nodes have zero distributions and get `φ₀`.
 @inline function scalar_macroscopic!(φ, g, φ₀, ::AbstractLattice{D,Q}, I::CartesianIndex{D}) where {D,Q}
-    @inbounds φ[I] = φ₀ + tuplesum(ntuple(q -> @inbounds(g[I, q]), Val(Q)))
+    @inbounds φ[I] = φ₀ + tuplesum(ntuple(@inline(q -> @inbounds(g[I, q])), Val(Q)))
     return nothing
 end
 
 # With a source the post-collision sum is `φ - φ₀ + S/2` (`S` of the step that produced it)
 @inline function scalar_macroscopic!(φ, g, flags, φ₀::T, src, ::AbstractLattice{D,Q},
                                      I::CartesianIndex{D}) where {D,Q,T}
-    δφ = tuplesum(ntuple(q -> @inbounds(g[I, q]), Val(Q))) - source_at(src, I) / 2
+    δφ = tuplesum(ntuple(@inline(q -> @inbounds(g[I, q])), Val(Q))) - source_at(src, I) / 2
     @inbounds φ[I] = ifelse(flags[I] != SOLID, φ₀ + δφ, φ₀)
     return nothing
 end
@@ -1057,9 +1057,9 @@ end
 @inline function scalar_set!(g, flags, φ, φ₀::T, src, lat::AbstractLattice{D,Q},
                              I::CartesianIndex{D}) where {D,Q,T}
     w = weights(lat, T)
-    gl = ntuple(q -> @inbounds(g[I, q]), Val(Q))
+    gl = ntuple(@inline(q -> @inbounds(g[I, q])), Val(Q))
     δ = (@inbounds(φ[I]) - φ₀) - (tuplesum(gl) - source_at(src, I) / 2)
-    @inbounds(flags[I]) != SOLID && store!(g, I, ntuple(q -> gl[q] + w[q] * δ, Val(Q)))
+    @inbounds(flags[I]) != SOLID && store!(g, I, ntuple(@inline(q -> gl[q] + w[q] * δ), Val(Q)))
     return nothing
 end
 

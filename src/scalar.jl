@@ -151,14 +151,15 @@ velocity is taken from `sim` at every step (`step!(field, sim)`).
   rounding
 - `nonequilibrium = true`: whether to start with the nonequilibrium part that carries the diffusive flux
   of the initial gradient (central differences). `false` starts from the equilibrium
-- `wall_value`: fixed value (Dirichlet) on walls. A function of the indices of solid nodes that returns
-  the value of the wall or `nothing` (a zero-flux wall). See "Boundary conditions" below
-- `wall_flux`: given flux (Neumann) through walls. A function of the indices of solid nodes that returns
-  the flux into the fluid (per unit wall area and time step) or `nothing`
-- `inflow`: fixed value where the domain is cut open. A function of the indices of non-solid nodes that
-  returns the value carried in or `nothing`
+- `wall_value`: fixed value (Dirichlet) on walls. A function of the indices, evaluated on solid nodes, that
+  returns the value of the wall or `nothing` (a zero-flux wall); or an array of the shape of the lattice
+  (`nothing` or `NaN` for none), or a number for every solid node. See "Boundary conditions" below
+- `wall_flux`: given flux (Neumann) through walls, given in the same ways as `wall_value`: the flux into
+  the fluid (per unit wall area and time step) or `nothing`
+- `inflow`: fixed value where the domain is cut open. Given in the same ways, evaluated on non-solid
+  nodes: the value carried in or `nothing`
 - `outflow`: zero gradient where the domain is cut open. A function of the indices of non-solid nodes that
-  returns `true` on outflow nodes
+  returns `true` on outflow nodes (`false` or `nothing` elsewhere), or an array of `Bool`
 - `source`: source term `S` (amount per node and time step). A number (uniform), an array of the shape of
   the lattice, or a function of the indices returning a number. Change it between steps with
   [`set_source!`](@ref)
@@ -347,37 +348,81 @@ function _boundary_number(name, v, I)
     return Float64(v)
 end
 
+# The value of a boundary keyword at node `I`: a function of the indices, an array of the shape of the
+# lattice (where `nothing` and `NaN` stand for none) or a number (the same everywhere)
+_boundary_at(name, x::Number, I) = _boundary_number(name, x, I)
+function _boundary_at(name, x::AbstractArray, I)
+    v = x[I]
+    return v isa AbstractFloat && isnan(v) ? NaN : _boundary_number(name, v, I)
+end
+_boundary_at(name, x, I) = _boundary_number(name, x(Tuple(I)...), I)
+
+function _outflow_at(x, I)
+    o = x isa AbstractArray ? x[I] : x(Tuple(I)...)
+    o === nothing && return false
+    o isa Bool || throw(ArgumentError("outflow must give true, false or nothing: got $o at node $(Tuple(I))"))
+    return o
+end
+
+function _check_boundary_size(name, x, sz)
+    x isa AbstractArray && size(x) != sz && throw(ArgumentError(
+        "the array $name must have the size $sz of the lattice, got $(size(x))"))
+    return nothing
+end
+
+# A keyword that gives no node of its kind a condition, but would give some to nodes of the other kind (for
+# example `wall_value` with the solid nodes forgotten), is most likely a mistake
+function _warn_misplaced(name, x, flags, want_solid::Bool, used::Bool)
+    (x === nothing || used) && return nothing
+    other = filter(I -> (flags[I] == SOLID) != want_solid, CartesianIndices(flags))
+    hit = any(other) do I
+        v = try
+            name == "outflow" ? _outflow_at(x, I) : !isnan(_boundary_at(name, x, I))
+        catch
+            false
+        end
+        v === true
+    end
+    hit && @warn "$name gives no $(want_solid ? "solid" : "non-solid") node a condition but would give some to " *
+                 "$(want_solid ? "fluid" : "solid") nodes, where it does not apply (are the solid nodes as intended?)"
+    return nothing
+end
+
 # Evaluate the boundary keywords on the nodes they apply to and find the inward normals of the open nodes.
 # `nothing` when no keyword is given (the field then has no boundary conditions at all).
 function _boundary_spec(lattice::AbstractLattice{D,Q}, flags::Array{UInt8,D}, wall_value, wall_flux,
                         inflow, outflow) where {D,Q}
     all(isnothing, (wall_value, wall_flux, inflow, outflow)) && return nothing
     sz = size(flags)
+    for (name, x) in (("wall_value", wall_value), ("wall_flux", wall_flux), ("inflow", inflow), ("outflow", outflow))
+        _check_boundary_size(name, x, sz)
+    end
     wv, wf, fin = fill(NaN, sz), fill(NaN, sz), fill(NaN, sz)
     fout = fill(false, sz)
     for I in CartesianIndices(flags)
         if flags[I] == SOLID
-            wall_value === nothing || (wv[I] = _boundary_number("wall_value", wall_value(Tuple(I)...), I))
-            wall_flux === nothing || (wf[I] = _boundary_number("wall_flux", wall_flux(Tuple(I)...), I))
+            wall_value === nothing || (wv[I] = _boundary_at("wall_value", wall_value, I))
+            wall_flux === nothing || (wf[I] = _boundary_at("wall_flux", wall_flux, I))
             isnan(wv[I]) || isnan(wf[I]) || throw(ArgumentError(
                 "both wall_value and wall_flux are given for the solid node $(Tuple(I))"))
         else
-            inflow === nothing || (fin[I] = _boundary_number("inflow", inflow(Tuple(I)...), I))
-            if outflow !== nothing
-                o = outflow(Tuple(I)...)
-                o isa Bool || throw(ArgumentError("outflow must return true or false: got $o at node $(Tuple(I))"))
-                fout[I] = o
-            end
+            inflow === nothing || (fin[I] = _boundary_at("inflow", inflow, I))
+            outflow === nothing || (fout[I] = _outflow_at(outflow, I))
             isnan(fin[I]) || !fout[I] || throw(ArgumentError(
                 "both inflow and outflow are given for the node $(Tuple(I))"))
         end
     end
+    _warn_misplaced("wall_value", wall_value, flags, true, any(!isnan, wv))
+    _warn_misplaced("wall_flux", wall_flux, flags, true, any(!isnan, wf))
+    _warn_misplaced("inflow", inflow, flags, false, any(!isnan, fin))
+    _warn_misplaced("outflow", outflow, flags, false, any(fout))
     return ScalarBoundarySpec{D}(wv, wf, fin, fout, _open_normals(lattice, flags, fin, fout))
 end
 
 # Inward normals of the inflow and outflow nodes, with the same rules as the open boundaries of the flow
 # (`_set_normals!`, `_check_open_neighbors`): exactly one axial neighbour is a plain fluid node, and no plain
-# fluid node lies outside (it would read the boundary node across the periodic edge).
+# fluid node lies outside along any link from outside (it would read the boundary node across the periodic
+# edge).
 function _open_normals(lattice::AbstractLattice{D,Q}, flags::Array{UInt8,D}, fin, fout) where {D,Q}
     c = velocities(lattice)
     sz = size(flags)
@@ -392,10 +437,13 @@ function _open_normals(lattice::AbstractLattice{D,Q}, flags::Array{UInt8,D}, fin
             "cannot find the inward normal of the inflow/outflow node $(Tuple(I)): it has " *
             "$(length(inward)) axial neighbours that are plain fluid nodes (exactly one is needed)"))
         n = inward[1]
-        outside = upstream(I, c[n], sz)
-        plain(outside) && throw(ArgumentError(
-            "the node $(Tuple(outside)) outside the inflow/outflow node $(Tuple(I)) is a plain fluid node; " *
-            "cut the domain on both ends (give inflow or outflow there too) or put a wall there"))
+        for q in 2:Q
+            sum(c[q] .* c[n]) > 0 || continue   # a link from outside
+            outside = upstream(I, c[q], sz)
+            plain(outside) && throw(ArgumentError(
+                "the node $(Tuple(outside)) outside the inflow/outflow node $(Tuple(I)) is a plain fluid node; " *
+                "cut the domain on both ends (give inflow or outflow there too) or put a wall there"))
+        end
         normal[I] = n
     end
     return normal
@@ -963,7 +1011,9 @@ end
 
 Set the scalar to `φ` on every non-solid node: `w_q (φ - φ_old)` is added to the distributions of each
 node, so the nonequilibrium part (the diffusive flux) is kept. `φ` is a number, an array of the shape of
-the lattice (an array of the field's own type stays on the device), or a function of the indices.
+the lattice, or a function of the indices (called on non-solid nodes). An array of the field's own type
+(`similar(field.φ)`, also a plain `Array` of precision `T` on the CPU) is used as it is, on the device and
+without checking that it is finite; other inputs are checked and converted.
 
 Meant for operator splitting: advance the reactions between several fields on their own, then put the
 result back. For `A + B → C` with rate `k`:
@@ -991,7 +1041,8 @@ function set_scalar!(field::ScalarField{D,Q,T}, φ) where {D,Q,T}
             size(φ) == sz || throw(ArgumentError("φ must have the size $sz of the lattice, got $(size(φ))"))
             Array{T}(Array(φ))
         else
-            T[T(φ(Tuple(I)...)) for I in CartesianIndices(sz)]
+            flags = Array(field.flags)
+            T[flags[I] == SOLID ? field.reference : T(φ(Tuple(I)...)) for I in CartesianIndices(sz)]
         end
         all(isfinite, h) || throw(ArgumentError("φ must be finite in precision $T"))
         _to_device(field.backend, h)
@@ -1045,9 +1096,9 @@ end
 """
     set_wall_value!(field::ScalarField, wall_value)
 
-Replace the fixed values of the walls. `wall_value` is a function of the indices of solid nodes, as in
-the constructor, called for every solid node: a number makes the node a wall of that value (also if it had
-a flux), `nothing` takes the fixed value away (the node keeps its flux if it has one, otherwise it becomes
+Replace the fixed values of the walls. `wall_value` is given as in the constructor (a function of the
+indices, an array or a number) and is evaluated on every solid node: a number makes the node a wall of
+that value (also if it had a flux), `nothing` takes the fixed value away (the node keeps its flux if it has one, otherwise it becomes
 a zero-flux wall). The field must have been built with boundary conditions.
 
 ```julia
@@ -1061,10 +1112,11 @@ The boundary arrays are rebuilt on the host and copied, so on a GPU every call t
 function set_wall_value!(field::ScalarField, wall_value)
     old = _boundary_spec_of(field)
     flags = Array(field.flags)
+    _check_boundary_size("wall_value", wall_value, size(flags))
     wv, wf = copy(old.wall_value), copy(old.wall_flux)
     for I in CartesianIndices(flags)
         flags[I] == SOLID || continue
-        v = _boundary_number("wall_value", wall_value(Tuple(I)...), I)
+        v = _boundary_at("wall_value", wall_value, I)
         wv[I] = v
         isnan(v) || (wf[I] = NaN)
     end
@@ -1074,8 +1126,8 @@ end
 """
     set_wall_flux!(field::ScalarField, wall_flux)
 
-Replace the fluxes through the walls. `wall_flux` is a function of the indices of solid nodes, as in the
-constructor, called for every solid node: a number makes the node a wall with that flux into the fluid
+Replace the fluxes through the walls. `wall_flux` is given as in the constructor (a function of the
+indices, an array or a number) and is evaluated on every solid node: a number makes the node a wall with that flux into the fluid
 (also if it had a fixed value), `nothing` takes the flux away (the node keeps its fixed value if it has
 one, otherwise it becomes a zero-flux wall). The field must have been built with boundary conditions.
 The boundary arrays are rebuilt on the host and copied, so on a GPU every call transfers them.
@@ -1083,10 +1135,11 @@ The boundary arrays are rebuilt on the host and copied, so on a GPU every call t
 function set_wall_flux!(field::ScalarField, wall_flux)
     old = _boundary_spec_of(field)
     flags = Array(field.flags)
+    _check_boundary_size("wall_flux", wall_flux, size(flags))
     wv, wf = copy(old.wall_value), copy(old.wall_flux)
     for I in CartesianIndices(flags)
         flags[I] == SOLID || continue
-        v = _boundary_number("wall_flux", wall_flux(Tuple(I)...), I)
+        v = _boundary_at("wall_flux", wall_flux, I)
         wf[I] = v
         isnan(v) || (wv[I] = NaN)
     end
@@ -1096,17 +1149,18 @@ end
 """
     set_inflow!(field::ScalarField, inflow)
 
-Replace the values carried in at the inflow nodes. `inflow` is a function of the indices, called for
-every inflow node of the field, and must return a number there. The set of inflow and outflow nodes is
+Replace the values carried in at the inflow nodes. `inflow` is a function of the indices, an array or a
+number, evaluated on every inflow node of the field, and must give a number there. The set of inflow and outflow nodes is
 fixed when the field is built.
 """
 function set_inflow!(field::ScalarField, inflow)
     old = _boundary_spec_of(field)
     flags = Array(field.flags)
+    _check_boundary_size("inflow", inflow, size(flags))
     fin = copy(old.inflow)
     for I in CartesianIndices(flags)
         isnan(old.inflow[I]) && continue
-        v = _boundary_number("inflow", inflow(Tuple(I)...), I)
+        v = _boundary_at("inflow", inflow, I)
         isnan(v) && throw(ArgumentError(
             "inflow must return a number on every inflow node: got nothing at node $(Tuple(I))"))
         fin[I] = v
@@ -1125,7 +1179,8 @@ Fixed-value walls and inflow nodes give `2 w_q φ_b - 2 g*_q̄`, flux walls `2 w
 `g*_q - g*_q̄`, and zero-flux walls nothing. Positive values flow into the fluid.
 
 Over the next step the sum of `φ` over the non-solid nodes changes by exactly `sum(boundary_flux(field))`
-plus the source. Sum over a part of the boundary (e.g. the nodes next to one wall) for the flux through
+plus the source, `(S_last + S_next) / 2` summed over the non-solid nodes (`S_last` the source of the last
+step, `S_next` the one for the next step; they differ after [`set_source!`](@ref)). Sum over a part of the boundary (e.g. the nodes next to one wall) for the flux through
 it; a node touching two kinds of boundary (a corner) counts both.
 """
 function boundary_flux(field::ScalarField{D,Q,T}) where {D,Q,T}

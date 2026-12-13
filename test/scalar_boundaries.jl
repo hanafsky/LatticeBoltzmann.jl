@@ -345,6 +345,44 @@ end
         @test_throws ArgumentError ScalarField(D2Q5(), (N, N); kw..., inflow = (i, j) -> 1.0)
         ## Inflow on both ends is fine
         @test ScalarField(D2Q5(), (N, N); kw..., inflow = (i, j) -> i == 1 || i == N ? 0.0 : nothing) isa ScalarField
+        ## D2Q9: a plain node diagonally outside an inflow node (across the periodic edge) is caught too
+        @test_throws ArgumentError ScalarField(D2Q9(), (N, N); kw...,
+                                               solid = (i, j) -> (i == 1 && j < 5) || (i == N && j == 5),
+                                               inflow = (i, j) -> i == 1 && j >= 5 ? 0.0 : nothing,
+                                               outflow = (i, j) -> i == N && j > 5)
+        ## Arrays and numbers give the same conditions as functions; outflow may return nothing
+        wall(i, j) = j == 1 || j == N
+        fwv(i, j) = j == 1 ? 1.0 + i / N : nothing
+        fin(i, j) = i == 1 && !wall(i, j) ? 0.5 : nothing
+        fout(i, j) = i == N && !wall(i, j) ? true : nothing
+        byfun = ScalarField(D2Q5(), (N, N); kw..., solid = wall, wall_value = fwv, wall_flux = (i, j) -> j == N ? 1e-3 : nothing,
+                            inflow = fin, outflow = fout, velocity = (0.02, 0.0))
+        A(f) = [f(I.I...) for I in CartesianIndices((N, N))]
+        wvarr = [something(fwv(I.I...), NaN) for I in CartesianIndices((N, N))]
+        byarr = ScalarField(D2Q5(), (N, N); kw..., solid = wall, wall_value = wvarr,
+                            wall_flux = A((i, j) -> j == N ? 1e-3 : nothing), inflow = A(fin),
+                            outflow = A((i, j) -> fout(i, j) === true), velocity = (0.02, 0.0))
+        step!(byfun, 20)
+        step!(byarr, 20)
+        @test scalar(byfun) == scalar(byarr)
+        @test byfun.boundary.kind == byarr.boundary.kind
+        @test ScalarField(D2Q5(), (N, N); kw..., solid = wall, wall_value = 1.0).boundary.value[1, 1] == 1.0
+        set_wall_value!(byarr, 0.25)
+        @test all(==(0.25), byarr.boundary.value[:, 1]) && all(==(0.25), byarr.boundary.value[:, N])
+        set_wall_flux!(byarr, A((i, j) -> j == N ? 2e-3 : nothing))
+        @test byarr.boundary.value[3, N] == 2e-3 && byarr.boundary.value[3, 1] == 0.25
+        set_inflow!(byarr, 0.75)
+        @test byarr.boundary.value[1, 3] == 0.75
+        @test_throws ArgumentError ScalarField(D2Q5(), (N, N); kw..., solid = wall, wall_value = zeros(4, 4))
+        @test_throws ArgumentError set_wall_value!(byarr, zeros(4, 4))
+        ## A keyword that only hits nodes of the other kind warns (forgotten solid nodes); a function returning
+        ## nothing everywhere does not
+        @test_logs (:warn, r"wall_value gives no solid node") ScalarField(D2Q5(), (N, N); kw...,
+                                                                         wall_value = (i, j) -> j == 1 ? 1.0 : nothing)
+        @test_logs ScalarField(D2Q5(), (N, N); kw..., solid = wall, wall_value = (i, j) -> nothing)
+        ## set_scalar! with a function is called on non-solid nodes only
+        set_scalar!(byarr, (i, j) -> wall(i, j) ? nothing : 0.3)
+        @test all(≈(0.3), scalar(byarr)[:, 2:N-1])
         ## Single precision cannot hold the value
         @test_throws ArgumentError ScalarField(D2Q5(), (N, N); κ = 0.1, solid = (i, j) -> j == 1,
                                                wall_value = (i, j) -> 1e60)

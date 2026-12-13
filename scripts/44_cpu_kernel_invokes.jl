@@ -15,7 +15,7 @@
 #
 # 数える関数とケースは回帰テスト(test/qa/kernel_calls.jl)のものを使う。
 #
-# 実行: `include("scripts/43_cpu_kernel_invokes.jl")`(scripts 環境)。Metal との比較(3 節)は Metal が
+# 実行: `include("scripts/44_cpu_kernel_invokes.jl")`(scripts 環境)。Metal との比較(3 節)は Metal が
 # 使えること。
 
 using LatticeBoltzmann

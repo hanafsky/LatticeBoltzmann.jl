@@ -23,10 +23,10 @@ function node_update(walls, f, flags, ρ, u, lat, op, F, I)
 end
 
 """
-    min_allocated(f, args...; warmup = 2, samples = 10)
+    min_allocated(f, args...)
 
-Bytes allocated by `f(args...)` in the steady state: the call is repeated `warmup` times, then
-measured up to `samples` times, and the smallest measurement is returned (stopping at the first 0).
+Bytes allocated by `f(args...)` in the steady state: the call is made twice, then measured up to ten
+times, and the smallest measurement is returned (stopping at the first 0).
 
 Every allocation check of this file goes through this function, so that they are all measured the
 same way. Measuring a single call after a fixed number of warm-up calls is flaky (issue #69):
@@ -45,12 +45,12 @@ is in every sample and in the minimum: the check stays as strict as before for i
 hides allocations that skip at least one sample (one-off, or periodic with a period of more than one
 call), which a single measurement after a warm-up would mostly miss as well.
 """
-function min_allocated(f::F, args::Vararg{Any,N}; warmup::Int = 2, samples::Int = 10) where {F,N}
-    for _ in 1:warmup
-        f(args...)
+function min_allocated(f::F, args::Vararg{Any,N}) where {F,N}
+    for _ in 1:2
+        kept_call(f, args...)
     end
     best = typemax(Int)
-    for _ in 1:samples
+    for _ in 1:10
         best = min(best, @allocated kept_call(f, args...))
         best == 0 && break
     end
@@ -58,8 +58,10 @@ function min_allocated(f::F, args::Vararg{Any,N}; warmup::Int = 2, samples::Int 
 end
 
 # `f(args...)` with its result kept: the compiler may delete a call without side effects whose result
-# is unused (`@allocated f(args...)` alone measures 0 B for `f(x) = [x]` on Julia 1.12)
-kept_call(f::F, args::Vararg{Any,N}) where {F,N} = (Base.donotdelete(f(args...)); nothing)
+# is unused (`@allocated f(args...)` alone measures 0 B for `f(x) = [x]` on Julia 1.12). Not inlined:
+# inlining would compile the body of every `f` once more (it doubled the time of the node-level
+# testsets), and could move a small result to the stack.
+kept_call(f::F, args::Vararg{Any,N}) where {F,N} = (Base.donotdelete(@noinline f(args...)); nothing)
 
 # The Poisson solver starts from the given potential: reset it, so that every measured call does the
 # same iterations

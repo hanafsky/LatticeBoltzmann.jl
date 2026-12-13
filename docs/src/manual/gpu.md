@@ -1,0 +1,26 @@
+```@meta
+CurrentModule = LatticeBoltzmann
+```
+
+# GPU backends
+
+The kernels are written with [KernelAbstractions.jl](https://github.com/JuliaGPU/KernelAbstractions.jl),
+so the same code runs on the CPU and on GPUs. The backend is chosen with the `backend`
+keyword of [`Simulation`](@ref); the default is `CPU()`. Load the GPU package first and
+pass its backend:
+
+```julia
+using LatticeBoltzmann, Metal
+
+sim = Simulation(D2Q9(), (256, 256); collision = TRT(ν = 0.01), backend = MetalBackend())
+step!(sim, 1_000)
+u = velocity(sim)   # copied back to the host as an Array
+```
+
+The Metal backend is tested; `CUDABackend()` from CUDA.jl is accepted but has not been
+run on NVIDIA hardware yet. Metal does not support `Float64`, so keep the default
+`T = Float32` there.
+
+Two streaming schemes are available: `TwoGrid()` (two arrays, the default) and
+`EsotericPull()`, which updates a single array in place and halves the memory used by
+the distributions. Their docstrings are in the [API reference](@ref).

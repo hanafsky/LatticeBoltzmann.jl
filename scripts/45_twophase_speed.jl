@@ -7,7 +7,7 @@
 # ここでは Metal で、順序を入れ替えた繰り返しで測り直す。同じ寸法の単相の BGK を毎ラウンド一緒に
 # 測り、他の worker の計算による負荷の変化の基準にする。
 #
-# 実行: `include("scripts/44_twophase_speed.jl")`(scripts 環境、Metal が使えること)。
+# 実行: `include("scripts/45_twophase_speed.jl")`(scripts 環境、Metal が使えること)。
 
 using LatticeBoltzmann
 using Metal
@@ -153,8 +153,8 @@ function kernel_times(tp::TwoPhase; n = 200)
     return (; pullsum = t1, fluid = t2, sharpen = t3)
 end
 
-# 流れのカーネルの変種: `:invariant` から体積粘性を外したもの(`bulk_relaxation = nothing`)、
-# κ の形だけが違う `:sender`、`:transport`(`newton_inv(ρnew)` は q によらない)、`:force_reciprocal`。
+# 比べる設定: `:invariant` から体積粘性を外したもの(`bulk_relaxation = nothing`)、κ の形だけが違う
+# `:sender`、`:transport`(`newton_inv(ρnew)` は q によらない)、`:force` に体積粘性を入れたもの。
 variants = [
     "invariant" => (; pressure_coupling = :invariant),
     "invariant, no bulk" => (; pressure_coupling = :invariant, bulk_relaxation = nothing),
@@ -208,9 +208,12 @@ end
 #   `K = ifelse(fluid, J, I)` を作ってから `p[K]` を読むので、`p` の読み出しのアドレスが `flags[J]` の
 #   読み出しの結果を待つ(19 方向それぞれで 2 段の読み出し)。`:sel` は `p[J]` を無条件に読んで
 #   `ifelse(fluid, p[J], P_I)` で選ぶ(`pull` と同じ形)。`K = I` のとき `p[K] = P_I` なので結果は同じ
+# - `:early`: 隣の圧力をカーネルの最初にまとめて読む(下の `twophase_stream_collide!` の定義を参照)
 # - `:phi`: 上流の密度を `ρn` から取らず、`φ[K]` から計算し直す(`ρn` を pull まで持たない)
 # - `:div`: κ を `newton_inv` でなく割り算 `2/(ρnew + ρK)` で求める
 # - `:nop`: 隣の圧力を読まない(`P_K = P_I`。物理としては誤り、時間の比較だけ)
+# - `:noread`: 隣の圧力を読まず `P_K = 1.0000001 P_I` とする(κ の計算は残る。時間の比較だけ)。
+#   `:nop` では `P_K - P_I = 0` が畳み込まれて κ の計算ごと消えうるので、それと分けるため
 # - `:nokappa`: κ を定数にする(`newton_inv` を呼ばない。物理としては誤り、時間の比較だけ)
 
 struct InvariantVariant{mode} end
@@ -225,6 +228,7 @@ LB.pressure_density_gradient(::InvariantVariant, ρ::T, ρn::NTuple{Q,T}, st::LB
 @inline _kappa(::InvariantVariant{:nokappa}, ρK::T, ρnew::T) where {T} = T(0.5)
 @inline _kappa(::InvariantVariant, ρK::T, ρnew::T) where {T} = 2 * LB.newton_inv(ρnew + ρK)
 @inline _p_up(::InvariantVariant{:nop}, p, J, K, fluid, PI) = PI
+@inline _p_up(::InvariantVariant{:noread}, p, J, K, fluid, PI::T) where {T} = PI * T(1.0000001)
 @inline _p_up(::InvariantVariant{:sel}, p, J, K, fluid, PI) = ifelse(fluid, @inbounds(p[J]), PI)
 @inline _p_up(::InvariantVariant, p, J, K, fluid, PI) = @inbounds p[K]
 
@@ -245,6 +249,41 @@ LB.pressure_density_gradient(::InvariantVariant, ρ::T, ρn::NTuple{Q,T}, st::LB
         ρK = ifelse(fluid, _rho_up(pc, ρn, φ, K, q, lat, st, prm), ρnew)
         hq + w[q] * (base + _kappa(pc, ρK, ρnew) * (PK - PI))
     end
+end
+
+# `:early`: 隣の圧力 19(D2Q9 では 9)個を、カーネルの最初に、`φ` の差分と同じ添字
+# (`upstream(I, -c_q)` = `I + c_q`)でまとめて読む。pull の方向 `q` の上流 `I - c_q` は stencil の方向
+# `opposite(q)` なので `Pn[opposite(q)]` を使う(`ρn` の再利用と同じ形。stencil が流れの格子と同じとき)。
+# 上流が固体のときは `P_I`(ライブラリと同じ値)。
+@inline function LB.twophase_stream_collide!(gnew, pnew, u, g, p, ρ, φ::AbstractArray{T}, flags,
+                                             lat::LB.AbstractLattice{D,Q}, st::LB.AbstractLattice{D}, walls,
+                                             prm::LB.TwoPhaseParameters{D,T,<:Any,<:Any,<:Any,InvariantVariant{:early}},
+                                             I::CartesianIndex{D}) where {D,Q,T}
+    c = LB.velocities(lat)
+    w = LB.weights(lat, T)
+    sz = size(flags)
+    Pn = ntuple(@inline(q -> @inbounds(p[LB.upstream(I, -c[q], sz)])), Val(Q))
+    ∇φ, Δφ, Gμ, Gp, ρn = LB.twophase_derivatives(φ, flags, st, I, walls, prm)
+    φI = @inbounds φ[I]
+    ρI = LB.twophase_density(prm, φI)
+    PI = @inbounds p[I]
+    base = PI / ρI
+    gl = ntuple(Val(Q)) do q
+        @inline
+        J = LB.upstream(I, c[q], sz)
+        fluid = @inbounds flags[J] != LB.SOLID
+        hq = @inbounds ifelse(fluid, g[J, q], g[I, LB.opposite(q)])
+        PK = ifelse(fluid, Pn[LB.opposite(q)], PI)
+        ρK = ifelse(fluid, ρn[LB.opposite(q)], ρI)
+        hq + w[q] * (base + 2 * LB.newton_inv(ρI + ρK) * (PK - PI))
+    end
+    pI, v, ω, acc, Π = LB.twophase_moments(gl, φI, ∇φ, Δφ, Gμ, Gp, lat, prm)
+    go = LB.stored_distribution(prm.coupling, LB.twophase_collide(prm.collision, gl, pI, v, ω, acc, Π, lat), pI, lat)
+    fluid = @inbounds(flags[I]) != LB.SOLID
+    LB.store!(gnew, I, ntuple(@inline(q -> ifelse(fluid, go[q], zero(T))), Val(Q)))
+    LB.store_velocity!(u, I, ifelse(fluid, v, zero(v)))
+    @inbounds pnew[I] = ifelse(fluid, pI * ρI, zero(T))
+    return nothing
 end
 
 # `tp` の結合だけを `pc` に替えた TwoPhase(配列は共有する)
@@ -282,12 +321,12 @@ function flow_maxthreads(tp)
     return k.kern.maxthreads
 end
 
-const pull_modes = (:ref, :sel, :phi, :div, :nop, :nokappa)
+const pull_modes = (:ref, :sel, :early, :phi, :div, :nop, :noread, :nokappa)
 
 function pull_table(lattice, dims; rounds = 5, n = 100, bulk = :auto)
     base = make_case(:invariant, lattice, dims; bulk_relaxation = bulk)
     step!(base, 5)
-    force = make_case(:force, lattice, dims; bulk_relaxation = bulk === :auto ? :auto : bulk)
+    force = make_case(:force, lattice, dims; bulk_relaxation = bulk)
     step!(force, 5)
     cases = Any["library :invariant" => base, "library :force" => force]
     for m in pull_modes
@@ -308,10 +347,151 @@ function pull_table(lattice, dims; rounds = 5, n = 100, bulk = :auto)
     return ts
 end
 
+# 変種のうち物理を変えないもの(`:ref`、`:sel`、`:early`)が、ライブラリの `:invariant` と
+# ビット単位で同じ結果になることを確かめる(周期領域、`nsteps` ステップ後の速度・圧力・φ)。
+function same_as_library(lattice, dims, mode; nsteps = 50)
+    a = make_case(:invariant, lattice, dims)
+    b = with_coupling(make_case(:invariant, lattice, dims), InvariantVariant{mode}())
+    step!(a, nsteps)
+    step!(b, nsteps)
+    return velocity(a) == velocity(b) && pressure(a) == pressure(b) && scalar(a) == scalar(b)
+end
+
+# ## 5. カーネルの中の関数呼び出し(Julia の IR の `invoke`)
+#
+# scripts/38 と同じ方法で、新しくコンパイルされた流れのカーネルの Julia の最適化後の IR に残る
+# `invoke`(例外を投げる関数は除く)を数える。キャッシュ済みのカーネルは出てこないので、
+# 新しいセッションで最初に呼ぶ。
+
+const GPUC = Metal.GPUCompiler
+callee_name(ex::Expr) = string(ex.args[1] isa Core.CodeInstance ? ex.args[1].def.def : ex.args[1])
+
+function julia_invokes(job)
+    ci = only(GPUC.code_typed(job)).first
+    calls = [callee_name(s) for s in ci.code if s isa Expr && s.head === :invoke]
+    return filter(n -> !occursin(r"\bthrow|throw_", n), calls)
+end
+
+function count_invokes(f)
+    jobs = Any[]
+    GPUC.with_compile_hook(job -> push!(jobs, job)) do
+        f()
+    end
+    return map(unique(j -> j.source, jobs)) do job
+        name = string(job.source.specTypes.parameters[1])
+        (; kernel = first(name, 60), invokes = julia_invokes(job))
+    end
+end
+
+function invoke_table()
+    for (lat, dims) in ((D2Q9(), (16, 16)), (D3Q19(), (8, 8, 8))), kind in (:invariant, :force)
+        res = count_invokes(() -> step!(make_case(kind, lat, dims), 1))
+        for r in res
+            @printf("%-6s %-10s %-60s invoke %d %s\n", nameof(typeof(lat)), kind, r.kernel, length(r.invokes),
+                    join(unique(r.invokes), ", "))
+        end
+    end
+end
+
 if !@isdefined(SPEED_NO_AUTORUN) || !SPEED_NO_AUTORUN
+    invoke_table()
     results = run_all()
     kernel_table(D2Q9(), (512, 512))
     kernel_table(D3Q19(), (64, 64, 64))
-    pull_table(D2Q9(), (512, 512))
-    pull_table(D3Q19(), (64, 64, 64))
+    pull_table(D2Q9(), (512, 512); rounds = 7)
+    pull_table(D3Q19(), (64, 64, 64); rounds = 7)
+    for (lat, dims) in ((D2Q9(), (64, 64)), (D3Q19(), (24, 24, 24))), m in (:ref, :sel, :early)
+        println(nameof(typeof(lat)), " $m bit-identical: ", same_as_library(lat, dims, m))
+    end
+    for (lat, dims) in ((D2Q9(), (64, 64)), (D3Q19(), (16, 16, 16)))
+        base, force = make_case(:invariant, lat, dims), make_case(:force, lat, dims)
+        println(nameof(typeof(lat)), " flow kernel maxTotalThreadsPerThreadgroup: invariant ", flow_maxthreads(base),
+                ", force ", flow_maxthreads(force), ", ",
+                join(("$m " * string(flow_maxthreads(with_coupling(base, InvariantVariant{m}())))
+                      for m in (:sel, :early, :nop, :noread)), ", "))
+    end
 end
+
+# ## 6. 結果(2026-12-14、Apple M2、Julia 1.12.5、Metal 1.13.0、main cd6a106、Float32)
+#
+# 他の worker の計算が同じマシンで走っていた(1 分の loadavg 1.6〜2.7)。各寸法で 3 ケースを
+# 順序を入れ替えながら 7 ラウンド測った(各サンプル約 0.15 秒、コンパイルを含む最初の 20 ステップは
+# 計時しない)。同じ条件で 2 回通して測り、2 回の中央値の差は TwoPhase のケースで 2% 以内、BGK で 4% 以内だった。
+# 下の表は 2 回目(`include` で通したもの)。
+#
+# **1 ステップ全体の MLUPS(中央値 / 最良)**
+#
+# | 格子、寸法 | BGK(単相、基準) | `:invariant` | `:force` | `:invariant` / `:force` |
+# |---|---|---|---|---|
+# | D2Q9 128² | 1175 / 1180 | 262 / 262 | 278 / 278 | 0.94 |
+# | D2Q9 256² | 1652 / 1653 | 347 / 349 | 392 / 395 | 0.89 |
+# | D2Q9 512² | 1194 / 1241 | 322 / 323 | 354 / 356 | 0.91 |
+# | D2Q9 1024² | 1203 / 1232 | 328 / 330 | 370 / 373 | 0.89 |
+# | D3Q19 32³ | 694 / 695 | 80 / 80 | 112 / 113 | 0.71 |
+# | D3Q19 64³ | 565 / 570 | 91 / 91 | 131 / 132 | 0.69 |
+# | D3Q19 96³ | 567 / 578 | 93 / 94 | 132 / 132 | 0.71 |
+#
+# - 同じラウンドの BGK との比も、`:invariant` / `:force` の比と同じ傾向(例: D2Q9 512² で 0.270 / 0.297)。
+#   最良と中央値の差は TwoPhase のケースで 1% 前後(BGK で最大 4%)で、`:invariant` と `:force` の
+#   差は負荷によるものではない。
+# - **CUDA の D2Q9 512² の 5 倍の差(115 対 616)は Metal では再現しない**。D2Q9 では `:invariant` が
+#   6〜11% 遅いだけ。issue の表の Metal D2Q9 128²(`:invariant` 150、`:force` 97 で逆)も再現しない
+#   (262 / 278)。これも 1 回の計測の揺れとみられる。
+# - D3Q19 では `:invariant` が約 30% 遅い。issue の表の Metal D3Q19 32³(61 / 88 = 0.69)と同じ比で、
+#   これは再現する(CUDA の D3Q19 96³ では 267 / 265 で差が無かった)。
+#
+# **カーネルごとの時間(μs/回、中央値)**
+#
+# | 設定 | D2Q9 512²: φ の streaming / 流れ / φ の衝突 | D3Q19 64³: 同じ順 |
+# |---|---|---|
+# | `:invariant` | 121 / **419** / 266 | 261 / **1795** / 796 |
+# | `:invariant`、体積粘性なし | 116 / 412 / 263 | 254 / 1782 / 800 |
+# | `:sender` | 110 / 409 / 260 | 261 / 1789 / 796 |
+# | `:transport` | 121 / 393 / 259 | 262 / 1631 / 792 |
+# | `:force` | 118 / **347** / 258 | 257 / **899** / 797 |
+# | `:force` + 体積粘性 | 124 / 327 / 262 | 256 / 978 / 809 |
+#
+# 差はすべて流れのカーネルにある(phase field の 2 つのカーネルは同じ)。体積粘性(`ωb = 1`)の分は
+# 1〜2% で小さい。κ の形の違い(`:invariant`、`:sender`)も効かない。`:transport` は κ が q によらない
+# (`newton_inv` が 1 回)ので 6〜9% 速い。
+#
+# **流れのカーネルの変種(μs/回、中央値、7 ラウンド)**
+#
+# | 変種 | D2Q9 512² | D3Q19 64³ |
+# |---|---|---|
+# | ライブラリの `:invariant` | 418 | 1801 |
+# | ライブラリの `:force` | 347 | 910 |
+# | `:ref`(同じ式を定義し直したもの) | 418 | 1784 |
+# | `:sel`(`p[J]` を無条件に読んで選ぶ) | 370 | 1890 |
+# | `:early`(隣の圧力を最初にまとめて読む) | 369 | 1855 |
+# | `:phi`(上流の密度を `φ` から計算し直す) | 456 | 2980 |
+# | `:div`(κ を割り算で) | 443 | 3070 |
+# | `:nop`(隣の圧力を読まない、κ も消える) | 334 | 1033 |
+# | `:noread`(隣の圧力を読まない、κ は残る) | 331 | 1078 |
+# | `:nokappa`(κ を定数に) | 386 | 1631 |
+#
+# - **重いのは隣の圧力 `P_J` の読み出し**(D2Q9 で 9 個、D3Q19 で 19 個)。それを除いた `:noread` は
+#   `:force` と同じかそれより速い。D3Q19 では読み出しだけで流れのカーネルが約 1.7 倍になる。
+#   `:phi`(隣の `φ` を 19 個読み直す)が同じように大きく遅くなるのも、隣の値の読み出しが高いことと合う。
+# - `newton_inv` は 8〜9%(`:nokappa`)。割り算に替えると逆に遅い(`:div`)。
+# - 流れのカーネルのパイプラインの `maxTotalThreadsPerThreadgroup` は D2Q9 で `:invariant` 448、
+#   `:force` 832(`:nop`、`:noread` は 512)で、`:invariant` のほうがレジスタを多く使う。D3Q19 は
+#   どれも 384。
+# - `:sel`、`:early` は結果がビット単位で同じ(上の `same_as_library`)。D2Q9 では流れのカーネルが
+#   12% 速くなるが、D3Q19 では 3〜6% 遅くなる。1 ステップ全体では D2Q9 で約 6% で、CUDA でどうなるかも
+#   分からないので、ライブラリには入れない。
+# - Julia の最適化後の IR の `invoke` は、TwoPhase の 3 つのカーネルとも、`:invariant`、`:force`、
+#   D2Q9、D3Q19 のすべてで 0。
+#
+# **見立て**
+#
+# - Metal で見える `:invariant` の余分は、隣の圧力の読み出し(と `newton_inv`)で、`:invariant` の
+#   式そのものに要る分。D2Q9 512² で 1 ステップあたり約 70 μs。CUDA の 115 MLUPS と 616 MLUPS の差は
+#   1 ステップあたり約 1.85 ms(512² で 2.28 ms と 0.43 ms)で、これに比べて桁違いに小さい。
+# - CUDA の D2Q9 の 1 回の計測は、最初に測ったケースだったことから、コンパイルか GPU のクロック
+#   (起動直後の低いクロック)の影響と考えられる。D2Q9 で `:invariant` がレジスタを多く使う(上の
+#   maxTotalThreadsPerThreadgroup)ので、CUDA で占有率が大きく落ちる可能性もある。利用者に CUDA で、
+#   順序を入れ替えた繰り返しの計測、カーネルごとの時間、流れのカーネルのレジスタ数を測ってもらう。
+# - D3Q19 の Metal での 30% の差をさらに縮めるには、隣の値の読み出しを減らす必要がある(例えば `φ` と
+#   `P` を 1 つの配列に並べて 1 回で読む)。配列の持ち方を変える大きな変更なので、CUDA の結果を
+#   見てから判断する。

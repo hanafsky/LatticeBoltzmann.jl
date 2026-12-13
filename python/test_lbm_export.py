@@ -11,12 +11,12 @@
 # [tool.uv]
 # exclude-newer = "2026-12-12T00:00:00Z"
 # ///
-"""lbm_export.py の検査。
+"""Tests for lbm_export.py.
 
-    uv run python/test_lbm_export.py            # 全部
-    uv run python/test_lbm_export.py -k fixture # pytest の引数はそのまま渡る
+    uv run python/test_lbm_export.py            # everything
+    uv run python/test_lbm_export.py -k fixture # pytest arguments are passed through
 
-出力は一時ディレクトリに書き、リポジトリには何も残さない。
+Output is written to temporary directories; nothing is left in the repository.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ import struct
 import sys
 from pathlib import Path
 
-sys.dont_write_bytecode = True  # リポジトリに __pycache__ を残さない
+sys.dont_write_bytecode = True  # do not leave __pycache__ in the repository
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 sys.path.insert(0, str(HERE))
@@ -60,27 +60,27 @@ INLET_AREA = H * D
 WALL_AREA = 2 * L * D + 2 * (L * H - math.pi * R**2) + 2 * math.pi * R * D
 
 
-# --- lbm_export を使わない読み込みと検査 ------------------------------------
+# --- Reading and checking without lbm_export ---------------------------------
 
 
 def read_stl(path: Path) -> tuple[bytes, np.ndarray, np.ndarray]:
-    """バイナリ STL を struct だけで読む(lbm_export の読み込みとは独立)。"""
+    """Read a binary STL with struct only (independent of lbm_export's reader)."""
     data = path.read_bytes()
     header = data[:80]
     (n,) = struct.unpack_from("<I", data, 80)
-    assert len(data) == 84 + 50 * n, f"{path.name}: 大きさが 84 + 50 n でない"
+    assert len(data) == 84 + 50 * n, f"{path.name}: size is not 84 + 50 n"
     normals = np.empty((n, 3), dtype=np.float32)
     vertices = np.empty((n, 3, 3), dtype=np.float32)
     for i in range(n):
         values = struct.unpack_from("<12fH", data, 84 + 50 * i)
         normals[i] = values[0:3]
         vertices[i] = np.array(values[3:12]).reshape(3, 3)
-        assert values[12] == 0, "属性バイト数は 0"
+        assert values[12] == 0, "attribute byte count must be 0"
     return header, normals, vertices
 
 
 def read_all(directory: Path):
-    """geom.json と全領域の STL を読み、三角形を領域の順に連結する。"""
+    """Read geom.json and the STL of every region; concatenate the triangles in region order."""
     geom = json.loads((directory / "geom.json").read_text(encoding="utf-8"))
     normals, vertices, region = [], [], []
     for r, entry in enumerate(geom["regions"]):
@@ -93,7 +93,8 @@ def read_all(directory: Path):
 
 
 def edge_defects(tri_vertices: np.ndarray) -> tuple[int, int]:
-    """座標の厳密な一致で頂点を同一視し、(相手のいない有向辺, 重複した有向辺) を数える。"""
+    """Identify vertices by exactly equal coordinates and count
+    (unmatched directed edges, repeated directed edges)."""
     index: dict[bytes, int] = {}
     count: dict[tuple[int, int], int] = {}
     for tri in tri_vertices:
@@ -130,14 +131,14 @@ def assert_bbox(box) -> None:
 
 
 def assert_conforms(geom: dict, directory: Path) -> None:
-    """docs/geom_json.md の形式バージョン 1 のとおりであること。"""
+    """Check that the output follows format version 1 in docs/geom_json.md."""
     required = {
         "format", "format_version", "unit", "unit_to_m", "interior", "bbox",
         "volume", "area", "mesh", "tessellation", "regions",
     }
     optional = {"name", "generator"}
-    assert required <= set(geom), f"必須フィールドが無い: {required - set(geom)}"
-    assert set(geom) <= required | optional, f"仕様に無いフィールド: {set(geom) - required - optional}"
+    assert required <= set(geom), f"missing required fields: {required - set(geom)}"
+    assert set(geom) <= required | optional, f"fields not in the spec: {set(geom) - required - optional}"
 
     assert geom["format"] == "lbm-geom"
     assert geom["format_version"] == 1 and isinstance(geom["format_version"], int)
@@ -164,7 +165,7 @@ def assert_conforms(geom: dict, directory: Path) -> None:
     regions = geom["regions"]
     assert isinstance(regions, list) and regions
     names = [r["name"] for r in regions]
-    assert len({n.lower() for n in names}) == len(names), "領域名が重複"
+    assert len({n.lower() for n in names}) == len(names), "duplicate region names"
     for entry in regions:
         needed = {"name", "kind", "file", "n_faces", "n_triangles", "area", "bbox"}
         assert needed <= set(entry) <= needed | {"plane"}
@@ -182,12 +183,12 @@ def assert_conforms(geom: dict, directory: Path) -> None:
             assert math.isclose(math.hypot(*entry["plane"]["normal"]), 1.0, rel_tol=1e-12)
     assert sum(r["n_triangles"] for r in regions) == geom["mesh"]["n_triangles"]
     stl = sorted(p.name for p in directory.iterdir() if p.suffix == ".stl")
-    assert stl == sorted(r["file"] for r in regions), "geom.json に無い STL がある"
+    assert stl == sorted(r["file"] for r in regions), "there is an STL file not listed in geom.json"
     text = (directory / "geom.json").read_text(encoding="utf-8")
     assert ("/" + "Users/") not in text and "@" not in text
 
 
-# --- 例(チャネル内の円柱)の出力 --------------------------------------------
+# --- Output of the example (cylinder in a channel) ---------------------------
 
 
 @pytest.fixture(scope="module")
@@ -201,10 +202,11 @@ def test_combined_mesh_is_watertight(exported):
     directory, _ = exported
     geom, normals, vertices, _ = read_all(directory)
     assert edge_defects(vertices) == (0, 0)
-    assert signed_volume(vertices) > 0, "法線が外向きでない"
+    assert signed_volume(vertices) > 0, "normals do not point outwards"
     assert len(vertices) == geom["mesh"]["n_triangles"]
     assert len(np.unique(vertices.reshape(-1, 3), axis=0)) == geom["mesh"]["n_vertices"]
-    # 領域ごとの STL は単独では閉じていない(合わせてはじめて水密)
+    # The STL of a single region is not closed on its own (only all regions together are
+    # watertight)
     _, _, wall_only = read_stl(directory / "wall.stl")
     assert edge_defects(wall_only)[0] > 0
 
@@ -224,9 +226,11 @@ def test_volume_is_close_to_analytic(exported):
     volume = signed_volume(vertices)
     assert geom["volume"]["cad"] == pytest.approx(VOLUME, rel=1e-9)
     assert geom["volume"]["mesh"] == pytest.approx(volume, rel=1e-9)
-    # 円を内接多角形で近似するので、流体の体積は解析値より大きい。等分割なら差は
-    # 円柱の体積 × (1 - sin(θ)/θ)(θ は 1 辺の中心角)。フィクスチャの公差では
-    # 円周が 63 分割になり、差は円柱の体積の約 0.17 %、流体の体積の約 1.5e-5。
+    # The circle is approximated by an inscribed polygon, so the fluid volume is larger than
+    # the analytic value. With equal segments the excess is cylinder volume × (1 - sin(θ)/θ)
+    # (θ is the central angle of one segment). With the fixture's tolerance the circumference
+    # has 63 segments, and the excess is about 0.17 % of the cylinder volume, about 1.5e-5 of
+    # the fluid volume.
     assert volume > VOLUME
     assert volume == pytest.approx(VOLUME, rel=1e-4)
     points = np.unique(vertices.reshape(-1, 3), axis=0).astype(np.float64)
@@ -271,7 +275,7 @@ def test_region_areas_are_close_to_analytic(exported):
     assert inlet["bbox"] == {"min": [0.0, 0.0, 0.0], "max": [0.0, H, D]}
     assert outlet["bbox"] == {"min": [L, 0.0, 0.0], "max": [L, H, D]}
     assert geom["bbox"] == {"min": [0.0, 0.0, 0.0], "max": [L, H, D]}
-    # 流入面の三角形はすべて x = 0 にあり、法線は -x
+    # All inlet triangles lie at x = 0, with normal -x
     v_inlet = vertices[region == by_name["inlet"][0]]
     assert np.all(v_inlet[:, :, 0] == 0)
 
@@ -286,7 +290,7 @@ def test_geom_json_conforms_to_spec(exported):
     assert on_disk["tessellation"]["linear_tolerance"] == example.TOLERANCE
     assert on_disk["tessellation"]["angular_tolerance"] == example.ANGULAR_TOLERANCE
     assert on_disk["generator"]["build123d"] == "0.14.0"
-    # bbox の値は float32 にすると STL の頂点の最小・最大と厳密に一致する
+    # The bbox values, converted to float32, equal the min / max of the STL vertices exactly
     _, _, vertices, _ = read_all(directory)
     flat = vertices.reshape(-1, 3)
     assert np.array_equal(np.float32(on_disk["bbox"]["min"]), flat.min(axis=0))
@@ -302,7 +306,7 @@ def test_check_geometry_dir_agrees(exported):
 
 def test_export_is_deterministic_and_replaces_old_output(exported, tmp_path):
     directory, _ = exported
-    # 先に別の領域名で書いておき、その STL が残らないことも見る
+    # Write an output with another region name first, and check that its STL is removed
     export_geometry(Box(1, 1, 1), tmp_path, {"top": Region("outlet", where=on_plane(z=0.5))},
                     tolerance=0.01)
     assert (tmp_path / "top.stl").is_file()
@@ -314,11 +318,11 @@ def test_export_is_deterministic_and_replaces_old_output(exported, tmp_path):
         assert (tmp_path / name).read_bytes() == (directory / name).read_bytes(), name
 
 
-# --- リポジトリのフィクスチャ -----------------------------------------------
+# --- Fixture in the repository -----------------------------------------------
 
 
 def test_fixture_matches_example(exported):
-    """test/data/channel_cylinder が例の現在の出力と合っていること。"""
+    """test/data/channel_cylinder agrees with the current output of the example."""
     directory, geom = exported
     assert FIXTURE.is_dir(), "uv run python/examples/channel_cylinder.py test/data/channel_cylinder"
     files = sorted(p.name for p in FIXTURE.iterdir())
@@ -327,7 +331,8 @@ def test_fixture_matches_example(exported):
     fixture = json.loads((FIXTURE / "geom.json").read_text(encoding="utf-8"))
     assert_conforms(fixture, FIXTURE)
     check_geometry_dir(FIXTURE)
-    # OCCT の浮動小数点の結果が環境で変わりうるので、バイト列ではなく数値で比べる
+    # OCCT's floating-point results can differ between environments, so compare numbers,
+    # not bytes
     assert fixture["mesh"] == geom["mesh"]
     assert [r["n_triangles"] for r in fixture["regions"]] == [
         r["n_triangles"] for r in geom["regions"]
@@ -338,7 +343,7 @@ def test_fixture_matches_example(exported):
         assert np.allclose(a, b, rtol=0, atol=1e-6), name
 
 
-# --- 領域の指定 --------------------------------------------------------------
+# --- Region specification ----------------------------------------------------
 
 
 def test_selection_forms_are_equivalent(tmp_path):
@@ -366,14 +371,15 @@ def test_unselected_faces_go_to_default_wall(tmp_path):
     box = Box(1, 1, 1)
     geom = export_geometry(box, tmp_path / "a", tolerance=0.01)
     assert [(r["name"], r["kind"], r["n_faces"]) for r in geom["regions"]] == [("wall", "wall", 6)]
-    # 名前と種別は別。wall を名前つきで分けても、残りは既定の領域に入る
+    # Name and kind are separate. Even if part of the wall gets its own name, the remaining
+    # faces go to the default region
     geom = export_geometry(
         box, tmp_path / "b", {"floor": Region("wall", where=on_plane(z=-0.5))}, tolerance=0.01
     )
     assert [(r["name"], r["kind"], r["n_faces"]) for r in geom["regions"]] == [
         ("floor", "wall", 1), ("wall", "wall", 5),
     ]
-    # 全部の面が選ばれたら既定の領域は出力しない
+    # If every face is selected, the default region is not written
     geom = export_geometry(
         box, tmp_path / "c", {"all": Region("wall", where=lambda face: True)}, tolerance=0.01
     )
@@ -387,38 +393,39 @@ def test_overlapping_regions_are_an_error(tmp_path):
         "inlet": Region("inlet", where=on_plane(x=-0.5)),
         "outlet": Region("outlet", select=lambda faces: faces.filter_by(Axis.X)),
     }
-    with pytest.raises(RegionError, match="両方に選ばれた"):
+    with pytest.raises(RegionError, match="selected by both region"):
         export_geometry(box, tmp_path, regions, tolerance=0.01)
-    assert not list(tmp_path.iterdir()), "エラーのときは何も書かない"
+    assert not list(tmp_path.iterdir()), "nothing is written on error"
 
 
 def test_invalid_region_specifications(tmp_path):
     box = Box(1, 1, 1)
-    with pytest.raises(RegionError, match="1 枚も選ばれなかった"):
+    with pytest.raises(RegionError, match="no face was selected"):
         export_geometry(box, tmp_path, {"inlet": Region("inlet", where=on_plane(x=9))},
                         tolerance=0.01)
-    with pytest.raises(RegionError, match="形状に無い面"):
+    with pytest.raises(RegionError, match="face that is not in the exported shape"):
         export_geometry(box, tmp_path, {"inlet": Region("inlet", select=Box(2, 2, 2).faces()[0])},
                         tolerance=0.01)
-    with pytest.raises(RegionError, match="領域名"):
+    with pytest.raises(RegionError, match="invalid region name"):
         export_geometry(box, tmp_path, {"in/let": Region("inlet", where=on_plane(x=-0.5))},
                         tolerance=0.01)
-    with pytest.raises(RegionError, match="重複"):
+    with pytest.raises(RegionError, match="region names are duplicated"):
         export_geometry(
             box, tmp_path,
             {"Inlet": Region("inlet", where=on_plane(x=-0.5)),
              "inlet": Region("inlet", where=on_plane(x=0.5))},
             tolerance=0.01,
         )
-    with pytest.raises(RegionError, match="種別"):
+    with pytest.raises(RegionError, match="unknown region kind"):
         Region("symmetry", where=on_plane(x=0))
     with pytest.raises(RegionError):
         Region("inlet")
-    # 既定の領域と同じ名前を wall 以外の種別で使い、面が残るとエラー
-    with pytest.raises(RegionError, match="wall でない"):
+    # Using the default region's name with a kind other than wall is an error when faces
+    # are left over
+    with pytest.raises(RegionError, match="is not of kind wall"):
         export_geometry(box, tmp_path, {"wall": Region("inlet", where=on_plane(x=-0.5))},
                         tolerance=0.01)
-    with pytest.raises(ExportError, match="単位"):
+    with pytest.raises(ExportError, match="unknown unit"):
         export_geometry(box, tmp_path, tolerance=0.01, unit="parsec")
     with pytest.raises(ExportError, match="interior"):
         export_geometry(box, tmp_path, tolerance=0.01, interior="gas")
@@ -427,32 +434,32 @@ def test_invalid_region_specifications(tmp_path):
     assert not list(tmp_path.iterdir())
 
 
-# --- 水密でない入力 ----------------------------------------------------------
+# --- Input that is not watertight --------------------------------------------
 
 
 def test_open_shell_is_rejected(tmp_path):
     faces = Box(1, 1, 1).faces()
-    open_shell = Shell(faces[:-1])  # 1 面欠けた箱
-    with pytest.raises(NotWatertightError, match="相手のいない有向辺 4 本"):
+    open_shell = Shell(faces[:-1])  # box with one face missing
+    with pytest.raises(NotWatertightError, match="unmatched directed edges: 4,"):
         export_geometry(open_shell, tmp_path, tolerance=0.01)
-    assert not list(tmp_path.iterdir()), "エラーのときは何も書かない"
+    assert not list(tmp_path.iterdir()), "nothing is written on error"
 
 
 def test_check_watertight_on_raw_meshes():
-    # 四面体(外向き)
+    # Tetrahedron (outward)
     vertices = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], dtype=float)
     triangles = np.array([[0, 2, 1], [0, 1, 3], [1, 2, 3], [0, 3, 2]])
     assert check_watertight(vertices, triangles) == pytest.approx(1 / 6)
-    with pytest.raises(NotWatertightError, match="相手のいない有向辺 3 本"):
-        check_watertight(vertices, triangles[:-1])  # 穴
+    with pytest.raises(NotWatertightError, match="unmatched directed edges: 3,"):
+        check_watertight(vertices, triangles[:-1])  # hole
     flipped = triangles.copy()
     flipped[0] = flipped[0, ::-1]
-    with pytest.raises(NotWatertightError, match="重複した有向辺"):
-        check_watertight(vertices, flipped)  # 1 枚だけ裏返し
-    with pytest.raises(NotWatertightError, match="体積が正でない"):
-        check_watertight(vertices, triangles[:, ::-1])  # 全部裏返し(法線が内向き)
-    with pytest.raises(NotWatertightError, match="重複した有向辺"):
-        check_watertight(vertices, np.concatenate([triangles, triangles[:1]]))  # 二重の三角形
+    with pytest.raises(NotWatertightError, match="repeated directed edges"):
+        check_watertight(vertices, flipped)  # only one triangle flipped
+    with pytest.raises(NotWatertightError, match="volume of the mesh is not positive"):
+        check_watertight(vertices, triangles[:, ::-1])  # all flipped (normals point inwards)
+    with pytest.raises(NotWatertightError, match="repeated directed edges"):
+        check_watertight(vertices, np.concatenate([triangles, triangles[:1]]))  # duplicated triangle
 
 
 def test_check_geometry_dir_detects_damage(exported, tmp_path):
@@ -469,7 +476,7 @@ def test_check_geometry_dir_detects_damage(exported, tmp_path):
         check_geometry_dir(damaged)
 
 
-# --- 障害物(内側が固体)と曲面 ----------------------------------------------
+# --- Obstacle (solid inside) and curved surfaces -----------------------------
 
 
 def test_obstacle_sphere(tmp_path):
@@ -486,12 +493,12 @@ def test_obstacle_sphere(tmp_path):
     exact = 4 / 3 * math.pi * radius**3
     assert geom["volume"]["cad"] == pytest.approx(exact, rel=1e-9)
     assert signed_volume(vertices) == pytest.approx(exact, rel=5e-3)
-    assert signed_volume(vertices) < exact  # 内接多面体
+    assert signed_volume(vertices) < exact  # inscribed polyhedron
     assert geom["area"]["mesh"] == pytest.approx(4 * math.pi * radius**2, rel=5e-3)
-    # 法線は球の外向き(固体から流体へ)
+    # Normals point out of the sphere (from solid to fluid)
     centroid = vertices.astype(np.float64).mean(axis=1)
     assert np.all(np.einsum("ij,ij->i", centroid, normals) > 0)
-    # 頂点は公差の範囲で球面上にある
+    # Vertices lie on the sphere within the tolerance
     distance = np.linalg.norm(vertices.reshape(-1, 3).astype(np.float64), axis=1)
     assert np.all(np.abs(distance - radius) < 1e-5)
 
@@ -503,7 +510,7 @@ def test_two_disjoint_solids(tmp_path):
     assert geom["regions"][0]["n_faces"] == 12
 
 
-# --- CLI と依存の固定 --------------------------------------------------------
+# --- CLI and pinned dependencies ---------------------------------------------
 
 
 def test_cli_export_and_check(tmp_path, capsys):
@@ -526,23 +533,23 @@ def test_cli_export_and_check(tmp_path, capsys):
     assert geom["volume"]["mesh"] == pytest.approx(40.0, rel=1e-6)
     assert lbm_export.main(["check", str(out)]) == 0
     assert "OK" in capsys.readouterr().out
-    # 同じ面を 2 つの領域に選ぶとエラーで終了する
+    # Selecting the same face for two regions exits with an error
     code = lbm_export.main([
         "export", str(step), str(tmp_path / "bad"), "--tolerance", "0.05",
         "--region", "inlet=xmin", "--region", "outlet=xmin",
     ])
     assert code == 1
-    assert "両方に選ばれた" in capsys.readouterr().err
+    assert "selected by both region" in capsys.readouterr().err
     assert not (tmp_path / "bad").exists()
 
 
 def test_inline_dependencies_are_pinned_identically():
-    """3 つのスクリプトの PEP 723 ブロックが同じ版を固定していること。"""
+    """The PEP 723 blocks of the three scripts pin the same versions."""
 
     def block(path: Path) -> list[str]:
         text = path.read_text(encoding="utf-8")
         match = re.match(r"# /// script\n(.*?)\n# ///\n", text, re.S)
-        assert match, f"{path.name}: 先頭に PEP 723 のブロックが無い"
+        assert match, f"{path.name}: no PEP 723 block at the top"
         return [line for line in match.group(1).splitlines() if "pytest" not in line]
 
     reference = block(HERE / "lbm_export.py")

@@ -452,9 +452,12 @@ end
 
 # ## 6. CPU と GPU の圧力の差
 #
-# GPU のテスト(test/gpu/runtests.jl)は、密度比 1000 の動く滴を CPU と GPU の単精度で 300 ステップ進め、
-# 圧力の差を最大の圧力の 0.1% で比べる。κ を GPU の速い割り算(`div_fast`)で求めていた途中の実装では、
+# GPU のテスト(test/gpu/runtests.jl)は当初、密度比 1000 の動く滴を CPU と GPU の単精度で 300 ステップ進め、
+# 圧力の差を最大の圧力の 0.1% で比べていた。κ を GPU の速い割り算(`div_fast`)で求めていた途中の実装では、
 # この差が 0.5% になった。原因を切り分ける。比べるのは CPU 倍精度、CPU 単精度、Metal 単精度。
+#
+# (今の GPU のテストは、この節の結果に基づき、CPU 倍精度を基準にした CPU 単精度と GPU 単精度の誤差を比べる。
+# GPU の誤差が CPU 単精度の誤差の 3 倍以内で、固定の上限つき。Metal ではビット単位の一致も確かめる)
 
 function gpu_drop(T, backend; n, kwargs...)
     tp = TwoPhase(D2Q9(), (28, 34); density = (1000, 1), viscosity = (0.05, 0.1), surface_tension = 2e-3,

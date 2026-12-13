@@ -12,7 +12,7 @@
 # 5. 評価: 相関が 0.95 を切る時刻をベースライン(`Cumulant` の定数の緩和率)と比べる
 # 6. GPU(Metal)で動くか
 #
-# **再生成**: `include("scripts/38_learned_closure.jl")`(`scripts` 環境)。参照データは `scripts/36` が作る
+# **再生成**: `include("scripts/39_learned_closure.jl")`(`scripts` 環境)。参照データは `scripts/36` が作る
 # `data/kolmogorov/`(または環境変数 `LBM_REFERENCE_DIR` の場所)の `train`、`val`、`test` を使う。学習の結果は
 # 出力先の `cache/` に置き、2回目からは読み直す(学習を変えたら `cache/learned_*.jls` を消す)。
 # 学習 1 回(120 反復)は CPU で約 1 分、学習率を変えた 8 回と評価を合わせて約 10 分(CPU 4 スレッドで計った目安)。
@@ -445,12 +445,12 @@ let n = minimum(length(evaluation[("test", k, name, k0)].corr) for k in eachinde
     series = [(name, collect(t),
                [sum(evaluation[("test", k, name, k0)].corr[i] for k in eachindex(TEST), k0 in EVAL_STARTS) / (2length(EVAL_STARTS))
                 for i in 1:n], Ref36.COLORS[j]) for (j, (name, _)) in enumerate(OPERATORS)]
-    Ref36.write_lines_svg(Ref36.figure_path("38_correlation.svg"), series; xlabel = "t(物理時間)",
+    Ref36.write_lines_svg(Ref36.figure_path("39_correlation.svg"), series; xlabel = "t(物理時間)",
                           ylabel = "渦度の相関(試験用 6 組の平均)", ylim = (0.5, 1.0), hline = 0.95)
 end
 nothing #hide
 
-# ![渦度の相関](figures/38_correlation.svg)
+# ![渦度の相関](figures/39_correlation.svg)
 #
 # **結果のまとめ**(上の出力):
 #

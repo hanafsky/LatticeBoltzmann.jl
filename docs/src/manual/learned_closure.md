@@ -74,12 +74,12 @@ The adjoint supports what the forced Kolmogorov flow of the reference data
 The training loop itself (model definition, optimizer, sampling of the training data) is not
 part of the package. A complete example, with the reference data of issue #54, the choice of
 the input scales, a finite-difference check of the gradient, the training and the evaluation
-against the constant-rate `Cumulant`, is `scripts/38_learned_closure.jl` (notebook
-`notebooks/38_learned_closure.md`).
+against the constant-rate `Cumulant`, is `scripts/39_learned_closure.jl` (notebook
+`notebooks/39_learned_closure.md`).
 
 ## Results on the forced Kolmogorov flow
 
-A small experiment (`scripts/38_learned_closure.jl`): a 4-8-8-2 network (130 weights), the
+A small experiment (`scripts/39_learned_closure.jl`): a 4-8-8-2 network (130 weights), the
 64² coarse-grained data of issue #54, rollouts of 32 and then 64 coarse steps, 120 Adam updates
 of 4 samples each (about one minute on the CPU per training run). The score is the time at
 which the vorticity correlation with the coarse-grained reference drops below 0.95, on two test

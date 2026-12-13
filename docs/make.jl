@@ -24,6 +24,7 @@ makedocs(;
             "MPI" => "manual/mpi.md",
             "Two-phase flow" => "manual/twophase.md",
             "Adjoint and optimization" => "manual/adjoint_optimization.md",
+            "Physical units" => "manual/units.md",
         ],
         "API reference" => "api.md",
         # Kept on its own page: together with the API reference it went over the

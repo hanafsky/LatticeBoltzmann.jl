@@ -819,8 +819,8 @@ BrinkmanDissipation(; region = nothing) = BrinkmanDissipation(region)
 The `direction` component of the force exerted by the fluid on a porous body, `Σ α ρ u_d` (the sum of
 the reactions to the drag `-α ρ u`). The drag on a body represented as a porous medium (`brinkman`),
 the counterpart of the momentum exchange ([`wall_force`](@ref)) for a body with sharp walls. `region`
-is as in [`KineticEnergy`](@ref) (selecting only the surroundings of a body gives the force on that
-body). Zero in simulations without porosity.
+is as in [`KineticEnergy`](@ref) (selecting a region that contains the porous nodes of one body and of no
+other body gives the force on that body). Zero in simulations without porosity.
 """
 struct BrinkmanForce{R} <: AbstractObjective
     direction::Int
@@ -1649,7 +1649,7 @@ The return value is a `NamedTuple`:
   a uniform increment added to every node
 - `force_field`: the gradient when the body force is varied per node (`(dims..., D)`). The explicit
   dependence of the objective on the body force (the `F/2` in the definition of the velocity) is not included
-- `relaxation`: the gradient with respect to the relaxation rates (in the order of [`relaxation_rates`](@ref); for `Smagorinsky` the last entry is the model constant `C`)
+- `relaxation`: the gradient with respect to the relaxation rates (in the order of [`relaxation_rates`](@ref); for `Smagorinsky` the last entry is the gradient with respect to the model constant `C`)
 - `relaxation_field`: the gradient when the relaxation rates are varied per node (`(dims..., number of relaxation rates)`)
 - `viscosity`: the gradient with respect to the kinematic viscosity `ν` ([`viscosity_gradient`](@ref)). The gradient with respect
   to the `TRT` `Λ` is obtained from `relaxation` with [`magic_parameter_gradient`](@ref), and that with respect to the

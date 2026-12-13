@@ -52,8 +52,11 @@ against an observed velocity field `target` (same shape as `velocity(sim)`). Can
 `VelocityMisfit(targets, times)` (`targets[k]` is the velocity field after `times[k]` steps. Cannot be combined with `time = :mean`,
 and cannot be used with `objective_value` or `steady_adjoint`)).
 
-Main fields of the return value (NamedTuple): `value`, `force` (uniform force), `viscosity` (`ν`. TRT keeps `Λ` fixed,
-`Smagorinsky` keeps `C` fixed), `relaxation` (in the order of `relaxation_rates(op)`. For `Smagorinsky` the last entry is `C`), `force_field` and `relaxation_field` (per node),
+Main fields of the return value (NamedTuple): `value`, `force` (uniform force; with a per-node force, a uniform increment added
+to every node), `viscosity` (`ν`. TRT keeps `Λ` fixed,
+`Smagorinsky` keeps `C` fixed), `relaxation` (in the order of `relaxation_rates(op)`. For `Smagorinsky` the last entry is the
+gradient with respect to `C`), `force_field` and `relaxation_field` (per node; `force_field` leaves out the explicit
+dependence of the objective on the force),
 `brinkman_field` (gradient with respect to the per-node inverse permeability. Length 0 in a simulation without `brinkman`),
 `initial` (`adjoint_gradient` only). `steady_adjoint` also returns `adjoint` (the adjoint variable λ), `converged`, `iterations`,
 `residual` and `forward_residual` (distance from the steady state. A guide to the gradient error).

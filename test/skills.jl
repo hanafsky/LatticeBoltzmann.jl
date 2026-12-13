@@ -426,7 +426,7 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
             "Multi-time `VelocityMisfit" => function ()
                 sim = adjoint_sim(; solid = wall)
                 obj = VelocityMisfit([zeros(16, 8, 2), zeros(16, 8, 2)], [1, 2])
-                @test_throws r"time" adjoint_gradient(sim, obj, 2; time = :mean)
+                @test_throws r"holds its own times; do not give time \(:mean\)" adjoint_gradient(sim, obj, 2; time = :mean)
                 @test_throws r"only available with adjoint_gradient and forward_objective" steady_adjoint(sim, obj)
                 @test_throws r"only available with adjoint_gradient and forward_objective" objective_value(sim, obj)
                 @test isfinite(adjoint_gradient(sim, obj, 2; checkpoints = :auto).value)

@@ -80,7 +80,7 @@ the nodes where `active` (a `Bool` array) is true (the design domain):
 
 The sum is over the `active` nodes `j`; near walls it is normalized by the nodes within reach only.
 Values at nodes that are not `active` are returned unchanged. `periodic` says whether the domain edges
-are joined periodically (a `Bool`, or a tuple per axis).
+are joined periodically (a `Bool`, or a tuple with one `Bool` per axis).
 
 Apply it with [`filter_density`](@ref) and pull sensitivities back with [`filter_density_transpose`](@ref).
 """
@@ -432,8 +432,8 @@ end
     mma_update!(opt, x, df0, g, dg; lower = 0, upper = 1) -> λ
 
 Perform one MMA update, overwriting `x`. `df0` is the gradient of the objective, `g` the value of the
-constraint (`g ≤ 0` is feasible) and `dg` the gradient of the constraint (all of the same shape as
-`x`). `lower` and `upper` are the variable range. Returns the dual variable of the constraint.
+constraint (`g ≤ 0` is feasible) and `dg` the gradient of the constraint (`df0` and `dg` have the same
+shape as `x`). `lower` and `upper` are the variable range. Returns the dual variable of the constraint.
 
 The objective and the constraint are replaced by convex approximations using per-variable asymptotes
 `L_j < x_j < U_j`,
@@ -580,7 +580,7 @@ One iteration is:
 3. Compute the sensitivity with respect to the inverse permeability with the steady adjoint
    ([`steady_adjoint`](@ref); keywords `adjoint`; starting from the adjoint variable of the previous
    iteration), and convert it into the sensitivity with respect to `γ` with [`design_gradient`](@ref)
-4. Update `γ` with MMA ([`mma_update!`](@ref); the gradient of the objective is divided by its maximum in the first iteration)
+4. Update `γ` with MMA ([`mma_update!`](@ref); in every iteration the gradient of the objective is divided by the largest absolute value it had in the first iteration)
 
 With loose tolerances for `steady` and `adjoint` the sensitivity is approximate (as the iterations
 proceed, both the flow field and the adjoint change only a little from the previous iteration).

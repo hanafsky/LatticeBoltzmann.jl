@@ -15,7 +15,7 @@
 # The distributions are stored minus `w_q φ₀` (the same idea as `h_q = f_q - w_q` of the flow), so that
 # small variations around the reference `φ₀` (`reference`) do not lose digits in single precision.
 #
-# Boundary conditions (fixed value, given flux, inflow and outflow) are held per link in arrays the field
+# Boundary conditions (fixed value, given flux, inflow and outflow) are held per node in arrays the field
 # owns (`ScalarBoundaries`); they never touch the solid flags, which a field built from a `Simulation`
 # shares with it. The source term (`UniformSource`, `NodeSource`) enters the collision in the second-order
 # form derived below `scalar_source_term`. Without boundary conditions and source the field is advanced by
@@ -23,38 +23,52 @@
 
 # ---- boundary conditions (issue #102) ----
 
-# The kind of a link: how the distribution entering node `I` along direction `q` is obtained.
-# - `LINK_PLAIN`: streamed from the upstream node, or halfway bounce-back if that node is solid (zero flux)
-# - `LINK_VALUE`: anti-bounce-back, `g_q = -g*_q̄ + 2 w_q φ_b`, which fixes `φ = φ_b` on the plane halfway
-#   between `I` and the upstream node
-# - `LINK_FLUX`: bounce-back plus a given amount, `g_q = g*_q̄ + 2 w_q j / c_s²`, which lets the flux `j` in
-# - `LINK_OUTFLOW`: zero gradient along the normal, `g_q = g*_q(I - t_q)`, where `t_q` is `c_q` without its
-#   component along the normal (the node itself for axial links, the neighbour on the outflow plane for
-#   diagonal ones; the node itself if that neighbour is solid). The normal axis is kept in the upper bits
-#   of the kind (`kind >> 2`).
-# `value[I, q]` holds the added amount (`2 w_q (φ_b - φ₀)` or `2 w_q j / c_s²`), precomputed in Float64.
-const LINK_PLAIN = 0x00
-const LINK_VALUE = 0x01
-const LINK_FLUX = 0x02
-const LINK_OUTFLOW = 0x03
-@inline link_kind(k::UInt8) = k & 0x03
-@inline link_axis(k::UInt8) = Int(k >> 2)
-
-# Where the outflow link `q` of node `I` copies from: the node `I - t_q` on the outflow plane, or `I` itself
-# if that node is solid
-@inline function outflow_source(flags, c::SVector{D,Int}, axis::Int, I::CartesianIndex{D}) where {D}
-    t = SVector{D,Int}(ntuple(d -> ifelse(d == axis, 0, c[d]), Val(D)))
-    K = upstream(I, t, size(flags))
-    return ifelse(@inbounds(flags[K]) != SOLID, K, I)
+# The boundary conditions are kept per node, in two arrays the field owns: a kind (`UInt8`) and a value
+# (precision `T`). Solid nodes carry the condition of the wall between them and their fluid neighbours,
+# open nodes (inflow, outflow) carry their own; each link entering a fluid node `I` along direction `q`
+# takes the condition of its upstream solid node, or of `I` itself if `I` is open and the link comes from
+# outside. This holds as little as the uniform case needs (the stencil reads of a pull), and walls of
+# different kinds may meet at corners.
+#
+# - `BC_NONE`: plain streaming, or halfway bounce-back from a solid node (zero flux)
+# - `BC_VALUE` (solid): anti-bounce-back, `g_q = -g*_q̄ + 2 w_q φ_w`, which fixes `φ = φ_w` on the wall
+#   halfway between the solid node and the fluid node. The value holds `φ_w - φ₀`
+# - `BC_FLUX` (solid): bounce-back plus `2 w_q j / c_s²`, which lets the flux `j` into the fluid. The value
+#   holds `j`
+# - `BC_INFLOW` (open): anti-bounce-back with the inflow value for the links from outside. The value holds
+#   `φ_in - φ₀`
+# - `BC_OUTFLOW` (open): the links from outside copy the node's own distribution of the same direction,
+#   `g_q = g*_q(I)` (zero gradient)
+# Open nodes keep their inward normal, an axis `a` and a sign, in the upper bits of the kind (bits 3-4: `a`,
+# bit 5: set for the negative direction). A link `q` comes from outside if `c_q[a]` has the sign of the
+# normal; testing that with selects over the compile-time velocities keeps the kernel free of branches and of
+# indexing by a value read from memory (which stopped the vectorization of the node loop on the CPU).
+const BC_NONE = 0x00
+const BC_VALUE = 0x01
+const BC_FLUX = 0x02
+const BC_INFLOW = 0x03
+const BC_OUTFLOW = 0x04
+@inline bc_code(t::UInt8) = t & 0x07
+@inline bc_axis(t::UInt8) = Int((t >> 3) & 0x03)
+@inline bc_sign(t::UInt8) = ifelse(t & 0x20 != 0, -1, 1)
+# The kind of an open node with inward normal `n` (an axial lattice velocity)
+@inline function bc_open(code::UInt8, n::SVector{D,Int}) where {D}
+    a = findfirst(!iszero, n)
+    return code | UInt8(a << 3) | ifelse(n[a] < 0, 0x20, 0x00)
+end
+# The component of `c` along the normal of an open node of kind `t` (zero for other nodes, whose axis is 0)
+@inline function bc_inward(c::SVector{D,Int}, t::UInt8) where {D}
+    a = bc_axis(t)
+    return bc_sign(t) * sum(ntuple(d -> ifelse(d == a, c[d], 0), Val(D)))
 end
 
 """
     ScalarBoundaries(kind, value)
 
-Per-link boundary conditions of a [`ScalarField`](@ref), on the device. `kind[I, q]` is the kind of the
-link entering node `I` along direction `q` and `value[I, q]` the amount it adds (both of shape
-`(dims..., Q)`). Built from the `wall_value`, `wall_flux`, `inflow` and `outflow` keywords of
-`ScalarField`; not meant to be built by hand.
+Boundary conditions of a [`ScalarField`](@ref) on the device: per node, the kind of condition
+(`BC_NONE`, `BC_VALUE`, `BC_FLUX` on solid nodes, `BC_INFLOW`, `BC_OUTFLOW` with the inward normal on
+open nodes, see `bc_open`) and its value, both of the shape of the lattice. Built from the `wall_value`, `wall_flux`,
+`inflow` and `outflow` keywords of `ScalarField`; not meant to be built by hand.
 """
 struct ScalarBoundaries{AK<:AbstractArray{UInt8},AV<:AbstractArray}
     kind::AK
@@ -63,7 +77,7 @@ end
 
 Adapt.adapt_structure(to, b::ScalarBoundaries) = ScalarBoundaries(Adapt.adapt(to, b.kind), Adapt.adapt(to, b.value))
 
-# The boundary conditions as given, per node, on the host (NaN: none). Kept to rebuild the link arrays when
+# The boundary conditions as given, per node, on the host (NaN: none). Kept to rebuild the boundary arrays when
 # one kind is changed with `set_wall_value!`, `set_wall_flux!` or `set_inflow!`.
 struct ScalarBoundarySpec{D}
     wall_value::Array{Float64,D}   # solid nodes
@@ -161,8 +175,8 @@ conserved.
   exactly one axial neighbour that is a plain fluid node (its direction is the inward normal), and the
   node outside must not be a plain fluid node. On an inflow node the distributions entering from outside
   are given by anti-bounce-back with the inflow value, which fixes `φ` on the plane half a spacing
-  outside the inflow nodes. On an outflow node they are copied from the same direction of the node itself,
-  or for diagonal links of the neighbour on the outflow plane (zero gradient along the normal).
+  outside the inflow nodes. On an outflow node they are copied from the same direction of the node itself
+  (zero gradient).
   Give both ends of a cut, or the check above fails.
 
 Give at least one of these keywords (a function returning `nothing` everywhere is enough) to change the
@@ -374,34 +388,24 @@ function _open_normals(lattice::AbstractLattice{D,Q}, flags::Array{UInt8,D}, fin
     return normal
 end
 
-# The per-link arrays (kind, value) from the spec. Links entering an open node from outside (c·n > 0) take
-# the inflow or outflow rule, links from a solid node take the wall rule of that node.
-function _boundary_links(::Type{T}, lattice::AbstractLattice{D,Q}, flags::Array{UInt8,D},
-                         spec::ScalarBoundarySpec{D}, reference) where {T,D,Q}
-    c, w = velocities(lattice), weights(lattice, Float64)
-    k = inv_cs2(lattice, Float64)
+# The node arrays (kind, value) from the spec, in the precision `T`. Values are deviations from `φ₀` taken
+# in Float64 before rounding (fluxes are not).
+function _boundary_nodes(::Type{T}, lattice::AbstractLattice{D}, flags::Array{UInt8,D},
+                         spec::ScalarBoundarySpec{D}, reference) where {T,D}
+    c = velocities(lattice)
     sz = size(flags)
     φ₀ = Float64(reference)
-    kind = fill(LINK_PLAIN, sz..., Q)
-    value = zeros(T, sz..., Q)
+    kind = fill(BC_NONE, sz)
+    value = zeros(T, sz)
     for I in CartesianIndices(flags)
-        flags[I] == SOLID && continue
-        n = spec.normal[I]
-        for q in 2:Q
-            J = upstream(I, c[q], sz)
-            if n != 0 && sdot(c[q], c[n]) > 0
-                if spec.outflow[I]
-                    kind[I, q] = LINK_OUTFLOW | UInt8(findfirst(!iszero, c[n]) << 2)
-                else
-                    kind[I, q], value[I, q] = LINK_VALUE, T(2 * w[q] * (spec.inflow[I] - φ₀))
-                end
-            elseif flags[J] == SOLID
-                if !isnan(spec.wall_value[J])
-                    kind[I, q], value[I, q] = LINK_VALUE, T(2 * w[q] * (spec.wall_value[J] - φ₀))
-                elseif !isnan(spec.wall_flux[J])
-                    kind[I, q], value[I, q] = LINK_FLUX, T(2 * w[q] * k * spec.wall_flux[J])
-                end
-            end
+        if !isnan(spec.wall_value[I])
+            kind[I], value[I] = BC_VALUE, T(spec.wall_value[I] - φ₀)
+        elseif !isnan(spec.wall_flux[I])
+            kind[I], value[I] = BC_FLUX, T(spec.wall_flux[I])
+        elseif !isnan(spec.inflow[I])
+            kind[I], value[I] = bc_open(BC_INFLOW, c[spec.normal[I]]), T(spec.inflow[I] - φ₀)
+        elseif spec.outflow[I]
+            kind[I] = bc_open(BC_OUTFLOW, c[spec.normal[I]])
         end
     end
     all(isfinite, value) || throw(ArgumentError("the boundary values are not finite in precision $T"))
@@ -503,7 +507,7 @@ function _scalarfield(lattice::L, ωs::T, ωa::T, reference::T, backend::B, gh::
     boundary = if spec === nothing
         nothing
     else
-        kind, value = _boundary_links(T, lattice, flagsh, spec, reference)
+        kind, value = _boundary_nodes(T, lattice, flagsh, spec, reference)
         ScalarBoundaries(_to_device(backend, kind), _to_device(backend, value))
     end
     source, last_source = _source_to_device(backend, srch), _source_to_device(backend, srch)
@@ -621,28 +625,33 @@ end
     scalar_pull(g, flags, boundary, lattice, I)
 
 The distributions entering node `I`. Without boundary conditions (`nothing`) this is [`pull`](@ref)
-(halfway bounce-back at solid nodes). With [`ScalarBoundaries`](@ref) each link follows its kind
-(`LINK_PLAIN`, `LINK_VALUE`, `LINK_FLUX`, `LINK_OUTFLOW`). All reads are unconditional and the choice is
-made with `ifelse` (no branch).
+(halfway bounce-back at solid nodes). With [`ScalarBoundaries`](@ref) a link from outside an open node
+follows the condition of that node, and a link from a solid node the condition of the solid node. All
+reads are unconditional and the choice is made with `ifelse` (no branch).
 """
 @inline scalar_pull(g, flags, ::Nothing, lat, I) = pull(g, flags, lat, I)
 
-@inline function scalar_pull(g, flags, bc::ScalarBoundaries, lat::AbstractLattice{D,Q},
-                             I::CartesianIndex{D}) where {D,Q}
+@inline function scalar_pull(g::AbstractArray{T}, flags, bc::ScalarBoundaries, lat::AbstractLattice{D,Q},
+                             I::CartesianIndex{D}) where {T,D,Q}
     c = velocities(lat)
+    w = weights(lat, T)
+    k = inv_cs2(lat, T)
     sz = size(flags)
+    tI = @inbounds bc.kind[I]
+    codeI = bc_code(tI)
+    vI = @inbounds bc.value[I]
     return ntuple(Val(Q)) do q
         @inline
         J = upstream(I, c[q], sz)
         @inbounds begin
-            kb = bc.kind[I, q]
-            k = link_kind(kb)
-            b = bc.value[I, q]
             back = g[I, opposite(q)]
+            codeJ = bc_code(bc.kind[J])
+            vJ = bc.value[J]
             plain = ifelse(flags[J] != SOLID, g[J, q], back)
-            out = g[outflow_source(flags, c[q], link_axis(kb), I), q]
-            ifelse(k == LINK_PLAIN, plain,
-                   ifelse(k == LINK_VALUE, b - back, ifelse(k == LINK_FLUX, back + b, out)))
+            wall = ifelse(codeJ == BC_VALUE, 2 * w[q] * vJ - back,
+                          ifelse(codeJ == BC_FLUX, back + 2 * w[q] * k * vJ, plain))
+            open = ifelse(codeI == BC_INFLOW, 2 * w[q] * vI - back, g[I, q])
+            ifelse(bc_inward(c[q], tI) > 0, open, wall)
         end
     end
 end
@@ -971,10 +980,10 @@ function _boundary_spec_of(field::ScalarField)
     return field.boundary_spec
 end
 
-# Rebuild the link arrays from `spec` (checked first; a failure leaves the field unchanged) and copy them
+# Rebuild the boundary arrays from `spec` (checked first; a failure leaves the field unchanged) and copy them
 function _commit_boundary!(field::ScalarField{D,Q,T}, flags::Array{UInt8,D},
                            spec::ScalarBoundarySpec{D}) where {D,Q,T}
-    kind, value = _boundary_links(T, field.lattice, flags, spec, field.reference)
+    kind, value = _boundary_nodes(T, field.lattice, flags, spec, field.reference)
     copyto!(field.boundary.kind, kind)
     copyto!(field.boundary.value, value)
     for (dst, src) in ((field.boundary_spec.wall_value, spec.wall_value),
@@ -999,7 +1008,7 @@ for n in 1:nsteps
     step!(field)
 end
 ```
-The link arrays are rebuilt on the host and copied, so on a GPU every call transfers them.
+The boundary arrays are rebuilt on the host and copied, so on a GPU every call transfers them.
 """
 function set_wall_value!(field::ScalarField, wall_value)
     old = _boundary_spec_of(field)
@@ -1021,7 +1030,7 @@ Replace the fluxes through the walls. `wall_flux` is a function of the indices o
 constructor, called for every solid node: a number makes the node a wall with that flux into the fluid
 (also if it had a fixed value), `nothing` takes the flux away (the node keeps its fixed value if it has
 one, otherwise it becomes a zero-flux wall). The field must have been built with boundary conditions.
-The link arrays are rebuilt on the host and copied, so on a GPU every call transfers them.
+The boundary arrays are rebuilt on the host and copied, so on a GPU every call transfers them.
 """
 function set_wall_flux!(field::ScalarField, wall_flux)
     old = _boundary_spec_of(field)
@@ -1065,7 +1074,7 @@ The amount of the scalar entering each node through its boundary links during th
 `Array` on the host of the shape of the lattice (zero away from the boundaries). It is computed from the
 current post-collision distributions: per link, the distribution that enters minus the one that leaves.
 Fixed-value walls and inflow nodes give `2 w_q φ_b - 2 g*_q̄`, flux walls `2 w_q j / c_s²`, outflow nodes
-the copied distribution minus `g*_q̄`, and zero-flux walls nothing. Positive values flow into the fluid.
+`g*_q - g*_q̄`, and zero-flux walls nothing. Positive values flow into the fluid.
 
 Over the next step the sum of `φ` over the non-solid nodes changes by exactly `sum(boundary_flux(field))`
 plus the source. Sum over a part of the boundary (e.g. the nodes next to one wall) for the flux through
@@ -1076,14 +1085,22 @@ function boundary_flux(field::ScalarField{D,Q,T}) where {D,Q,T}
     flux = zeros(T, sz)
     field.boundary === nothing && return flux
     g, kind, value = Array(field.g), Array(field.boundary.kind), Array(field.boundary.value)
-    flags, c = Array(field.flags), velocities(field.lattice)
-    for I in CartesianIndices(sz), q in 2:Q
-        k = link_kind(kind[I, q])
-        k == LINK_PLAIN && continue
-        back = g[I, opposite(q)]
-        flux[I] += k == LINK_VALUE ? value[I, q] - 2 * back :
-                   k == LINK_FLUX ? value[I, q] :
-                   g[outflow_source(flags, c[q], link_axis(kind[I, q]), I), q] - back
+    flags, c, w = Array(field.flags), velocities(field.lattice), weights(field.lattice, T)
+    k = inv_cs2(field.lattice, T)
+    for I in CartesianIndices(sz)
+        flags[I] == SOLID && continue
+        tI = kind[I]
+        for q in 2:Q
+            J = upstream(I, c[q], sz)
+            back = g[I, opposite(q)]
+            if bc_inward(c[q], tI) > 0
+                flux[I] += bc_code(tI) == BC_INFLOW ? 2 * w[q] * value[I] - 2 * back : g[I, q] - back
+            elseif bc_code(kind[J]) == BC_VALUE
+                flux[I] += 2 * w[q] * value[J] - 2 * back
+            elseif bc_code(kind[J]) == BC_FLUX
+                flux[I] += 2 * w[q] * k * value[J]
+            end
+        end
     end
     return flux
 end

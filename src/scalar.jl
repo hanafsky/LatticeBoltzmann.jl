@@ -686,12 +686,12 @@ end
 
 # What node `I` stores: the post-collision distributions on fluid nodes; zeros on solid nodes without
 # boundary conditions, and the wall terms on solid nodes with them
-@inline function _scalar_store(go::NTuple{Q,T}, flags, ::Nothing, lat, I) where {Q,T}
+@inline function _scalar_store(go::Tuple, flags, ::Nothing, ::AbstractLattice{D,Q}, I) where {D,Q}
     fluid = @inbounds(flags[I]) != SOLID
-    return ntuple(q -> ifelse(fluid, go[q], zero(T)), Val(Q))
+    return ntuple(q -> ifelse(fluid, go[q], zero(go[q])), Val(Q))
 end
 
-@inline function _scalar_store(go::NTuple{Q,T}, flags, bc::ScalarBoundaries, lat, I) where {Q,T}
+@inline function _scalar_store(go::Tuple, flags, bc::ScalarBoundaries, lat::AbstractLattice{D,Q}, I) where {D,Q}
     t = @inbounds bc.kind[I]
     wt = bc_wall_terms(t, @inbounds(bc.value[I]), lat)
     solid = bc_issolid(t)
@@ -699,6 +699,7 @@ end
 end
 
 # Write the wall terms of the solid nodes into `g` (at construction and when the values change)
+_write_wall_terms!(g, ::Nothing, lat, backend) = g
 function _write_wall_terms!(g, bc::ScalarBoundaries, lat, backend)
     scalar_wall_terms_kernel!(backend)(g, bc.kind, bc.value, lat; ndrange = size(bc.kind))
     KA.synchronize(backend)

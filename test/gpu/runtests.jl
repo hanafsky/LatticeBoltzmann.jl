@@ -490,6 +490,65 @@ end
         @test shift < -0.05
     end
 
+    @testset "ScalarField boundary conditions and source $(nameof(typeof(lat)))" for lat in (D2Q5(), D3Q7())
+        ## A channel along x with walls at both ends of the last axis: the lower wall at a fixed value, the
+        ## upper wall with a given flux, inflow at i = 1, outflow at i = n, a source per node that is replaced
+        ## (from a device array on the GPU), then new wall values and set_scalar!
+        D, n = spacedim(lat), 24
+        dims = (n, ntuple(_ -> 6, D - 2)..., 12)
+        S1 = [1f-4 * sin(2.0f0 * π * I[1] / n) for I in CartesianIndices(dims)]
+        S2 = 0.5f0 .* S1
+        fields = map((CPU(), GPU)) do backend
+            field = ScalarField(lat, dims; κ = 0.05, Λ = 1 / 4, T = Float32, backend, reference = 0.5,
+                                solid = (I...) -> I[end] == 1 || I[end] == 12,
+                                velocity = (I...) -> ntuple(d -> d == 1 ? 0.04f0 * (I[end] - 1) * (12 - I[end]) / 30 : 0.0f0, D),
+                                wall_value = (I...) -> I[end] == 1 ? 1.0 : nothing,
+                                wall_flux = (I...) -> I[end] == 12 ? 1e-3 : nothing,
+                                inflow = (I...) -> I[1] == 1 ? 0.2 : nothing, outflow = (I...) -> I[1] == n,
+                                source = S1, initial = 0.5)
+            step!(field, 200)
+            set_source!(field, backend isa CPU ? S2 : (A = similar(field.φ); copyto!(A, S2); A))
+            set_wall_value!(field, (I...) -> I[end] == 1 ? 0.8 : nothing)
+            step!(field, 200)
+            set_scalar!(field, scalar(field) .+ 0.01f0)
+            step!(field, 100)
+            field
+        end
+        @test !(fields[2].g isa Array)
+        φc, φg = scalar.(fields)
+        @test φg isa Array{Float32,D}
+        @test maximum(abs, φc .- φg) < RTOL
+        @test maximum(abs, boundary_flux(fields[1]) .- boundary_flux(fields[2])) < RTOL
+        ## The boundaries did something
+        @test maximum(φg) > 0.6 && minimum(φg[2:end-1, ntuple(_ -> :, D - 1)...]) < 0.45
+    end
+
+    @testset "ScalarField boundary conditions coupled with the flow $(nameof(typeof(lat)))" for lat in (D2Q9(), D3Q19())
+        ## Inflow and outflow at the open boundaries of the flow, a fixed-value wall and a uniform source
+        D, nx, n = spacedim(lat), 32, 10
+        dims = (nx, ntuple(_ -> 4, D - 2)..., n)
+        U = 0.04f0
+        prof(I) = 6U * (I[end] - 1.5f0) * (n - 0.5f0 - I[end]) / (n - 2)^2
+        pairs = map((CPU(), GPU)) do backend
+            sim = Simulation(lat, dims; T = Float32, backend, collision = TRT(ν = 0.05),
+                             solid = (I...) -> I[end] == 1 || I[end] == n,
+                             velocity_bc = (I...) -> I[1] == 1 ? ntuple(d -> d == 1 ? prof(I) : 0.0f0, D) : nothing,
+                             density_bc = (I...) -> I[1] == nx ? 1.0f0 : nothing)
+            field = ScalarField(sim; κ = 0.03, wall_value = (I...) -> I[end] == 1 ? 1.0 : nothing,
+                                inflow = (I...) -> I[1] == 1 ? 0.0 : nothing, outflow = (I...) -> I[1] == nx,
+                                source = 1f-4)
+            for _ in 1:300
+                step!(sim)
+                step!(field, sim)
+            end
+            sim, field
+        end
+        @test pairs[2][2].flags === pairs[2][1].flags
+        φc, φg = scalar(pairs[1][2]), scalar(pairs[2][2])
+        @test maximum(abs, φc .- φg) < RTOL
+        @test maximum(φg) > 0.1
+    end
+
     @testset "phase field $(nameof(typeof(lat))) 固体 = $walls" for lat in (D2Q9(), D2Q5(), D3Q19(), D3Q7()),
         walls in (false, true)
 

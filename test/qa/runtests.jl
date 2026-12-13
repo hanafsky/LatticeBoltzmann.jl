@@ -5,7 +5,7 @@
 using LatticeBoltzmann
 using LatticeBoltzmann: pull, moments, collide, with_precision, SVector, StaticWalls, MovingWalls
 using LatticeBoltzmann: esoteric_step!, OpenBoundaries, open_flag
-using LatticeBoltzmann: scalar_stream_collide!, scalar_macroscopic!
+using LatticeBoltzmann: scalar_stream_collide!, scalar_macroscopic!, ScalarBoundaries, UniformSource, NodeSource
 using LatticeBoltzmann: phase_stream_collide!, phase_pull_sum!
 using LatticeBoltzmann: twophase_stream_collide!
 using LatticeBoltzmann: adjoint_collide!, adjoint_stream!, stream_collide!, Brinkman, VELOCITY_BC, DENSITY_BC
@@ -94,6 +94,28 @@ const NODE_UPDATE_CASES = [
         @test_call scalar_macroscopic!(φ, g, φ₀, lat, I)
         scalar_macroscopic!(φ, g, φ₀, lat, I)
         @test (@allocated scalar_macroscopic!(φ, g, φ₀, lat, I)) == 0
+
+        ## With boundary conditions (every kind of node present) and sources
+        kind = fill(LatticeBoltzmann.BC_NONE, dims)
+        kind[1] = LatticeBoltzmann.BC_VALUE
+        kind[2] = LatticeBoltzmann.BC_WALL
+        kind[ntuple(_ -> 2, D)...] = LatticeBoltzmann.bc_open(LatticeBoltzmann.BC_INFLOW, velocities(lat)[2])
+        kind[ntuple(_ -> 3, D)...] = LatticeBoltzmann.bc_open(LatticeBoltzmann.BC_OUTFLOW, velocities(lat)[3])
+        bc = ScalarBoundaries(kind, rand(T, dims))
+        for src in (nothing, UniformSource(T(1e-3)), NodeSource(rand(T, dims))), b in (nothing, bc),
+            J in (I, CartesianIndex(ntuple(_ -> 3, D)))
+
+            @test_opt scalar_stream_collide!(gnew, g, flags, u, lat, ωs, ωa, φ₀, b, src, J)
+            @test_call scalar_stream_collide!(gnew, g, flags, u, lat, ωs, ωa, φ₀, b, src, J)
+            scalar_stream_collide!(gnew, g, flags, u, lat, ωs, ωa, φ₀, b, src, J)
+            @test (@allocated scalar_stream_collide!(gnew, g, flags, u, lat, ωs, ωa, φ₀, b, src, J)) == 0
+        end
+        for src in (UniformSource(T(1e-3)), NodeSource(rand(T, dims)))
+            @test_opt scalar_macroscopic!(φ, g, flags, φ₀, src, lat, I)
+            @test_call scalar_macroscopic!(φ, g, flags, φ₀, src, lat, I)
+            scalar_macroscopic!(φ, g, flags, φ₀, src, lat, I)
+            @test (@allocated scalar_macroscopic!(φ, g, flags, φ₀, src, lat, I)) == 0
+        end
     end
 
     # 随伴の節点演算(手書きのVJP)。Enzyme 版は本体のテスト(test/adjoint.jl、test/porosity.jl)で調べる。
@@ -298,6 +320,15 @@ const NODE_UPDATE_CASES = [
                 step!(sim)
                 allocated(coupled, sim)
                 @test allocated(coupled, sim) == 0
+            end
+            ## With boundary conditions and a source (per node and uniform)
+            for source in (0.1, zeros(dims))
+                bcfield = ScalarField(lat, dims; κ = 0.1, Λ, T, solid, velocity = ntuple(_ -> 0.02, D),
+                                      wall_value = (I...) -> 1.0, source,
+                                      inflow = (I...) -> I[1] == 1 && I[end] > 1 ? 0.5 : nothing,
+                                      outflow = (I...) -> I[1] == 8 && I[end] > 1)
+                allocated(bcfield, 9)
+                @test allocated(bcfield, 9) == 0
             end
         end
     end

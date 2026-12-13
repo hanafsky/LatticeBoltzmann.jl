@@ -78,6 +78,40 @@ CUDA.jl 6.6.0、KernelAbstractions 0.10.9。main e490bac(PR #70 の修正を含�
   呼ばれていたため。修正後の PTX には別関数の呼び出し(`call.uni`)もローカルメモリも無い。
 - 原因の調査と計測の要約は issue #23 のコメントにある。
 
+### CUDA、v0.2.0 の衝突演算子(issue #23 の最後のコメント)
+
+同じ GPU(RTX A2000 Laptop、WSL2)、CUDA.jl 6.6.0、KernelAbstractions 0.10.9、LatticeBoltzmann v0.2.0
+(main 5f99955)、利用者による計測。Float32、壁なしの周期領域、単位は MLUPS。デバイス内のコピーの
+帯域は 165.7 GB/s で、BGK の実効帯域は D2Q9・D3Q19・D3Q27 とも約 162〜164 GB/s(98〜99%)。
+
+| 格子 | 寸法 | BGK | RecursiveRegularized | Cumulant |
+|---|---|---|---|---|
+| D2Q9 | 1024² | 2245 | 1706 | 1394 |
+| D3Q27 | 96³ | 757 | 628 | 290 |
+
+- D3Q27 の Cumulant は帯域の 38%。このときの PTX には、`to_moments`(Cumulant)、
+  `higher_coefficients`(D3Q19 の RecursiveRegularized)、`open_boundary`(開境界)の無名関数の
+  呼び出し(`call.uni`)とローカルメモリが残っていた(issue #129)。
+- 二相流 D2Q9 の `:invariant` は `:force` の 1/5(115 対 616 MLUPS、1 回の計測)。
+
+### 無名関数の inline(issue #129)
+
+カーネルの経路の `ntuple(q -> …, Val(Q))`、`map(x -> …, t)` の無名関数を `@inline(q -> …)` にした
+(`scripts/38_gpu_inline_closures.jl`)。Metal(Apple M2、Julia 1.12.5、Metal 1.13.0)では、変更前でも
+最適化後の LLVM IR に関数の呼び出しは残っておらず(Julia の IR には D3Q27 Cumulant で 27 個の
+`invoke` が残っていたが、LLVM が inline していた)、速さは変わらない。変更前と変更後を別の
+セッションで 1 ラウンドずつ交互に測った値(Float32、`TwoGrid`、周期領域、各 20〜25 サンプル、
+2026-12-13。ほかの計算が同じマシンで走っていた):
+
+| 格子 | 寸法 | 演算子 | 変更前 中央値 / 最良 | 変更後 中央値 / 最良 |
+|---|---|---|---|---|
+| D2Q9 | 1024² | Cumulant | 1064 / 1211 | 1121 / 1203 |
+| D3Q27 | 96³ | Cumulant | 296 / 309 | 292 / 309 |
+| D3Q19 | 96³ | RecursiveRegularized | 524 / 567 | 529 / 570 |
+| D3Q27 | 96³ | BGK | 366 / 395 | 357 / 396 |
+
+CUDA での変更前後の比較はまだ測っていない。
+
 ### 衝突演算子と乱流モデル(issue #37)
 
 `scripts/19_turbulence_models.jl` の `turbulence_cost_report` で測った値(10ステップのウォームアップの

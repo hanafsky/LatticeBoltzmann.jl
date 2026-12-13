@@ -517,11 +517,15 @@ they are zero at rest). Only for `streaming = TwoGrid()`.
 
 Before the step that is measured, the distributions are replaced by the average of the last two steps. This
 removes the period-2 component (eigenvalue close to -1) that a density boundary (`density_bc`) leaves near the
-outlet: its amplitude is set by the initial transient and decays by only about 1e-8 per step, so without the
-average the one-step change stalls far above `tol` (issue #79). The average does not move a steady state. The
+outlet: its amplitude is set by the initial transient and hardly decays (`1 - |λ|` ranges from about 1e-10 to
+1e-3 depending on `U/ν` at the outlet), so without the average the one-step change stalls far above `tol`
+(issue #79). The average is taken only in chunks of at least 2 steps: with `check = 1` the period-2 component
+is not removed. The average does not move a steady state. The
 change is measured over the step after the average, so a converged state is a fixed point of one step to
 within `tol`: a period-2 oscillation is never mistaken for convergence. Since the average damps period-2
-components, a steady state that is unstable to such a component in plain time stepping may still be reached.
+components, a steady state that is unstable to such a component in plain time stepping may still be reached. The
+intermediate states are not a time-accurate history (each average shifts the state by half a step), so do not
+use `steady_state!` to advance by a given number of physical steps.
 
 Returns `(; steps, residual, converged)`: the number of steps taken, the last relative change, and whether it
 converged.

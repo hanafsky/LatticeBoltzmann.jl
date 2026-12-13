@@ -12,11 +12,14 @@ Open boundaries prescribe a velocity (inlet) or a density (outlet), and a sponge
 damps waves near an outlet. A porous medium is modelled by a Brinkman drag term.
 
 A density outlet keeps a period-2 oscillation bound to the outlet: the distributions
-alternate in sign from column to column and from step to step, the amplitude is set by the
-start-up transient and decays by only about 1e-8 per step. The one-step change of a steady
+alternate in sign from node to node along the outlet normal and from step to step, the
+amplitude is set by the start-up transient and hardly decays (`1 - |λ|` is about 1e-10 to
+1e-3 per step, depending on `U/ν` at the outlet). The one-step change of a steady
 run therefore never drops to round-off, and a large amplitude (starting from rest) shifts
 the mean flow near the outlet. [`steady_state!`](@ref) removes it by averaging two
-consecutive steps; when stepping by hand, average two consecutive states, or start from
+consecutive steps (`TwoGrid` only); when stepping by hand, average two consecutive states
+taken with [`distribution`](@ref) and put back with [`set_distribution!`](@ref) (with
+`EsotericPull` the raw arrays of odd and even steps have different layouts), or start from
 the inflow profile to keep the amplitude small (issue #79, `scripts/42_steady_open_boundary.jl`).
 
 ## Grid

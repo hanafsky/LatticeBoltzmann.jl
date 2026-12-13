@@ -136,13 +136,17 @@ using LatticeBoltzmann: open_boundary, open_flag, equilibrium, sdot, SVector
         f = copy(sim.f)
         step!(sim)
         @test maximum(abs, sim.f .- f) <= 2tol * maximum(abs, f)
-        ## Plain time stepping over the same number of steps still oscillates
+        ## Precondition of this test: plain time stepping over the same number of steps still oscillates.
+        ## (If the outlet condition itself is changed to damp the mode, drop this check.)
         plain = make()
         step!(plain, s.steps)
         @test maximum(abs, plain.f .- plain.ftmp) > 0.1 * maximum(abs, plain.f)
         if op isa TRT
             u = velocity(sim)
             @test maximum(abs, u[nx ÷ 2, 2:n-1, 1] .- inflow.(2:n-1)) < 2e-2 * umax
+            ## At the outlet column the oscillation from the start shifts the time-averaged flow: the
+            ## steady state has 1.73e-2 here, the average of two steps of plain stepping 1.81e-2 (measured)
+            @test maximum(abs, u[nx, 2:n-1, 1] .- inflow.(2:n-1)) < 1.77e-2 * umax
         end
     end
 

@@ -124,6 +124,15 @@ plates(n) = (I...) -> I[end] == 1 || I[end] == n
         stats = solve_poisson!(solver, ψ, 0.0)
         @test stats.background ≈ 2σ / L
 
+        ## a large constant in the initial guess of a singular problem is removed first (it would
+        ## otherwise hide the update in single-precision rounding)
+        s1 = PoissonSolver((4,))
+        ψa, ψb = fill(1f8, 4), zeros(Float32, 4)
+        sa = solve_poisson!(s1, ψa, Float32[1, -1, 1, -1])
+        solve_poisson!(s1, ψb, Float32[1, -1, 1, -1])
+        @test sa.converged && sa.residual < 1e-5
+        @test ψa ≈ ψb
+
         ## two parts without a fixed value: a closed pocket inside a periodic box
         ring(i, j) = 4 <= max(abs(i - 8), abs(j - 8)) <= 5
         @test_throws ArgumentError PoissonSolver((16, 16); solid = ring)
@@ -216,6 +225,35 @@ plates(n) = (I...) -> I[end] == 1 || I[end] == n
         set_wall_flux!(solver, 1e-3)
         @test solver.nfloating == 2 * (n - 2)
         @test isnan(solver.spec_value[1, 1])
+        ## `nothing` takes every flux (or value) away
+        set_wall_flux!(solver, nothing)
+        @test all(isnan, solver.spec_flux) && all(isnan, solver.spec_value)
+        set_wall_value!(solver, 0.5)
+        set_wall_value!(solver, nothing)
+        @test all(isnan, solver.spec_value)
+        ## setting the same conditions again gives the same operator (ε as stored)
+        s32 = PoissonSolver((2, n); ε = 0.3, solid = plates(n), wall_flux = (i, j) -> j == 1 ? 1e-3 : nothing,
+                            wall_value = (i, j) -> j == n ? 0.0 : nothing)
+        b0 = copy(s32.bwall)
+        set_wall_flux!(s32, (i, j) -> j == 1 ? 1e-3 : nothing)
+        @test s32.bwall == b0
+    end
+
+    @testset "shape walls with a flux use the faces of the staircase" begin
+        ## wall distances only change fixed values: with fluxes alone, a solver with the shape and one
+        ## with the same solid nodes give the same potential and field
+        N, R = 30, 11
+        shape = !Sphere((N / 2 + 0.3, N / 2 - 0.2), R)
+        a = PoissonSolver((N, N); T = Float64, shape, wall_flux = 1e-3)
+        b = PoissonSolver((N, N); T = Float64, solid = issolid(a), wall_flux = 1e-3)
+        @test a.dist !== nothing && b.dist === nothing
+        f = [1e-4 * sin(0.3i) for i in 1:N, j in 1:N]
+        ψa, ψb = zeros(N, N), zeros(N, N)
+        solve_poisson!(a, ψa, f)
+        solve_poisson!(b, ψb, f)
+        @test ψa ≈ ψb rtol = 1e-12
+        Ea, Eb = zeros(N, N, 2), zeros(N, N, 2)
+        @test electric_field!(Ea, a, ψa) ≈ electric_field!(Eb, b, ψb) rtol = 1e-10
     end
 
     @testset "argument checks" begin
@@ -230,6 +268,8 @@ plates(n) = (I...) -> I[end] == 1 || I[end] == n
         @test_throws ArgumentError solve_poisson!(s, zeros(Float32, 4, 5), 0.0)
         @test_throws ArgumentError solve_poisson!(s, zeros(Float32, 4, 6), zeros(4, 5))
         @test_throws ArgumentError solve_poisson!(s, zeros(Float32, 4, 6), 0.0; tol = -1)
+        @test_throws ArgumentError solve_poisson!(s, zeros(Float32, 4, 6), 0.0; tol = 0)
+        @test_throws ArgumentError solve_poisson!(s, zeros(Float32, 4, 6), Inf)
         @test_throws ArgumentError electric_field!(zeros(4, 6, 3), s, zeros(4, 6))
         ## a wall_value given only on fluid nodes is most likely a mistake
         @test_logs (:warn, r"wall_value gives no solid node") PoissonSolver((4, 4); wall_value = (i, j) -> 1.0)

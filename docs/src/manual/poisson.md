@@ -67,7 +67,7 @@ array of the shape of the lattice (`nothing` or `NaN` for none), or a number.
 The matrix is symmetric, so the system is solved by conjugate gradients with the Jacobi
 preconditioner. The kernels are KernelAbstractions kernels and run on any backend; the
 reductions use small buffers owned by the solver, so `solve_poisson!` and `electric_field!`
-do not allocate on the CPU.
+do not allocate on the CPU when `E` has the precision of the solver.
 
 [`set_wall_value!`](@ref) and [`set_wall_flux!`](@ref) change the conditions between solves,
 for example the potential of an electrode that follows an applied voltage. The operator is
@@ -93,7 +93,9 @@ the discrete solution is shifted by ``O(h^2)`` near such a wall (by the constant
 ``f/(8\varepsilon)`` along a flat wall), and mixing the exact wall value with the node values
 would turn that shift into a first-order error of the field, right where the electric double
 layer sits. Next to a wall with a flux it uses the parabola with the slope given by the flux.
-On flat walls the field of a quadratic potential is exact to rounding.
+On flat walls the field of a quadratic potential is exact to rounding, as long as there are
+three fluid nodes across; in gaps of one or two fluid nodes the parabola goes through the wall
+values (first order).
 
 ### Curved walls
 

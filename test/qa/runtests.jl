@@ -365,12 +365,13 @@ const NODE_UPDATE_CASES = [
             s = PoissonSolver(dims; T, kw...)
             ψ, f = zeros(T, dims), rand(T, dims)
             E = zeros(T, dims..., length(dims))
-            solve_poisson!(s, ψ, f)
-            electric_field!(E, s, ψ)
-            fill!(ψ, 0)
-            @test (@allocated solve_poisson!(s, ψ, f)) == 0
-            @test (@allocated solve_poisson!(s, ψ, T(1e-3))) == 0
-            @test (@allocated electric_field!(E, s, ψ)) == 0
+            ## (the first two launches fill the kernel cache of the backend: warm up twice)
+            solved(g) = (for _ in 1:2; fill!(ψ, 0); solve_poisson!(s, ψ, g); end;
+                         fill!(ψ, 0); @allocated solve_poisson!(s, ψ, g))
+            field() = (electric_field!(E, s, ψ); electric_field!(E, s, ψ); @allocated electric_field!(E, s, ψ))
+            @test solved(f) == 0
+            @test solved(T(1e-3)) == 0
+            @test field() == 0
         end
     end
 

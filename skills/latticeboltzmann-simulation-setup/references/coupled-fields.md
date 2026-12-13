@@ -136,6 +136,7 @@ anion = ScalarField(sim; κ = 0.05, initial = 1.0)
 poisson = PoissonSolver(sim; ε = 1.0, wall_flux = -1e-4)   # surface charge on the walls
 ψ, E = zeros(Float32, nx, ny), zeros(Float32, nx, ny, 2)
 for n in 1:100
+    ## (the ions only diffuse and follow the flow here: their electromigration is issue #105)
     ρe = scalar(cation) .- scalar(anion)
     stats = solve_poisson!(poisson, ψ, ρe)    # ψ on entry is the initial guess (warm start)
     electric_field!(E, poisson, ψ)            # E = -∇ψ, shape (dims..., D)
@@ -157,7 +158,8 @@ end
   not converging is no error. Defaults `tol = 1e-10` (Float64), `1e-7` (Float32); the error of `ψ`
   can be 100-1000 times `tol` when the walls carry most of the right side.
 - No fixed value in a connected part of the fluid (periodic box, only charged walls): the mean of the
-  source over that part is removed (uniform neutralizing background, returned as `background`) and
+  source plus the wall fluxes over that part is removed (uniform neutralizing background, returned
+  as `background`; in the example above the wall charge alone gives a nonzero one) and
   `ψ` has zero mean there. Two such parts: `ArgumentError`.
 - Curved walls: staircase walls make `ψ` first order and the field wrong by O(1) at nodes next to the wall.
   `shape` (or a `Simulation` built with `shape`) uses the wall distances for `wall_value`: `ψ` second

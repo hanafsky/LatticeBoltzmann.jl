@@ -263,6 +263,8 @@ function _poisson_operator(flags::Array{UInt8,D}, wv, wf, dist, ε) where {D}
         flags[I] == SOLID && continue
         J = upstream(I, -poisson_axis(Val(D), k), sz)
         if flags[J] != SOLID
+            ## (along an axis of size 1 the neighbour is the node itself: counted here and subtracted in
+            ## `poisson_apply`, which cancels; only the Jacobi scaling sees the larger diagonal)
             diag[I] += 1
         elseif kind[J] == PW_VALUE
             δ = poisson_distance(dist, I, k, Float64)
@@ -325,7 +327,8 @@ function _poisson_solver(::Type{T}, backend, ε, flagsh::Array{UInt8,D}, shared_
     isfinite(T(ε)) && T(ε) > 0 || throw(ArgumentError("ε = $ε cannot be represented in precision $T"))
     sz = size(flagsh)
     wv, wf = _poisson_spec(flagsh, wall_value, wall_flux)
-    kind, value, diag, bwall, floating, nfloating = _poisson_operator(flagsh, wv, wf, disth, Float64(ε))
+    ## the permittivity as stored (rounded to T), so that set_wall_value! rebuilds the same operator
+    kind, value, diag, bwall, floating, nfloating = _poisson_operator(flagsh, wv, wf, disth, Float64(T(ε)))
     all(isfinite, T.(value)) && all(isfinite, T.(bwall)) ||
         throw(ArgumentError("the boundary values are not finite in precision $T"))
     dev(A) = _to_device(backend, A)
@@ -391,7 +394,8 @@ end
 
 Replace the fixed values of the walls, given as in the constructor and evaluated on every solid node:
 a number makes the node a wall of that value (also if it had a flux), `nothing` takes the fixed value
-away (the node keeps its flux if it has one, otherwise it becomes a zero-flux wall). For example the
+away (the node keeps its flux if it has one, otherwise it becomes a zero-flux wall). `wall_value =
+nothing` takes all fixed values away. For example the
 potential of an electrode that changes in time. The operator is rebuilt on the host and copied.
 """
 function set_wall_value!(s::PoissonSolver, wall_value)
@@ -399,7 +403,7 @@ function set_wall_value!(s::PoissonSolver, wall_value)
     wv, wf = copy(s.spec_value), copy(s.spec_flux)
     for I in CartesianIndices(s.flags_host)
         s.flags_host[I] == SOLID || continue
-        v = _boundary_at("wall_value", wall_value, I)
+        v = wall_value === nothing ? NaN : _boundary_at("wall_value", wall_value, I)
         wv[I] = v
         isnan(v) || (wf[I] = NaN)
     end
@@ -412,14 +416,14 @@ end
 Replace the fluxes (surface charges) of the walls, given as in the constructor and evaluated on every
 solid node: a number makes the node a wall with that flux (also if it had a fixed value), `nothing` takes
 the flux away (the node keeps its fixed value if it has one, otherwise it becomes a zero-flux wall).
-The operator is rebuilt on the host and copied.
+`wall_flux = nothing` takes all fluxes away. The operator is rebuilt on the host and copied.
 """
 function set_wall_flux!(s::PoissonSolver, wall_flux)
     _check_boundary_size("wall_flux", wall_flux, size(s.flags_host))
     wv, wf = copy(s.spec_value), copy(s.spec_flux)
     for I in CartesianIndices(s.flags_host)
         s.flags_host[I] == SOLID || continue
-        v = _boundary_at("wall_flux", wall_flux, I)
+        v = wall_flux === nothing ? NaN : _boundary_at("wall_flux", wall_flux, I)
         wf[I] = v
         isnan(v) || (wv[I] = NaN)
     end
@@ -470,7 +474,8 @@ end
     J = upstream(I, -e, sz)
     fluid = @inbounds flags[J] != SOLID
     isvalue = @inbounds kind[J] == PW_VALUE
-    h = ifelse(fluid, one(T), poisson_distance(dist, I, k, T))
+    ## wall distances apply to fixed values only: fluxes enter through the faces of the staircase
+    h = ifelse(fluid, one(T), ifelse(isvalue, poisson_distance(dist, I, k, T), T(1) / 2))
     ## slope ∂ψ/∂x_a at a flux wall: `j = -ε ∂ψ/∂n` with `n` into the fluid, `n = -e`
     sgn = T(sum(e))
     v = @inbounds ifelse(fluid, ψ[J], ifelse(isvalue, value[J], sgn * value[J] * invε))
@@ -630,12 +635,12 @@ _poisson_workgroup(s::PoissonSolver) = s.backend isa CPU ? 1 : 256
 # The partial sums on the host
 _partial_view(s::PoissonSolver) = s.partial isa Array ? s.partial : copyto!(s.partial_host, s.partial)
 
-function _column_sum(A::AbstractMatrix{R}, j) where {R}
-    acc = zero(R)
+function _column_sum(A::AbstractMatrix, j)
+    acc = 0.0
     @inbounds for i in axes(A, 1)
-        acc += A[i, j]
+        acc += Float64(A[i, j])
     end
-    return Float64(acc)
+    return acc
 end
 
 function _poisson_dot(s::PoissonSolver, a, b)
@@ -700,7 +705,7 @@ and zero at other solid nodes.
 
 Conjugate gradients with the Jacobi preconditioner, stopped when the residual `‖f/ε + b_wall - Aψ‖₂` is
 below `tol` times the norm of the right side; the residual is recomputed from `ψ` before stopping, and
-the rounding of `Aψ` (`4 eps(T) ‖diag(A) ψ‖₂`, about `8 eps(T) 2D ‖ψ‖₂`) is added to the bound (if the
+the rounding of `Aψ` (`4 eps(T) ‖diag(A) ψ‖₂`, about `4 eps(T) 2D ‖ψ‖₂`) is added to the bound (if the
 true residual still stagnates above it, the iteration stops with `converged = false`). In single precision that rounding
 dominates on large lattices (the relative residual of the best Float32 solution grows as the square of
 the size, about `1e-4` at 128² nodes), while the error of `ψ` itself stays near `1e-6`. The relative
@@ -734,12 +739,20 @@ function solve_poisson!(s::PoissonSolver{D,T}, ψ::AbstractArray, f::Union{Real,
         background = m * Float64(s.ε)
     end
     bnorm = sqrt(_poisson_dot(s, s.b, s.b))
+    isfinite(bnorm) || throw(ArgumentError(
+        "the right side f/ε plus the walls is not finite, or its norm overflows in the sums of precision $T"))
     iterations, converged, rr = 0, false, 0.0
     if bnorm == 0
         fill!(s.x, zero(T))
         converged = true
     else
         threshold = Float64(tol) * bnorm
+        if s.nfloating > 0
+            ## the constant over the singular part is arbitrary: remove it from the initial guess, or a
+            ## large constant would hide the update in rounding (and inflate the rounding bound)
+            m = T(_poisson_dot(s, s.floating, s.x) / s.nfloating)
+            s.x .-= m .* s.floating
+        end
         _poisson_residual!(s)
         s.p .= s.invdiag .* s.r
         rz, rr = _poisson_dot(s, s.r, s.p), _poisson_dot(s, s.r, s.r)
@@ -758,6 +771,7 @@ function solve_poisson!(s::PoissonSolver{D,T}, ψ::AbstractArray, f::Union{Real,
                 ## as soon as the true residual reaches the rounding left errors ten times larger.)
                 _poisson_residual!(s)
                 rr = _poisson_dot(s, s.r, s.r)
+                isfinite(rr) || throw(ErrorException("the Poisson iteration diverged (residual $rr)"))
                 floor = _poisson_scale(s)
                 if sqrt(rr) <= threshold + floor
                     converged = true
@@ -783,7 +797,7 @@ function solve_poisson!(s::PoissonSolver{D,T}, ψ::AbstractArray, f::Union{Real,
                 ## the sums of r - m mask, m = Σ r mask / nf
                 m = rm / nf
                 rr = max(rr - m * rm, 0.0)
-                rznew = rznew - 2m * rmz + m^2 * mz
+                rznew = max(rznew - 2m * rmz + m^2 * mz, 0.0)
                 β = T(rznew / rz)
                 poisson_direction_kernel!(backend)(s.p, s.r, s.invdiag, s.floating, T(m), β; ndrange = nd)
                 KA.synchronize(backend)
@@ -813,9 +827,11 @@ of shape `(dims..., D)` (the layout of `velocity(sim)` and of the `force` array 
 that `ρ_e .* E` can be passed to `set_force!`). Zero on solid nodes.
 
 Central differences between fluid nodes. Next to a wall with a fixed value, a one-sided second-order
-difference through the next fluid nodes; next to a wall with a flux, the parabola with the slope
-`∂ψ/∂n = -j/ε` at the wall. The field is second order up to flat walls, where the double layer sits. `E` and `ψ` may be host arrays or
-arrays of the solver's backend; a host `E` with a GPU solver goes through a temporary device array.
+difference through the next two fluid nodes; next to a wall with a flux, the parabola with the slope
+`∂ψ/∂n = -j/ε` at the wall. The field is second order up to flat walls, where the double layer sits.
+In gaps of one or two fluid nodes the parabola goes through the wall values instead (first order). `E` and `ψ` may be host arrays or
+arrays of the solver's backend; an `E` of another backend or precision (a host `E` with a GPU solver)
+goes through a temporary array.
 """
 function electric_field!(E::AbstractArray, s::PoissonSolver{D,T}, ψ::AbstractArray) where {D,T}
     size(E) == (size(s)..., D) ||

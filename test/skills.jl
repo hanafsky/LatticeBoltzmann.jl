@@ -430,6 +430,12 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                 @test_throws r"adjoint_gradient と forward_objective でだけ" objective_value(sim, obj)
                 @test isfinite(adjoint_gradient(sim, obj, 2; checkpoints = :auto).value)
             end,
+            "`PoissonSolver` + `DistributedSimulation`" => function ()
+                dsim = DistributedSimulation(D2Q9(), (16, 8); comm = LocalExchange(), halo = :all,
+                                             collision = TRT(ν = 0.1))
+                @test_throws r"does not support DistributedSimulation" PoissonSolver(dsim)
+                @test PoissonSolver(flow(; solid = wall)) isa PoissonSolver
+            end,
             "`AnalyticVJP()`" => function ()
                 sim = adjoint_sim(; collision = Regularized(ν = 0.1), solid = wall)
                 @test_throws r"AnalyticVJP は BGK と TRT" adjoint_gradient(sim, KineticEnergy(), 1; vjp = AnalyticVJP())

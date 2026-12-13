@@ -25,6 +25,14 @@ Pages = ["simulation.jl", "kernels.jl", "esoteric.jl"]
 Private = false
 ```
 
+## Poisson equation
+
+```@autodocs
+Modules = [LatticeBoltzmann]
+Pages = ["poisson.jl"]
+Private = false
+```
+
 ## Output
 
 ```@autodocs

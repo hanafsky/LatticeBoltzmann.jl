@@ -658,6 +658,64 @@ end
         @test abs(sum(Float64, φg) / sum(Float64, φ0) - 1) < 1e-5
     end
 
+    @testset "Poisson solver $(D)D" for D in (2, 3)
+        ## A box with a fixed value at the bottom, a surface charge at the top, a curved wall from a shape
+        ## (wall distances) and a nonuniform charge; then a periodic (singular) problem with a net charge.
+        ## Reduction orders differ between CPU and GPU, so the converged solutions are compared against
+        ## the CPU Float64 solution within the single-precision accuracy.
+        n = D == 2 ? 48 : 24
+        dims = ntuple(_ -> n, D)
+        shape = Sphere(ntuple(d -> n / 2 + 0.3 * d, D), n / 6)
+        f = [1f-3 * (1 + sin(0.3f0 * I[1]) * cos(0.2f0 * I[D])) for I in CartesianIndices(dims)]
+        make(backend, T) = PoissonSolver(dims; T, backend, shape, solid = (I...) -> I[D] == 1 || I[D] == n,
+                                         wall_value = (I...) -> I[D] == 1 ? 0.0 : I[D] == n ? nothing : 1.0,
+                                         wall_flux = (I...) -> I[D] == n ? 2e-3 : nothing)
+        ref = make(CPU(), Float64)
+        ψref, Eref = zeros(dims), zeros(dims..., D)
+        @test solve_poisson!(ref, ψref, f; tol = 1e-12).converged
+        electric_field!(Eref, ref, ψref)
+        results = map((CPU(), GPU)) do backend
+            s = make(backend, Float32)
+            ## device arrays for ψ, f and E on the GPU (no transfer), host arrays on the CPU
+            dev(A) = backend isa CPU ? A : (B = similar(s.x, eltype(A), size(A)); copyto!(B, A); B)
+            ψ, E = dev(zeros(Float32, dims)), dev(zeros(Float32, dims..., D))
+            stats = solve_poisson!(s, ψ, dev(f))
+            electric_field!(E, s, ψ)
+            ## warm start after a small change of the charge
+            warm = solve_poisson!(s, ψ, dev(f .* 1.001f0))
+            electric_field!(E, s, ψ)
+            (; stats, warm, ψ = Array(ψ), E = Array(E))
+        end
+        @test !(make(GPU, Float32).x isa Array)
+        ψref2, Eref2 = zeros(dims), zeros(dims..., D)
+        solve_poisson!(ref, ψref2, f .* 1.001; tol = 1e-12)
+        electric_field!(Eref2, ref, ψref2)
+        for r in results
+            @test r.stats.converged && r.warm.converged
+            @test r.warm.iterations < r.stats.iterations
+            ## the warm start stops at tol relative to the right side, dominated by the wall values here
+            @test maximum(abs, r.ψ .- ψref2) / maximum(abs, ψref2) < 3e-4
+            @test maximum(abs, r.E .- Eref2) / maximum(abs, Eref2) < 1e-3
+        end
+        @test maximum(abs, results[1].ψ .- results[2].ψ) / maximum(abs, ψref2) < 3e-4
+
+        ## periodic, net charge removed as a uniform background
+        ps = map((CPU(), GPU)) do backend
+            s = PoissonSolver(dims; T = Float32, backend)
+            ψ = zeros(Float32, dims)
+            stats = solve_poisson!(s, ψ, f)
+            (; stats, ψ)
+        end
+        s64 = PoissonSolver(dims; T = Float64)
+        ψ64 = zeros(dims)
+        st64 = solve_poisson!(s64, ψ64, f; tol = 1e-12)
+        for p in ps
+            @test p.stats.converged
+            @test p.stats.background ≈ st64.background rtol = 1e-5
+            @test maximum(abs, p.ψ .- ψ64) / maximum(abs, ψ64) < 1e-4
+        end
+    end
+
     @testset "Float64 を扱えないバックエンドではエラーになる" begin
         if BACKEND_NAME == "Metal"
             @test_throws Exception step!(Simulation(D2Q9(), (8, 8); collision = BGK(ν = 0.1),

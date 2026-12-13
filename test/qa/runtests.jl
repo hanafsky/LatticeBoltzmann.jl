@@ -7,6 +7,7 @@ using LatticeBoltzmann: pull, moments, collide, with_precision, SVector, StaticW
 using LatticeBoltzmann: esoteric_step!, OpenBoundaries, open_flag
 using LatticeBoltzmann: scalar_stream_collide!, scalar_macroscopic!, ScalarBoundaries, UniformSource, NodeSource
 using LatticeBoltzmann: phase_stream_collide!, phase_pull_sum!
+using LatticeBoltzmann: poisson_apply, poisson_gradient
 using LatticeBoltzmann: twophase_stream_collide!
 using LatticeBoltzmann: adjoint_collide!, adjoint_stream!, stream_collide!, Brinkman, VELOCITY_BC, DENSITY_BC
 using LatticeBoltzmann: InterpolatedAdjoint, adjoint_stream_interpolated!, adjoint_wall_distance!
@@ -330,6 +331,46 @@ const NODE_UPDATE_CASES = [
                 allocated(bcfield, 9)
                 @test allocated(bcfield, 9) == 0
             end
+        end
+    end
+
+    @testset "JET: Poisson node operations $(D)D $T" for D in (1, 2, 3), T in (Float32, Float64)
+        dims = ntuple(_ -> 5, D)
+        p = rand(T, dims)
+        flags = zeros(UInt8, dims)
+        flags[1] = 0x01
+        flags[end] = 0x01
+        kind = zeros(UInt8, dims)
+        kind[1] = LatticeBoltzmann.PW_VALUE
+        kind[end] = LatticeBoltzmann.PW_FLUX
+        value, diag = rand(T, dims), fill(T(2D), dims)
+        I = CartesianIndex(ntuple(_ -> 2, D))
+        @test_opt poisson_apply(p, flags, diag, I)
+        @test_call poisson_apply(p, flags, diag, I)
+        poisson_apply(p, flags, diag, I)
+        @test (@allocated poisson_apply(p, flags, diag, I)) == 0
+        for dist in (nothing, fill(T(0.3), dims..., 2D)), J in (I, CartesianIndex(ntuple(_ -> 4, D)))
+            @test_opt poisson_gradient(p, flags, kind, value, dist, T(0.5), J, 1)
+            @test_call poisson_gradient(p, flags, kind, value, dist, T(0.5), J, D)
+            @test poisson_gradient(p, flags, kind, value, dist, T(0.5), J, 1) isa T
+            @test (@allocated poisson_gradient(p, flags, kind, value, dist, T(0.5), J, D)) == 0
+        end
+    end
+
+    @testset "allocations of solve_poisson! and electric_field!" begin
+        for (dims, kw) in (((16, 16), (; solid = (i, j) -> j == 1, wall_value = 0.0)), ((16, 16), (;)),
+                           ((8, 8, 8), (; solid = (I...) -> I[3] == 1, wall_flux = 1e-3))),
+            T in (Float32, Float64)
+
+            s = PoissonSolver(dims; T, kw...)
+            ψ, f = zeros(T, dims), rand(T, dims)
+            E = zeros(T, dims..., length(dims))
+            solve_poisson!(s, ψ, f)
+            electric_field!(E, s, ψ)
+            fill!(ψ, 0)
+            @test (@allocated solve_poisson!(s, ψ, f)) == 0
+            @test (@allocated solve_poisson!(s, ψ, T(1e-3))) == 0
+            @test (@allocated electric_field!(E, s, ψ)) == 0
         end
     end
 

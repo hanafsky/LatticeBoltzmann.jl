@@ -23,18 +23,24 @@
 
 # ---- boundary conditions (issue #102) ----
 
-# The boundary conditions are kept per node, in two arrays the field owns: a kind (`UInt8`) and a value
-# (precision `T`). Solid nodes carry the condition of the wall between them and their fluid neighbours,
-# open nodes (inflow, outflow) carry their own; each link entering a fluid node `I` along direction `q`
-# takes the condition of its upstream solid node, or of `I` itself if `I` is open and the link comes from
-# outside. This holds as little as the uniform case needs (the stencil reads of a pull), and walls of
-# different kinds may meet at corners.
+# The boundary conditions are kept per node in two arrays the field owns: a kind (`UInt8`) that takes the
+# place of the solid flags in the kernel, and a value (precision `T`). Solid nodes carry the condition of
+# the wall between them and their fluid neighbours, open nodes (inflow, outflow) their own. Each link entering
+# a fluid node `I` along direction `q` takes the condition of its upstream solid node, or of `I` itself if
+# `I` is open and the link comes from outside, so walls of different kinds may meet at corners.
 #
-# - `BC_NONE`: plain streaming, or halfway bounce-back from a solid node (zero flux)
+# The distributions of solid nodes are never used otherwise, so a solid node `J` keeps there what its walls
+# add to the links leaving it: `g[J, q] = 2 w_q (φ_w - φ₀)` or `2 w_q j / c_s²`, rewritten from its own
+# value at every step. A fluid node then reads, per link, the same two numbers as the halfway bounce-back
+# of a plain field (the kind and the distribution of the upstream node). A second read from the upstream
+# node per link stopped the vectorization of the node loop on the CPU backend (3-4 times slower;
+# scripts/35_scalar_bc_benchmark.jl).
+#
+# - `BC_NONE`: a plain fluid node
+# - `BC_WALL` (solid): halfway bounce-back plus `2 w_q j / c_s²`, which lets the flux `j` into the fluid
+#   (the value; zero for an impermeable wall)
 # - `BC_VALUE` (solid): anti-bounce-back, `g_q = -g*_q̄ + 2 w_q φ_w`, which fixes `φ = φ_w` on the wall
 #   halfway between the solid node and the fluid node. The value holds `φ_w - φ₀`
-# - `BC_FLUX` (solid): bounce-back plus `2 w_q j / c_s²`, which lets the flux `j` into the fluid. The value
-#   holds `j`
 # - `BC_INFLOW` (open): anti-bounce-back with the inflow value for the links from outside. The value holds
 #   `φ_in - φ₀`
 # - `BC_OUTFLOW` (open): the links from outside copy the node's own distribution of the same direction,
@@ -42,13 +48,14 @@
 # Open nodes keep their inward normal, an axis `a` and a sign, in the upper bits of the kind (bits 3-4: `a`,
 # bit 5: set for the negative direction). A link `q` comes from outside if `c_q[a]` has the sign of the
 # normal; testing that with selects over the compile-time velocities keeps the kernel free of branches and of
-# indexing by a value read from memory (which stopped the vectorization of the node loop on the CPU).
+# indexing by a value read from memory.
 const BC_NONE = 0x00
-const BC_VALUE = 0x01
-const BC_FLUX = 0x02
+const BC_WALL = 0x01
+const BC_VALUE = 0x02
 const BC_INFLOW = 0x03
 const BC_OUTFLOW = 0x04
 @inline bc_code(t::UInt8) = t & 0x07
+@inline bc_issolid(t::UInt8) = (t == BC_WALL) | (t == BC_VALUE)
 @inline bc_axis(t::UInt8) = Int((t >> 3) & 0x03)
 @inline bc_sign(t::UInt8) = ifelse(t & 0x20 != 0, -1, 1)
 # The kind of an open node with inward normal `n` (an axial lattice velocity)
@@ -61,13 +68,19 @@ end
     a = bc_axis(t)
     return bc_sign(t) * sum(ntuple(d -> ifelse(d == a, c[d], 0), Val(D)))
 end
+# What a solid node of kind `t` and value `v` adds to each link leaving it (zero for other nodes)
+@inline function bc_wall_terms(t::UInt8, v::T, lat::AbstractLattice{D,Q}) where {T,D,Q}
+    w = weights(lat, T)
+    a = ifelse(t == BC_VALUE, 2 * v, ifelse(t == BC_WALL, 2 * inv_cs2(lat, T) * v, zero(T)))
+    return ntuple(q -> w[q] * a, Val(Q))
+end
 
 """
     ScalarBoundaries(kind, value)
 
 Boundary conditions of a [`ScalarField`](@ref) on the device: per node, the kind of condition
-(`BC_NONE`, `BC_VALUE`, `BC_FLUX` on solid nodes, `BC_INFLOW`, `BC_OUTFLOW` with the inward normal on
-open nodes, see `bc_open`) and its value, both of the shape of the lattice. Built from the `wall_value`, `wall_flux`,
+(`BC_NONE` for fluid nodes, `BC_WALL`, `BC_VALUE` for solid nodes, `BC_INFLOW`, `BC_OUTFLOW` with the
+inward normal for open nodes) and its value, both of the shape of the lattice. Built from the `wall_value`, `wall_flux`,
 `inflow` and `outflow` keywords of `ScalarField`; not meant to be built by hand.
 """
 struct ScalarBoundaries{AK<:AbstractArray{UInt8},AV<:AbstractArray}
@@ -398,10 +411,10 @@ function _boundary_nodes(::Type{T}, lattice::AbstractLattice{D}, flags::Array{UI
     kind = fill(BC_NONE, sz)
     value = zeros(T, sz)
     for I in CartesianIndices(flags)
-        if !isnan(spec.wall_value[I])
-            kind[I], value[I] = BC_VALUE, T(spec.wall_value[I] - φ₀)
-        elseif !isnan(spec.wall_flux[I])
-            kind[I], value[I] = BC_FLUX, T(spec.wall_flux[I])
+        if flags[I] == SOLID
+            kind[I] = isnan(spec.wall_value[I]) ? BC_WALL : BC_VALUE
+            value[I] = isnan(spec.wall_value[I]) ? (isnan(spec.wall_flux[I]) ? zero(T) : T(spec.wall_flux[I])) :
+                       T(spec.wall_value[I] - φ₀)
         elseif !isnan(spec.inflow[I])
             kind[I], value[I] = bc_open(BC_INFLOW, c[spec.normal[I]]), T(spec.inflow[I] - φ₀)
         elseif spec.outflow[I]
@@ -508,7 +521,10 @@ function _scalarfield(lattice::L, ωs::T, ωa::T, reference::T, backend::B, gh::
         nothing
     else
         kind, value = _boundary_nodes(T, lattice, flagsh, spec, reference)
-        ScalarBoundaries(_to_device(backend, kind), _to_device(backend, value))
+        bc = ScalarBoundaries(_to_device(backend, kind), _to_device(backend, value))
+        _write_wall_terms!(g, bc, lattice, backend)
+        _write_wall_terms!(gtmp, bc, lattice, backend)
+        bc
     end
     source, last_source = _source_to_device(backend, srch), _source_to_device(backend, srch)
     return ScalarField{D,Q,T,L,B,typeof(g),typeof(flags),typeof(φ),typeof(boundary),typeof(source)}(
@@ -635,22 +651,18 @@ reads are unconditional and the choice is made with `ifelse` (no branch).
                              I::CartesianIndex{D}) where {T,D,Q}
     c = velocities(lat)
     w = weights(lat, T)
-    k = inv_cs2(lat, T)
     sz = size(flags)
     tI = @inbounds bc.kind[I]
-    codeI = bc_code(tI)
     vI = @inbounds bc.value[I]
     return ntuple(Val(Q)) do q
         @inline
         J = upstream(I, c[q], sz)
         @inbounds begin
+            tJ = bc.kind[J]
+            gJ = g[J, q]   # for a solid node: what its wall adds to this link (`bc_wall_terms`)
             back = g[I, opposite(q)]
-            codeJ = bc_code(bc.kind[J])
-            vJ = bc.value[J]
-            plain = ifelse(flags[J] != SOLID, g[J, q], back)
-            wall = ifelse(codeJ == BC_VALUE, 2 * w[q] * vJ - back,
-                          ifelse(codeJ == BC_FLUX, back + 2 * w[q] * k * vJ, plain))
-            open = ifelse(codeI == BC_INFLOW, 2 * w[q] * vI - back, g[I, q])
+            wall = ifelse(tJ == BC_VALUE, gJ - back, ifelse(tJ == BC_WALL, back + gJ, gJ))
+            open = ifelse(bc_code(tI) == BC_INFLOW, 2 * w[q] * vI - back, g[I, q])
             ifelse(bc_inward(c[q], tI) > 0, open, wall)
         end
     end
@@ -668,9 +680,35 @@ end
                                         ωs::T, ωa::T, φ₀::T, bc, src, I::CartesianIndex{D}) where {D,Q,T}
     gl = scalar_pull(g, flags, bc, lat, I)
     go = _scalar_collide_source(gl, tuplesum(gl), node_velocity(u, I, T), lat, ωs, ωa, φ₀, src, I)
-    fluid = @inbounds(flags[I]) != SOLID
-    store!(gnew, I, ntuple(q -> ifelse(fluid, go[q], zero(T)), Val(Q)))
+    store!(gnew, I, _scalar_store(go, flags, bc, lat, I))
     return nothing
+end
+
+# What node `I` stores: the post-collision distributions on fluid nodes; zeros on solid nodes without
+# boundary conditions, and the wall terms on solid nodes with them
+@inline function _scalar_store(go::NTuple{Q,T}, flags, ::Nothing, lat, I) where {Q,T}
+    fluid = @inbounds(flags[I]) != SOLID
+    return ntuple(q -> ifelse(fluid, go[q], zero(T)), Val(Q))
+end
+
+@inline function _scalar_store(go::NTuple{Q,T}, flags, bc::ScalarBoundaries, lat, I) where {Q,T}
+    t = @inbounds bc.kind[I]
+    wt = bc_wall_terms(t, @inbounds(bc.value[I]), lat)
+    solid = bc_issolid(t)
+    return ntuple(q -> ifelse(solid, wt[q], go[q]), Val(Q))
+end
+
+# Write the wall terms of the solid nodes into `g` (at construction and when the values change)
+function _write_wall_terms!(g, bc::ScalarBoundaries, lat, backend)
+    scalar_wall_terms_kernel!(backend)(g, bc.kind, bc.value, lat; ndrange = size(bc.kind))
+    KA.synchronize(backend)
+    return g
+end
+
+@kernel inbounds = true function scalar_wall_terms_kernel!(g, @Const(kind), @Const(value), lat)
+    I = @index(Global, Cartesian)
+    t = kind[I]
+    bc_issolid(t) && store!(g, I, bc_wall_terms(t, value[I], lat))
 end
 
 @inline _scalar_collide_source(gl::NTuple{Q,T}, Σ::T, v, lat, ωs, ωa, φ₀, ::Nothing, I) where {Q,T} =
@@ -817,14 +855,15 @@ end
 
 Compute the scalar and write it to `field.φ`.
 """
-function macroscopic!(field::ScalarField)
-    if field.source === nothing
+function macroscopic!(field::ScalarField{D,Q,T}) where {D,Q,T}
+    if field.source === nothing && field.boundary === nothing
         scalar_macroscopic_kernel!(field.backend)(field.φ, field.g, field.reference, field.lattice;
                                                   ndrange = size(field.flags))
     else
-        scalar_macroscopic_source_kernel!(field.backend)(field.φ, field.g, field.flags, field.reference,
-                                                         _macroscopic_source(field), field.lattice;
-                                                         ndrange = size(field.flags))
+        ## Solid nodes hold the wall terms when there are boundary conditions: test the flags
+        src = field.source === nothing ? UniformSource{T}(zero(T)) : _macroscopic_source(field)
+        scalar_macroscopic_source_kernel!(field.backend)(field.φ, field.g, field.flags, field.reference, src,
+                                                         field.lattice; ndrange = size(field.flags))
     end
     KA.synchronize(field.backend)
     return field
@@ -992,6 +1031,8 @@ function _commit_boundary!(field::ScalarField{D,Q,T}, flags::Array{UInt8,D},
     kind, value = _boundary_nodes(T, field.lattice, flags, spec, field.reference)
     copyto!(field.boundary.kind, kind)
     copyto!(field.boundary.value, value)
+    ## The next step reads the wall terms from the solid nodes of `g`
+    _write_wall_terms!(field.g, field.boundary, field.lattice, field.backend)
     for (dst, src) in ((field.boundary_spec.wall_value, spec.wall_value),
                        (field.boundary_spec.wall_flux, spec.wall_flux),
                        (field.boundary_spec.inflow, spec.inflow))
@@ -1101,9 +1142,9 @@ function boundary_flux(field::ScalarField{D,Q,T}) where {D,Q,T}
             back = g[I, opposite(q)]
             if bc_inward(c[q], tI) > 0
                 flux[I] += bc_code(tI) == BC_INFLOW ? 2 * w[q] * value[I] - 2 * back : g[I, q] - back
-            elseif bc_code(kind[J]) == BC_VALUE
+            elseif kind[J] == BC_VALUE
                 flux[I] += 2 * w[q] * value[J] - 2 * back
-            elseif bc_code(kind[J]) == BC_FLUX
+            elseif kind[J] == BC_WALL
                 flux[I] += 2 * w[q] * k * value[J]
             end
         end

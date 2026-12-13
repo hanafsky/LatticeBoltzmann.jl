@@ -1,35 +1,39 @@
-# トポロジー最適化の部品(issue #49、#50)。
+# Building blocks of topology optimization (issues #49, #50).
 #
-# 設計変数 `γ ∈ [0, 1]`(1 が流体、0 が固体)から逆透過率 `α` までを、3つの写像の合成で作る。
+# The map from the design variable `γ ∈ [0, 1]` (1 is fluid, 0 is solid) to the inverse permeability
+# `α` is the composition of three maps:
 #
-#     γ  →  γ̃ = 密度フィルタ(γ)  →  γ̄ = Heaviside 射影(γ̃)  →  α = α_max q (1 - γ̄) / (q + γ̄)
+#     γ  →  γ̃ = density filter(γ)  →  γ̄ = Heaviside projection(γ̃)  →  α = α_max q (1 - γ̄) / (q + γ̄)
 #
-# - 密度フィルタ: 半径 `R` の線形(円錐)の重みでの加重平均。細かすぎる構造と市松模様を抑える
+# - Density filter: a weighted average with linear (cone) weights of radius `R`. Suppresses overly fine
+#   structures and checkerboard patterns
 #   (Bruns & Tortorelli, Comput. Methods Appl. Mech. Engrg. 190, 3443 (2001);
 #   Bourdin, Int. J. Numer. Meth. Engng 50, 2143 (2001))
-# - Heaviside 射影: tanh による滑らかな階段関数。フィルタでぼけた中間の値を 0 と 1 に寄せる
+# - Heaviside projection: a smooth step function using tanh. Pushes the intermediate values blurred by
+#   the filter towards 0 and 1
 #   (Wang, Lazarov & Sigmund, Struct. Multidisc. Optim. 43, 767 (2011))
-# - 補間: Borrvall & Petersson, Int. J. Numer. Meth. Fluids 41, 77 (2003) の有理式
+# - Interpolation: the rational function of Borrvall & Petersson, Int. J. Numer. Meth. Fluids 41, 77 (2003)
 #
-# 随伴が返すのは `α` についての感度(`brinkman_field`)なので、それぞれの写像の転置を逆順に掛けて
-# `γ` についての感度に直す([`design_gradient`](@ref))。転置はすべて手書き。
+# The adjoint returns the sensitivity with respect to `α` (`brinkman_field`), so the transposes of the
+# maps are applied in reverse order to convert it into the sensitivity with respect to `γ`
+# ([`design_gradient`](@ref)). All transposes are written by hand.
 #
-# 更新則は MMA(Svanberg, Int. J. Numer. Meth. Engng 24, 359 (1987))を、制約1本の場合に限って
-# 論文から実装した。
+# The update rule is MMA (Svanberg, Int. J. Numer. Meth. Engng 24, 359 (1987)), implemented from the
+# paper for the case of a single constraint.
 
 # ---------------------------------------------------------------------------------------
-# 射影と補間(節点ごと)
+# Projection and interpolation (per node)
 # ---------------------------------------------------------------------------------------
 
 """
     heaviside_projection(x, β, η = 0.5)
 
-tanh による滑らかな Heaviside 射影
+Smooth Heaviside projection using tanh
 
     (tanh(β η) + tanh(β (x - η))) / (tanh(β η) + tanh(β (1 - η)))
 
-`x = 0` で 0、`x = 1` で 1。`β` が大きいほど、しきい値 `η` での階段に近づく。`β → 0` では恒等写像
-(`β ≤ 1e-8` は恒等写像として扱う)。
+0 at `x = 0` and 1 at `x = 1`. The larger `β`, the closer it is to a step at the threshold `η`. As
+`β → 0` it becomes the identity (`β ≤ 1e-8` is treated as the identity).
 """
 function heaviside_projection(x::Real, β::Real, η::Real = 0.5)
     β <= 1e-8 && return float(x)
@@ -39,7 +43,7 @@ end
 """
     heaviside_projection_derivative(x, β, η = 0.5)
 
-[`heaviside_projection`](@ref) の `x` についての導関数。
+The derivative of [`heaviside_projection`](@ref) with respect to `x`.
 """
 function heaviside_projection_derivative(x::Real, β::Real, η::Real = 0.5)
     β <= 1e-8 && return one(float(x))
@@ -49,35 +53,36 @@ end
 """
     brinkman_interpolation(γ, αmax, q = 0.1)
 
-設計変数(1 が流体、0 が固体)から逆透過率への補間 `α = αmax q (1 - γ) / (q + γ)`
-(Borrvall & Petersson 2003)。`γ = 1` で 0、`γ = 0` で `αmax`。`q` が小さいほど、中間の `γ` での
-抵抗が小さくなる(曲線が下に凸になる)。
+Interpolation from the design variable (1 is fluid, 0 is solid) to the inverse permeability,
+`α = αmax q (1 - γ) / (q + γ)` (Borrvall & Petersson 2003). 0 at `γ = 1` and `αmax` at `γ = 0`. The
+smaller `q`, the smaller the drag at intermediate `γ` (the curve becomes convex).
 """
 brinkman_interpolation(γ::Real, αmax::Real, q::Real = 0.1) = αmax * q * (1 - γ) / (q + γ)
 
 """
     brinkman_interpolation_derivative(γ, αmax, q = 0.1)
 
-[`brinkman_interpolation`](@ref) の `γ` についての導関数。
+The derivative of [`brinkman_interpolation`](@ref) with respect to `γ`.
 """
 brinkman_interpolation_derivative(γ::Real, αmax::Real, q::Real = 0.1) = -αmax * q * (1 + q) / (q + γ)^2
 
 # ---------------------------------------------------------------------------------------
-# 密度フィルタ
+# Density filter
 # ---------------------------------------------------------------------------------------
 
 """
     DensityFilter(active, radius; periodic = false)
 
-半径 `radius`(格子単位)の線形(円錐)の密度フィルタ。`active`(`Bool` の配列)が真の節点
-(設計領域)だけで平均を取る:
+A linear (cone) density filter of radius `radius` (in lattice units). The average is taken only over
+the nodes where `active` (a `Bool` array) is true (the design domain):
 
     x̃_i = Σ_j w_ij x_j / Σ_j w_ij,      w_ij = max(0, R - |x_i - x_j|)
 
-和は `active` な節点 `j` についてで、壁の近くでは届く節点だけで正規化する。`active` でない節点の
-値はそのまま返す。`periodic` は領域の端を周期としてつなぐか(`Bool` か、軸ごとのタプル)。
+The sum is over the `active` nodes `j`; near walls it is normalized by the nodes within reach only.
+Values at nodes that are not `active` are returned unchanged. `periodic` says whether the domain edges
+are joined periodically (a `Bool`, or a tuple with one `Bool` per axis).
 
-[`filter_density`](@ref) で掛け、[`filter_density_transpose`](@ref) で感度を戻す。
+Apply it with [`filter_density`](@ref) and pull sensitivities back with [`filter_density_transpose`](@ref).
 """
 struct DensityFilter{D}
     radius::Float64
@@ -85,12 +90,12 @@ struct DensityFilter{D}
     periodic::NTuple{D,Bool}
     offsets::Vector{CartesianIndex{D}}
     weights::Vector{Float64}
-    ## 節点ごとの重みの和 Σ_j w_ij
+    ## per-node sum of the weights Σ_j w_ij
     normalization::Array{Float64,D}
 end
 
 function DensityFilter(active::AbstractArray{Bool,D}, radius::Real; periodic = false) where {D}
-    isfinite(radius) && radius > 0 || throw(ArgumentError("radius は正の有限の値にしてください: $radius"))
+    isfinite(radius) && radius > 0 || throw(ArgumentError("radius must be positive and finite: $radius"))
     per = periodic isa Bool ? ntuple(_ -> periodic, Val(D)) : NTuple{D,Bool}(periodic)
     R = Float64(radius)
     n = ceil(Int, R) - 1
@@ -113,7 +118,7 @@ function DensityFilter(active::AbstractArray{Bool,D}, radius::Real; periodic = f
     return filter
 end
 
-# `I + offsets[k]`。領域の外か、`active` でない節点なら `nothing`。
+# `I + offsets[k]`; `nothing` if outside the domain or not an `active` node.
 function _filter_neighbor(filter::DensityFilter{D}, I::CartesianIndex{D}, k::Int) where {D}
     sz = size(filter.active)
     O = filter.offsets[k]
@@ -128,14 +133,14 @@ end
 
 function _check_filter_size(filter::DensityFilter, x::AbstractArray)
     size(x) == size(filter.active) || throw(ArgumentError(
-        "配列の大きさ $(size(x)) がフィルタの領域 $(size(filter.active)) と一致しません"))
+        "the size of the array $(size(x)) does not match the filter domain $(size(filter.active))"))
     return nothing
 end
 
 """
     filter_density(filter, x)
 
-密度フィルタを掛けた配列を返す([`DensityFilter`](@ref))。
+Return the array with the density filter applied ([`DensityFilter`](@ref)).
 """
 function filter_density(filter::DensityFilter{D}, x::AbstractArray{<:Real,D}) where {D}
     _check_filter_size(filter, x)
@@ -155,8 +160,9 @@ end
 """
     filter_density_transpose(filter, g)
 
-密度フィルタの転置。フィルタ後の値についての感度 `g` を、フィルタ前の値についての感度に直す:
-`⟨filter_density(filter, x), g⟩ = ⟨x, filter_density_transpose(filter, g)⟩`。
+The transpose of the density filter. Converts the sensitivity `g` with respect to the filtered values
+into the sensitivity with respect to the unfiltered values:
+`⟨filter_density(filter, x), g⟩ = ⟨x, filter_density_transpose(filter, g)⟩`.
 """
 function filter_density_transpose(filter::DensityFilter{D}, g::AbstractArray{<:Real,D}) where {D}
     _check_filter_size(filter, g)
@@ -176,7 +182,7 @@ function filter_density_transpose(filter::DensityFilter{D}, g::AbstractArray{<:R
 end
 
 # ---------------------------------------------------------------------------------------
-# 設計変数から逆透過率まで
+# From the design variable to the inverse permeability
 # ---------------------------------------------------------------------------------------
 
 """
@@ -184,22 +190,24 @@ end
                    periodic = false)
     TopologyDesign(sim; kwargs...)
 
-設計変数 `γ`(格子と同じ寸法の配列。1 が流体、0 が固体)から逆透過率 `α` への写像。
+The map from the design variable `γ` (an array with the same dims as the lattice; 1 is fluid, 0 is
+solid) to the inverse permeability `α`.
 
-- `active`: 設計領域(`Bool` の配列)。`Simulation` を渡すと、ただの流体節点(固体節点でも開境界の
-  節点でもない節点)になる。設計領域の外では `α = 0`
-- `radius`: 密度フィルタの半径([`DensityFilter`](@ref))
-- `αmax`、`q`: 補間([`brinkman_interpolation`](@ref))。`αmax < 2`
-- `β`、`η`: 射影([`heaviside_projection`](@ref))
-- `fluid`、`solid`: 設計しない節点(`Bool` の配列か、添字を受ける関数)。`fluid` は流体(`γ = 1`)に、
-  `solid` は固体(`γ = 0`、`α = αmax`)に固定する。流入と流出の近くを流体に固定するのに使う。
-  固定した節点も密度フィルタには加わる(まわりの設計変数に影響する)
+- `active`: the design domain (a `Bool` array). Passing a `Simulation` gives the plain fluid nodes
+  (neither solid nodes nor open-boundary nodes). `α = 0` outside the design domain
+- `radius`: the radius of the density filter ([`DensityFilter`](@ref))
+- `αmax`, `q`: the interpolation ([`brinkman_interpolation`](@ref)). `αmax < 2`
+- `β`, `η`: the projection ([`heaviside_projection`](@ref))
+- `fluid`, `solid`: nodes that are not designed (a `Bool` array or a function of the indices). `fluid`
+  fixes them to fluid (`γ = 1`), `solid` to solid (`γ = 0`, `α = αmax`). Used to keep the
+  neighbourhood of the inlet and outlet fluid. Fixed nodes still take part in the density filter
+  (they affect the surrounding design variables)
 
-`β`、`η`、`αmax`、`q` はあとから書き換えられる(`design.β = 4` のように。射影を段階的に鋭くする
-continuation に使う)。
+`β`, `η`, `αmax` and `q` can be changed afterwards (as in `design.β = 4`; used for continuation, which
+sharpens the projection step by step).
 
-[`physical_density`](@ref)、[`inverse_permeability`](@ref)、[`design_gradient`](@ref)、
-[`volume_fraction`](@ref)、[`volume_gradient`](@ref) で使う。
+Used by [`physical_density`](@ref), [`inverse_permeability`](@ref), [`design_gradient`](@ref),
+[`volume_fraction`](@ref) and [`volume_gradient`](@ref).
 """
 mutable struct TopologyDesign{D}
     const filter::DensityFilter{D}
@@ -214,19 +222,19 @@ end
 function TopologyDesign(active::AbstractArray{Bool,D}; radius::Real, αmax::Real, q::Real = 0.1,
                         β::Real = 1, η::Real = 0.5, fluid = nothing, solid = nothing,
                         periodic = false) where {D}
-    0 <= αmax < 2 || throw(ArgumentError("αmax は 0 ≤ αmax < 2 の範囲で指定してください: $αmax"))
-    q > 0 && isfinite(q) || throw(ArgumentError("q は正の有限の値にしてください: $q"))
-    β >= 0 && isfinite(β) || throw(ArgumentError("β は0以上の有限の値にしてください: $β"))
-    any(active) || throw(ArgumentError("設計領域(active)に節点がありません"))
-    0 < η < 1 || throw(ArgumentError("η は 0 < η < 1 の範囲で指定してください: $η"))
+    0 <= αmax < 2 || throw(ArgumentError("αmax must satisfy 0 ≤ αmax < 2: $αmax"))
+    q > 0 && isfinite(q) || throw(ArgumentError("q must be positive and finite: $q"))
+    β >= 0 && isfinite(β) || throw(ArgumentError("β must be non-negative and finite: $β"))
+    any(active) || throw(ArgumentError("the design domain (active) contains no nodes"))
+    0 < η < 1 || throw(ArgumentError("η must satisfy 0 < η < 1: $η"))
     filter = DensityFilter(active, radius; periodic)
     mask(m) = Bool[filter.active[I] && m !== nothing && Bool(_at(m, I)) for I in CartesianIndices(filter.active)]
     for m in (fluid, solid)
         m isa AbstractArray && size(m) != size(active) && throw(ArgumentError(
-            "fluid、solid の大きさ $(size(m)) が設計領域 $(size(active)) と一致しません"))
+            "the size of fluid or solid $(size(m)) does not match the design domain $(size(active))"))
     end
     fl, so = mask(fluid), mask(solid)
-    any(fl .& so) && throw(ArgumentError("fluid と solid の両方に入っている節点があります"))
+    any(fl .& so) && throw(ArgumentError("some nodes are in both fluid and solid"))
     return TopologyDesign{D}(filter, fl, so, Float64(αmax), Float64(q), Float64(β), Float64(η))
 end
 
@@ -235,21 +243,21 @@ TopologyDesign(sim::Simulation; kwargs...) = TopologyDesign(Array(sim.flags) .==
 Base.size(design::TopologyDesign) = size(design.filter.active)
 
 function Base.show(io::IO, design::TopologyDesign)
-    print(io, "TopologyDesign(", join(size(design), "×"), ", 設計節点 ", count(_free(design)),
+    print(io, "TopologyDesign(", join(size(design), "×"), ", free nodes ", count(_free(design)),
           ", R = ", design.filter.radius, ", αmax = ", design.αmax, ", q = ", design.q, ", β = ",
           design.β, ", η = ", design.η, ")")
 end
 
-# 動かせる設計変数(設計領域の中で、固定していない節点)。
+# The design variables that can move (nodes in the design domain that are not fixed).
 _free(design::TopologyDesign) = design.filter.active .& .!design.fluid .& .!design.solid
 
 function _check_design_size(design::TopologyDesign, x::AbstractArray)
     size(x) == size(design) || throw(ArgumentError(
-        "配列の大きさ $(size(x)) が設計領域 $(size(design)) と一致しません"))
+        "the size of the array $(size(x)) does not match the design domain $(size(design))"))
     return nothing
 end
 
-# 固定した節点の値を入れた写し。
+# A copy with the values of the fixed nodes filled in.
 function _fixed(design::TopologyDesign{D}, γ::AbstractArray{<:Real,D}) where {D}
     x = Array{Float64,D}(γ)
     x[design.fluid] .= 1.0
@@ -260,7 +268,8 @@ end
 """
     filtered_density(design, γ)
 
-設計変数に密度フィルタを掛けたもの `γ̃`(固定した節点の値を入れてから掛ける)。
+The design variable with the density filter applied, `γ̃` (applied after filling in the values of the
+fixed nodes).
 """
 function filtered_density(design::TopologyDesign, γ::AbstractArray{<:Real})
     _check_design_size(design, γ)
@@ -270,8 +279,9 @@ end
 """
     physical_density(design, γ)
 
-フィルタと射影を通した密度 `γ̄`(1 が流体、0 が固体)。逆透過率を決めるのはこの値。
-固定した節点では 1(`fluid`)か 0(`solid`)。設計領域の外の節点は `γ` のまま。
+The density after the filter and the projection, `γ̄` (1 is fluid, 0 is solid). This value determines
+the inverse permeability. 1 (`fluid`) or 0 (`solid`) at fixed nodes. Nodes outside the design domain
+keep their `γ`.
 """
 function physical_density(design::TopologyDesign, γ::AbstractArray{<:Real})
     x = filtered_density(design, γ)
@@ -285,8 +295,8 @@ end
 """
     inverse_permeability(design, γ)
 
-設計変数 `γ` から作った節点ごとの逆透過率 `α`(`Simulation` の `brinkman` や
-[`set_inverse_permeability!`](@ref) に渡す)。設計領域の外では 0。
+The per-node inverse permeability `α` built from the design variable `γ` (to pass to the `brinkman`
+of a `Simulation` or to [`set_inverse_permeability!`](@ref)). 0 outside the design domain.
 """
 function inverse_permeability(design::TopologyDesign, γ::AbstractArray{<:Real})
     x = physical_density(design, γ)
@@ -296,7 +306,8 @@ function inverse_permeability(design::TopologyDesign, γ::AbstractArray{<:Real})
     return x
 end
 
-# 射影後の密度についての感度 `g` を、設計変数についての感度に直す(射影とフィルタの転置)。
+# Convert the sensitivity `g` with respect to the projected density into the sensitivity with respect to
+# the design variable (transposes of the projection and the filter).
 function _density_pullback(design::TopologyDesign{D}, γ::AbstractArray{<:Real,D},
                            g::Array{Float64,D}) where {D}
     x = filtered_density(design, γ)
@@ -314,8 +325,10 @@ end
 """
     design_gradient(design, γ, gα)
 
-逆透過率についての感度 `gα`(随伴の `brinkman_field`)を、設計変数 `γ` についての感度に直す。
-補間、射影、密度フィルタの転置を順に掛ける。設計領域の外と固定した節点ではゼロ。
+Convert the sensitivity `gα` with respect to the inverse permeability (the `brinkman_field` of the
+adjoint) into the sensitivity with respect to the design variable `γ`. The transposes of the
+interpolation, the projection and the density filter are applied in turn. Zero outside the design
+domain and at fixed nodes.
 """
 function design_gradient(design::TopologyDesign{D}, γ::AbstractArray{<:Real,D},
                          gα::AbstractArray{<:Real,D}) where {D}
@@ -333,7 +346,8 @@ end
 """
     volume_fraction(design, γ)
 
-流体の体積率: 設計領域での `physical_density` の平均(固定した節点も数える)。
+The fluid volume fraction: the mean of `physical_density` over the design domain (fixed nodes are
+counted too).
 """
 function volume_fraction(design::TopologyDesign, γ::AbstractArray{<:Real})
     x = physical_density(design, γ)
@@ -343,7 +357,7 @@ end
 """
     volume_gradient(design, γ)
 
-[`volume_fraction`](@ref) の設計変数 `γ` についての勾配。
+The gradient of [`volume_fraction`](@ref) with respect to the design variable `γ`.
 """
 function volume_gradient(design::TopologyDesign, γ::AbstractArray{<:Real})
     _check_design_size(design, γ)
@@ -353,24 +367,29 @@ function volume_gradient(design::TopologyDesign, γ::AbstractArray{<:Real})
 end
 
 # ---------------------------------------------------------------------------------------
-# MMA(制約1本)
+# MMA (single constraint)
 # ---------------------------------------------------------------------------------------
 
 """
     MMA(n; move = 0.2, asyinit = 0.5, asydecr = 0.7, asyincr = 1.2)
 
-Method of Moving Asymptotes(Svanberg, Int. J. Numer. Meth. Engng 24, 359 (1987))の状態。
-設計変数 `n` 個、不等式制約1本(`g(x) ≤ 0`)の問題に限った実装。[`mma_update!`](@ref) で1回更新する。
+State of the Method of Moving Asymptotes (Svanberg, Int. J. Numer. Meth. Engng 24, 359 (1987)).
+The implementation is restricted to problems with `n` design variables and one inequality constraint
+(`g(x) ≤ 0`). [`mma_update!`](@ref) performs one update.
 
-- `move`: 1回の更新で動かせる幅(変数の範囲に対する比)
-- `asyinit`: はじめの2回の漸近線の位置(現在の値からの距離。変数の範囲に対する比)
-- `asydecr`、`asyincr`: 変数が振動したとき・同じ向きに動き続けたときに、漸近線までの距離に掛ける倍率
-  (Svanberg の後年の版の経験則)。漸近線までの距離は、変数の範囲の 0.01 倍から 10 倍に収める
+- `move`: the step allowed in one update (as a fraction of the variable range)
+- `asyinit`: the position of the asymptotes in the first two iterations (distance from the current
+  value, as a fraction of the variable range)
+- `asydecr`, `asyincr`: the factors applied to the distance to the asymptotes when a variable
+  oscillates or keeps moving in the same direction (a heuristic from Svanberg's later versions). The
+  distance to the asymptotes is kept between 0.01 and 10 times the variable range
 
-目的関数の近似は、勾配の符号の側の項だけを持つ(逆側には凸に保つための小さな項しか入れない)ので、
-変数ごとにほぼ単調で、変数は毎回、動ける範囲の端の近くまで動く。制約が効いている変数は
-双対変数を通して決まるので速く収束するが、制約が効かない内点の最小値には、漸近線の最小幅
-(範囲の 1%)の精度でしか近づかない。
+The approximation of the objective has only the term on the side of the sign of the gradient (the
+other side gets only a small term that keeps it convex), so it is nearly monotone in each variable and
+the variables move close to the edge of their allowed range every time. Variables on which the
+constraint is active are determined through the dual variable and converge quickly, but an interior
+minimum where the constraint is inactive is approached only to the accuracy of the minimum asymptote
+width (1% of the range).
 """
 mutable struct MMA
     const n::Int
@@ -387,13 +406,14 @@ end
 
 function MMA(n::Integer; move::Real = 0.2, asyinit::Real = 0.5, asydecr::Real = 0.7,
              asyincr::Real = 1.2)
-    n >= 1 || throw(ArgumentError("変数の数は1以上にしてください: $n"))
-    0 < move <= 1 || throw(ArgumentError("move は 0 < move ≤ 1 の範囲で指定してください: $move"))
+    n >= 1 || throw(ArgumentError("the number of variables must be at least 1: $n"))
+    0 < move <= 1 || throw(ArgumentError("move must satisfy 0 < move ≤ 1: $move"))
     return MMA(Int(n), Float64(move), Float64(asyinit), Float64(asydecr), Float64(asyincr), 0,
                zeros(n), zeros(n), zeros(n), zeros(n))
 end
 
-# 双対変数 `λ` を与えたときの部分問題の解を `xnew` に書き、制約の近似 `g̃(xnew)` を返す。
+# Write the solution of the subproblem for a given dual variable `λ` to `xnew`, and return the
+# constraint approximation `g̃(xnew)`.
 function _mma_primal!(xnew, x, λ, p0, q0, p1, q1, low, upp, a, b, g)
     gt = g
     for j in eachindex(xnew)
@@ -411,32 +431,36 @@ end
 """
     mma_update!(opt, x, df0, g, dg; lower = 0, upper = 1) -> λ
 
-MMA の更新を1回行って `x` を書き換える。`df0` は目的関数の勾配、`g` は制約の値(`g ≤ 0` が許容)、
-`dg` は制約の勾配(どれも `x` と同じ形)。`lower`、`upper` は変数の範囲。戻り値は制約の双対変数。
+Perform one MMA update, overwriting `x`. `df0` is the gradient of the objective, `g` the value of the
+constraint (`g ≤ 0` is feasible) and `dg` the gradient of the constraint (`df0` and `dg` have the same
+shape as `x`). `lower` and `upper` are the variable range. Returns the dual variable of the constraint.
 
-目的関数と制約を、変数ごとの漸近線 `L_j < x_j < U_j` を使った凸な近似
+The objective and the constraint are replaced by convex approximations using per-variable asymptotes
+`L_j < x_j < U_j`,
 
-    Σ_j p_j / (U_j - x_j) + q_j / (x_j - L_j) + 定数
+    Σ_j p_j / (U_j - x_j) + q_j / (x_j - L_j) + constant
 
-に置き換え、その部分問題を解く。変数ごとに分離しているので、双対変数 `λ` を決めれば解は閉じた式で
-求まり、制約の近似は `λ` について単調に減る。`λ` は二分法で決める。勾配がゼロの変数は動かない。
+and that subproblem is solved. It is separable in the variables, so once the dual variable `λ` is fixed
+the solution has a closed form, and the constraint approximation decreases monotonically in `λ`. `λ`
+is found by bisection. Variables with zero gradient do not move.
 
-変数の動ける範囲では制約の近似を満たせないとき(制約を破った点から始めて、1回では戻れないとき)は、
-制約の近似がいちばん小さくなる点へ動く。制約の勾配がすべてゼロなら、制約は無いものとして扱う。
-勾配や制約の値が有限でなければ `ArgumentError`。
+When the constraint approximation cannot be satisfied within the allowed range of the variables
+(starting from an infeasible point that cannot be recovered in one update), the variables move to the
+point that minimizes the constraint approximation. If the constraint gradient is all zero, the
+constraint is treated as absent. `ArgumentError` if a gradient or the constraint value is not finite.
 """
 function mma_update!(opt::MMA, x::AbstractArray{<:Real}, df0::AbstractArray{<:Real}, g::Real,
                      dg::AbstractArray{<:Real}; lower::Real = 0, upper::Real = 1)
     n = opt.n
     length(x) == n && length(df0) == n && length(dg) == n ||
-        throw(ArgumentError("x、df0、dg の長さが MMA の変数の数 $n と一致しません"))
-    upper > lower || throw(ArgumentError("upper は lower より大きくしてください"))
+        throw(ArgumentError("the lengths of x, df0 and dg do not match the number of MMA variables $n"))
+    upper > lower || throw(ArgumentError("upper must be greater than lower"))
     isfinite(g) && all(isfinite, df0) && all(isfinite, dg) ||
-        throw(ArgumentError("勾配と制約の値は有限にしてください(感度に NaN や Inf が入っています)"))
+        throw(ArgumentError("the gradients and the constraint value must be finite (the sensitivities contain NaN or Inf)"))
     range = Float64(upper - lower)
     low, upp = opt.low, opt.upp
     opt.iteration += 1
-    ## 漸近線
+    ## asymptotes
     for j in 1:n
         xj = Float64(x[j])
         if opt.iteration <= 2
@@ -449,10 +473,10 @@ function mma_update!(opt::MMA, x::AbstractArray{<:Real}, df0::AbstractArray{<:Re
             low[j], upp[j] = xj - dl, xj + du
         end
     end
-    ## 部分問題の係数と、変数の動ける範囲
+    ## coefficients of the subproblem and the allowed range of the variables
     p0, q0, p1, q1 = zeros(n), zeros(n), zeros(n), zeros(n)
     a, b = zeros(n), zeros(n)
-    ## 目的関数の近似を狭義凸に保つ小さな項(勾配の大きさに対する比で入れる)
+    ## small term keeping the approximation of the objective strictly convex (relative to the gradient magnitude)
     ε = max(1e-6 * maximum(abs, df0; init = 0.0), 1e-30)
     for j in 1:n
         xj = Float64(x[j])
@@ -464,7 +488,7 @@ function mma_update!(opt::MMA, x::AbstractArray{<:Real}, df0::AbstractArray{<:Re
         q1[j] = xl^2 * max(-d1, 0.0)
         a[j] = max(lower, low[j] + 0.1 * xl, xj - opt.move * range)
         b[j] = min(upper, upp[j] - 0.1 * ux, xj + opt.move * range)
-        ## 範囲の外から始まった変数は、範囲の端へ動けるようにする
+        ## let a variable that starts outside the range move to the edge of the range
         a[j], b[j] = min(a[j], b[j]), max(a[j], b[j])
     end
     xnew = zeros(n)
@@ -472,12 +496,12 @@ function mma_update!(opt::MMA, x::AbstractArray{<:Real}, df0::AbstractArray{<:Re
     λ = 0.0
     dgmax = maximum(abs, dg; init = 0.0)
     if _mma_primal!(xnew, xv, 0.0, p0, q0, p1, q1, low, upp, a, b, Float64(g)) > 0 && dgmax > 0
-        ## 制約が効く。g̃(x(λ)) = 0 になる λ を二分法で探す
+        ## the constraint is active. Find λ with g̃(x(λ)) = 0 by bisection
         hi = max(maximum(abs, df0; init = 0.0), ε) / dgmax
         lo = 0.0
         doublings = 0
-        ## 動ける範囲で制約を満たせないときは、λ を大きくしても g̃ > 0 のまま。有限の λ で打ち切る
-        ## (そのときの解は、制約の近似をいちばん小さくする点にほぼ一致する)
+        ## if the constraint cannot be satisfied within the allowed range, g̃ > 0 however large λ is. Stop at a
+        ## finite λ (the solution then nearly coincides with the point minimizing the constraint approximation)
         while _mma_primal!(xnew, xv, hi, p0, q0, p1, q1, low, upp, a, b, Float64(g)) > 0 &&
               doublings < 60 && isfinite(2 * hi)
             lo, hi = hi, 2 * hi
@@ -493,7 +517,8 @@ function mma_update!(opt::MMA, x::AbstractArray{<:Real}, df0::AbstractArray{<:Re
             end
         end
         λ = hi
-        ## 許容側の端で解を確定する(動ける範囲で制約を満たせないときは、打ち切った λ での解)
+        ## fix the solution at the feasible end (the solution at the truncated λ if the constraint cannot be
+        ## satisfied within the allowed range)
         _mma_primal!(xnew, xv, λ, p0, q0, p1, q1, low, upp, a, b, Float64(g))
     end
     copyto!(opt.xold2, opt.xold1)
@@ -505,31 +530,33 @@ function mma_update!(opt::MMA, x::AbstractArray{<:Real}, df0::AbstractArray{<:Re
 end
 
 # ---------------------------------------------------------------------------------------
-# 定常状態と最適化のループ
+# Steady state and the optimization loop
 # ---------------------------------------------------------------------------------------
 
 """
     steady_state!(sim; tol = 1e-10, maxsteps = 1_000_000, check = 100)
 
-定常状態まで進める。`check` ステップごとに、1ステップでの分布の変化(最大ノルム)が
-`tol × max|分布|` 以下になったかを調べる(分布は重みを引いた形なので、静止状態ではゼロ)。
-1ステップでの変化を見るので、2ステップ周期の成分を見落とさない。`streaming = TwoGrid()` の計算だけ。
+Advance to the steady state. Every `check` steps, check whether the change of the distributions in
+one step (max norm) is at most `tol × max|distributions|` (the distributions are stored with the
+weights subtracted, so they are zero at rest). The change over a single step is used, so a component
+with a period of two steps is not missed. Only for simulations with `streaming = TwoGrid()`.
 
-戻り値は `(; steps, residual, converged)`(進めたステップ数、最後の相対変化、収束したか)。
+Returns `(; steps, residual, converged)` (the number of steps advanced, the last relative change, and
+whether it converged).
 """
 function steady_state!(sim::Simulation; tol::Real = 1e-10, maxsteps::Integer = 1_000_000,
                        check::Integer = 100)
     sim.streaming isa TwoGrid ||
-        throw(ArgumentError("steady_state! は streaming = TwoGrid() の計算でだけ使えます"))
-    check >= 1 || throw(ArgumentError("check は1以上にしてください: $check"))
+        throw(ArgumentError("steady_state! is only available with streaming = TwoGrid()"))
+    check >= 1 || throw(ArgumentError("check must be at least 1: $check"))
     steps, residual, converged = 0, Inf, false
     while steps < maxsteps && !converged
         n = min(check, maxsteps - steps)
         step!(sim, n)
         steps += n
-        ## 二格子pullでは、1ステップ前の分布が書き込み先の配列に残っている
+        ## with the two-grid pull, the distributions of the previous step remain in the destination array
         change, scale = Float64(_maxdiff(sim.f, sim.ftmp)), Float64(_maxabs(sim.f))
-        isfinite(change) || throw(ErrorException("計算が発散しました($(sim.nsteps) ステップ)"))
+        isfinite(change) || throw(ErrorException("the simulation diverged ($(sim.nsteps) steps)"))
         residual = change / max(scale, floatmin(Float64))
         converged = residual <= tol
     end
@@ -541,36 +568,40 @@ end
                        steady = (; tol = 1e-8, maxsteps = 20_000),
                        adjoint = (; tol = 1e-6, maxiter = 20_000), callback = nothing)
 
-定常流れのトポロジー最適化。`objective`([`AbstractObjective`](@ref))を、流体の体積率
-`volume_fraction(design, γ) ≤ volume` の制約のもとで小さくするように、設計変数 `γ` を書き換える。
-`sim` は `brinkman` つきで作った `Simulation`(逆透過率と流れ場が書き換わる)。
+Topology optimization of steady flow. Modify the design variable `γ` so as to reduce `objective` (an
+[`AbstractObjective`](@ref)) under the constraint on the fluid volume fraction
+`volume_fraction(design, γ) ≤ volume`. `sim` is a `Simulation` built with `brinkman` (its inverse
+permeability and flow field are overwritten).
 
-1回の反復は次のとおり。
+One iteration is:
 
-1. `γ` から逆透過率を作って `sim` に入れる([`inverse_permeability`](@ref))
-2. 前の反復の流れ場から定常状態まで進める([`steady_state!`](@ref)。キーワードは `steady`)
-3. 定常随伴で逆透過率についての感度を求め([`steady_adjoint`](@ref)。キーワードは `adjoint`。
-   前の反復の随伴変数から始める)、[`design_gradient`](@ref) で `γ` についての感度に直す
-4. MMA で `γ` を更新する([`mma_update!`](@ref)。目的関数の勾配は、はじめの反復での最大値で割って渡す)
+1. Build the inverse permeability from `γ` and set it in `sim` ([`inverse_permeability`](@ref))
+2. Advance from the flow field of the previous iteration to the steady state ([`steady_state!`](@ref); keywords `steady`)
+3. Compute the sensitivity with respect to the inverse permeability with the steady adjoint
+   ([`steady_adjoint`](@ref); keywords `adjoint`; starting from the adjoint variable of the previous
+   iteration), and convert it into the sensitivity with respect to `γ` with [`design_gradient`](@ref)
+4. Update `γ` with MMA ([`mma_update!`](@ref); in every iteration the gradient of the objective is divided by the largest absolute value it had in the first iteration)
 
-`steady` と `adjoint` の許容誤差が緩ければ、感度は近似になる(反復が進むと、流れ場も随伴も前の
-反復から少ししか変わらなくなる)。
+With loose tolerances for `steady` and `adjoint` the sensitivity is approximate (as the iterations
+proceed, both the flow field and the adjoint change only a little from the previous iteration).
 
-`steady` と `adjoint` の反復が上限に届いて収束しなかった反復も、そのまま更新に使う(戻り値の
-`converged` に残る)。流れ場や感度が有限でなくなったら例外を投げる。
+Iterations in which `steady` or `adjoint` reached the iteration limit without converging are still
+used for the update (recorded in `converged` of the return value). An exception is thrown if the flow
+field or the sensitivity becomes non-finite.
 
-`callback(k, state)` は反復のたび、`γ` を更新したあとに呼ばれる。`state` は `(; value, volume,
-change, forward, adjoint)`(更新前の `γ` での目的関数と体積率、この更新での `γ` の最大の変化、
-`steady_state!` と `steady_adjoint` の戻り値)。`design.β` を書き換えれば、次の反復から射影が
-鋭くなる。`true` を返すとそこで打ち切る。
+`callback(k, state)` is called on every iteration after `γ` is updated. `state` is `(; value, volume,
+change, forward, adjoint)` (the objective and the volume fraction at `γ` before the update, the
+largest change of `γ` in this update, and the return values of `steady_state!` and
+`steady_adjoint`). Changing `design.β` sharpens the projection from the next iteration on. Returning
+`true` stops there.
 
-戻り値は `(; value, volume, change, converged)`(反復ごとの履歴のベクトル。`value` と `volume` は
-更新前の `γ` での値、`change` はその反復の更新での `γ` の最大の変化、`converged` は順方向と随伴の
-両方が収束したか)。
+Returns `(; value, volume, change, converged)` (vectors of the per-iteration history: `value` and
+`volume` at `γ` before the update, `change` the largest change of `γ` in that update, and `converged`
+whether both the forward and the adjoint computations converged).
 
-終わったとき、`sim` の逆透過率は最後の `γ` のものになっている(流れ場は1つ前の設計のまま)。
-最後の `γ` での目的関数は履歴に入らないので、必要なら [`steady_state!`](@ref) で流れ場を進めてから
-[`objective_value`](@ref) で評価する。
+At the end, the inverse permeability of `sim` corresponds to the last `γ` (the flow field is still that
+of the previous design). The objective at the last `γ` is not in the history; if needed, advance the
+flow field with [`steady_state!`](@ref) and evaluate it with [`objective_value`](@ref).
 """
 function topology_optimize!(γ::AbstractArray{<:Real}, sim::Simulation, obj::AbstractObjective,
                             design::TopologyDesign; volume::Real, iterations::Integer = 50,
@@ -579,7 +610,7 @@ function topology_optimize!(γ::AbstractArray{<:Real}, sim::Simulation, obj::Abs
                             adjoint = (; tol = 1e-6, maxiter = 20_000), callback = nothing)
     _check_design_size(design, γ)
     size(sim) == size(design) || throw(ArgumentError(
-        "設計領域の大きさ $(size(design)) が計算領域 $(size(sim)) と一致しません"))
+        "the size of the design domain $(size(design)) does not match the domain $(size(sim))"))
     ## Reject a per-node force before the first forward run (this path is tested with uniform forces only)
     _check_uniform_force(sim)
     values, volumes, changes, flags = Float64[], Float64[], Float64[], Bool[]
@@ -604,7 +635,7 @@ function topology_optimize!(γ::AbstractArray{<:Real}, sim::Simulation, obj::Abs
         callback === nothing ||
             callback(k, (; value = r.value, volume = V, change, forward, adjoint = r)) === true && break
     end
-    ## 最後の設計を sim に入れておく
+    ## leave the last design in sim
     set_inverse_permeability!(sim, inverse_permeability(design, γ))
     return (; value = values, volume = volumes, change = changes, converged = flags)
 end

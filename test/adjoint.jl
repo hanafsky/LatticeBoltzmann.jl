@@ -80,7 +80,7 @@ end
         ## スカラー
         @test minimum(gradient_check(x -> x^3, 2.0, 12.0).relative_error) < 1e-9
         @test_throws ArgumentError gradient_check(J, θ, g[1:2])
-        @test occursin("最小の相対誤差", sprint(show, MIME"text/plain"(), check))
+        @test occursin("minimum relative error", sprint(show, MIME"text/plain"(), check))
     end
 
     # 節点1つの衝突のVJPを、有限差分のヤコビアンと比べる。

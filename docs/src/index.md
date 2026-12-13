@@ -9,9 +9,9 @@ The same [KernelAbstractions.jl](https://github.com/JuliaGPU/KernelAbstractions.
 kernels run in two and three dimensions, on the CPU and on GPUs.
 
 !!! warning "Work in progress"
-    The package is being rewritten and this documentation is a skeleton. Many docstrings
-    are still in Japanese; they are being translated to English. The implementation
-    before the rewrite is kept at the git tag `v0.1.0`.
+    Version 0.2 is a complete rewrite and this documentation is a skeleton. The API may
+    still change between 0.x releases. The legacy implementation is kept at the git tag
+    `v0.1.0`.
 
 ## Features
 

@@ -340,8 +340,8 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
             "Adjoint + `EsotericPull`" => function ()
                 obj = KineticEnergy()
                 for (pattern, kw) in ((r"TwoGrid", (; streaming = EsotericPull(), solid = wall)),
-                                      (r"動く壁", (; solid = wall, wall_velocity = moving_wall)),
-                                      (r"スポンジ層", (; solid = wall, sponge = sponge_layer(16, 4, 3))))
+                                      (r"does not support moving walls", (; solid = wall, wall_velocity = moving_wall)),
+                                      (r"does not support sponge layers", (; solid = wall, sponge = sponge_layer(16, 4, 3))))
                     @test_throws pattern adjoint_gradient(adjoint_sim(; kw...), obj, 1)
                 end
                 ## interpolated bounce-back (shape) is supported (a "Yes" row of the table)
@@ -369,7 +369,7 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
             end,
             "Adjoint + open boundaries + body force" => function ()
                 sim = adjoint_sim(; open...)
-                @test_throws r"force は併用できません" adjoint_gradient(sim, KineticEnergy(), 1; force = (1e-5, 0.0))
+                @test_throws r"cannot be combined with a body force" adjoint_gradient(sim, KineticEnergy(), 1; force = (1e-5, 0.0))
                 ## without a body force the adjoint with open boundaries works (a "Yes" row of the table)
                 @test isfinite(adjoint_gradient(sim, KineticEnergy(), 2).value)
             end,
@@ -377,7 +377,7 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                 outflow_velocity(i, j) = i == 16 && !wall(i, j) ? (0.01, 0.0) : nothing
                 sim = adjoint_sim(; solid = wall,
                                   velocity_bc = (i, j) -> something(inflow(i, j), outflow_velocity(i, j), Some(nothing)))
-                @test_throws r"速度を与える境界.*にしかつながらない" steady_adjoint(sim, KineticEnergy())
+                @test_throws r"connected only to velocity boundaries" steady_adjoint(sim, KineticEnergy())
             end,
             "`TwoPhase` + open boundaries" => function ()
                 two(; lattice = D2Q9(), kw...) = TwoPhase(lattice, (16, 8); density = (10, 1), viscosity = (0.1, 0.1),
@@ -426,9 +426,9 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
             "Multi-time `VelocityMisfit" => function ()
                 sim = adjoint_sim(; solid = wall)
                 obj = VelocityMisfit([zeros(16, 8, 2), zeros(16, 8, 2)], [1, 2])
-                @test_throws r"time" adjoint_gradient(sim, obj, 2; time = :mean)
-                @test_throws r"adjoint_gradient と forward_objective でだけ" steady_adjoint(sim, obj)
-                @test_throws r"adjoint_gradient と forward_objective でだけ" objective_value(sim, obj)
+                @test_throws r"holds its own times; do not give time \(:mean\)" adjoint_gradient(sim, obj, 2; time = :mean)
+                @test_throws r"only available with adjoint_gradient and forward_objective" steady_adjoint(sim, obj)
+                @test_throws r"only available with adjoint_gradient and forward_objective" objective_value(sim, obj)
                 @test isfinite(adjoint_gradient(sim, obj, 2; checkpoints = :auto).value)
             end,
             "`PoissonSolver` + `DistributedSimulation`" => function ()
@@ -444,7 +444,7 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
             end,
             "`AnalyticVJP()`" => function ()
                 sim = adjoint_sim(; collision = Regularized(ν = 0.1), solid = wall)
-                @test_throws r"AnalyticVJP は BGK と TRT" adjoint_gradient(sim, KineticEnergy(), 1; vjp = AnalyticVJP())
+                @test_throws r"AnalyticVJP is only available for BGK and TRT" adjoint_gradient(sim, KineticEnergy(), 1; vjp = AnalyticVJP())
             end,
         ]
         rows = filter(l -> occursin(r"^\|.*\| No\b", l),

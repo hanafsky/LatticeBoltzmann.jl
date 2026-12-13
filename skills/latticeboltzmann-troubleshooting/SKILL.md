@@ -149,7 +149,7 @@ The full set of combination constraints is the table in `latticeboltzmann-simula
 
 ## Environment
 
-- **The error asking you to load Enzyme for `EnzymeVJP` (`using Enzyme`)**: run `using Enzyme` first. If
+- **`EnzymeVJP requires Enzyme to be loaded (using Enzyme)`**: run `using Enzyme` first. If
   `Base.get_extension(LatticeBoltzmann, :LatticeBoltzmannEnzymeExt) === nothing` even after loading it, the
   environment's Manifest is out of date. Ask the user to run `] resolve` (or `] instantiate`).
 - **`no communicator: load MPI.jl (using MPI) or pass comm = LocalExchange()` (`DistributedSimulation`)**:

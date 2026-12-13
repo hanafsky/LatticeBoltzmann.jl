@@ -1,50 +1,56 @@
-# 離散随伴の基盤(issue #48)。
+# Discrete adjoint infrastructure (issue #48).
 #
-# 順方向の1ステップは、節点ごとの衝突 `C` と、線形のstreaming `P`(pullとhalfway bounce-back、
-# 領域の端は周期)の合成になる。配列 `f` が持つのは衝突後の分布なので
+# One forward step is the composition of the per-node collision `C` and the linear streaming `P`
+# (pull and halfway bounce-back, periodic at the domain edges). The array `f` holds post-collision
+# distributions, so
 #
 #     f^{n+1} = Φ(f^n; θ) = M C(P f^n; θ)
 #
-# (`M` は固体節点をゼロにするマスク、`θ` は緩和率と外力)。目的関数 `J` に対する離散随伴は
+# (`M` is the mask that zeros solid nodes, `θ` the relaxation rates and the body force). The discrete
+# adjoint for an objective `J` is
 #
 #     λ^n = Pᵀ C'(P f^n)ᵀ λ^{n+1} + ∂J/∂f^n,      dJ/dθ = Σ_n (∂C/∂θ)ᵀ λ^{n+1} + ∂J/∂θ
 #
-# 微分が要るのは節点ごとの衝突だけで、そこだけを自動微分(Enzyme、パッケージ拡張)か手書きの
-# ヤコビアンの転置で求める。`Pᵀ` は逆向きのシフトとbounce-backの転置で、手で書く。
+# Only the per-node collision needs differentiating; that alone is done by automatic differentiation
+# (Enzyme, package extension) or by a hand-written transposed Jacobian. `Pᵀ` is the reverse shift and
+# the transpose of bounce-back, written by hand.
 #
-# 多孔度(porosity.jl の `Brinkman`)つきの計算では、節点ごとの逆透過率 `α` も `θ` に入る。開境界
-# (`velocity_bc`、`density_bc`)の節点では、衝突の前に分布を作り直す(kernels.jl の `open_boundary`)。
-# これも節点の中で閉じた写像なので、`C` をその合成に置き換えるだけでよい。
+# In simulations with porosity (`Brinkman` in porosity.jl) the per-node inverse permeability `α` is also
+# part of `θ`. At open-boundary nodes (`velocity_bc`, `density_bc`) the distributions are reconstructed
+# before the collision (`open_boundary` in kernels.jl). That map is also closed within the node, so it
+# suffices to replace `C` by the composition.
 #
-# 補間bounce-back(`shape`)では、streaming `P` が壁までの距離 `qw` に依存する線形写像になる。
-# その転置(`adjoint_stream_interpolated!`)を手で書き、`qw` についての感度 `(∂P/∂qw)ᵀ μ` も求める
-# (issue #51)。固体節点の配置は固定したまま、距離だけを動かしたときの感度。
+# With interpolated bounce-back (`shape`) the streaming `P` is a linear map that depends on the wall
+# distance `qw`. Its transpose (`adjoint_stream_interpolated!`) is written by hand, together with the
+# sensitivity with respect to `qw`, `(∂P/∂qw)ᵀ μ` (issue #51): the sensitivity when only the distances
+# move and the placement of the solid nodes is fixed.
 #
 # The force may be uniform or given per node (`NodeForce`, issue #55): the node collision and the objectives
 # read the force of their node with `node_force(F, I)`, as the forward kernels do.
 #
-# 対象は CPU の `Array`、`TwoGrid`、静止壁、周期境界、開境界、補間bounce-back。動く壁、
-# `EsotericPull`、スポンジ層は扱わない。
+# Supported: CPU `Array`, `TwoGrid`, stationary walls, periodic boundaries, open boundaries and
+# interpolated bounce-back. Moving walls, `EsotericPull` and sponge layers are not handled.
 #
-# 乱流モデルのうち `Smagorinsky` は節点の中で閉じた衝突なので、そのまま `C` に入る。モデル定数 `C` も
-# 緩和率と同じ `θ` の並び(`relaxation_rates`)に置き、`(∂C/∂θ)ᵀ λ` を Enzyme で求める(issue #53)。
-# 隣の節点の速度を読む `WALE` は扱わない。
+# Among the turbulence models, `Smagorinsky` is a collision closed within the node, so it enters `C`
+# as it is. The model constant `C` is placed in the same `θ` tuple as the relaxation rates
+# (`relaxation_rates`), and `(∂C/∂θ)ᵀ λ` is computed with Enzyme (issue #53). `WALE`, which reads the
+# velocity of neighbouring nodes, is not handled.
 
 # ---------------------------------------------------------------------------------------
-# 勾配チェック
+# Gradient check
 # ---------------------------------------------------------------------------------------
 
 """
     GradientCheck
 
-[`gradient_check`](@ref) の結果。
+Result of [`gradient_check`](@ref).
 
-- `adjoint`: 調べる勾配 `g` から求めた方向微分 `g·d`
-- `steps`: 差分の刻み幅
-- `finite_difference`: 刻み幅ごとの中心差分 `(J(θ + h d) - J(θ - h d)) / 2h`
-- `relative_error`: 刻み幅ごとの相対誤差 `|差分 - g·d| / max(|差分|, |g·d|)`
+- `adjoint`: the directional derivative `g·d` computed from the gradient `g` under test
+- `steps`: the finite-difference step sizes
+- `finite_difference`: the central difference `(J(θ + h d) - J(θ - h d)) / 2h` for each step size
+- `relative_error`: the relative error `|difference - g·d| / max(|difference|, |g·d|)` for each step size
 
-`minimum(check.relative_error)` がいちばん合う刻み幅での誤差。`show` は表を出す。
+`minimum(check.relative_error)` is the error at the best-matching step size. `show` prints a table.
 """
 struct GradientCheck
     adjoint::Float64
@@ -54,35 +60,38 @@ struct GradientCheck
 end
 
 function Base.show(io::IO, ::MIME"text/plain", c::GradientCheck)
-    println(io, "GradientCheck: 随伴の方向微分 = ", c.adjoint)
-    println(io, "         h          中心差分          相対誤差")
+    println(io, "GradientCheck: adjoint directional derivative = ", c.adjoint)
+    println(io, "  h          central difference        relative error")
     for k in eachindex(c.steps)
         println(io, "  ", rpad(c.steps[k], 9), "  ", rpad(c.finite_difference[k], 24), "  ",
                 c.relative_error[k])
     end
-    print(io, "  最小の相対誤差 = ", minimum(c.relative_error; init = Inf))
+    print(io, "  minimum relative error = ", minimum(c.relative_error; init = Inf))
 end
 
 """
-    gradient_check(J, θ, g; direction = 擬似乱数, steps = 10.0 .^ (-2:-1:-8))
+    gradient_check(J, θ, g; direction = pseudo-random, steps = 10.0 .^ (-2:-1:-8))
 
-スカラーの目的関数 `J(θ)` の勾配 `g`(随伴などで求めたもの)を、中心差分と比べる。
+Compare the gradient `g` of a scalar objective `J(θ)` (computed by the adjoint or otherwise) with
+central differences.
 
-設計変数の数だけ差分を取るのは高くつくので、1つの方向 `d` についての方向微分 `g·d` と
-`(J(θ + h d) - J(θ - h d)) / 2h` を比べる。刻み幅 `h` を振って誤差の表を作る: 打ち切り誤差は
-`h²` で減り、丸め誤差は `1/h` で増えるので、正しい勾配なら誤差は途中で底を打つ。
-`h` を小さくしても誤差が減らなければ、勾配が間違っている。
+Taking one difference per design variable is expensive, so the directional derivative `g·d` along a
+single direction `d` is compared with `(J(θ + h d) - J(θ - h d)) / 2h`. The step size `h` is swept to
+build a table of errors: the truncation error falls as `h²` and the rounding error grows as `1/h`, so
+for a correct gradient the error bottoms out in between. If the error does not fall as `h` decreases,
+the gradient is wrong.
 
-`θ` は実数の配列か実数。`direction` は `θ` と同じ形で、省略すると擬似乱数の単位ベクトル(呼ぶたびに同じ方向)。
-`J` は `θ` と同じ形の配列(`θ` が実数なら実数)を受けてスカラーを返す関数。
-結果は [`GradientCheck`](@ref)。
+`θ` is an array of reals or a real. `direction` has the same shape as `θ`; when omitted it is a
+pseudo-random unit vector (the same direction on every call). `J` is a function that takes an array of
+the same shape as `θ` (a real if `θ` is a real) and returns a scalar.
+The result is a [`GradientCheck`](@ref).
 """
 function gradient_check(J, θ::AbstractArray{<:Real}, g::AbstractArray{<:Real};
                         direction::AbstractArray{<:Real} = _random_direction(θ),
                         steps = 10.0 .^ (-2:-1:-8))
     size(g) == size(θ) && size(direction) == size(θ) ||
-        throw(ArgumentError("θ、g、direction の形 $(size(θ))、$(size(g))、$(size(direction)) " *
-                            "が一致しません"))
+        throw(ArgumentError("the shapes of θ, g and direction $(size(θ)), $(size(g)), $(size(direction)) " *
+                            "do not match"))
     predicted = sum(Float64(g[k]) * Float64(direction[k]) for k in eachindex(θ, g, direction);
                     init = 0.0)
     hs = Float64[h for h in steps]
@@ -94,8 +103,9 @@ end
 gradient_check(J, θ::Real, g::Real; steps = 10.0 .^ (-2:-1:-8)) =
     gradient_check(x -> J(x[1]), [float(θ)], [float(g)]; direction = [1.0], steps)
 
-# 既定の方向。呼ぶたびに同じ方向を返す(乱数の状態に依存すると、方向によっては有向微分が
-# 小さく相対誤差の検査がたまに落ちるため)。成分は [-1, 1) の擬似乱数(xorshift64*)。
+# Default direction. Returns the same direction on every call (depending on the RNG state, some
+# directions give a small directional derivative and the relative-error check occasionally fails).
+# The components are pseudo-random numbers in [-1, 1) (xorshift64*).
 function _random_direction(θ::AbstractArray{<:Real})
     d = Array{Float64}(undef, size(θ))
     x = 0x9e3779b97f4a7c15
@@ -109,19 +119,21 @@ function _random_direction(θ::AbstractArray{<:Real})
 end
 
 # ---------------------------------------------------------------------------------------
-# 衝突の局所VJP
+# Local VJP of the collision
 # ---------------------------------------------------------------------------------------
 
 """
     relaxation_rates(op)
 
-衝突演算子の緩和率のタプル。随伴が返す緩和率についての感度はこの並びになる。
-`BGK`、`Regularized`、`RecursiveRegularized` は `(ω,)`、`TRT` は `(ωp, ωm)`、
-`CentralMoment` と `Cumulant` は `(ω, ωb, ωh)`。
+Tuple of the relaxation rates of a collision operator. The sensitivities with respect to the
+relaxation rates returned by the adjoint follow this order.
+`BGK`, `Regularized` and `RecursiveRegularized` give `(ω,)`, `TRT` gives `(ωp, ωm)`,
+`CentralMoment` and `Cumulant` give `(ω, ωb, ωh)`.
 
-[`Smagorinsky`](@ref) は、中の演算子の並びの末尾にモデル定数 `C` を足したもの(`Smagorinsky(BGK)` なら
-`(ω, C)`、`Smagorinsky(TRT)` なら `(ωp, ωm, C)`)。随伴が返す `relaxation` の末尾が `dJ/dC` になる
-([`smagorinsky_gradient`](@ref))。緩和率ではないが、衝突演算子の持つスカラーとして同じ並びに置く。
+[`Smagorinsky`](@ref) appends the model constant `C` to the tuple of the wrapped operator
+(`(ω, C)` for `Smagorinsky(BGK)`, `(ωp, ωm, C)` for `Smagorinsky(TRT)`). The last entry of the
+`relaxation` returned by the adjoint is then `dJ/dC` ([`smagorinsky_gradient`](@ref)). It is not a
+relaxation rate, but it is placed in the same tuple as a scalar held by the collision operator.
 """
 relaxation_rates(op::BGK) = (op.ω,)
 relaxation_rates(op::TRT) = (op.ωp, op.ωm)
@@ -133,14 +145,15 @@ relaxation_rates(sm::Smagorinsky) = (relaxation_rates(sm.op)..., sm.constant)
 """
     viscosity_gradient(op, g)
 
-緩和率についての感度 `g`([`relaxation_rates`](@ref) の並び)を、動粘性係数 `ν` についての
-感度に直す。`TRT` では magic parameter `Λ = (1/ωp - 1/2)(1/ωm - 1/2)` を固定して `ν` を動かす。
-`CentralMoment` と `Cumulant` では `ωb` と `ωh` を固定する。[`Smagorinsky`](@ref) では、モデル定数 `C` を
-固定して分子粘性(中の演算子の `ν`)を動かす。
+Convert the sensitivity `g` with respect to the relaxation rates (in the order of
+[`relaxation_rates`](@ref)) into the sensitivity with respect to the kinematic viscosity `ν`. For `TRT`
+the magic parameter `Λ = (1/ωp - 1/2)(1/ωm - 1/2)` is held fixed while `ν` varies. For `CentralMoment`
+and `Cumulant`, `ωb` and `ωh` are held fixed. For [`Smagorinsky`](@ref), the model constant `C` is held
+fixed and the molecular viscosity (the `ν` of the wrapped operator) varies.
 """
 viscosity_gradient(op::Union{BGK,RegularizedFamily,CentralFamily}, g) = -3 * op.ω^2 * g[1]
 function viscosity_gradient(op::TRT, g)
-    ## τp = 3ν + 1/2、τm = Λ / (3ν) + 1/2 なので dωp/dν = -3 ωp²、dωm/dν = ωm² (τm - 1/2) / ν
+    ## τp = 3ν + 1/2 and τm = Λ / (3ν) + 1/2, so dωp/dν = -3 ωp² and dωm/dν = ωm² (τm - 1/2) / ν
     dωm = op.ωm^2 * (1 / op.ωm - 1 // 2) / viscosity(op)
     return -3 * op.ωp^2 * g[1] + dωm * g[2]
 end
@@ -150,35 +163,39 @@ viscosity_gradient(sm::Smagorinsky, g) = viscosity_gradient(sm.op, Base.front(Tu
 """
     magic_parameter_gradient(op, g)
 
-緩和率についての感度 `g`([`relaxation_rates`](@ref) の並び)を、`TRT` の magic parameter
-`Λ = (1/ωp - 1/2)(1/ωm - 1/2)` についての感度に直す。粘性(`ωp`)は固定する。
-`op` は `TRT`、または `TRT` を包んだ `Smagorinsky`・`Brinkman`。
+Convert the sensitivity `g` with respect to the relaxation rates (in the order of
+[`relaxation_rates`](@ref)) into the sensitivity with respect to the `TRT` magic parameter
+`Λ = (1/ωp - 1/2)(1/ωm - 1/2)`. The viscosity (`ωp`) is held fixed.
+`op` is a `TRT`, or a `Smagorinsky` or `Brinkman` wrapping a `TRT`.
 """
 function magic_parameter_gradient(op::TRT, g)
-    ## τm = Λ / (τp - 1/2) + 1/2 なので dωm/dΛ = -ωm² / (τp - 1/2)
+    ## τm = Λ / (τp - 1/2) + 1/2, so dωm/dΛ = -ωm² / (τp - 1/2)
     return -op.ωm^2 / (1 / op.ωp - 1 // 2) * g[2]
 end
 magic_parameter_gradient(b::Union{Brinkman,BrinkmanNode}, g) = magic_parameter_gradient(b.op, g)
 magic_parameter_gradient(sm::Smagorinsky, g) = magic_parameter_gradient(sm.op, Base.front(Tuple(g)))
 magic_parameter_gradient(op::AbstractCollision, g) = throw(ArgumentError(
-    "magic parameter Λ を持つのは TRT だけです: $(nameof(typeof(op)))"))
+    "only TRT has the magic parameter Λ: $(nameof(typeof(op)))"))
 
 """
     smagorinsky_gradient(op, g)
 
-緩和率についての感度 `g`([`relaxation_rates`](@ref) の並び)から、[`Smagorinsky`](@ref) のモデル定数 `C`
-についての感度を取り出す(並びの末尾)。分子粘性は固定。`op` は `Smagorinsky` か、それを包んだ `Brinkman`。
+Extract the sensitivity with respect to the [`Smagorinsky`](@ref) model constant `C` (the last entry)
+from the sensitivity `g` with respect to the relaxation rates (in the order of
+[`relaxation_rates`](@ref)). The molecular viscosity is held fixed. `op` is a `Smagorinsky`, or a
+`Brinkman` wrapping one.
 """
 smagorinsky_gradient(::Smagorinsky, g) = Tuple(g)[end]
 smagorinsky_gradient(b::Union{Brinkman,BrinkmanNode}, g) = smagorinsky_gradient(b.op, g)
 smagorinsky_gradient(op::AbstractCollision, g) = throw(ArgumentError(
-    "モデル定数 C を持つのは Smagorinsky だけです: $(nameof(typeof(op)))"))
+    "only Smagorinsky has the model constant C: $(nameof(typeof(op)))"))
 
 """
     node_collide(op, hl, lattice, F)
 
-節点1つ分の衝突。入ってくる分布 `hl`(重みを引いた形)から巨視量を求めて衝突させ、衝突後の
-分布を返す。随伴で微分するのはこの関数で、`moments` と `collide` の合成。
+The collision of one node. Compute the macroscopic quantities from the incoming distributions `hl`
+(with the weights subtracted), collide, and return the post-collision distributions. This is the
+function the adjoint differentiates: the composition of `moments` and `collide`.
 """
 @inline function node_collide(op::AbstractCollision, fl::NTuple{Q,T}, lat::AbstractLattice{D,Q},
                               F::SVector{D,T}) where {D,Q,T}
@@ -189,30 +206,31 @@ end
 """
     AbstractVJP
 
-衝突のベクトル-ヤコビアン積の求め方。[`AnalyticVJP`](@ref) と [`EnzymeVJP`](@ref)。
+How the vector-Jacobian product of the collision is computed: [`AnalyticVJP`](@ref) or
+[`EnzymeVJP`](@ref).
 """
 abstract type AbstractVJP end
 
 """
     AnalyticVJP()
 
-手書きのヤコビアンの転置。`BGK` と `TRT` で使える。Enzyme を読み込まなくても動く。
+Hand-written transposed Jacobian. Available for `BGK` and `TRT`. Works without loading Enzyme.
 """
 struct AnalyticVJP <: AbstractVJP end
 
 """
     EnzymeVJP()
 
-Enzyme の逆モードで求める。どの衝突演算子でも使える。`using Enzyme` でパッケージ拡張が
-読み込まれている必要がある。
+Computed with Enzyme's reverse mode. Available for every collision operator. The package extension
+must be loaded with `using Enzyme`.
 """
 struct EnzymeVJP <: AbstractVJP end
 
 """
     default_vjp(op)
 
-衝突演算子 `op` の既定のVJP。手書きがある `BGK` と `TRT` は `AnalyticVJP()`、
-ほかは `EnzymeVJP()`。
+The default VJP for the collision operator `op`: `AnalyticVJP()` for `BGK` and `TRT`, which have a
+hand-written one, and `EnzymeVJP()` for the others.
 """
 default_vjp(::Union{BGK,TRT}) = AnalyticVJP()
 default_vjp(::AbstractCollision) = EnzymeVJP()
@@ -221,23 +239,25 @@ default_vjp(b::Union{Brinkman,BrinkmanNode}) = default_vjp(b.op)
 """
     collision_vjp(vjp, op, hl, lattice, F, λ) -> (λin, gω, gF)
 
-節点ごとの衝突 `h′ = node_collide(op, hl, lattice, F)` のベクトル-ヤコビアン積。
-衝突後の分布についての随伴 `λ`(`NTuple{Q}`)を受けて、次の3つを返す。
+The vector-Jacobian product of the per-node collision `h′ = node_collide(op, hl, lattice, F)`.
+Takes the adjoint `λ` (`NTuple{Q}`) of the post-collision distributions and returns three things:
 
-- `λin = (∂h′/∂hl)ᵀ λ`: 入ってくる分布についての随伴(`NTuple{Q}`)
-- `gω = (∂h′/∂ω)ᵀ λ`: 緩和率についての感度([`relaxation_rates`](@ref) の並びのタプル)
-- `gF = (∂h′/∂F)ᵀ λ`: 外力についての感度(`SVector{D}`)
+- `λin = (∂h′/∂hl)ᵀ λ`: the adjoint of the incoming distributions (`NTuple{Q}`)
+- `gω = (∂h′/∂ω)ᵀ λ`: the sensitivity with respect to the relaxation rates (a tuple in the order of [`relaxation_rates`](@ref))
+- `gF = (∂h′/∂F)ᵀ λ`: the sensitivity with respect to the body force (`SVector{D}`)
 
-巨視量(密度と速度)が `hl` と `F` に依存する分も含む。
+The dependence of the macroscopic quantities (density and velocity) on `hl` and `F` is included.
 
-`op` が [`BrinkmanNode`](@ref)(多孔質の節点)なら、抵抗力 `-α ρ u` を通る経路も含み、`F` は一様な
-外力 `G` を指す。逆透過率 `α` についての感度も要るときは `node_vjp` を使う。
+If `op` is a [`BrinkmanNode`](@ref) (a porous node), the path through the drag `-α ρ u` is included
+and `F` is the uniform body force `G`. Use `node_vjp` when the sensitivity with respect to the inverse
+permeability `α` is also needed.
 """
 function collision_vjp end
 
-# Enzyme 版の中身。型を付けたメソッドをパッケージ拡張(ext/LatticeBoltzmannEnzymeExt.jl)が定義する。
+# The body of the Enzyme version. The typed methods are defined by the package extension
+# (ext/LatticeBoltzmannEnzymeExt.jl).
 enzyme_collision_vjp(op, fl, lat, F, λ) = throw(ArgumentError(
-    "EnzymeVJP を使うには Enzyme を読み込んでください(using Enzyme)"))
+    "EnzymeVJP requires Enzyme to be loaded (using Enzyme)"))
 
 _enzyme_loaded() = Base.get_extension(@__MODULE__, :LatticeBoltzmannEnzymeExt) !== nothing
 
@@ -245,8 +265,10 @@ _enzyme_loaded() = Base.get_extension(@__MODULE__, :LatticeBoltzmannEnzymeExt) !
                       F::SVector{D,T}, λ::NTuple{Q,T}) where {D,Q,T} =
     enzyme_collision_vjp(op, fl, lat, F, λ)
 
-# 平衡分布と外力項を通る経路の逆伝播。`ēq`、`s̄p`、`s̄m` は方向ごとの平衡分布、外力項の対称部分、
-# 反対称部分についての随伴。入ってくる分布についての随伴に足す分と、外力についての感度を返す。
+# Backpropagation through the equilibrium distribution and the forcing term. `ēq`, `s̄p` and `s̄m` are
+# the per-direction adjoints of the equilibrium distribution and of the symmetric and antisymmetric
+# parts of the forcing term. Returns the part to add to the adjoint of the incoming distributions and
+# the sensitivity with respect to the body force.
 #
 #     δρ = Σ h_q,   j = Σ h_q c_q + F/2,   u = j / (1 + δρ)
 #     heq_q = w_q (δρ + ρ (3 c·u + 9/2 (c·u)² - 3/2 u·u))
@@ -259,7 +281,7 @@ _enzyme_loaded() = Base.get_extension(@__MODULE__, :LatticeBoltzmannEnzymeExt) !
     δρ, u = moments(fl, lat, F)
     ρ = 1 + δρ
     uu = sdot(u, u)
-    ## 方向ごとの (δρ、u、F) への寄与
+    ## per-direction contributions to (δρ, u, F)
     δρ̄q = ntuple(Val(Q)) do q
         @inline
         cu = sdot(c[q], u)
@@ -303,7 +325,8 @@ end
 @inline function collision_vjp(::AnalyticVJP, op::TRT{T}, fl::NTuple{Q,T}, lat::AbstractLattice{D,Q},
                                F::SVector{D,T}, λ::NTuple{Q,T}) where {D,Q,T}
     ## h′_q = h_q - ωp n⁺_q - ωm n⁻_q + (1 - ωp/2) Sp_q + (1 - ωm/2) Sm_q
-    ## n±_q = (h_q ± h_q̄)/2 - (heq_q ± heq_q̄)/2 なので、転置は λ の対称・反対称部分 λ± を通る
+    ## n±_q = (h_q ± h_q̄)/2 - (heq_q ± heq_q̄)/2, so the transpose goes through the symmetric and
+    ## antisymmetric parts λ± of λ
     ωp, ωm = op.ωp, op.ωm
     δρ, u = moments(fl, lat, F)
     ## ωp λ⁺_q + ωm λ⁻_q
@@ -328,19 +351,20 @@ end
 end
 
 # ---------------------------------------------------------------------------------------
-# 多孔質の節点と開境界の節点のVJP
+# VJP of porous nodes and open-boundary nodes
 # ---------------------------------------------------------------------------------------
 
 """
     node_vjp(vjp, op, hl, lattice, G, λ) -> (λin, gω, gG, gα)
 
-[`collision_vjp`](@ref) に、逆透過率 `α` についての感度 `gα = (∂h′/∂α)ᵀ λ` を加えたもの。
-`op` が [`BrinkmanNode`](@ref) でなければ `gα = 0`。
+[`collision_vjp`](@ref) plus the sensitivity with respect to the inverse permeability `α`,
+`gα = (∂h′/∂α)ᵀ λ`. If `op` is not a [`BrinkmanNode`](@ref), `gα = 0`.
 
-多孔質の節点の衝突は、中の演算子の衝突に、力を `F = G - a n`(`n = Σ c h + G/2`、
-`a = α / (1 + α/2)`)として渡したものに等しい(`moments(hl, lattice, F)` が返す速度が
-`n / (ρ (1 + α/2))` になる)。そこで中の演算子のVJPを `F` で呼び、`F` が `hl`、`G`、`α` に
-依存する分を連鎖律で足す。中のVJPは手書きでも Enzyme でもよい。
+The collision of a porous node equals the collision of the wrapped operator with the force
+`F = G - a n` (`n = Σ c h + G/2`, `a = α / (1 + α/2)`) (the velocity returned by
+`moments(hl, lattice, F)` is then `n / (ρ (1 + α/2))`). So the VJP of the wrapped operator is called
+with `F`, and the dependence of `F` on `hl`, `G` and `α` is added by the chain rule. The inner VJP may
+be hand-written or Enzyme.
 """
 @inline function node_vjp(vjp::AbstractVJP, op::AbstractCollision, fl::NTuple{Q,T},
                           lat::AbstractLattice{D,Q}, F::SVector{D,T}, λ::NTuple{Q,T}) where {D,Q,T}
@@ -355,7 +379,7 @@ end
     a = b.α * s
     n = tuplesum(ntuple(q -> fl[q] * c[q], Val(Q))) + G / 2
     λ0, gω, F̄ = collision_vjp(vjp, b.op, fl, lat, G - a * n, λ)
-    ## F = G - a n、n = Σ c h + G/2、da/dα = s²
+    ## F = G - a n, n = Σ c h + G/2, da/dα = s²
     n̄ = -a * F̄
     λin = ntuple(q -> λ0[q] + sdot(c[q], n̄), Val(Q))
     return λin, gω, F̄ + n̄ / 2, -s * s * sdot(F̄, n)
@@ -371,9 +395,9 @@ end
 """
     open_node_collide(op, hl, t, ub, δρb, lattice, F)
 
-開境界の節点1つ分の更新: 入ってくる分布を作り直して(`open_boundary`)、衝突させる。
-`t` は節点のフラグ、`ub` と `δρb` は与えられた速度と密度の偏差。順方向のカーネルと同じ合成で、
-随伴で微分するのはこの関数。
+The update of one open-boundary node: reconstruct the incoming distributions (`open_boundary`) and
+collide. `t` is the node flag, `ub` and `δρb` the prescribed velocity and density deviation. The same
+composition as in the forward kernel; this is the function the adjoint differentiates.
 """
 @inline function open_node_collide(op::AbstractCollision, fl::NTuple{Q,T}, t::UInt8, ub::SVector{D,T},
                                    δρb::T, lat::AbstractLattice{D,Q}, F::SVector{D,T}) where {D,Q,T}
@@ -384,30 +408,33 @@ end
 """
     open_collision_vjp(vjp, op, hl, t, ub, δρb, lattice, F, λ) -> (λin, gω)
 
-開境界の節点の更新 [`open_node_collide`](@ref) のベクトル-ヤコビアン積。入ってくる分布についての
-随伴と、緩和率についての感度を返す。与えた速度 `ub` と密度 `δρb` についての感度は求めない。
-開境界のある計算では外力 `F` はゼロ(`Simulation` が確かめている)。
+The vector-Jacobian product of the open-boundary node update [`open_node_collide`](@ref). Returns the
+adjoint of the incoming distributions and the sensitivity with respect to the relaxation rates. The
+sensitivities with respect to the prescribed velocity `ub` and density `δρb` are not computed.
+In simulations with open boundaries the body force `F` is zero (checked by `Simulation`).
 """
 function open_collision_vjp end
 
 enzyme_open_vjp(op, fl, t, ub, δρb, lat, F, λ) = throw(ArgumentError(
-    "EnzymeVJP を使うには Enzyme を読み込んでください(using Enzyme)"))
+    "EnzymeVJP requires Enzyme to be loaded (using Enzyme)"))
 
 @inline open_collision_vjp(::EnzymeVJP, op::AbstractCollision, fl::NTuple{Q,T}, t::UInt8,
                            ub::SVector{D,T}, δρb::T, lat::AbstractLattice{D,Q}, F::SVector{D,T},
                            λ::NTuple{Q,T}) where {D,Q,T} = enzyme_open_vjp(op, fl, t, ub, δρb, lat, F, λ)
 
-# せん断の緩和率についての感度を、`relaxation_rates` の並びに置く。
+# Place the sensitivity with respect to the shear relaxation rate in the order of `relaxation_rates`.
 @inline _shear_sensitivity(::BGK, x) = (x,)
 @inline _shear_sensitivity(::TRT, x) = (x, zero(x))
 
-# 手書き。作り直した分布は `h_q = heq_q(δρ, v) + P_q(Π)`(`P_q(Π) = (9/2) w_q (c_q c_q - I/3) : Π`)で、
-# 非平衡部分 `P_q(Π)` は方向の反転について対称なので、BGK でも TRT でも(`F = 0` なら)
+# Hand-written. The reconstructed distributions are `h_q = heq_q(δρ, v) + P_q(Π)`
+# (`P_q(Π) = (9/2) w_q (c_q c_q - I/3) : Π`), and the non-equilibrium part `P_q(Π)` is symmetric under
+# reversal of the direction, so for both BGK and TRT (with `F = 0`)
 #
-#     h′_q = heq_q(δρ, v) + (1 - ω) P_q(Π),      ω はせん断の緩和率(TRT では ωp)
+#     h′_q = heq_q(δρ, v) + (1 - ω) P_q(Π),      ω is the shear relaxation rate (ωp for TRT)
 #
-# `Π = Σ_q c_q c_q g_q`、`g_q = h_r - heq_r`(`r` は、外から来る方向 `c_q·n > 0` では逆向き、ほかでは
-# `q` 自身)。`δρ`、`v` は `S = Σ a_q h_q`(`a_q` は `c_q·n` が 0、負、正で 1、2、0)から決まる。
+# `Π = Σ_q c_q c_q g_q`, `g_q = h_r - heq_r` (`r` is the opposite direction for incoming directions
+# `c_q·n > 0`, and `q` itself otherwise). `δρ` and `v` follow from `S = Σ a_q h_q` (`a_q` is 1, 2, 0
+# for `c_q·n` zero, negative, positive).
 @inline function open_collision_vjp(::AnalyticVJP, op::Union{BGK{T},TRT{T}}, fl::NTuple{Q,T}, t::UInt8,
                                     ub::SVector{D,T}, δρb::T, lat::AbstractLattice{D,Q},
                                     F::SVector{D,T}, λ::NTuple{Q,T}) where {D,Q,T}
@@ -417,7 +444,7 @@ enzyme_open_vjp(op, fl, t, ub, δρb, lat, F, λ) = throw(ArgumentError(
     n = SVector{D,T}(@inbounds c[node_normal(t)])
     cn = normal_components(c, node_normal(t))
     a = ntuple(q -> ifelse(cn[q] == 0, one(T), ifelse(cn[q] < 0, T(2), zero(T))), Val(Q))
-    ## 順方向(open_boundary と同じ)
+    ## forward (same as open_boundary)
     S = tuplesum(ntuple(q -> a[q] * fl[q], Val(Q)))
     isvelocity = node_kind(t) == VELOCITY_BC
     nu = sdot(n, ub)
@@ -428,7 +455,7 @@ enzyme_open_vjp(op, fl, t, ub, δρb, lat, F, λ) = throw(ArgumentError(
     feq = equilibrium(δρ, v, lat)
     fneq = ntuple(q -> ifelse(cn[q] > 0, fl[opposite(q)] - feq[opposite(q)], fl[q] - feq[q]), Val(Q))
     Π = ntuple(d -> tuplesum(ntuple(q -> (fneq[q] * c[q][d]) * SVector{D,T}(c[q]), Val(Q))), Val(D))
-    ## 逆伝播。Π̄ = (1 - ω) Σ_q λ_q (9/2) w_q (c_q c_q - I/3)
+    ## backpropagation. Π̄ = (1 - ω) Σ_q λ_q (9/2) w_q (c_q c_q - I/3)
     Π̄ = ntuple(Val(D)) do d
         @inline
         tuplesum(ntuple(Val(Q)) do q
@@ -438,7 +465,7 @@ enzyme_open_vjp(op, fl, t, ub, δρb, lat, F, λ) = throw(ArgumentError(
             ((1 - ω) * λ[q] * w[q] * T(9) / 2) * (cq[d] * cq - e / 3)
         end)
     end
-    ## ḡ_q = c_q·Π̄·c_q。方向の反転について対称なので、h_r と heq_r が受け取るのは a_r ḡ_r
+    ## ḡ_q = c_q·Π̄·c_q. It is symmetric under reversal of the direction, so h_r and heq_r receive a_r ḡ_r
     ḡ = ntuple(q -> sum(ntuple(d -> c[q][d] * sdot(c[q], Π̄[d]), Val(D))), Val(Q))
     ēq = ntuple(q -> λ[q] - a[q] * ḡ[q], Val(Q))
     δρ̄ = tuplesum(ntuple(Val(Q)) do q
@@ -458,7 +485,7 @@ enzyme_open_vjp(op, fl, t, ub, δρb, lat, F, λ) = throw(ArgumentError(
 end
 
 # ---------------------------------------------------------------------------------------
-# 随伴の1ステップ: 衝突の転置(節点ごと)と streaming の転置
+# One adjoint step: transpose of the collision (per node) and transpose of streaming
 # ---------------------------------------------------------------------------------------
 
 @inline function accumulate!(g, I, v::NTuple{N}) where {N}
@@ -476,13 +503,16 @@ end
 """
     adjoint_collide!(μ, gω, gF, gα, λ, f, flags, ρ, u, lattice, op, F, vjp, walls, I)
 
-節点 `I` での衝突の転置。順方向と同じく `f`(衝突後の分布)から入ってくる分布を集め、そこでの
-衝突のVJPを `λ[I, :]` に掛けて `μ[I, :]` に書く。緩和率と外力についての感度は `gω[I, :]` と
-`gF[I, :]` に、逆透過率についての感度は(`op` が `Brinkman` なら)`gα[I]` に足し込む。
-固体節点では何も伝えない(順方向で固体節点の出力をゼロにしているため)。
+Transpose of the collision at node `I`. As in the forward step, gather the incoming distributions from
+`f` (post-collision distributions), apply the collision VJP there to `λ[I, :]` and write the result to
+`μ[I, :]`. The sensitivities with respect to the relaxation rates and the body force are accumulated
+into `gω[I, :]` and `gF[I, :]`, and the sensitivity with respect to the inverse permeability into
+`gα[I]` (if `op` is a `Brinkman`). Nothing is propagated at solid nodes (the forward step zeros the
+output of solid nodes).
 
-`walls` は順方向のカーネルと同じ型で、`StaticWalls()` なら分岐のない形、`OpenBoundaries()` なら
-節点の種別で分ける形(開境界の節点では `open_collision_vjp`。与えた値は `ρ` と `u` から読む)。
+`walls` has the same type as in the forward kernel: `StaticWalls()` gives the branch-free form,
+`OpenBoundaries()` the form that branches on the node kind (`open_collision_vjp` at open-boundary
+nodes; the prescribed values are read from `ρ` and `u`).
 """
 @inline function adjoint_collide!(μ, gω, gF, gα, λ, f, flags, ρ, u, lat::AbstractLattice{D,Q}, op, F,
                                   vjp, ::StaticWalls, I::CartesianIndex{D}) where {D,Q}
@@ -509,7 +539,7 @@ end
         accumulate!(gF, I, Tuple(dF))
         accumulate_brinkman!(gα, op, I, dα)
     elseif t != SOLID
-        ## 開境界の節点では α = 0 なので、包んでいない演算子を使う
+        ## α = 0 at open-boundary nodes, so use the unwrapped operator
         λin, dω = open_collision_vjp(vjp, base_collision(op), pull(f, flags, lat, I), t,
                                      node_velocity(u, I, T), @inbounds(ρ[I]) - 1, lat, node_force(F, I), λl)
         store!(μ, I, λin)
@@ -523,14 +553,14 @@ end
 """
     InterpolatedAdjoint(qw)
 
-随伴での壁の扱い: 壁までの距離 `qw`(`sim.qw` と同じ形)を使う補間bounce-back。開境界も扱う。
-順方向の `InterpolatedWalls` に対応する。
+Wall treatment in the adjoint: interpolated bounce-back with the wall distances `qw` (same shape as
+`sim.qw`). Open boundaries are handled too. Corresponds to the forward `InterpolatedWalls`.
 """
 struct InterpolatedAdjoint{A}
     qw::A
 end
 
-# カーネルに渡すとき、中の配列をデバイス側の表現に直す
+# When passed to a kernel, convert the inner array to its device-side representation
 Adapt.adapt_structure(to, w::InterpolatedAdjoint) = InterpolatedAdjoint(Adapt.adapt(to, w.qw))
 
 @inline function adjoint_collide!(μ, gω, gF, gα, λ, f::AbstractArray{T}, flags, ρ, u,
@@ -559,15 +589,16 @@ end
 """
     adjoint_stream!(λ, μ, flags, lattice, I)
 
-streaming(pullとhalfway bounce-back)の転置 `λ = Pᵀ μ` の、節点 `I` の分。
+The part at node `I` of the transpose `λ = Pᵀ μ` of streaming (pull and halfway bounce-back).
 
-順方向の `pull` は、方向 `q` の上流 `J = I - c_q` が固体でなければ `f[J, q]` を、固体なら
-`f[I, q̄]` を読む。転置では、読まれた側が読んだ側の値を受け取る。
+The forward `pull` reads `f[J, q]` if the upstream node `J = I - c_q` of direction `q` is not solid,
+and `f[I, q̄]` if it is. In the transpose, the side that was read receives the value of the side that
+read it.
 
-- `f[I, q]` は下流の節点 `N = I + c_q` に読まれる(`I` が固体でなければ)→ `μ[N, q]`
-- `f[I, q]` は同じ節点の逆方向 `q̄` に読まれる(`q̄` の上流 `N = I + c_q` が固体なら)→ `μ[I, q̄]`
+- `f[I, q]` is read by the downstream node `N = I + c_q` (if `I` is not solid) → `μ[N, q]`
+- `f[I, q]` is read by the opposite direction `q̄` of the same node (if the upstream node `N = I + c_q` of `q̄` is solid) → `μ[I, q̄]`
 
-書き込み先ごとに集める形なので、節点どうしで書き込みが重ならない。
+Values are gathered per destination, so writes from different nodes do not overlap.
 """
 @inline function adjoint_stream!(λ, μ, flags, lat::AbstractLattice{D,Q}, I::CartesianIndex{D}) where {D,Q}
     c = velocities(lat)
@@ -588,19 +619,21 @@ end
 """
     adjoint_stream_interpolated!(λ, μ, flags, qw, lattice, I)
 
-補間bounce-back([`pull_interpolated`](@ref))の転置 `λ = Pᵀ μ` の、節点 `I` の分。
+The part at node `I` of the transpose `λ = Pᵀ μ` of interpolated bounce-back
+([`pull_interpolated`](@ref)).
 
-順方向で `f[I, p]` を読むのは次の4通り(`p̄` は `p` の逆向き、`d` は壁までの距離)。
+In the forward step `f[I, p]` is read in four ways (`p̄` is the opposite of `p`, `d` the wall distance):
 
-1. 下流の節点 `N = I + c_p` の方向 `p`(`I` が固体でなければ。ふつうの streaming)
-2. `I` 自身の方向 `p̄`(`p̄` の上流 `N` が固体のとき)。`d = qw[I, p̄]` が 1/2 未満なら重み `2d`
-   (遠い側の隣 `I - c_p` が固体なら 1)、1/2 以上なら `1/2d`
-3. `N` の方向 `p̄`(`N` の `p̄` の上流 `I + 2c_p` が固体で、`d = qw[N, p̄] < 1/2`、`I` が固体でないとき)。
-   `N` から見て `I` が遠い側の隣で、重みは `1 - 2d`
-4. `I` 自身の方向 `p`(`p` の上流 `I - c_p` が固体で、`d = qw[I, p] ≥ 1/2` のとき)。重み `(2d - 1)/2d`
+1. by direction `p` of the downstream node `N = I + c_p` (if `I` is not solid; ordinary streaming)
+2. by direction `p̄` of `I` itself (when the upstream node `N` of `p̄` is solid). The weight is `2d` if
+   `d = qw[I, p̄]` is below 1/2 (1 if the far neighbour `I - c_p` is solid), and `1/2d` if it is 1/2 or more
+3. by direction `p̄` of `N` (when the upstream node `I + 2c_p` of `p̄` at `N` is solid,
+   `d = qw[N, p̄] < 1/2` and `I` is not solid). Seen from `N`, `I` is the far neighbour; the weight is `1 - 2d`
+4. by direction `p` of `I` itself (when the upstream node `I - c_p` of `p` is solid and
+   `d = qw[I, p] ≥ 1/2`). The weight is `(2d - 1)/2d`
 
-読まれた側に集める形なので、節点どうしで書き込みが重ならない。`qw` がすべて 1/2 なら
-[`adjoint_stream!`](@ref) と同じになる。
+Values are gathered at the side that was read, so writes from different nodes do not overlap. If all
+of `qw` is 1/2 this equals [`adjoint_stream!`](@ref).
 """
 @inline function adjoint_stream_interpolated!(λ, μ::AbstractArray{T}, flags, qw, lat::AbstractLattice{D,Q},
                                               I::CartesianIndex{D}) where {T,D,Q}
@@ -614,18 +647,18 @@ end
         B = upstream(I, c[p], sz)        # I - c_p
         NN = upstream(N, -c[p], sz)      # I + 2c_p
         @inbounds begin
-            ## 1. ふつうの streaming
+            ## 1. ordinary streaming
             a = ifelse(open_here, μ[N, p], zero(T))
-            ## 2. 自分の逆方向の補間
+            ## 2. interpolation in the opposite direction of this node
             solidN = flags[N] == SOLID
             d2 = qw[I, pb]
             w2 = ifelse(d2 < T(0.5), ifelse(flags[B] != SOLID, 2 * d2, one(T)), 1 / (2 * d2))
             a += ifelse(solidN, w2 * μ[I, pb], zero(T))
-            ## 3. 下流の節点の補間の、遠い側の隣
+            ## 3. far neighbour in the interpolation of the downstream node
             d3 = qw[N, pb]
             use3 = open_here & !solidN & (flags[NN] == SOLID) & (d3 < T(0.5))
             a += ifelse(use3, (1 - 2 * d3) * μ[N, pb], zero(T))
-            ## 4. 自分の同じ方向の補間
+            ## 4. interpolation in the same direction of this node
             d4 = qw[I, p]
             use4 = (flags[B] == SOLID) & (d4 >= T(0.5))
             a += ifelse(use4, (2 * d4 - 1) / (2 * d4) * μ[I, p], zero(T))
@@ -638,13 +671,14 @@ end
 """
     interpolation_derivative(f, flags, qw, lattice, I, q)
 
-補間bounce-backで節点 `I` に入ってくる方向 `q` の分布([`pull_interpolated`](@ref))の、壁までの距離
-`d = qw[I, q]` についての導関数。`q` の上流が固体でなければ 0。`o` を `q` の逆向きとして
+The derivative, with respect to the wall distance `d = qw[I, q]`, of the distribution of direction `q`
+entering node `I` under interpolated bounce-back ([`pull_interpolated`](@ref)). Zero if the upstream
+node of `q` is not solid. With `o` the opposite of `q`:
 
-- `d < 1/2`: `2 (f[I, o] - f[I + c_q, o])`(遠い側の隣が固体なら 0)
+- `d < 1/2`: `2 (f[I, o] - f[I + c_q, o])` (0 if the far neighbour is solid)
 - `d ≥ 1/2`: `(f[I, q] - f[I, o]) / 2d²`
 
-`d = 1/2` で導関数は不連続(値は連続)。
+The derivative is discontinuous at `d = 1/2` (the value is continuous).
 """
 @inline function interpolation_derivative(f::AbstractArray{T}, flags, qw, lat::AbstractLattice{D,Q},
                                           I::CartesianIndex{D}, q::Int) where {T,D,Q}
@@ -664,7 +698,8 @@ end
     end
 end
 
-# 壁までの距離についての感度 `(∂P/∂qw)ᵀ μ` の、節点 `I` の分を `gq` に足す。固体節点では μ = 0。
+# Add the part at node `I` of the sensitivity with respect to the wall distances, `(∂P/∂qw)ᵀ μ`, to `gq`.
+# μ = 0 at solid nodes.
 @inline function adjoint_wall_distance!(gq, μ, f, flags, qw, lat::AbstractLattice{D,Q},
                                         I::CartesianIndex{D}) where {D,Q}
     @inbounds flags[I] == SOLID && return nothing
@@ -697,12 +732,14 @@ end
     adjoint_stream!(λ, μ, flags, lat, I)
 end
 
-# Enzyme が作る導関数は、CPUバックエンド(PoCL)のカーネルの中からは呼べない
-# (カーネルのコンパイルが InvalidIRError になる)。Enzyme 版の衝突の転置は、ホストのループで回す。
+# Derivatives generated by Enzyme cannot be called from inside a kernel of the CPU backend (PoCL)
+# (compiling the kernel fails with InvalidIRError). The Enzyme version of the collision transpose runs
+# in a host loop.
 _in_kernel(::AnalyticVJP) = true
 _in_kernel(::AbstractVJP) = false
 
-# 最後の軸で分けてスレッドに配る。書き込みは節点 `I` の成分だけなので、スレッドどうしで重ならない。
+# Split along the last axis and distribute over threads. Each write touches only the components of node
+# `I`, so threads do not overlap.
 function _adjoint_collide_host!(μ::Array{T}, gω::Array{T}, gF::Array{T}, gα::Array{T}, λ::Array{T},
                                 f::Array{T}, flags::Array{UInt8,D}, ρ::Array{T}, u::Array{T},
                                 lat::AbstractLattice{D}, op, F, vjp, walls) where {T,D}
@@ -715,34 +752,36 @@ function _adjoint_collide_host!(μ::Array{T}, gω::Array{T}, gF::Array{T}, gα::
 end
 
 # ---------------------------------------------------------------------------------------
-# 目的関数
+# Objectives
 # ---------------------------------------------------------------------------------------
 
 """
     AbstractObjective
 
-状態(衝突後の分布)から決まるスカラーの目的関数。[`KineticEnergy`](@ref)、[`FlowRate`](@ref)、
-[`BrinkmanDissipation`](@ref)、[`BrinkmanForce`](@ref)、[`LinearObjective`](@ref)、
-[`InterpolatedWallForce`](@ref)、[`VelocityMisfit`](@ref)(壁にかかる力は
-[`wall_force_objective`](@ref)、平均圧力は [`pressure_objective`](@ref))。
+A scalar objective determined by the state (the post-collision distributions). [`KineticEnergy`](@ref),
+[`FlowRate`](@ref), [`BrinkmanDissipation`](@ref), [`BrinkmanForce`](@ref), [`LinearObjective`](@ref),
+[`InterpolatedWallForce`](@ref), [`VelocityMisfit`](@ref) (the force on a wall is
+[`wall_force_objective`](@ref), the mean pressure [`pressure_objective`](@ref)).
 
-節点ごとの和で書ける目的関数を足すには、節点の分布 `hl`(衝突後、重みを引いた形)について
+To add an objective that is a sum over nodes, define, for the node distributions `hl` (post-collision,
+with the weights subtracted),
 
-    node_objective(obj, hl, lattice, F)            # 節点の寄与
-    node_objective_gradient(obj, hl, lattice, F)   # (∂/∂hl, ∂/∂F) の組
+    node_objective(obj, hl, lattice, F)            # contribution of the node
+    node_objective_gradient(obj, hl, lattice, F)   # the pair (∂/∂hl, ∂/∂F)
 
-を定義し、フィールド `region` を持たせる。和を取るのはただの流体節点だけ(固体節点と開境界の節点は
-数えない)。多孔度(`brinkman`)つきの計算でも使うには、節点の演算子 `BrinkmanNode` を受ける
-`node_value(obj, hl, lattice, F, node)` と `node_gradient`(`(∂/∂hl, ∂/∂F, ∂/∂α)` の組)も定義して
-`supports_brinkman(obj) = true` にする(多孔質の節点では速度の求め方が変わるため)。
+and give it a field `region`. The sum runs over plain fluid nodes only (solid nodes and open-boundary
+nodes are not counted). To use it in simulations with porosity (`brinkman`) as well, also define
+`node_value(obj, hl, lattice, F, node)`, which takes the node operator `BrinkmanNode`, and
+`node_gradient` (the triple `(∂/∂hl, ∂/∂F, ∂/∂α)`), and set `supports_brinkman(obj) = true` (the
+velocity is computed differently at porous nodes).
 """
 abstract type AbstractObjective end
 
 """
     KineticEnergy(; region = nothing)
 
-運動エネルギー `Σ ρ |u|² / 2`。`region` は和を取る節点を選ぶ `Bool` の配列か、添字を受ける関数
-(省略すると流体節点すべて)。固体節点は数えない。
+The kinetic energy `Σ ρ |u|² / 2`. `region` selects the nodes to sum over: a `Bool` array or a function
+of the indices (all fluid nodes when omitted). Solid nodes are not counted.
 """
 struct KineticEnergy{R} <: AbstractObjective
     region::R
@@ -752,8 +791,9 @@ KineticEnergy(; region = nothing) = KineticEnergy(region)
 """
     FlowRate(direction; region = nothing)
 
-軸 `direction` 方向の質量流量 `Σ ρ u_d`(節点についての和)。`region` は [`KineticEnergy`](@ref) と同じ。
-断面1枚を選べばその断面を通る流量、領域全体なら流量に流れ方向の節点数を掛けたものになる。
+The mass flow rate along axis `direction`, `Σ ρ u_d` (a sum over nodes). `region` is as in
+[`KineticEnergy`](@ref). Selecting one cross-section gives the flow rate through that section; the
+whole domain gives the flow rate times the number of nodes in the flow direction.
 """
 struct FlowRate{R} <: AbstractObjective
     direction::Int
@@ -764,9 +804,9 @@ FlowRate(direction::Integer; region = nothing) = FlowRate(Int(direction), region
 """
     BrinkmanDissipation(; region = nothing)
 
-多孔質の抵抗による散逸 `Σ α ρ |u|²`(抵抗力 `-α ρ u` が単位時間にする仕事の符号を変えたもの)。
-`region` は [`KineticEnergy`](@ref) と同じ。逆透過率 `α` に陽に依存する目的関数で、多孔度
-(`brinkman`)を指定していない計算ではゼロ。
+The dissipation by the porous drag, `Σ α ρ |u|²` (minus the work done per unit time by the drag
+`-α ρ u`). `region` is as in [`KineticEnergy`](@ref). An objective that depends explicitly on the
+inverse permeability `α`; zero in simulations without porosity (`brinkman`).
 """
 struct BrinkmanDissipation{R} <: AbstractObjective
     region::R
@@ -776,10 +816,11 @@ BrinkmanDissipation(; region = nothing) = BrinkmanDissipation(region)
 """
     BrinkmanForce(direction; region = nothing)
 
-多孔質の物体が流体から受ける力の `direction` 成分 `Σ α ρ u_d`(抵抗力 `-α ρ u` の反作用の和)。
-多孔質(`brinkman`)で表した物体の抗力で、鋭い壁の物体の momentum exchange([`wall_force`](@ref))に
-あたる。`region` は [`KineticEnergy`](@ref) と同じ(物体のまわりだけを選べば、その物体の力)。
-多孔度を指定していない計算ではゼロ。
+The `direction` component of the force exerted by the fluid on a porous body, `Σ α ρ u_d` (the sum of
+the reactions to the drag `-α ρ u`). The drag on a body represented as a porous medium (`brinkman`),
+the counterpart of the momentum exchange ([`wall_force`](@ref)) for a body with sharp walls. `region`
+is as in [`KineticEnergy`](@ref) (selecting a region that contains the porous nodes of one body and of no
+other body gives the force on that body). Zero in simulations without porosity.
 """
 struct BrinkmanForce{R} <: AbstractObjective
     direction::Int
@@ -790,8 +831,9 @@ BrinkmanForce(direction::Integer; region = nothing) = BrinkmanForce(Int(directio
 """
     LinearObjective(weights)
 
-分布の1次式 `Σ weights[I, q] h[I, q]`(流体節点についての和)。`weights` は `(格子寸法..., Q)` の配列。
-固体節点の重みは使わない(固体節点の分布は計算に現れない)。
+A linear function of the distributions, `Σ weights[I, q] h[I, q]` (a sum over fluid nodes). `weights`
+is an array of size `(dims..., Q)`. The weights at solid nodes are not used (the distributions of solid
+nodes do not enter the simulation).
 """
 struct LinearObjective{A<:AbstractArray} <: AbstractObjective
     weights::A
@@ -801,26 +843,30 @@ end
     VelocityMisfit(target; region = nothing)
     VelocityMisfit(targets, times; region = nothing)
 
-観測した速度場 `target` との2乗誤差 `(1/2) Σ |u - target|²`(流体節点についての和)。`target` は
-[`velocity`](@ref) と同じ `(格子寸法..., D)` の配列。`region` は [`KineticEnergy`](@ref) と同じで、観測の
-ある節点だけを選ぶのに使う。速度は [`velocity`](@ref) と同じく、衝突後の分布から `ρu = Σ h c - F/2` で求める。
+The squared error against an observed velocity field `target`, `(1/2) Σ |u - target|²` (a sum over
+fluid nodes). `target` is an array of size `(dims..., D)`, as returned by [`velocity`](@ref). `region`
+is as in [`KineticEnergy`](@ref) and is used to select only the observed nodes. As in
+[`velocity`](@ref), the velocity is computed from the post-collision distributions as
+`ρu = Σ h c - F/2`.
 
-観測データから衝突演算子のパラメータ(粘性、Smagorinsky 定数など)を同定するための目的関数(issue #53)。
-`adjoint_gradient(sim, VelocityMisfit(u_obs), nsteps)` が、`nsteps` ステップ後の速度を観測と比べたときの
-勾配を返す。With `brinkman` (porous nodes, or a uniform linear drag such as the friction of the forced
+An objective for identifying the parameters of the collision operator (viscosity, Smagorinsky
+constant, ...) from observations (issue #53). `adjoint_gradient(sim, VelocityMisfit(u_obs), nsteps)`
+returns the gradient when the velocity after `nsteps` steps is compared with the observation. With `brinkman` (porous nodes, or a uniform linear drag such as the friction of the forced
 Kolmogorov flow) the velocity is corrected as in [`velocity`](@ref), and the gradient includes the explicit
 dependence on the inverse permeability.
 
-2つ目の形は複数の時刻の観測: `targets[k]` が `times[k]` ステップ後の速度場で、
-`J = Σ_k (1/2) Σ |u(times[k]) - targets[k]|²`。`times` は重複のない 0 以上の整数(0 は初期状態)で、
-[`adjoint_gradient`](@ref) と [`forward_objective`](@ref) の `nsteps` 以下にする。時刻は目的関数が持つので、
-`time = :mean` とは併用できない(`time` は既定の `:final` のままにする)。[`objective_value`](@ref) と
-[`steady_adjoint`](@ref) には使えない。
+The second form takes observations at several times: `targets[k]` is the velocity field after
+`times[k]` steps, and `J = Σ_k (1/2) Σ |u(times[k]) - targets[k]|²`. `times` are distinct non-negative
+integers (0 is the initial state) and must be at most the `nsteps` of [`adjoint_gradient`](@ref) and
+[`forward_objective`](@ref). The times are held by the objective, so it cannot be combined with
+`time = :mean` (leave `time` at its default `:final`). Not available for [`objective_value`](@ref) and
+[`steady_adjoint`](@ref).
 """
 struct VelocityMisfit{A<:AbstractArray,R,S<:Union{Nothing,Vector{Int}}} <: AbstractObjective
     target::A
     region::R
-    ## 複数の時刻の観測では、`target` が速度場のベクトルで、`times` がその時刻(1つの観測では nothing)
+    ## For observations at several times, `target` is a vector of velocity fields and `times` their
+    ## times (nothing for a single observation)
     times::S
 end
 VelocityMisfit(target::AbstractArray, region) = VelocityMisfit(target, region, nothing)
@@ -828,40 +874,43 @@ VelocityMisfit(target::AbstractArray; region = nothing) = VelocityMisfit(target,
 function VelocityMisfit(targets::AbstractVector{<:AbstractArray}, times::AbstractVector{<:Integer};
                         region = nothing)
     length(targets) == length(times) || throw(ArgumentError(
-        "targets の数 $(length(targets)) と times の数 $(length(times)) が一致しません"))
-    isempty(times) && throw(ArgumentError("times が空です"))
-    all(>=(0), times) || throw(ArgumentError("times は0以上の整数にしてください: $times"))
-    allunique(times) || throw(ArgumentError("times に重複があります: $times"))
+        "the number of targets $(length(targets)) does not match the number of times $(length(times))"))
+    isempty(times) && throw(ArgumentError("times is empty"))
+    all(>=(0), times) || throw(ArgumentError("times must be non-negative integers: $times"))
+    allunique(times) || throw(ArgumentError("times contains duplicates: $times"))
     return VelocityMisfit(collect(targets), region, Vector{Int}(times))
 end
 
-# 1つの時刻の観測と、複数の時刻の観測。
+# Observation at a single time, and observations at several times.
 const SingleVelocityMisfit = VelocityMisfit{<:AbstractArray,<:Any,Nothing}
 const VelocityMisfitSeries = VelocityMisfit{<:AbstractVector{<:AbstractArray},<:Any,Vector{Int}}
 
 """
     wall_force_objective(sim, body, direction; wall_distance = sim.qw)
 
-物体 `body` にかかる力([`wall_force`](@ref))の `direction` 成分を表す目的関数。
+An objective for the `direction` component of the force on the body `body` ([`wall_force`](@ref)).
 
-halfway bounce-backでは [`LinearObjective`](@ref): 壁へ向かう衝突後の分布がそのまま戻ってくるので、
-力は分布の1次式 `Σ 2 c_o h[I, o]`(物体へ向かうリンクについての和)になる。
+With halfway bounce-back it is a [`LinearObjective`](@ref): the post-collision distributions heading
+to the wall come straight back, so the force is the linear function `Σ 2 c_o h[I, o]` of the
+distributions (a sum over the links pointing into the body).
 
-補間bounce-back(`shape`)の計算では [`InterpolatedWallForce`](@ref): 戻ってくる分布が壁までの距離
-`qw` による補間なので、力は分布の1次式だが、係数が `qw` に依存する。`wall_distance` に `qw` を
-差し替えた配列を渡すと、その距離での力になる(随伴に渡す `wall_distance` と同じものを渡す)。
+In simulations with interpolated bounce-back (`shape`) it is an [`InterpolatedWallForce`](@ref): the
+returning distributions are interpolated with the wall distances `qw`, so the force is linear in the
+distributions but its coefficients depend on `qw`. Passing an array in place of `qw` as
+`wall_distance` gives the force at those distances (pass the same `wall_distance` as to the adjoint).
 """
 function wall_force_objective end
 
 """
     InterpolatedWallForce
 
-補間bounce-backの計算で、物体にかかる力([`wall_force`](@ref))の1成分を表す目的関数。
-[`wall_force_objective`](@ref) で作る。フィールドは方向 `direction`、物体の固体節点 `body`
-(`Bool` の配列)、壁までの距離 `qw`。
+An objective for one component of the force on a body ([`wall_force`](@ref)) in a simulation with
+interpolated bounce-back. Built by [`wall_force_objective`](@ref). The fields are the direction
+`direction`, the solid nodes of the body `body` (a `Bool` array) and the wall distances `qw`.
 
-分布についての勾配に加えて、`qw` についての陽な勾配(戻ってくる分布の補間の係数を通る分)を
-随伴の `wall_distance_field` に足す。
+Besides the gradient with respect to the distributions, the explicit gradient with respect to `qw`
+(through the interpolation coefficients of the returning distributions) is added to the
+`wall_distance_field` of the adjoint.
 """
 struct InterpolatedWallForce{M<:AbstractArray{Bool},A<:AbstractArray} <: AbstractObjective
     direction::Int
@@ -871,18 +920,18 @@ end
 function wall_force_objective(sim::Simulation{D,Q,T}, body, direction::Integer;
                               wall_distance = nothing) where {D,Q,T}
     _check_adjoint(sim)
-    1 <= direction <= D || throw(ArgumentError("direction は 1 から $D の範囲で指定してください"))
+    1 <= direction <= D || throw(ArgumentError("direction must be between 1 and $D"))
     flags = sim.flags
     if body isa AbstractArray
         size(body) == size(flags) ||
-            throw(ArgumentError("body の大きさ $(size(body)) が計算領域 $(size(flags)) と一致しません"))
+            throw(ArgumentError("the size of body $(size(body)) does not match the domain $(size(flags))"))
     end
     if !isempty(sim.qw)
         mask = Bool[flags[I] == SOLID && Bool(_at(body, I)) for I in CartesianIndices(flags)]
         return InterpolatedWallForce(Int(direction), mask, _wall_distance_array(sim, wall_distance))
     end
     wall_distance === nothing ||
-        throw(ArgumentError("wall_distance は補間bounce-back(shape)の計算でだけ指定できます"))
+        throw(ArgumentError("wall_distance is only available in simulations with interpolated bounce-back (shape)"))
     c = velocities(sim.lattice)
     sz = size(flags)
     weights = zeros(T, sz..., Q)
@@ -901,21 +950,23 @@ end
 """
     pressure_objective(sim, region)
 
-`region`(`Bool` の配列か、添字を受ける関数)に入る流体節点での平均圧力 `(1/N) Σ (ρ - 1)/3` を表す
-[`LinearObjective`](@ref)。密度は分布の和なので、分布の1次式になる。
+A [`LinearObjective`](@ref) for the mean pressure `(1/N) Σ (ρ - 1)/3` over the fluid nodes in `region`
+(a `Bool` array or a function of the indices). The density is the sum of the distributions, so this is
+linear in the distributions.
 
-速度を与える流入と、密度(圧力)を与える流出のある流路では、流入のすぐ内側の断面を `region` に選べば、
-流出の圧力を基準にした圧力損失になる。開境界の節点そのものは数えないので、隣の列を選ぶ。
+In a channel with a velocity inlet and a density (pressure) outlet, selecting the cross-section just
+inside the inlet as `region` gives the pressure drop relative to the outlet pressure. Open-boundary
+nodes themselves are not counted, so select the adjacent column.
 """
 function pressure_objective(sim::Simulation{D,Q,T}, region) where {D,Q,T}
     _check_adjoint(sim)
     flags = sim.flags
     if region isa AbstractArray
         size(region) == size(flags) || throw(ArgumentError(
-            "region の大きさ $(size(region)) が計算領域 $(size(flags)) と一致しません"))
+            "the size of region $(size(region)) does not match the domain $(size(flags))"))
     end
     nodes = [I for I in CartesianIndices(flags) if flags[I] == FLUID && _inregion(region, I)]
-    isempty(nodes) && throw(ArgumentError("region に流体節点がありません"))
+    isempty(nodes) && throw(ArgumentError("region contains no fluid nodes"))
     weights = zeros(T, size(flags)..., Q)
     for I in nodes, q in 1:Q
         weights[I, q] = 1 / (3 * length(nodes))
@@ -926,7 +977,8 @@ end
 _inregion(::Nothing, I) = true
 _inregion(region, I) = Bool(_at(region, I))
 
-# 衝突後の分布から求めた運動量 `ρu = Σ h c - F/2` と密度(kernels.jl の `macroscopic!` と同じ)。
+# Momentum `ρu = Σ h c - F/2` and density computed from the post-collision distributions (as in
+# `macroscopic!` in kernels.jl).
 @inline function node_objective(::KineticEnergy, fl::NTuple{Q,T}, lat::AbstractLattice{D,Q},
                                 F::SVector{D,T}) where {D,Q,T}
     δρ, u = moments(fl, lat, -F)
@@ -935,7 +987,7 @@ end
 
 @inline function node_objective_gradient(::KineticEnergy, fl::NTuple{Q,T}, lat::AbstractLattice{D,Q},
                                          F::SVector{D,T}) where {D,Q,T}
-    ## e = j·j / 2ρ なので ∂e/∂j = u、∂e/∂ρ = -u·u/2。j は F に -1/2 で依存する
+    ## e = j·j / 2ρ, so ∂e/∂j = u and ∂e/∂ρ = -u·u/2. j depends on F with coefficient -1/2
     c = velocities(lat)
     _, u = moments(fl, lat, -F)
     uu = sdot(u, u)
@@ -955,7 +1007,7 @@ end
     return ntuple(q -> T(c[q][d]), Val(Q)), SVector{D,T}(ntuple(a -> a == d ? -T(1) / 2 : zero(T), Val(D)))
 end
 
-# 多孔度の無い節点では、散逸はゼロ。
+# The dissipation is zero at nodes without porosity.
 @inline node_objective(::BrinkmanDissipation, fl::NTuple{Q,T}, lat::AbstractLattice{D,Q},
                        F::SVector{D,T}) where {D,Q,T} = zero(T)
 @inline node_objective_gradient(::BrinkmanDissipation, fl::NTuple{Q,T}, lat::AbstractLattice{D,Q},
@@ -965,11 +1017,13 @@ end
     node_value(obj, hl, lattice, F, node)
     node_gradient(obj, hl, lattice, F, node) -> (∂/∂hl, ∂/∂F, ∂/∂α)
 
-節点の演算子 `node`(`local_collision(op, I)` の戻り値)での、目的関数の節点の寄与とその勾配。
-多孔質の節点([`BrinkmanNode`](@ref))でなければ `node_objective` と `node_objective_gradient` そのもの。
+The node contribution of an objective and its gradient for the node operator `node` (the value of
+`local_collision(op, I)`). Unless the node is porous ([`BrinkmanNode`](@ref)), these are
+`node_objective` and `node_objective_gradient` themselves.
 
-多孔質の節点では、衝突後の分布から求めた運動量 `m* - F/2` が `(1 - α/2) ρu` なので
-(porosity.jl)、速度は `s = 1/(1 - α/2)` 倍になる。速度の `k` 次式である目的関数は `s^k` 倍。
+At a porous node the momentum computed from the post-collision distributions, `m* - F/2`, is
+`(1 - α/2) ρu` (porosity.jl), so the velocity is multiplied by `s = 1/(1 - α/2)`. An objective of
+degree `k` in the velocity is multiplied by `s^k`.
 """
 @inline node_value(obj::AbstractObjective, fl::NTuple{Q,T}, lat::AbstractLattice{D,Q}, F::SVector{D,T},
                    ::AbstractCollision) where {D,Q,T} = node_objective(obj, fl, lat, F)
@@ -980,7 +1034,7 @@ end
     return df, dF, zero(T)
 end
 
-# 速度についての次数。
+# Degree in the velocity.
 velocity_degree(::KineticEnergy) = 2
 velocity_degree(::FlowRate) = 1
 
@@ -1001,7 +1055,7 @@ end
     return map(x -> sk * x, df), sk * dF, (k * sk * s / 2) * node_objective(obj, fl, lat, F)
 end
 
-# α ρ |u|² = 2 α s² e₀(e₀ は補正前の運動エネルギー)
+# α ρ |u|² = 2 α s² e₀ (e₀ is the kinetic energy before the correction)
 @inline function node_value(::BrinkmanDissipation, fl::NTuple{Q,T}, lat::AbstractLattice{D,Q},
                             F::SVector{D,T}, b::BrinkmanNode{C,T}) where {C,D,Q,T}
     s = brinkman_velocity_factor(b.α)
@@ -1018,13 +1072,13 @@ end
            (2 * s * s + 2 * b.α * s * s * s) * node_objective(KineticEnergy(), fl, lat, F)
 end
 
-# 多孔度の無い節点では、物体の力はゼロ。
+# The force on the body is zero at nodes without porosity.
 @inline node_objective(::BrinkmanForce, fl::NTuple{Q,T}, lat::AbstractLattice{D,Q},
                        F::SVector{D,T}) where {D,Q,T} = zero(T)
 @inline node_objective_gradient(::BrinkmanForce, fl::NTuple{Q,T}, lat::AbstractLattice{D,Q},
                                 F::SVector{D,T}) where {D,Q,T} = map(zero, fl), zero(F)
 
-# α ρ u_d = α s j_d(j = Σ c h - F/2 は補正前の運動量、s = 1/(1 - α/2))
+# α ρ u_d = α s j_d (j = Σ c h - F/2 is the momentum before the correction, s = 1/(1 - α/2))
 @inline function node_value(obj::BrinkmanForce, fl::NTuple{Q,T}, lat::AbstractLattice{D,Q},
                             F::SVector{D,T}, b::BrinkmanNode{C,T}) where {C,D,Q,T}
     s = brinkman_velocity_factor(b.α)
@@ -1044,12 +1098,12 @@ end
 """
     supports_brinkman(obj)
 
-目的関数 `obj` が多孔度(`brinkman`)つきの計算で使えるか。
+Whether the objective `obj` can be used in simulations with porosity (`brinkman`).
 """
 supports_brinkman(::AbstractObjective) = false
 supports_brinkman(::Union{KineticEnergy,FlowRate,BrinkmanDissipation,BrinkmanForce,LinearObjective,VelocityMisfit}) = true
 
-# 目的関数の値。和は倍精度で取る。
+# Value of the objective. The sum is taken in double precision.
 function _objective(obj::AbstractObjective, f::Array{T}, flags::Array{UInt8,D},
                     lat::AbstractLattice{D,Q}, F, op) where {T,D,Q}
     J = 0.0
@@ -1071,7 +1125,8 @@ function _objective(obj::LinearObjective, f::Array{T}, flags::Array{UInt8,D},
     return J
 end
 
-# `g` に `a ∂J/∂f` を、`gα` に `a ∂J/∂α`(逆透過率への陽な依存)を足し、`a ∂J/∂F`(外力への陽な依存)を返す。
+# Add `a ∂J/∂f` to `g` and `a ∂J/∂α` (the explicit dependence on the inverse permeability) to `gα`, and
+# return `a ∂J/∂F` (the explicit dependence on the body force).
 function _add_objective_gradient!(g::Array{T}, gα::Array{T}, obj::AbstractObjective, f::Array{T},
                                   flags::Array{UInt8,D}, lat::AbstractLattice{D,Q}, F,
                                   op, a::Real) where {T,D,Q}
@@ -1099,7 +1154,8 @@ function _add_objective_gradient!(g::Array{T}, gα::Array{T}, obj::LinearObjecti
     return zero(SVector{D,Float64})
 end
 
-# 観測した速度との2乗誤差。目標が節点ごとに違うので、節点の関数(`node_objective`)の口は使わない。
+# Squared error against the observed velocity. The target differs from node to node, so the node
+# function interface (`node_objective`) is not used.
 # At a porous node (`BrinkmanNode`) the velocity is `s u₀` with `s = 1/(1 - α/2)` and `u₀ = (Σ c h - F/2)/ρ`,
 # as returned by `velocity(sim)` (porosity.jl). Elsewhere `s = 1`.
 @inline _misfit_velocity_factor(::AbstractCollision, ::Type{T}) where {T} = one(T)
@@ -1121,8 +1177,8 @@ end
 function _add_objective_gradient!(g::Array{T}, gα::Array{T}, obj::SingleVelocityMisfit, f::Array{T},
                                   flags::Array{UInt8,D}, lat::AbstractLattice{D,Q}, F,
                                   op, a::Real) where {T,D,Q}
-    ## e = |s u₀ - t|²/2、u₀ = j/ρ、j = Σ c h - F/2、ρ = 1 + Σ h なので(r = s u₀ - t)
-    ## ∂e/∂h_q = s r·(c_q - u₀)/ρ、∂e/∂F = -s r/(2ρ)、∂e/∂α = r·u₀ ds/dα = r·u₀ s²/2
+    ## e = |s u₀ - t|²/2, u₀ = j/ρ, j = Σ c h - F/2, ρ = 1 + Σ h, so (with r = s u₀ - t)
+    ## ∂e/∂h_q = s r·(c_q - u₀)/ρ, ∂e/∂F = -s r/(2ρ), ∂e/∂α = r·u₀ ds/dα = r·u₀ s²/2
     c = velocities(lat)
     dF = zero(SVector{D,Float64})
     for I in CartesianIndices(flags)
@@ -1130,7 +1186,8 @@ function _add_objective_gradient!(g::Array{T}, gα::Array{T}, obj::SingleVelocit
         fl = ntuple(q -> @inbounds(f[I, q]), Val(Q))
         δρ, uT = moments(fl, lat, -node_force(F, I))
         s = _misfit_velocity_factor(local_collision(op, I), Float64)
-        ## 残差は目的関数の値と同じく倍精度で取る(観測を計算の精度に丸めてから引かない)
+        ## The residual is taken in double precision like the objective value (the observation is not
+        ## rounded to the simulation precision before subtracting)
         u0 = SVector{D,Float64}(uT)
         r = s * u0 - SVector{D,Float64}(ntuple(d -> Float64(obj.target[I, d]), Val(D)))
         ρ = 1 + Float64(δρ)
@@ -1146,7 +1203,8 @@ end
 _objective(obj::InterpolatedWallForce, f::Array{T}, flags::Array{UInt8,D}, lat::AbstractLattice{D,Q},
            F, op) where {T,D,Q} = _wall_force(f, flags, obj.qw, lat, obj.body)[obj.direction]
 
-# 力 `Σ c_o (f[I, o] + fl_q)`(`fl_q` は補間bounce-backで戻ってくる分布)の、分布についての勾配。
+# Gradient, with respect to the distributions, of the force `Σ c_o (f[I, o] + fl_q)` (`fl_q` is the
+# distribution returned by interpolated bounce-back).
 function _add_objective_gradient!(g::Array{T}, gα::Array{T}, obj::InterpolatedWallForce, f::Array{T},
                                   flags::Array{UInt8,D}, lat::AbstractLattice{D,Q}, F,
                                   op, a::Real) where {T,D,Q}
@@ -1179,7 +1237,8 @@ function _add_objective_gradient!(g::Array{T}, gα::Array{T}, obj::InterpolatedW
     return zero(SVector{D,Float64})
 end
 
-# 目的関数の、壁までの距離についての陽な勾配 `a ∂J/∂qw` を `gq` に足す。ほとんどの目的関数は依存しない。
+# Add the explicit gradient of the objective with respect to the wall distances, `a ∂J/∂qw`, to `gq`.
+# Most objectives do not depend on them.
 _add_objective_wall_gradient!(gq, obj::AbstractObjective, f, flags, lat, a) = nothing
 
 function _add_objective_wall_gradient!(gq::Array{T}, obj::InterpolatedWallForce, f::Array{T},
@@ -1199,7 +1258,7 @@ function _add_objective_wall_gradient!(gq::Array{T}, obj::InterpolatedWallForce,
 end
 
 # ---------------------------------------------------------------------------------------
-# 順方向の計算(sim を書き換えずに、自前の配列で進める)
+# Forward computation (advanced with its own arrays, without modifying sim)
 # ---------------------------------------------------------------------------------------
 
 # Used by `topology_optimize!`, whose steady-state path is tested with uniform forces only
@@ -1209,95 +1268,97 @@ _check_uniform_force(sim::Simulation) = sim.force isa SVector || throw(ArgumentE
 
 function _check_adjoint(sim::Simulation)
     sim.streaming isa TwoGrid ||
-        throw(ArgumentError("随伴は streaming = TwoGrid() の計算でだけ使えます"))
-    sim.moving_walls && throw(ArgumentError("随伴は動く壁に対応していません"))
-    has_sponge(sim.collision) && throw(ArgumentError("随伴はスポンジ層(sponge)に対応していません"))
+        throw(ArgumentError("the adjoint is only available with streaming = TwoGrid()"))
+    sim.moving_walls && throw(ArgumentError("the adjoint does not support moving walls"))
+    has_sponge(sim.collision) && throw(ArgumentError("the adjoint does not support sponge layers (sponge)"))
     _check_adjoint_collision(base_collision(sim.collision))
-    sim.f isa Array || throw(ArgumentError("随伴は CPU の Array でだけ使えます(GPUは未対応)"))
+    sim.f isa Array || throw(ArgumentError("the adjoint is only available on CPU Arrays (GPU is not supported)"))
     ## The objective of the current state would need the force of the last step, the forward steps the new one
     sim.force_pending && throw(ArgumentError(
         "the adjoint cannot start right after set_force!; advance the Simulation with step! first"))
     return nothing
 end
 
-# 乱流モデルでは、緩和率が分布(Smagorinsky)や隣の節点の速度(WALE)に依存する。Smagorinsky は節点の
-# 中で閉じているので、衝突の VJP(Enzyme)がそのまま使える(issue #53)。WALE は隣の節点の速度を読むので、
-# 節点の中で閉じた VJP では表せず、受け付けない
+# With turbulence models the relaxation rate depends on the distributions (Smagorinsky) or on the velocity
+# of neighbouring nodes (WALE). Smagorinsky is closed within the node, so the collision VJP (Enzyme) can be
+# used as it is (issue #53). WALE reads the velocity of neighbouring nodes, cannot be expressed by a VJP
+# closed within the node, and is refused
 _check_adjoint_collision(::AbstractCollision) = nothing
 _check_adjoint_collision(::AbstractTurbulenceModel) =
-    throw(ArgumentError("随伴は WALE に対応していません(隣の節点の速度を読むため)。Smagorinsky は使えます"))
+    throw(ArgumentError("the adjoint does not support WALE (it reads the velocity of neighbouring nodes); Smagorinsky is supported"))
 _check_adjoint_collision(sm::Smagorinsky) = _check_adjoint_collision(sm.op)
 
 function _check_vjp(vjp::AbstractVJP, op::AbstractCollision)
     base = base_collision(op)
     vjp isa AnalyticVJP && !(base isa Union{BGK,TRT}) && throw(ArgumentError(
-        "AnalyticVJP は BGK と TRT でだけ使えます。$(nameof(typeof(base))) には EnzymeVJP() を使ってください"))
+        "AnalyticVJP is only available for BGK and TRT; use EnzymeVJP() for $(nameof(typeof(base)))"))
     vjp isa EnzymeVJP && !_enzyme_loaded() && throw(ArgumentError(
-        "EnzymeVJP を使うには Enzyme を読み込んでください(using Enzyme)"))
+        "EnzymeVJP requires Enzyme to be loaded (using Enzyme)"))
     return nothing
 end
 
 _check_objective(obj::AbstractObjective, sim::Simulation) = nothing
 function _check_objective(obj::FlowRate, sim::Simulation{D}) where {D}
-    1 <= obj.direction <= D || throw(ArgumentError("FlowRate の方向は 1 から $D の範囲で指定してください"))
+    1 <= obj.direction <= D || throw(ArgumentError("the direction of FlowRate must be between 1 and $D"))
     return nothing
 end
 function _check_objective(obj::BrinkmanForce, sim::Simulation{D}) where {D}
-    1 <= obj.direction <= D || throw(ArgumentError("BrinkmanForce の方向は 1 から $D の範囲で指定してください"))
+    1 <= obj.direction <= D || throw(ArgumentError("the direction of BrinkmanForce must be between 1 and $D"))
     return nothing
 end
 function _check_objective(obj::LinearObjective, sim::Simulation{D,Q}) where {D,Q}
     size(obj.weights) == (size(sim.flags)..., Q) || throw(ArgumentError(
-        "LinearObjective の weights の大きさ $(size(obj.weights)) が (格子寸法..., Q) と一致しません"))
+        "the size of the LinearObjective weights $(size(obj.weights)) does not match (dims..., Q)"))
     return nothing
 end
 function _check_objective(obj::VelocityMisfit, sim::Simulation{D,Q}) where {D,Q}
     for target in (obj.times === nothing ? (obj.target,) : obj.target)
         size(target) == (size(sim.flags)..., D) || throw(ArgumentError(
-            "VelocityMisfit の target の大きさ $(size(target)) が (格子寸法..., D) = " *
-            "$((size(sim.flags)..., D)) と一致しません"))
+            "the size of the VelocityMisfit target $(size(target)) does not match (dims..., D) = " *
+            "$((size(sim.flags)..., D))"))
     end
     if obj.region isa AbstractArray
         size(obj.region) == size(sim.flags) || throw(ArgumentError(
-            "region の大きさ $(size(obj.region)) が計算領域 $(size(sim.flags)) と一致しません"))
+            "the size of region $(size(obj.region)) does not match the domain $(size(sim.flags))"))
     end
     return nothing
 end
 function _check_objective(obj::InterpolatedWallForce, sim::Simulation{D,Q}) where {D,Q}
     isempty(sim.qw) && throw(ArgumentError(
-        "InterpolatedWallForce は補間bounce-back(shape)の計算でだけ使えます"))
+        "InterpolatedWallForce is only available in simulations with interpolated bounce-back (shape)"))
     size(obj.qw) == size(sim.qw) && size(obj.body) == size(sim.flags) || throw(ArgumentError(
-        "InterpolatedWallForce の大きさが計算と一致しません"))
-    1 <= obj.direction <= D || throw(ArgumentError("direction は 1 から $D の範囲で指定してください"))
+        "the size of the InterpolatedWallForce does not match the simulation"))
+    1 <= obj.direction <= D || throw(ArgumentError("direction must be between 1 and $D"))
     return nothing
 end
 
-# 目的関数が使う壁までの距離が、流れの計算に使う距離と同じかを確かめる。
+# Check that the wall distances used by the objective are those used by the flow computation.
 _check_wall_distance(obj::AbstractObjective, qw) = nothing
 _check_wall_distance(obj::InterpolatedWallForce, qw) = obj.qw == qw || throw(ArgumentError(
-    "目的関数の壁までの距離が、流れの計算に使う距離と違います。wall_force_objective に同じ " *
-    "wall_distance を渡してください"))
+    "the wall distances of the objective differ from those used by the flow computation; pass the same " *
+    "wall_distance to wall_force_objective"))
 
-# 補間bounce-backの壁までの距離。差し替えるなら `sim.qw` と同じ形で、値は (0, 1]。
+# Wall distances for interpolated bounce-back. A replacement must have the same shape as `sim.qw`, with
+# values in (0, 1].
 function _wall_distance_array(sim::Simulation{D,Q,T}, wall_distance) where {D,Q,T}
     wall_distance === nothing && return Array(sim.qw)
-    isempty(sim.qw) && throw(ArgumentError("wall_distance は補間bounce-back(shape)の計算でだけ指定できます"))
+    isempty(sim.qw) && throw(ArgumentError("wall_distance is only available in simulations with interpolated bounce-back (shape)"))
     size(wall_distance) == size(sim.qw) || throw(ArgumentError(
-        "wall_distance の大きさ $(size(wall_distance)) が (格子寸法..., Q) = $(size(sim.qw)) と一致しません"))
+        "the size of wall_distance $(size(wall_distance)) does not match (dims..., Q) = $(size(sim.qw))"))
     all(d -> isfinite(d) && 0 < d <= 1, wall_distance) || throw(ArgumentError(
-        "wall_distance(壁までの距離)は 0 < d ≤ 1 の範囲で指定してください"))
+        "wall_distance (the wall distances) must satisfy 0 < d ≤ 1"))
     return Array{T}(wall_distance)
 end
 
-# 多孔質の節点では速度の求め方が変わるので、それを知っている目的関数だけを通す。
+# The velocity is computed differently at porous nodes, so only objectives that know this are accepted.
 function _check_objective(obj::AbstractObjective, sim::Simulation, op::AbstractCollision)
     _check_objective(obj, sim)
     op isa Brinkman && !supports_brinkman(obj) && throw(ArgumentError(
-        "目的関数 $(nameof(typeof(obj))) は多孔度(brinkman)つきの計算に対応していません"))
+        "the objective $(nameof(typeof(obj))) does not support simulations with porosity (brinkman)"))
     return nothing
 end
 
-# 余白を除いた分布の写し。
+# Copy of the distributions without the padding.
 function _state(sim::Simulation{D,Q,T}) where {D,Q,T}
     f = Array{T}(undef, size(sim.flags)..., Q)
     R = CartesianIndices(f)
@@ -1308,25 +1369,27 @@ end
 function _initial_state(sim::Simulation{D,Q,T}, initial) where {D,Q,T}
     initial === nothing && return _state(sim)
     size(initial) == (size(sim.flags)..., Q) || throw(ArgumentError(
-        "initial の大きさ $(size(initial)) が (格子寸法..., Q) と一致しません"))
+        "the size of initial $(size(initial)) does not match (dims..., Q)"))
     return Array{T}(initial)
 end
 
-# 差し替えた衝突演算子・外力・逆透過率を、計算の精度に揃える。`collision` は中の演算子を差し替える。
-# 逆透過率は `brinkman` があればそれを、無ければ `sim` のものを使う。
+# Convert a replacement collision operator, body force and inverse permeability to the simulation
+# precision. `collision` replaces the inner operator. The inverse permeability is taken from `brinkman`
+# if given, otherwise from `sim`.
 function _parameters(sim::Simulation{D,Q,T}, collision, force, brinkman) where {D,Q,T}
-    has_sponge(collision) && throw(ArgumentError("随伴はスポンジ層(sponge)に対応していません"))
+    has_sponge(collision) && throw(ArgumentError("the adjoint does not support sponge layers (sponge)"))
     base = base_collision(collision)
     _check_adjoint_collision(base)
-    ## 差し替えた衝突演算子も、構築時と同じく格子に合うかを調べる
+    ## Check that the replacement collision operator fits the lattice, as at construction
     check_collision(base, sim.lattice)
     ## A uniform force (tuple or vector of length D) or a per-node force (an array of size `(dims..., D)`,
     ## or the `NodeForce` of `sim.force`); the per-node force is copied to the host
     F = _host_force(T, force isa NodeForce ? Array(force.F) : force, size(sim.flags))
     sim.open_boundaries && !(F isa SVector && iszero(F)) && throw(ArgumentError(
-        "開境界(velocity_bc、density_bc)と外力 force は併用できません"))
+        "open boundaries (velocity_bc, density_bc) cannot be combined with a body force (force)"))
     op = with_precision(T, base)
-    ## 外から渡した逆透過率は、構築時と同じ検査(大きさ、範囲、開境界でゼロ)を通す
+    ## An inverse permeability passed in goes through the same checks as at construction (size, range,
+    ## zero at open boundaries)
     α = brinkman !== nothing ? _brinkman_field(T, brinkman, sim.flags) :
         collision isa Brinkman && collision !== sim.collision ? _brinkman_field(T, Array(collision.α), sim.flags) :
         sim.collision isa Brinkman ? sim.collision.α : nothing
@@ -1335,7 +1398,7 @@ function _parameters(sim::Simulation{D,Q,T}, collision, force, brinkman) where {
     return (α === nothing ? op : Brinkman(op, α)), F
 end
 
-# 1ステップ。開境界のカーネルは固体節点に書かないので、`fnew` はゼロで埋めた配列を渡す。
+# One step. The open-boundary kernel does not write solid nodes, so pass a zero-filled `fnew`.
 function _forward_step!(fnew::Array{T}, f::Array{T}, sim::Simulation, op, F, qw = sim.qw) where {T}
     kernel! = stream_collide_kernel!(sim.backend)
     if !isempty(qw)
@@ -1352,19 +1415,19 @@ function _forward_step!(fnew::Array{T}, f::Array{T}, sim::Simulation, op, F, qw 
     return fnew
 end
 
-# 時刻 n の目的関数に掛ける重み(n = 0 は現在の状態で、数えない)。
+# Weight applied to the objective at time n (n = 0 is the current state and is not counted).
 function _time_weight(time::Symbol, n::Int, nsteps::Int)
     if time === :final
         return n == nsteps ? 1.0 : 0.0
     elseif time === :mean
-        nsteps >= 1 || throw(ArgumentError("time = :mean には nsteps ≥ 1 が必要です"))
+        nsteps >= 1 || throw(ArgumentError("time = :mean requires nsteps ≥ 1"))
         return n >= 1 ? 1 / nsteps : 0.0
     else
-        throw(ArgumentError("time は :final か :mean で指定してください: $time"))
+        throw(ArgumentError("time must be :final or :mean: $time"))
     end
 end
 
-# 時刻 n(0 ≤ n ≤ N)の目的関数に掛ける重みと、その時刻に評価する目的関数。
+# The weight applied to the objective at time n (0 ≤ n ≤ N), and the objective evaluated at that time.
 _objective_at(obj::AbstractObjective, time::Symbol, n::Int, N::Int) = (_time_weight(time, n, N), obj)
 function _objective_at(obj::VelocityMisfitSeries, time::Symbol, n::Int, N::Int)
     k = findfirst(==(n), obj.times)
@@ -1372,25 +1435,25 @@ function _objective_at(obj::VelocityMisfitSeries, time::Symbol, n::Int, N::Int)
     return (1.0, VelocityMisfit(obj.target[k], obj.region, nothing))
 end
 
-# `time` と `nsteps` の組み合わせを調べる。
+# Check the combination of `time` and `nsteps`.
 _check_times(obj::AbstractObjective, time::Symbol, N::Int) = (_time_weight(time, 0, N); nothing)
 function _check_times(obj::VelocityMisfitSeries, time::Symbol, N::Int)
     time === :final || throw(ArgumentError(
-        "複数の時刻の VelocityMisfit は時刻を自分で持つので、time(:$time)は指定しないでください"))
+        "a VelocityMisfit with several times holds its own times; do not give time (:$time)"))
     maximum(obj.times) <= N || throw(ArgumentError(
-        "VelocityMisfit の観測の時刻 $(maximum(obj.times)) がステップ数 $N を超えています"))
+        "the observation time $(maximum(obj.times)) of the VelocityMisfit exceeds the number of steps $N"))
     return nothing
 end
 
-# 時刻を持たない評価(現在の状態、定常状態)に使えるか。
+# Whether the objective can be used in evaluations without times (current state, steady state).
 _check_single_time(obj::AbstractObjective) = nothing
 _check_single_time(obj::VelocityMisfitSeries) = throw(ArgumentError(
-    "複数の時刻の VelocityMisfit は adjoint_gradient と forward_objective でだけ使えます"))
+    "a VelocityMisfit with several times is only available with adjoint_gradient and forward_objective"))
 
 """
     objective_value(sim, objective)
 
-現在の状態での目的関数の値。
+The value of the objective in the current state.
 """
 function objective_value(sim::Simulation, obj::AbstractObjective)
     _check_adjoint(sim)
@@ -1401,23 +1464,26 @@ function objective_value(sim::Simulation, obj::AbstractObjective)
 end
 
 """
-    forward_objective(sim, objective, nsteps; time = :final, initial = 現在の状態,
-                      collision = sim.collision, force = sim.force, brinkman = sim の逆透過率,
+    forward_objective(sim, objective, nsteps; time = :final, initial = current state,
+                      collision = sim.collision, force = sim.force, brinkman = inverse permeability of sim,
                       wall_distance = sim.qw)
 
-`nsteps` ステップ進めたときの目的関数の値。`sim` は書き換えない(自前の配列で進める)。
+The value of the objective after advancing `nsteps` steps. `sim` is not modified (the steps are
+advanced with its own arrays).
 
-`initial`(`(格子寸法..., Q)` の衝突後の分布)、`collision`、`force`、`brinkman`(節点ごとの逆透過率。
-`Simulation` の `brinkman` と同じ形)、`wall_distance`(補間bounce-backの壁までの距離。`sim.qw` と
-同じ形で、値は `0 < d ≤ 1`。固体節点の配置は変えない)を差し替えて評価できるので、[`adjoint_gradient`](@ref) の勾配を
-差分で確かめるのに使う([`gradient_check`](@ref))。`time` は [`adjoint_gradient`](@ref) と同じ。
+It can be evaluated with replacements for `initial` (post-collision distributions of size
+`(dims..., Q)`), `collision`, `force`, `brinkman` (the per-node inverse permeability, in the same form
+as the `brinkman` of `Simulation`) and `wall_distance` (the wall distances of interpolated
+bounce-back: same shape as `sim.qw`, values `0 < d ≤ 1`; the placement of solid nodes does not
+change), so it is used to check the gradient of [`adjoint_gradient`](@ref) by finite differences
+([`gradient_check`](@ref)). `time` is as in [`adjoint_gradient`](@ref).
 """
 function forward_objective(sim::Simulation, obj::AbstractObjective, nsteps::Integer;
                            time::Symbol = :final, initial = nothing,
                            collision::AbstractCollision = sim.collision, force = sim.force,
                            brinkman = nothing, wall_distance = nothing)
     _check_adjoint(sim)
-    nsteps >= 0 || throw(ArgumentError("ステップ数は0以上にしてください: $nsteps"))
+    nsteps >= 0 || throw(ArgumentError("the number of steps must be non-negative: $nsteps"))
     op, F = _parameters(sim, collision, force, brinkman)
     _check_objective(obj, sim, op)
     qw = _wall_distance_array(sim, wall_distance)
@@ -1440,23 +1506,23 @@ function _forward_objective(sim::Simulation, obj, nsteps::Int, time::Symbol, f::
 end
 
 # ---------------------------------------------------------------------------------------
-# 随伴sweep
+# Adjoint sweep
 # ---------------------------------------------------------------------------------------
 
 """
-    AdjointWorkspace(sim; collision = sim.collision, force = sim.force, brinkman = sim の逆透過率,
+    AdjointWorkspace(sim; collision = sim.collision, force = sim.force, brinkman = inverse permeability of sim,
                      wall_distance = sim.qw, vjp = default_vjp(collision))
 
-随伴sweepの作業配列。
+Work arrays of the adjoint sweep.
 
-- `λ`: 随伴変数(`(格子寸法..., Q)`)
-- `relaxation_field`: 節点ごとの緩和率についての感度の累積(`(格子寸法..., 緩和率の数)`)
-- `force_field`: 節点ごとの外力についての感度の累積(`(格子寸法..., D)`)
-- `brinkman_field`: 節点ごとの逆透過率についての感度の累積(格子寸法。多孔度の無い計算では長さ0)
-- `wall_distance_field`: リンクごとの壁までの距離 `qw[I, q]` についての感度の累積(`(格子寸法..., Q)`。
-  補間bounce-backでない計算では長さ0)
+- `λ`: the adjoint variable (`(dims..., Q)`)
+- `relaxation_field`: the accumulated per-node sensitivity with respect to the relaxation rates (`(dims..., number of relaxation rates)`)
+- `force_field`: the accumulated per-node sensitivity with respect to the body force (`(dims..., D)`)
+- `brinkman_field`: the accumulated per-node sensitivity with respect to the inverse permeability (dims; length 0 in simulations without porosity)
+- `wall_distance_field`: the accumulated sensitivity with respect to the per-link wall distances `qw[I, q]` (`(dims..., Q)`;
+  length 0 in simulations without interpolated bounce-back)
 
-[`adjoint_step!`](@ref) で1ステップずつ逆向きに進める。
+[`adjoint_step!`](@ref) advances it backwards one step at a time.
 """
 mutable struct AdjointWorkspace{T,D,L<:AbstractLattice{D},C<:AbstractCollision,V<:AbstractVJP,B,W,
                                 A<:Array{T},FF<:Union{SVector{D,T},NodeForce{D,T}}}
@@ -1466,21 +1532,21 @@ mutable struct AdjointWorkspace{T,D,L<:AbstractLattice{D},C<:AbstractCollision,V
     const force::FF
     const vjp::V
     const backend::B
-    ## 順方向のカーネルと同じ壁の扱い(`StaticWalls()`、`OpenBoundaries()`、`InterpolatedAdjoint`)
+    ## same wall treatment as the forward kernel (`StaticWalls()`, `OpenBoundaries()`, `InterpolatedAdjoint`)
     const walls::W
     const flags::Array{UInt8,D}
-    ## 開境界の節点に与えた密度と速度(`sim.ρ`、`sim.u`)
+    ## density and velocity prescribed at open-boundary nodes (`sim.ρ`, `sim.u`)
     const ρ::Array{T,D}
     const u::A
     λ::A
-    ## streaming の転置の書き込み先。1ステップごとに `λ` と入れ替える
+    ## destination of the streaming transpose; swapped with `λ` every step
     λnext::A
-    ## 衝突の転置を掛けたもの
+    ## the result of applying the collision transpose
     const μ::A
     const relaxation_field::A
     const force_field::A
     const brinkman_field::Array{T,D}
-    ## 補間bounce-backの壁までの距離と、それについての感度(使わないときは長さ0)
+    ## wall distances of interpolated bounce-back and the sensitivity with respect to them (length 0 when unused)
     const qw::A
     const wall_distance_field::A
 end
@@ -1501,7 +1567,7 @@ function AdjointWorkspace(sim::Simulation{D,Q,T}; collision::AbstractCollision =
                             zeros(T, sz..., P), zeros(T, sz..., D), gα, qw, zeros(T, size(qw)))
 end
 
-# 衝突の転置: `ws.λ` に掛けて `ws.μ` に書き、パラメータの感度を足し込む。
+# Collision transpose: apply it to `ws.λ`, write to `ws.μ`, and accumulate the parameter sensitivities.
 function _adjoint_collide!(ws::AdjointWorkspace{T}, f::Array{T}) where {T}
     if _in_kernel(ws.vjp)
         adjoint_collide_kernel!(ws.backend)(ws.μ, ws.relaxation_field, ws.force_field,
@@ -1520,17 +1586,18 @@ end
 """
     adjoint_step!(ws, f)
 
-随伴を1ステップ逆向きに進める: `λ ← Pᵀ C'(P f)ᵀ λ`。`f` は、順方向でそのステップの入力だった
-状態(衝突後の分布、`(格子寸法..., Q)` 以上の大きさの `Array`)。緩和率、外力、逆透過率についての
-感度 `(∂C/∂θ)ᵀ λ` を `ws.relaxation_field`、`ws.force_field`、`ws.brinkman_field` に足し込む。
-補間bounce-backの計算では、壁までの距離についての感度 `(∂P/∂qw)ᵀ C'ᵀ λ` を `ws.wall_distance_field` に
-足し込む。
+Advance the adjoint one step backwards: `λ ← Pᵀ C'(P f)ᵀ λ`. `f` is the state that was the input of
+that step in the forward direction (post-collision distributions, an `Array` of size at least
+`(dims..., Q)`). The sensitivities `(∂C/∂θ)ᵀ λ` with respect to the relaxation rates, the body force
+and the inverse permeability are accumulated into `ws.relaxation_field`, `ws.force_field` and
+`ws.brinkman_field`. In simulations with interpolated bounce-back, the sensitivity with respect to
+the wall distances, `(∂P/∂qw)ᵀ C'ᵀ λ`, is accumulated into `ws.wall_distance_field`.
 
-目的関数の寄与 `∂J/∂f` は含まないので、呼び出し側が `ws.λ` に足す。
+The contribution of the objective, `∂J/∂f`, is not included; the caller adds it to `ws.λ`.
 """
 function adjoint_step!(ws::AdjointWorkspace{T}, f::Array{T}) where {T}
     all(size(f) .>= size(ws.λ)) ||
-        throw(ArgumentError("f の大きさ $(size(f)) が随伴変数の大きさ $(size(ws.λ)) より小さい"))
+        throw(ArgumentError("the size of f $(size(f)) is smaller than the size of the adjoint variable $(size(ws.λ))"))
     _adjoint_collide!(ws, f)
     if ws.walls isa InterpolatedAdjoint
         _adjoint_wall_distance!(ws, f)
@@ -1544,7 +1611,7 @@ function adjoint_step!(ws::AdjointWorkspace{T}, f::Array{T}) where {T}
     return ws
 end
 
-# 壁までの距離についての感度を足し込む(`ws.μ` は衝突の転置を掛けたあと)。
+# Accumulate the sensitivity with respect to the wall distances (`ws.μ` after the collision transpose).
 function _adjoint_wall_distance!(ws::AdjointWorkspace{T}, f::Array{T}) where {T}
     adjoint_wall_distance_kernel!(ws.backend)(ws.wall_distance_field, ws.μ, f, ws.flags, ws.qw, ws.lattice;
                                               ndrange = size(ws.flags))
@@ -1555,7 +1622,7 @@ end
 _sum_components(A::Array{T}, ::Val{N}) where {T,N} =
     ntuple(k -> sum(Float64, selectdim(A, ndims(A), k); init = 0.0), Val(N))
 
-# 感度をまとめて返す。`dF` は目的関数の外力への陽な依存。
+# Return the sensitivities together. `dF` is the explicit dependence of the objective on the body force.
 function _sensitivities(ws::AdjointWorkspace{T,D}, dF::SVector{D,Float64}) where {T,D}
     relaxation = _sum_components(ws.relaxation_field, Val(length(relaxation_rates(ws.collision))))
     force = SVector{D,Float64}(_sum_components(ws.force_field, Val(D))) + dF
@@ -1566,65 +1633,71 @@ end
 
 """
     adjoint_gradient(sim, objective, nsteps; time = :final, vjp = default_vjp(collision),
-                     initial = 現在の状態, collision = sim.collision, force = sim.force,
-                     brinkman = sim の逆透過率, wall_distance = sim.qw, checkpoints = :all)
+                     initial = current state, collision = sim.collision, force = sim.force,
+                     brinkman = inverse permeability of sim, wall_distance = sim.qw, checkpoints = :all)
 
-`sim` の現在の状態から `nsteps` ステップ進めたときの目的関数 `J` と、その勾配を離散随伴で求める。
-`sim` は書き換えない。
+Compute, by the discrete adjoint, the objective `J` after advancing `nsteps` steps from the current
+state of `sim`, and its gradient. `sim` is not modified.
 
-`time = :final` なら `J = j(f^N)`、`:mean` なら `J = (1/N) Σ_{n=1}^N j(f^n)`(`j` は `objective`)。
+With `time = :final`, `J = j(f^N)`; with `:mean`, `J = (1/N) Σ_{n=1}^N j(f^n)` (`j` is `objective`).
 
-戻り値は `NamedTuple`:
+The return value is a `NamedTuple`:
 
 - `value`: `J`
-- `initial`: 初期状態(衝突後の分布 `f^0`)についての勾配 `∂J/∂f^0`。形は `(格子寸法..., Q)`
-- `force`: 一様な外力 `F` についての勾配(`SVector{D}`)。With a per-node force, the gradient with respect to
+- `initial`: the gradient `∂J/∂f^0` with respect to the initial state (post-collision distributions `f^0`), of size `(dims..., Q)`
+- `force`: the gradient with respect to a uniform body force `F` (`SVector{D}`). With a per-node force, the gradient with respect to
   a uniform increment added to every node
-- `force_field`: 節点ごとに外力を変えたときの勾配(`(格子寸法..., D)`)。目的関数の外力への
-  陽な依存(速度の定義に入る `F/2`)は含まない
-- `relaxation`: 緩和率についての勾配([`relaxation_rates`](@ref) の並び。`Smagorinsky` では末尾がモデル定数 `C`)
-- `relaxation_field`: 節点ごとに緩和率を変えたときの勾配(`(格子寸法..., 緩和率の数)`)
-- `viscosity`: 動粘性係数 `ν` についての勾配([`viscosity_gradient`](@ref))。`TRT` の `Λ` についての勾配は
-  [`magic_parameter_gradient`](@ref)、`Smagorinsky` の `C` についての勾配は [`smagorinsky_gradient`](@ref) で
-  `relaxation` から求める
-- `brinkman_field`: 節点ごとの逆透過率 `α` についての勾配(格子寸法)。目的関数の `α` への陽な依存も
-  含む。多孔度(`brinkman`)の無い計算では長さ0の配列
-- `wall_distance_field`: 補間bounce-back(`shape`)の、リンクごとの壁までの距離 `qw[I, q]` についての
-  勾配(`(格子寸法..., Q)`)。固体節点の配置は固定したまま距離だけを動かしたときのもので、目的関数の
-  `qw` への陽な依存([`InterpolatedWallForce`](@ref))も含む。補間bounce-backでない計算では長さ0の配列
-- `checkpointing`: 状態の保存の記録。`schedule`(下の `checkpoints` を直したもの)、`stored_states`(同時に
-  持った状態の配列の数。初期状態を含む)、`state_bytes`(状態の配列1つのバイト数)、`stored_bytes`(持った状態の
-  配列の `Base.summarysize` の和)、`forward_steps`(順方向の
-  ステップ数。計算し直しを含む)、`recomputed_steps`(そのうち計算し直した分)
+- `force_field`: the gradient when the body force is varied per node (`(dims..., D)`). The explicit
+  dependence of the objective on the body force (the `F/2` in the definition of the velocity) is not included
+- `relaxation`: the gradient with respect to the relaxation rates (in the order of [`relaxation_rates`](@ref); for `Smagorinsky` the last entry is the gradient with respect to the model constant `C`)
+- `relaxation_field`: the gradient when the relaxation rates are varied per node (`(dims..., number of relaxation rates)`)
+- `viscosity`: the gradient with respect to the kinematic viscosity `ν` ([`viscosity_gradient`](@ref)). The gradient with respect
+  to the `TRT` `Λ` is obtained from `relaxation` with [`magic_parameter_gradient`](@ref), and that with respect to the
+  `Smagorinsky` `C` with [`smagorinsky_gradient`](@ref)
+- `brinkman_field`: the gradient with respect to the per-node inverse permeability `α` (dims). Includes the explicit
+  dependence of the objective on `α`. An array of length 0 in simulations without porosity (`brinkman`)
+- `wall_distance_field`: the gradient with respect to the per-link wall distances `qw[I, q]` of interpolated bounce-back
+  (`shape`) (`(dims..., Q)`). It is for moving only the distances with the placement of the solid nodes fixed, and
+  includes the explicit dependence of the objective on `qw` ([`InterpolatedWallForce`](@ref)). An array of length 0
+  in simulations without interpolated bounce-back
+- `checkpointing`: a record of how states were stored: `schedule` (the normalized `checkpoints` below), `stored_states`
+  (the number of state arrays held at the same time, including the initial state), `state_bytes` (bytes of one state
+  array), `stored_bytes` (the sum of `Base.summarysize` of the state arrays held), `forward_steps` (the number of
+  forward steps, including recomputation) and `recomputed_steps` (how many of them were recomputed)
 
-パラメータについての勾配は、初期状態 `f^0` を固定したときのもの(`Simulation` の構築は
-外力と緩和率に応じて `f^0` を変えるが、その分は含まない)。
+The gradients with respect to the parameters are those with the initial state `f^0` held fixed (the
+construction of a `Simulation` changes `f^0` according to the body force and the relaxation rates, but
+that part is not included).
 
-開境界(`velocity_bc`、`density_bc`)のある計算も扱える。与えた速度と密度についての勾配は求めない。
-開境界のある計算は外力を掛けられないので、`force` と `force_field` は「開境界でない流体節点に力を
-足したら」という仮の感度になる(差分で確かめられるのは、外力の無い計算の `relaxation` と
-`brinkman_field`)。
+Simulations with open boundaries (`velocity_bc`, `density_bc`) are handled too. The gradients with
+respect to the prescribed velocity and density are not computed. A simulation with open boundaries
+cannot have a body force, so `force` and `force_field` are hypothetical sensitivities ("if a force were
+added at the fluid nodes that are not open-boundary nodes"); what can be checked by finite differences
+is `relaxation` and `brinkman_field` of a simulation without a body force.
 
-衝突演算子は `Smagorinsky` も使える(既定の `vjp` は `EnzymeVJP()` で、`using Enzyme` が要る)。`WALE` は使えない。
+`Smagorinsky` can also be used as the collision operator (the default `vjp` is `EnzymeVJP()`, which
+needs `using Enzyme`). `WALE` cannot.
 
-逆向きに進むには順方向の状態 `f^0 … f^N` が要る。`checkpoints` でその持ち方を選ぶ([`checkpoint_schedule`](@ref))。
+Going backwards needs the forward states `f^0 … f^N`. `checkpoints` chooses how they are held
+([`checkpoint_schedule`](@ref)).
 
-| `checkpoints` | 同時に持つ状態の数 | 順方向のステップ数 |
+| `checkpoints` | states held at the same time | forward steps |
 |---|---|---|
-| `:all`(既定) | `N + 1` | `N` |
-| 整数 `k` | `⌈N/k⌉ + k` 程度 | `2N - ⌈N/k⌉` |
-| `:auto` | `k = round(√N)` で `2√N` 程度 | `2N - √N` 程度 |
-| [`BinomialCheckpoints`](@ref)`(s)` | `s + 2` 以下 | `β(s, t) ≥ N` となる最小の `t` について `t N` 程度 |
+| `:all` (default) | `N + 1` | `N` |
+| integer `k` | about `⌈N/k⌉ + k` | `2N - ⌈N/k⌉` |
+| `:auto` | about `2√N` with `k = round(√N)` | about `2N - √N` |
+| [`BinomialCheckpoints`](@ref)`(s)` | at most `s + 2` | about `t N` for the smallest `t` with `β(s, t) ≥ N` |
 
-状態の配列1つは `格子点数 × Q × sizeof(T)` バイト。順方向は決定的なので、どの持ち方でも結果はビット単位で同じ。
-`k ≥ N` は全保存と同じメモリで計算し直しが増えるだけなので、使う意味がない。
+One state array is `number of nodes × Q × sizeof(T)` bytes. The forward steps are deterministic, so
+every storage choice gives results that match bit for bit. `k ≥ N` uses the same memory as storing
+everything and only adds recomputation, so it is pointless.
 """
 function adjoint_gradient(sim::Simulation{D,Q,T}, obj::AbstractObjective, nsteps::Integer;
                           time::Symbol = :final, initial = nothing,
                           collision::AbstractCollision = sim.collision, force = sim.force,
                           brinkman = nothing, wall_distance = nothing,
                           vjp::AbstractVJP = default_vjp(collision), checkpoints = :all) where {D,Q,T}
-    nsteps >= 0 || throw(ArgumentError("ステップ数は0以上にしてください: $nsteps"))
+    nsteps >= 0 || throw(ArgumentError("the number of steps must be non-negative: $nsteps"))
     N = Int(nsteps)
     schedule = checkpoint_schedule(checkpoints, N)
     ws = AdjointWorkspace(sim; vjp, collision, force, brinkman, wall_distance)
@@ -1641,13 +1714,13 @@ function _adjoint_gradient(ws::AdjointWorkspace{T,D}, sim::Simulation, obj, N::I
     J = Ref(0.0)
     dF = Ref(zero(SVector{D,Float64}))
     step! = (fnew, f) -> _forward_step!(fnew, f, sim, op, F, ws.qw)
-    ## 順方向: 状態が初めてできたときに目的関数を足す(計算し直した状態では足さない)
+    ## forward: add the objective when a state is first produced (not for recomputed states)
     onforward = function (n, f)
         a, o = _objective_at(obj, time, n, N)
         a == 0 || (J[] += a * _objective(o, f, flags, lat, F, op))
         return nothing
     end
-    ## 逆方向: λ^N = a_N ∂j/∂f(f^N)、λ^n = Pᵀ C'ᵀ λ^{n+1} + a_n ∂j/∂f(f^n)
+    ## reverse: λ^N = a_N ∂j/∂f(f^N), λ^n = Pᵀ C'ᵀ λ^{n+1} + a_n ∂j/∂f(f^n)
     onreverse = function (n, f)
         n < N && adjoint_step!(ws, f)
         a, o = _objective_at(obj, time, n, N)
@@ -1657,16 +1730,17 @@ function _adjoint_gradient(ws::AdjointWorkspace{T,D}, sim::Simulation, obj, N::I
         return nothing
     end
     tape = _reverse_sweep!(schedule, f0, N, step!, onforward, onreverse)
-    ## 状態の配列 1 つの大きさ。`stored_states` は同時に持った状態の数(初期状態を含む)
-    ## 終わったときには、テープが確保した配列はすべて `pool` に戻っている
+    ## size of one state array. `stored_states` is the number of states held at the same time (including
+    ## the initial state). At the end, every array allocated by the tape is back in `pool`
     checkpointing = (; schedule, stored_states = tape.allocated + 1, state_bytes = sizeof(f0),
                      stored_bytes = Base.summarysize(tape.pool) + Base.summarysize(f0),
                      forward_steps = tape.steps, recomputed_steps = tape.steps - N)
     return (; value = J[], initial = ws.λ, _sensitivities(ws, dF[])..., checkpointing)
 end
 
-# 流体節点の連結成分。格子速度のリンクでつながる流体節点(領域の端は周期)に同じ番号を付ける。
-# 固体節点は 0。分布はリンクに沿ってしか動かず、固体節点では跳ね返るので、質量は成分ごとに保存する。
+# Connected components of the fluid nodes. Fluid nodes connected by lattice-velocity links (periodic at
+# the domain edges) get the same label; solid nodes get 0. Distributions move only along links and bounce
+# back at solid nodes, so mass is conserved per component.
 function _fluid_components(flags::Array{UInt8,D}, lat::AbstractLattice{D,Q}) where {D,Q}
     c = velocities(lat)
     sz = size(flags)
@@ -1692,10 +1766,11 @@ function _fluid_components(flags::Array{UInt8,D}, lat::AbstractLattice{D,Q}) whe
     return labels, ncomponents
 end
 
-# 質量が保存する連結成分だけを残す。密度を与える境界(`density_bc`)につながる成分は、境界から質量が
-# 出入りするので番号を 0 にする(平均を引かない)。速度を与える境界にしかつながらない成分は、密度の
-# 基準が決まらず(一様な密度を足しても定常状態)、しかも一様な `λ` は固有ベクトルにならないので、
-# 平均を引く方法が使えない。その形は受け付けない。
+# Keep only the connected components that conserve mass. Components connected to a density boundary
+# (`density_bc`) exchange mass through the boundary, so their label is set to 0 (the mean is not
+# subtracted). For components connected only to velocity boundaries the density reference is undetermined
+# (adding a uniform density still gives a steady state), and a uniform `λ` is not an eigenvector, so the
+# mean subtraction cannot be used. Such configurations are refused.
 function _closed_components(flags::Array{UInt8,D}, lat::AbstractLattice{D,Q}) where {D,Q}
     labels, ncomponents = _fluid_components(flags, lat)
     c = velocities(lat)
@@ -1711,8 +1786,8 @@ function _closed_components(flags::Array{UInt8,D}, lat::AbstractLattice{D,Q}) wh
         end
     end
     any(isopen .& .!haspressure) && throw(ArgumentError(
-        "steady_adjoint は、速度を与える境界(velocity_bc)にしかつながらない流体の領域を扱えません" *
-        "(密度の基準が決まらない)。密度を与える境界(density_bc)を置いてください"))
+        "steady_adjoint cannot handle a fluid region connected only to velocity boundaries (velocity_bc)" *
+        " (the density reference is undetermined); add a density boundary (density_bc)"))
     for I in CartesianIndices(flags)
         k = labels[I]
         k != 0 && isopen[k] && (labels[I] = 0)
@@ -1720,7 +1795,7 @@ function _closed_components(flags::Array{UInt8,D}, lat::AbstractLattice{D,Q}) wh
     return labels, ncomponents
 end
 
-# 流体節点の連結成分ごとに、成分の平均を引く。
+# Subtract the mean per connected component of the fluid nodes.
 function _remove_mean!(λ::Array{T}, labels::Array{Int,D}, ncomponents::Int) where {T,D}
     Q = size(λ, D + 1)
     s, n = zeros(ncomponents), zeros(Int, ncomponents)
@@ -1744,57 +1819,65 @@ _maxdiff(A, B) = mapreduce((a, b) -> abs(a - b), max, A, B; init = zero(eltype(A
     steady_adjoint(sim, objective; tol = 1e-10, maxiter = 1_000_000, check = 10,
                    vjp = default_vjp(sim.collision), initial = nothing)
 
-定常状態での目的関数 `J = j(f*)` の勾配を、随伴の固定点反復で求める。`sim` は定常状態
-`f* = Φ(f*)` まで進めてあること(`sim` は書き換えない)。順方向の履歴は要らない。
+Compute the gradient of the objective at the steady state, `J = j(f*)`, by fixed-point iteration of the
+adjoint. `sim` must have been advanced to the steady state `f* = Φ(f*)` (`sim` is not modified). No
+forward history is needed.
 
     λ ← Pᵀ C'(P f*)ᵀ λ + ∂j/∂f
 
-を繰り返し、`check` 回ごとに、1回の反復での `λ` の変化(最大ノルム)が `tol × max|λ|` 以下に
-なったかを調べる。`initial` に前回の随伴変数(戻り値の `adjoint`)を渡すと、そこから反復を始める
-(最適化の反復のように、少しずつ変わる問題を続けて解くときに反復が減る)。
+is repeated, and every `check` iterations it checks whether the change of `λ` in one iteration (max
+norm) is at most `tol × max|λ|`. Passing the previous adjoint variable (the `adjoint` of the return
+value) as `initial` starts the iteration from there (this saves iterations when solving a sequence of
+slowly changing problems, as in the iterations of an optimization).
 
-反復の行列(順方向のヤコビアンの転置)には、減衰しない固有値が2種類ある。
+The iteration matrix (the transpose of the forward Jacobian) has two kinds of non-decaying eigenvalues.
 
-- 固有値 1: 質量が保存するので、定常状態は全質量を固定してはじめて一意に決まる。固有ベクトルは
-  流体節点で一様な `λ`。毎回 `λ` から流体節点での平均を引いてこの成分を除く。一様な `λ` は
-  パラメータの感度に寄与しない(質量はパラメータによらず保存する)ので結果は変わらず、得られる
-  勾配は「全質量を固定したときの定常状態」の勾配になる。流体が壁で分かれていれば、質量は
-  連結成分ごとに保存するので、平均も連結成分ごとに引く。密度を与える境界(`density_bc`)につながる
-  成分では、境界から質量が出入りしてこの固有値が無いので、平均を引かない。速度を与える境界にしか
-  つながらない成分は、密度の基準が決まらないので扱えない(`ArgumentError`)。補間bounce-back
-  (`shape`)の計算は質量を厳密には保存しないので、すべての流体が密度を与える境界につながっている
-  必要がある(そうでなければ `ArgumentError`)。
-- 固有値 -1: 節点の偶奇で符号を変えた運動量 `Σ (-1)^{i+n} ρu_x` は、streaming と halfway
-  bounce-back で保存する(格子ボルツマン法の staggered invariant)。この成分は反復で符号を
-  変えるだけで減衰しないので、`check` 回ごとに続けた2回の反復の平均を取って落とす
-  (平均は固定点の値に一致する)。
+- Eigenvalue 1: mass is conserved, so the steady state is unique only once the total mass is fixed. The
+  eigenvector is a `λ` uniform over the fluid nodes. This component is removed by subtracting the mean
+  over the fluid nodes from `λ` every time. A uniform `λ` does not contribute to the parameter
+  sensitivities (mass is conserved whatever the parameters), so the result does not change, and the
+  gradient obtained is that of "the steady state with the total mass fixed". If the fluid is split by
+  walls, mass is conserved per connected component, so the mean is subtracted per connected component.
+  Components connected to a density boundary (`density_bc`) exchange mass through the boundary and do
+  not have this eigenvalue, so the mean is not subtracted there. Components connected only to velocity
+  boundaries have an undetermined density reference and are not handled (`ArgumentError`). Simulations
+  with interpolated bounce-back (`shape`) do not conserve mass exactly, so all of the fluid must be
+  connected to a density boundary (otherwise `ArgumentError`).
+- Eigenvalue -1: the momentum with the sign alternating with the parity of the node,
+  `Σ (-1)^{i+n} ρu_x`, is conserved by streaming and halfway bounce-back (the staggered invariant of the
+  lattice Boltzmann method). This component only changes sign in the iteration and does not decay, so
+  every `check` iterations it is removed by averaging two consecutive iterations (the average equals
+  the value at the fixed point).
 
-壁の無い周期領域のように運動量も保存する場合は扱えない。順方向の計算も同じ固有値 -1 を持ち、
-初期条件によっては2ステップ周期の成分が残る。その場合は `forward_residual` がゼロにならず、
-固定点での勾配にはならない(静止状態から始めた計算では残らない)。
+Cases in which momentum is also conserved, such as a periodic domain without walls, are not handled.
+The forward computation has the same eigenvalue -1, and depending on the initial condition a
+component with a period of two steps remains. Then `forward_residual` does not vanish and the gradient
+is not that at a fixed point (it does not remain in simulations started from rest).
 
-反復の収束の速さは順方向の定常状態への収束と同じ(反復の行列が順方向のヤコビアンの転置)。
+The iteration converges as fast as the forward computation converges to the steady state (the
+iteration matrix is the transpose of the forward Jacobian).
 
-戻り値は [`adjoint_gradient`](@ref) の `force`、`force_field`、`relaxation`、`relaxation_field`、
-`viscosity`、`brinkman_field`、`wall_distance_field`、`value` に加えて(壁までの距離は `sim.qw` を使う。
-差し替えるときは `sim.qw` を書き換えてから定常状態を求め直す)
+The return value holds the `force`, `force_field`, `relaxation`, `relaxation_field`, `viscosity`,
+`brinkman_field`, `wall_distance_field` and `value` of [`adjoint_gradient`](@ref) (the wall distances
+are `sim.qw`; to replace them, modify `sim.qw` and recompute the steady state), plus
 
-- `adjoint`: 随伴変数 `λ`
-- `iterations`、`converged`、`residual`: 反復回数、収束したか、最後の反復での相対変化
-  (`maxiter` で打ち切ったときも、最後の反復で測り直す)
-- `forward_residual`: `max|Φ(f*) - f*|`。定常状態からのずれで、勾配の誤差の目安になる
+- `adjoint`: the adjoint variable `λ`
+- `iterations`, `converged`, `residual`: the number of iterations, whether it converged, and the relative
+  change in the last iteration (re-measured on the last iteration also when stopped by `maxiter`)
+- `forward_residual`: `max|Φ(f*) - f*|`, the deviation from the steady state; a gauge of the error of
+  the gradient
 """
 function steady_adjoint(sim::Simulation{D,Q,T}, obj::AbstractObjective; tol::Real = 1e-10,
                         maxiter::Integer = 1_000_000, check::Integer = 10,
                         vjp::AbstractVJP = default_vjp(sim.collision), initial = nothing) where {D,Q,T}
-    check >= 1 || throw(ArgumentError("check は1以上にしてください: $check"))
+    check >= 1 || throw(ArgumentError("check must be at least 1: $check"))
     ws = AdjointWorkspace(sim; vjp)
     _check_objective(obj, sim, ws.collision)
     _check_single_time(obj)
     _check_wall_distance(obj, ws.qw)
     if initial !== nothing
         size(initial) == size(ws.λ) || throw(ArgumentError(
-            "initial の大きさ $(size(initial)) が (格子寸法..., Q) と一致しません"))
+            "the size of initial $(size(initial)) does not match (dims..., Q)"))
         copyto!(ws.λ, initial)
     end
     return _steady_adjoint(ws, sim, obj, Float64(tol), Int(maxiter), Int(check), _state(sim),
@@ -1807,19 +1890,19 @@ function _steady_adjoint(ws::AdjointWorkspace{T,D}, sim::Simulation, obj, tol::F
     forward_residual = Float64(_maxdiff(_forward_step!(zero(f), f, sim, op, F, ws.qw), f))
     g = zeros(T, size(f))
     dF = _add_objective_gradient!(g, ws.brinkman_field, obj, f, flags, lat, F, op, 1.0)
-    ## 目的関数の逆透過率への陽な依存。反復のあとで感度に足す
+    ## explicit dependence of the objective on the inverse permeability; added to the sensitivity after the iteration
     explicit = copy(ws.brinkman_field)
     labels, ncomponents = _closed_components(flags, lat)
-    ## 補間bounce-backは質量を厳密には保存しないので、一様な λ を引く扱いが成り立たない
+    ## interpolated bounce-back does not conserve mass exactly, so subtracting a uniform λ is not valid
     ws.walls isa InterpolatedAdjoint && any(!=(0), labels) && throw(ArgumentError(
-        "steady_adjoint は、補間bounce-back(shape)の計算では、密度を与える境界(density_bc)に" *
-        "つながらない流体の領域を扱えません"))
+        "with interpolated bounce-back (shape), steady_adjoint cannot handle a fluid region not connected" *
+        " to a density boundary (density_bc)"))
     warm || (ws.λ .= g)
     _remove_mean!(ws.λ, labels, ncomponents)
     previous = copy(ws.λ)
     iterations, converged, residual = 0, false, Inf
     while iterations < maxiter && !converged
-        ## 打ち切る直前の反復でも判定して、返す残差を最後の反復のものにする
+        ## also check on the iteration just before stopping, so that the residual returned is that of the last iteration
         checking = (iterations + 1) % check == 0 || iterations + 1 == maxiter
         checking && copyto!(previous, ws.λ)
         adjoint_step!(ws, f)
@@ -1827,14 +1910,14 @@ function _steady_adjoint(ws::AdjointWorkspace{T,D}, sim::Simulation, obj, tol::F
         _remove_mean!(ws.λ, labels, ncomponents)
         iterations += 1
         if checking
-            ## 1回分の変化で判定する(2回周期の成分を見落とさない)
+            ## judge by the change over one iteration (so as not to miss a period-2 component)
             residual = Float64(_maxdiff(ws.λ, previous)) / max(Float64(_maxabs(ws.λ)), floatmin(Float64))
             converged = residual <= tol
-            ## 続けた2回の平均を取って、固有値 -1 の成分を落とす
+            ## average two consecutive iterations to remove the eigenvalue -1 component
             ws.λ .= (ws.λ .+ previous) ./ 2
         end
     end
-    ## 収束した λ でパラメータの感度を取り直す(反復の途中で足し込んだ分は捨てる)
+    ## recompute the parameter sensitivities with the converged λ (discard what was accumulated during the iteration)
     fill!(ws.relaxation_field, zero(T))
     fill!(ws.force_field, zero(T))
     fill!(ws.brinkman_field, zero(T))
@@ -1843,7 +1926,7 @@ function _steady_adjoint(ws::AdjointWorkspace{T,D}, sim::Simulation, obj, tol::F
     ws.walls isa InterpolatedAdjoint && _adjoint_wall_distance!(ws, f)
     _add_objective_wall_gradient!(ws.wall_distance_field, obj, f, flags, lat, 1.0)
     ws.brinkman_field .+= explicit
-    isfinite(residual) || iterations == 0 || throw(ErrorException("随伴の反復が発散しました($iterations 反復)"))
+    isfinite(residual) || iterations == 0 || throw(ErrorException("the adjoint iteration diverged ($iterations iterations)"))
     return (; value = _objective(obj, f, flags, lat, F, op), _sensitivities(ws, dF)..., adjoint = ws.λ,
             iterations, converged, residual, forward_residual)
 end

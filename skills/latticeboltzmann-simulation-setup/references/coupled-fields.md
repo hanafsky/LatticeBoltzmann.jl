@@ -119,7 +119,8 @@ end
   `scripts/30_boussinesq_cavity.jl` reproduces Nu = 2.245 (Ra = 1e4) and 4.525 (Ra = 1e5) at H = 128
   for the de Vahl Davis cavity by editing the distributions by hand; `wall_value` gives bitwise the
   same fields (`scripts/34_boussinesq_wall_value.jl`).
-- Not with open boundaries or the adjoint. A linear friction `-γ ρ u` is `brinkman = γ` (`0 ≤ γ < 2`).
+- Not with open boundaries. The adjoint accepts a per-node force held fixed over the rollout (not
+  `topology_optimize!`), but does not differentiate through the coupling to a `ScalarField` (buoyancy). A linear friction `-γ ρ u` is `brinkman = γ` (`0 ≤ γ < 2`).
 - Validation (Kolmogorov flow, second order; bitwise checks): `scripts/29_force_field_validation.jl`.
 
 ## Poisson equation (electric potential)
@@ -220,7 +221,9 @@ u, c = velocity(sim), scalar(cation)
   `-(εE₀/μ)(ζ - ψ)` at λ_D = 4; Helmholtz–Smoluchowski `u_HS = -εζE₀/μ` in the thin-layer limit.
 - Cost: the Poisson solve dominates (15-20× the uncoupled flow + ions step in Float32 on a CPU at
   128 × 66); `poisson_interval = 10` cut it to 2.5-3.5×.
-- Not with `DistributedSimulation`, the adjoint, or open boundaries (per-node force).
+- Not with `DistributedSimulation`, or with open boundaries (the flow needs a per-node force). The
+  adjoint does not cover the coupled system (the ions and the Poisson equation); it differentiates
+  only a `Simulation` with its force held fixed.
 - Manual page "Electrokinetics (Nernst–Planck–Poisson)" also shows the same loop written from the parts.
 
 ## PhaseField (interface transport, conservative Allen-Cahn)

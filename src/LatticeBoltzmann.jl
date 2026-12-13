@@ -2,7 +2,8 @@
     LatticeBoltzmann
 
 A lattice Boltzmann solver. The same kernels run in 2D and 3D, on CPUs and GPUs.
-The package is being rewritten from scratch; the old implementation is at tag `v0.1.0`.
+Version 0.2 is a complete rewrite; the legacy implementation is kept at tag `v0.1.0`. The API may
+still change between 0.x releases.
 """
 module LatticeBoltzmann
 
@@ -73,7 +74,7 @@ include("geometry/stl.jl")
 include("geometry/cad.jl")
 include("geometry/links.jl")
 include("shape.jl")
-# 形状(geometry/)と多孔度(porosity.jl)の型を使うので、それらの後に読む
+# Uses the types of the geometry (geometry/) and porosity (porosity.jl), so it is loaded after them
 include("distributed.jl")
 include("poisson.jl")
 include("electrokinetics.jl")

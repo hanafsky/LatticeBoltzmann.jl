@@ -188,9 +188,9 @@ from the previous step.
 
 Choosing the constant: `C² ≈ 10.6 C_s²` gives the same mean dissipation as the Smagorinsky constant `C_s` in
 isotropic turbulence (Ducros, Nicoud & Poinsot, "Wall-adapting local eddy-viscosity models for simulations in
-complex geometries", ICFD conference paper, section 5; checked against that paper. It cites the manuscript of
-Nicoud & Ducros then submitted to Flow Turbul. Combust., published in 1999, which was not accessible).
-`C_s = 0.1` gives
+complex geometries", conference paper, section 5, PDF at https://imag.umontpellier.fr/~nicoud/PDF/ICFD_WALE.pdf;
+checked against that PDF, whose venue was not confirmed. It cites the manuscript of Nicoud & Ducros then
+submitted to Flow Turbul. Combust., published in 1999, which was not accessible). `C_s = 0.1` gives
 `C = √10.6 × 0.1 ≈ 0.325` (the default), `C_s = 0.18` gives `C ≈ 0.59`. With `C = 0` the result is the same
 as with `op`.
 

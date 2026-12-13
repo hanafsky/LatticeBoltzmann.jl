@@ -168,9 +168,13 @@ the segment). `l ≥ 2`, `s ≥ 2`.
 
 With `t` such that `β(s, t-1) < l ≤ β(s, t)`, keeping the later segment within
 `β(s-1, t-1) ≤ l - m ≤ β(s-1, t)` and the earlier one within `β(s, t-2) ≤ m ≤ β(s, t-1)` minimizes the
-number of forward steps `p(l, s) = min_m [m + p(l-m, s-1) + p(m, s)] = t l - β(s+1, t-1)` (following
-Griewank 1992; quoted from memory, not checked against the paper. The minimality is checked by a test
-against dynamic programming). Within that range the later segment is taken as long as possible.
+number of forward steps `p(l, s) = min_m [m + p(l-m, s-1) + p(m, s)] = t l - β(s+1, t-1)`. The recursion,
+the closed form and the definition of `t` agree with Proposition 2.1 and Eq. (13) of H. Zhang and
+E. M. Constantinescu, "Optimal checkpointing for adjoint multistage time-stepping schemes",
+arXiv:2106.13879, which quote A. Griewank and A. Walther, "Algorithm 799: revolve", ACM Trans. Math. Softw.
+26, 19–45 (2000) (checked against that paper; Griewank & Walther itself was not accessible). The range of
+`m` above is not stated there; its minimality is checked by a test against dynamic programming. Within that
+range the later segment is taken as long as possible.
 """
 function binomial_split(l::Int, s::Int)
     t = 0

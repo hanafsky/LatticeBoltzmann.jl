@@ -13,8 +13,10 @@
 #   along the link (`δ = 1/2`, halfway, unless wall distances come from a `shape`), and the face
 #   difference is `(ψ_I - ψ_w) / δ`. The coefficient goes to the diagonal and `ψ_w / δ` to the right
 #   side, so the matrix stays symmetric. With `δ` from a shape this is the symmetric discretization of
-#   Gibou, Fedkiw, Cheng and Kang (J. Comput. Phys. 176, 2002), second order in `ψ` (from memory, not
-#   checked against the paper; verified here on a disk and a sphere, scripts/37_poisson.jl)
+#   Gibou, Fedkiw, Cheng and Kang, "A second-order-accurate symmetric discretization of the Poisson
+#   equation on irregular domains", J. Comput. Phys. 176, 205–227 (2002), second order in `ψ`
+#   (bibliographic data checked against Crossref; the formula was not checked against the paper.
+#   Verified here on a disk and a sphere, scripts/37_poisson.jl)
 # - `J` solid with a given flux `j` (`wall_flux`, Neumann; a surface charge for the potential): `j` enters
 #   the cell through the face; `j = -ε ∂ψ/∂n` with `n` the normal into the fluid, the same convention as
 #   the flux of `ScalarField` (`-κ ∇φ` into the fluid). A solid node without either is a zero-flux wall

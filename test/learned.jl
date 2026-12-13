@@ -6,6 +6,19 @@ using LatticeBoltzmann: node_collide, collision_vjp, moments, nonequilibrium_str
 using LatticeBoltzmann: SVector, nparameters
 using StaticArrays: SMatrix
 
+# Bytes allocated by 100 calls of `f(x)` (each reduced to a scalar), after a warm-up call
+function allocations_of(f::Fn, x::X) where {Fn,X}
+    repeat_sum(f, x, 1)
+    return @allocated repeat_sum(f, x, 100)
+end
+function repeat_sum(f::Fn, x::X, n) where {Fn,X}
+    s = 0.0
+    for _ in 1:n
+        s += f(x)
+    end
+    return s
+end
+
 # Random is not a test dependency: a small deterministic generator of normal deviates (LCG + Box-Muller)
 mutable struct TestRNG
     state::UInt64
@@ -230,14 +243,12 @@ end
         fl = random_node(rng, Float64)
         F = SVector(1e-5, -2e-5)
         λ = ntuple(_ -> randn_test(rng), 9)
-        rates(op) = relaxation_rates(op)
-        params(m) = network_parameters(m)
-        vjp(op, fl, F, λ) = collision_vjp(EnzymeVJP(), op, fl, lat, F, λ)
-        rates(op), params(op.model), vjp(op, fl, F, λ)
-        @test length(rates(op)) == 2 + nparameters(op.model) == 132
-        @test @allocated(rates(op)) == 0
-        @test @allocated(params(op.model)) == 0
-        @test @allocated(vjp(op, fl, F, λ)) == 0
+        @test length(relaxation_rates(op)) == 2 + nparameters(op.model) == 132
+        ## (returning the long tuples to the caller would box them in the measurement on Julia 1.10: reduce
+        ## them to a scalar inside functions of concrete argument types, as in test/adjoint.jl)
+        @test allocations_of(op -> relaxation_rates(op)[end], op) == 0
+        @test allocations_of(m -> network_parameters(m)[end], op.model) == 0
+        @test allocations_of(op -> sum(collision_vjp(EnzymeVJP(), op, fl, lat, F, λ)[2]), op) == 0
     end
 
     @testset "adjoint: per-node force, drag and the weights" begin

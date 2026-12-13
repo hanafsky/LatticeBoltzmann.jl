@@ -42,7 +42,8 @@ and `notebooks/` folders of the repository.
   distance function such as [`Sphere`](@ref), a triangle mesh from `read_stl`, or a CAD
   geometry from [`read_geometry`](@ref)) to place the walls at their true positions by
   interpolated bounce-back. In the 2D-1 benchmark with 10 nodes across the cylinder,
-  the staircase gives a drag coefficient that is clearly too large.
+  the staircase gives a drag coefficient of 5.88, interpolated bounce-back 5.69, against
+  a reference of 5.58.
 - Interpolated bounce-back works only with static walls and `streaming = TwoGrid()`.
   Moving walls use solid nodes and `wall_velocity`.
 - A mesh must be watertight to tell inside from outside. Meshes exported with

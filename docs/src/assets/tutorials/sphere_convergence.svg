@@ -22,22 +22,22 @@
 <text x="462.5" y="270" text-anchor="middle">48</text>
 <rect x="70" y="14" width="430" height="240" fill="none" stroke="#000"/>
 <text transform="translate(16 134.0) rotate(-90)" text-anchor="middle">|K / K_ref − 1| (%)</text>
-<polyline fill="none" stroke="#c2541b" stroke-width="1.6" points="112.5,76.7 241.7,84.1 333.3,89.4 462.5,96.9"/>
-<circle cx="112.5" cy="76.7" r="3.5" fill="#c2541b"/>
-<circle cx="241.7" cy="84.1" r="3.5" fill="#c2541b"/>
-<circle cx="333.3" cy="89.4" r="3.5" fill="#c2541b"/>
-<circle cx="462.5" cy="96.9" r="3.5" fill="#c2541b"/>
+<polyline fill="none" stroke="#c2541b" stroke-width="1.6" points="112.5,78.9 241.7,56.9 333.3,74.2 462.5,87.1"/>
+<circle cx="112.5" cy="78.9" r="3.5" fill="#c2541b"/>
+<circle cx="241.7" cy="56.9" r="3.5" fill="#c2541b"/>
+<circle cx="333.3" cy="74.2" r="3.5" fill="#c2541b"/>
+<circle cx="462.5" cy="87.1" r="3.5" fill="#c2541b"/>
 <line x1="80" x2="104" y1="30" y2="30" stroke="#c2541b" stroke-width="2"/>
-<text x="110" y="34">halfway bounce-back</text>
-<polyline fill="none" stroke="#1f5fa8" stroke-width="1.6" points="112.5,45.3 241.7,95.1 333.3,130.4 462.5,180.1"/>
-<circle cx="112.5" cy="45.3" r="3.5" fill="#1f5fa8"/>
-<circle cx="241.7" cy="95.1" r="3.5" fill="#1f5fa8"/>
-<circle cx="333.3" cy="130.4" r="3.5" fill="#1f5fa8"/>
+<text x="110" y="34" stroke="#fff" stroke-width="3" paint-order="stroke">halfway bounce-back</text>
+<polyline fill="none" stroke="#1f5fa8" stroke-width="1.6" points="112.5,46.9 241.7,103.7 333.3,129.1 462.5,180.1"/>
+<circle cx="112.5" cy="46.9" r="3.5" fill="#1f5fa8"/>
+<circle cx="241.7" cy="103.7" r="3.5" fill="#1f5fa8"/>
+<circle cx="333.3" cy="129.1" r="3.5" fill="#1f5fa8"/>
 <circle cx="462.5" cy="180.1" r="3.5" fill="#1f5fa8"/>
 <line x1="80" x2="104" y1="46" y2="46" stroke="#1f5fa8" stroke-width="2"/>
-<text x="110" y="50">interpolated bounce-back</text>
+<text x="110" y="50" stroke="#fff" stroke-width="3" paint-order="stroke">interpolated bounce-back</text>
 <polyline fill="none" stroke="#777" stroke-width="1.6" stroke-dasharray="6 4" points="112.5,45.3 241.7,95.1 333.3,130.4 462.5,180.1"/>
 <line x1="80" x2="104" y1="62" y2="62" stroke="#777" stroke-width="2" stroke-dasharray="6 4"/>
-<text x="110" y="66">slope −2</text>
+<text x="110" y="66" stroke="#fff" stroke-width="3" paint-order="stroke">slope −2</text>
 <text x="285.0" y="292" text-anchor="middle">cells per side L (φ = 0.125, sphere diameter ≈ 0.62 L)</text>
 </svg>

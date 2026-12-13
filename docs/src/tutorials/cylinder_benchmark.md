@@ -88,7 +88,19 @@ F = wall_force(c.sim, c.body)
 The script `scripts/31_tutorial_figures.jl` repeats the computation for twenty flow-through
 times with different resolutions, wall treatments and inflow speeds:
 
-TABLE_2D1
+| `N` | wall | `umax` | ``\tau`` | ``C_D`` | ``C_L`` |
+|---|---|---|---|---|---|
+| 10 | halfway | 0.06 | 0.560 | 5.8777 | 0.0126 |
+| 10 | interpolated | 0.06 | 0.560 | 5.6855 | 0.0118 |
+| 20 | halfway | 0.06 | 0.620 | 5.7796 | 0.0105 |
+| 20 | interpolated | 0.06 | 0.620 | 5.6606 | 0.0109 |
+| 20 | interpolated | 0.03 | 0.560 | 5.6085 | 0.0108 |
+| 40 | interpolated | 0.06 | 0.740 | 5.6524 | 0.0107 |
+| reference | | | | 5.5795 | 0.0106 |
+
+All runs are in double precision on the CPU, except `N = 40`, which ran in single precision
+on a Metal GPU. Between the last two samples (one flow-through time apart) the drag
+coefficient changed by less than 3e-6.
 
 - **Wall treatment.** With `interpolated = false`, the shape is only turned into solid
   nodes and the cylinder becomes a staircase (halfway bounce-back). The staircase makes the
@@ -125,13 +137,24 @@ The maxima are taken over the last ten periods; the period is the time between u
 crossings of the mean lift (the functions are in `scripts/08_cylinder_vortex_shedding.jl`).
 With `N = 20` and sixty periods:
 
-TABLE_2D2
+| | ``C_{D,\max}`` | ``C_{L,\max}`` | ``C_{L,\min}`` | ``St`` |
+|---|---|---|---|---|
+| this run (`N = 20`, `umax = 0.06`) | 3.2741 | 0.9399 | −0.9719 | 0.3015 |
+| FEATFLOW, 2014 reference data | 3.2274 | 0.9866 | −1.0213 | 0.3018 |
+| FEATFLOW, exemplary results | 3.2200 | 0.9859 | | 0.30188 |
+| Schäfer & Turek, range | 3.22–3.24 | 0.99–1.01 | | 0.295–0.305 |
 
 ![History of the drag and lift coefficients, 2D-2 with N = 20](../assets/tutorials/cylinder_2d2_history.svg)
 
 ![Vorticity, 2D-2 with N = 20](../assets/tutorials/cylinder_2d2_vorticity.svg)
 
-TEXT_2D2
+The Strouhal number agrees with the reference data to 0.1 %. The maximum drag is 1.4 %
+too high and the maximum lift 4.7 % too low, both outside the range of Schäfer & Turek:
+the unsteady case is more demanding than the steady one at the same resolution. The
+studies of resolution and inflow speed for this case are in
+`scripts/08_cylinder_vortex_shedding.jl` and its output in `notebooks/` in the repository.
+The lift is not symmetric (``|C_{L,\min}| > C_{L,\max}``) because the cylinder is off the
+centre line; the reference data show the same.
 
 At `N = 10` (``\tau \approx 0.512``) this case diverges with the plain set-up, with BGK as
 well as TRT and the regularized operators (`notebooks/08` and `notebooks/14` in the

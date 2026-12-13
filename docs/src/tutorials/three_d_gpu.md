@@ -62,7 +62,18 @@ default `interpolated = true` the wall sits at the true distance from each node.
 within a few percent on this coarse grid (the sphere is about 10 cells across). The
 difference shows when the grid is refined (`scripts/31_tutorial_figures.jl`):
 
-TABLE_SPHERE
+| ``\phi`` | reference ``K`` | `L` | halfway | interpolated |
+|---|---|---|---|---|
+| 0.027 | 2.008 | 16 | 1.9829 (−1.25 %) | 1.9166 (−4.55 %) |
+| | | 32 | 2.0255 (+0.87 %) | 1.9858 (−1.11 %) |
+| 0.064 | 2.810 | 16 | 2.8606 (+1.80 %) | 2.7228 (−3.10 %) |
+| | | 32 | 2.8522 (+1.50 %) | 2.7880 (−0.78 %) |
+| 0.125 | 4.292 | 16 | 4.3665 (+1.74 %) | 4.1665 (−2.92 %) |
+| | | 24 | 4.3987 (+2.49 %) | 4.2422 (−1.16 %) |
+| | | 32 | 4.3725 (+1.87 %) | 4.2591 (−0.77 %) |
+| | | 48 | 4.3572 (+1.52 %) | 4.2777 (−0.33 %) |
+| 0.216 | 7.442 | 16 | 7.5593 (+1.58 %) | 7.1909 (−3.37 %) |
+| | | 32 | 7.6170 (+2.35 %) | 7.3823 (−0.80 %) |
 
 ![Error of K against the grid size, φ = 0.125](../assets/tutorials/sphere_convergence.svg)
 
@@ -115,7 +126,8 @@ What changes and what does not:
 - **Everything else is the same:** boundaries, `shape`, sponge layers and the collision
   operators all run on the GPU.
 
-TEXT_GPU
+The finest runs of the table in [From build123d to a flow simulation](@ref) (`h = 0.005`,
+1.6 million nodes) were run exactly like this, on the GPU of an Apple M2.
 
 The tested GPU backend is Metal. CUDA has been benchmarked by a user on an NVIDIA RTX A2000
 laptop GPU (about 1070 MLUPS for D3Q19 in single precision on a periodic 120³ box, against 83

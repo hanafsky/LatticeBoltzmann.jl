@@ -247,10 +247,23 @@ set-up for four flow-through times on finer grids (single precision, Metal GPU):
 | 0.01 | 222 × 43 × 22 | 10 | 0.560 | 6.7782 | 6.6525 |
 | 0.005 | 442 × 84 × 42 | 20 | 0.620 | 6.7790 | 6.7041 |
 
-The coarsest grid is far off with either wall treatment; from 10 nodes across the cylinder
-on, the two wall treatments agree to about 1–2 %. The values are not those of the
+All runs are steady: between the last two samples, half a flow-through time apart, the
+drag coefficient changes by less than 2e-5.
+
+**`h = 0.02` is under-resolved.** The cylinder is only 5 nodes across and ``\tau = 0.53`` is
+close to 1/2. In addition, the nodes of the top row sit exactly on the top wall
+(y = 0.41) and are classified as solid, so the fluid region has 2.3 % fewer nodes than the
+CAD volume implies; with halfway bounce-back the top wall moves to y = 0.40 and the channel
+becomes 2.4 % narrower. Its drag coefficients are far from those of the finer grids. From
+`h = 0.01` (10 nodes across the cylinder) on, the results settle: from `h = 0.01` to
+`h = 0.005` the drag coefficient changes by 0.01 % with halfway and by 0.8 % with
+interpolated bounce-back, and the two wall treatments agree to about 1–2 %.
+
+This geometry is the two-dimensional benchmark extruded in z with a depth chosen for this
+example, so **there is no reference value to compare with**. The numbers also differ from the
 two-dimensional benchmark (5.58): the inflow here is uniform rather than parabolic, and the
-side walls at z = 0 and z = 0.2 confine the flow further.
+side walls at z = 0 and z = 0.2 confine the flow further. They only show how the result
+depends on the resolution and on the wall treatment.
 
 ![Speed in the mid-plane z = 0.1 for h = 0.01 after four flow-through times](../assets/tutorials/cad_midplane_speed.svg)
 

@@ -169,6 +169,14 @@ end
             @test x1[8] ≈ (1 - ω3) * x0[8] rtol = 1e-9
             @test x1[9] ≈ (1 - ω4) * x0[9] rtol = 1e-9
         end
+        ## saturated outputs stay inside the bounds after rounding, also next to 2 in single precision
+        for T in (Float32, Float64), b in (-1000, 1000)
+            sat = LatticeBoltzmann.with_precision(T, StaticMLP(m.layers[1], m.layers[2],
+                                                               StaticDense(out.W, SVector{2,Float64}(b, b))))
+            ops = LearnedCumulant{T,typeof(sat)}(T(0.01), one(T), sat, SVector{3,T}(SCALE), T(0.49999994), prevfloat(T(2)))
+            _, (ω3, ω4) = node_rates(ops, random_node(rng, T))
+            @test ops.lo <= ω3 <= ops.hi && ops.lo <= ω4 <= ops.hi
+        end
         ## one output: the same rate for both orders
         op1 = LearnedCumulant(ν = 0.002, model = random_mlp(rng, Float64; nout = 1), scale = SCALE)
         _, (ω3, ω4) = node_rates(op1, random_node(rng, Float64))

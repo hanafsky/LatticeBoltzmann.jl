@@ -235,7 +235,14 @@ order: position `1 + n_x + 3 n_y`) of a node with density `1/ρinv`.
     return SVector{4,T}(asinh(tr), asinh(dev), asinh(third), asinh(fourth))
 end
 
-@inline _bounded(op::LearnedCumulant{T}, z::T) where {T} = op.lo + (op.hi - op.lo) * (1 + tanh(z / 2)) / 2
+# The clamp only guards against rounding: in single precision the formula can round past `hi` when the tanh
+# saturates (for example `hi = prevfloat(2f0)` gives 2). It changes nothing inside the interval (`z = 0` still
+# gives exactly `(lo + hi)/2`), and its derivative is that of the formula wherever it does not bind.
+# (Written with `ifelse`: `clamp` made the CPU step about 4 times slower.)
+@inline function _bounded(op::LearnedCumulant{T}, z::T) where {T}
+    ω = op.lo + (op.hi - op.lo) * (1 + tanh(z / 2)) / 2
+    return ifelse(ω > op.hi, op.hi, ifelse(ω < op.lo, op.lo, ω))
+end
 
 @inline function _higher_rates(op::LearnedCumulant{T}, z::SVector{1,T}) where {T}
     ω = _bounded(op, @inbounds z[1])

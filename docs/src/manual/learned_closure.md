@@ -53,6 +53,7 @@ respect to the weights comes from the discrete adjoint:
 
 ```julia
 using Enzyme   # the node collision of LearnedCumulant is differentiated with Enzyme
+sim = Simulation(D2Q9(), (64, 64); collision = op)   # the adjoint needs a CPU simulation
 obj = VelocityMisfit(targets, times)        # coarse-grained reference velocities
 r = adjoint_gradient(sim, obj, nsteps; vjp = EnzymeVJP())
 g = closure_gradient(op, r.relaxation)      # dJ/dθ, in the order of network_parameters(op.model)
@@ -83,7 +84,7 @@ A small experiment (`scripts/39_learned_closure.jl`): a 4-8-8-2 network (130 wei
 64² coarse-grained data of issue #54, rollouts of 32 and then 64 coarse steps, 120 Adam updates
 of 4 samples each (about one minute on the CPU per training run). The score is the time at
 which the vorticity correlation with the coarse-grained reference drops below 0.95, on two test
-trajectories × three start times, rolled out in single precision (median and range):
+trajectories × three start times, rolled out in single precision (mean and range):
 
 | Collision                                                  | Test             | Validation       |
 |:-----------------------------------------------------------|:-----------------|:-----------------|
@@ -94,16 +95,18 @@ trajectories × three start times, rolled out in single precision (median and ra
 
 - The adjoint gradient agrees with central differences to a relative error of 5e-10. One
   gradient (64², 32 steps) takes 0.08 s after compilation, against 0.02 s for the forward run.
-- The gain comes from the **constant** rates, not from varying them per node. With the
-  learning rate chosen on the validation loss for both, the network converges to uniform rates
-  (`ω₃ ≈ 0.051`, `ω₄ ≈ 1.945` at every node; the pre-activations are uniform too) that sit at
-  the edges of the default interval `(0.05, 1.95)`, and it scores the same as the constant-rate
-  ablation. Within these bounds no benefit of per-node rates was found; at the edges the `tanh`
-  saturates, which also leaves little gradient to learn per-node variation.
+- The gain comes from changing the rates, not from varying them per node. With the learning
+  rate chosen on the validation loss for both, the network converges to nearly uniform rates
+  (`ω₃ ≈ 0.051`, `ω₄ ≈ 1.945` at every node of the snapshot inspected; the pre-activations are
+  nearly uniform too) at the edges of the default interval `(0.05, 1.95)`, and it scores about
+  the same as the constant-rate ablation. Under these training conditions no benefit of per-node
+  rates was found; at the edges the `tanh` saturates, which also leaves little gradient to learn
+  per-node variation.
 - With those rates the tail of the energy spectrum is much closer to the reference (ratio to
-  the reference at `k = 24`: 0.12 → 0.82; at `k = 31`: 0.02 → 0.46). No run diverged over the
-  records (about 5000 coarse steps). The rate `ω₃ → 0` keeps the third-order cumulants instead
-  of discarding them every step.
+  the reference at `k = 24`: 0.12 for `Cumulant`, 0.82 for the constant rates, 0.86 for the
+  selected network; at `k = 31`: 0.02, 0.46 and 0.51). No run diverged over the records (about
+  5000 coarse steps). Both rates were changed together, so the experiment does not separate the
+  contributions of the third- and fourth-order rates.
 - Caveats: one flow at one Reynolds number; both learning rates were selected at the top of
   the tried range and the validation loss was still decreasing at the last update; the test set
   was first looked at with the learning rate `1e-3`, before the learning rates were selected on

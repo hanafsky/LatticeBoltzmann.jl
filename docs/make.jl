@@ -10,7 +10,7 @@ makedocs(;
     sitename = "LatticeBoltzmann.jl",
     format = Documenter.HTML(;
         prettyurls = get(ENV, "CI", "false") == "true",
-        canonical = "https://hanafsky.github.io/LatticeBoltzmann.jl",
+        canonical = "https://hanafsky.com/LatticeBoltzmann.jl",
         edit_link = "main",
         assets = String[],
     ),

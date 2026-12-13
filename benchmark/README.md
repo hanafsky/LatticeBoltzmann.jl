@@ -4,8 +4,7 @@
 最良値で、`step!` がデバイスを同期してから戻るので GPU でも待ち時間を含む。
 
 リポジトリのルートで `julia --project=scripts -t auto` を起動して使う。環境には BenchmarkTools が
-要る。CPU は常に測り、Metal か CUDA が環境に入っていて使えるなら、それも測る(CUDA の経路は
-NVIDIA のマシンでまだ実行していない)。
+要る。CPU は常に測り、Metal か CUDA が環境に入っていて使えるなら、それも測る。
 
 ```julia
 include("benchmark/mlups.jl")          # 既定のケースを全部測る
@@ -33,6 +32,37 @@ CPU の数字は測るたびに1〜2割動く。
 | Metal | D2Q9 | 1024² | Float32 | 1240 | 1220 |
 | Metal | D3Q19 | 120³ | Float32 | 587 | 586 |
 | Metal | D3Q19 | 128³ | Float32 | 590 | 588 |
+
+Metal と CPU の行は、カーネルの `ntuple` の do ブロックを inline し、和を `tuplesum` で完全に展開する
+修正(PR #70、0ad8907)より前の計測。CUDA ではこの修正で D3Q19 が大きく変わったので(下の表)、
+Metal の D3Q19 も測り直す必要がある。
+
+### CUDA(issue #23)
+
+NVIDIA RTX A2000 Laptop GPU(sm_86、4 GiB、WSL2)、Intel tigerlake(8 スレッド)、Julia 1.13.3、
+CUDA.jl 6.6.0、KernelAbstractions 0.10.9。main e490bac(PR #70 の修正を含む)、2026-12-13、
+利用者による計測(`-t auto`)。単位は MLUPS、BGK、壁なしの周期領域。
+
+| バックエンド | 格子 | 寸法 | 精度 | TwoGrid | EsotericPull |
+|---|---|---|---|---|---|
+| CUDA | D2Q9 | 1000² | Float32 | 2249 | 2234 |
+| CUDA | D2Q9 | 1000² | Float64 | 282 | 278 |
+| CUDA | D2Q9 | 1024² | Float32 | 2246 | 2242 |
+| CUDA | D2Q9 | 1024² | Float64 | 289 | 283 |
+| CUDA | D3Q19 | 120³ | Float32 | 1075 | 1071 |
+| CUDA | D3Q19 | 120³ | Float64 | 131 | 134 |
+| CUDA | D3Q19 | 128³ | Float32 | 1073 | 1060 |
+| CUDA | D3Q19 | 128³ | Float64 | 132 | 134 |
+| CPU | D2Q9 | 1024² | Float32 | 186 | 159 |
+| CPU | D3Q19 | 120³ | Float32 | 83 | 73 |
+
+- TRT は BGK とほぼ同じ(D3Q19 120³ Float32 TwoGrid で 1072)。
+- Float32 の D2Q9 と D3Q19 の比は約 2.1 で、1 節点あたりの分布の数の比(19/9)に近い。メモリ帯域で
+  頭打ちになっている形と矛盾しないが、帯域は実測していない。Float64 は演算性能で頭打ちとみられる
+  (このGPUは倍精度が遅い)。
+- 修正前(993ec93)の D3Q19 Float32 は 7.7 MLUPS だった。do ブロックが別関数として節点ごとに
+  呼ばれていたため。修正後の PTX には別関数の呼び出し(`call.uni`)もローカルメモリも無い。
+- 原因の調査と計測の要約は issue #23 のコメントにある。
 
 ### 衝突演算子と乱流モデル(issue #37)
 

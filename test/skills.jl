@@ -405,13 +405,13 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
             end,
             "`friction` +" => function ()
                 g = (i, j) -> (1e-5 * sin(2π * j / 8), 0.0)
-                @test_throws r"空間に依存する force・friction は併用できません" flow(; open..., friction = 0.01)
-                @test_throws r"brinkman と、空間に依存する" flow(; force = g, brinkman = 0.1)
-                @test_throws r"WALE と併用できません" Simulation(D2Q9(), (16, 8); collision = WALE(TRT(ν = 0.1)), force = g)
+                @test_throws r"cannot be combined with a spatially varying force or friction" flow(; open..., friction = 0.01)
+                @test_throws r"brinkman cannot be combined" flow(; force = g, brinkman = 0.1)
+                @test_throws r"cannot be combined with WALE" Simulation(D2Q9(), (16, 8); collision = WALE(TRT(ν = 0.1)), force = g)
                 @test_throws r"BodyForce" adjoint_gradient(adjoint_sim(; force = g), KineticEnergy(), 1)
-                @test_throws r"一様な力" DistributedSimulation(D2Q9(), (16, 8); comm = LocalExchange(),
+                @test_throws r"only supports a uniform force" DistributedSimulation(D2Q9(), (16, 8); comm = LocalExchange(),
                                                               collision = TRT(ν = 0.1), force = g)
-                ## 可の行: Smagorinsky、sponge、EsotericPull
+                ## allowed: Smagorinsky, sponge, EsotericPull
                 @test flow(; collision = Smagorinsky(TRT(ν = 0.1)), force = g, friction = 0.01,
                            sponge = sponge_layer(16, 4, 3), streaming = EsotericPull()) isa Simulation
             end,

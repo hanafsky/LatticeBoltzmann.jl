@@ -144,7 +144,7 @@ function build_simulation(lattice::AbstractLattice{D,Q}, dims, owned; collision:
                           brinkman = nothing, shape = nothing, grid = nothing,
                           interpolated::Bool = shape !== nothing) where {D,Q}
     length(dims) == D || throw(ArgumentError("dims の長さは格子の次元 $D と一致させてください"))
-    ## 一様でない力(関数・配列)は節点ごとの力として衝突演算子に持たせる(forcing.jl)
+    ## a non-uniform force (function or array) is carried by the collision operator as a per-node force (forcing.jl)
     uniform = _uniform_force(force, Val(D))
     force isa Union{Tuple,AbstractVector,Number} && !uniform &&
         throw(ArgumentError("force の長さは格子の次元 $D と一致させてください"))
@@ -213,7 +213,7 @@ function build_simulation(lattice::AbstractLattice{D,Q}, dims, owned; collision:
     if open_boundaries
         ## 開境界の作り直しは外力を考慮していない
         bodyforce && throw(ArgumentError(
-            "開境界(velocity_bc、density_bc)と、空間に依存する force・friction は併用できません"))
+            "open boundaries (velocity_bc, density_bc) cannot be combined with a spatially varying force or friction"))
         iszero(SVector{D,T}(force)) || throw(ArgumentError(
             "開境界(velocity_bc、density_bc)と外力 force は併用できません"))
         _check_open_neighbors(flags, u, lattice, owned)
@@ -244,9 +244,9 @@ function build_simulation(lattice::AbstractLattice{D,Q}, dims, owned; collision:
     α === nothing || (op = Brinkman(op, α))
     if bodyforce
         α === nothing || throw(ArgumentError(
-            "brinkman と、空間に依存する force・friction は併用できません(一様な摩擦は friction で指定してください)"))
+            "brinkman cannot be combined with a spatially varying force or friction (give a uniform friction with friction)"))
         turbulence_model(op) isa WALE && throw(ArgumentError(
-            "空間に依存する force・friction は WALE と併用できません(Smagorinsky は使えます)"))
+            "a spatially varying force or friction cannot be combined with WALE (Smagorinsky can)"))
         g = uniform ? zeros(T, sz..., D) : _force_field(T, force, flags)
         op = BodyForce(op, g, T(friction))
     end
@@ -745,9 +745,9 @@ issolid(sim::Simulation) = Array(sim.flags) .== SOLID
 """
     distribution(sim)
 
-現在の分布 `f`(衝突後、時刻 `sim.nsteps` の)をホストの `Array` で返す。形は `(格子寸法..., Q)`。
-内部では重みを引いた形で持っているが、ここでは重みを足し戻した `f` を返す。固体節点の値は意味を
-持たない。`streaming = TwoGrid()` の計算でだけ使える。
+Return the current (post-collision, time `sim.nsteps`) distribution `f` as a host `Array` of shape
+`(dims..., Q)`. Internally the weights are subtracted; the returned `f` has them added back. Values at solid
+nodes are meaningless. Only for `streaming = TwoGrid()`.
 """
 distribution(sim::Simulation) = _distribution(sim.streaming, sim)
 function _distribution(::TwoGrid, sim::Simulation{D,Q,T}) where {D,Q,T}
@@ -761,20 +761,20 @@ function _distribution(::TwoGrid, sim::Simulation{D,Q,T}) where {D,Q,T}
     return f
 end
 _distribution(::AbstractStreaming, sim) =
-    throw(ArgumentError("distribution は streaming = TwoGrid() の計算でだけ使えます"))
+    throw(ArgumentError("distribution is only available with streaming = TwoGrid()"))
 
 """
     set_distribution!(sim, f)
 
-分布を `f`(形は `(格子寸法..., Q)`、[`distribution`](@ref) と同じく重みを足した衝突後の分布)で
-置き換える。固体節点の値は使わない。粗視化した分布から計算を始めるときに使う。巨視量は次の
-`velocity(sim)` などで `f` から計算し直される(`sim.u`、`sim.ρ` は書き換えない)。
-`streaming = TwoGrid()` の計算でだけ使える。
+Replace the distribution by `f` (shape `(dims..., Q)`, a post-collision distribution with the weights
+included, as returned by [`distribution`](@ref)). Values at solid nodes are ignored. Used to start from a
+coarse-grained distribution. Macroscopic fields are recomputed from `f` by the next `velocity(sim)` etc.
+(`sim.u` and `sim.ρ` are not overwritten). Only for `streaming = TwoGrid()`.
 """
 set_distribution!(sim::Simulation, f::AbstractArray{<:Real}) = _set_distribution!(sim.streaming, sim, f)
 function _set_distribution!(::TwoGrid, sim::Simulation{D,Q,T}, f) where {D,Q,T}
     size(f) == (size(sim.flags)..., Q) || throw(ArgumentError(
-        "f の大きさ $(size(f)) が (格子寸法..., Q) = $((size(sim.flags)..., Q)) と一致しません"))
+        "the size $(size(f)) of f does not match (dims..., Q) = $((size(sim.flags)..., Q))"))
     w = weights(sim.lattice, T)
     flags = Array(sim.flags)
     h = zeros(T, size(sim.f))
@@ -785,7 +785,7 @@ function _set_distribution!(::TwoGrid, sim::Simulation{D,Q,T}, f) where {D,Q,T}
     return sim
 end
 _set_distribution!(::AbstractStreaming, sim, f) =
-    throw(ArgumentError("set_distribution! は streaming = TwoGrid() の計算でだけ使えます"))
+    throw(ArgumentError("set_distribution! is only available with streaming = TwoGrid()"))
 
 """
     wall_force(sim, body)

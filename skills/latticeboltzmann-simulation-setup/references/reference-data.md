@@ -1,44 +1,48 @@
-# 空間に依存する力・線形摩擦と、参照データの粗視化
+# Spatially varying force, linear friction and coarse-graining of reference data
 
-強制 Kolmogorov 流れのような、場所で変わる体積力と一様な摩擦のある周期流れを組み、高解像度の結果を
-粗い格子へ写して比べる道具。データセットの仕様は docs/reference_data.md、生成と解析は
-scripts/27_reference_data.jl と notebooks/27。
+Tools for periodic flows with a body force that varies in space and a uniform friction (such as the
+forced Kolmogorov flow), and for mapping high-resolution results onto a coarse grid to compare them. The
+dataset format is in docs/reference_data.md; generation and analysis are in scripts/27_reference_data.jl
+and notebooks/27.
 
-## 空間に依存する力と摩擦
+## Spatially varying force and friction
 
-`force` に、添字を受けて長さ `D` のタプルを返す関数か、`(格子寸法..., D)` の配列を渡す。一様な力は
-これまでどおりタプル。`friction = γ` は流体節点に `-γ ρ u` を掛ける(`0 ≤ γ < 2`、格子単位)。
+Pass `force` as a function of the node indices returning a tuple of length `D`, or as an array of shape
+`(dims..., D)`. A uniform force is still a tuple. `friction = γ` applies `-γ ρ u` at fluid nodes
+(`0 ≤ γ < 2`, lattice units).
 
 ```julia
 using LatticeBoltzmann
 n = 64
-g = kolmogorov_force(n; k = 4, amplitude = 1e-5)   # g_x = A sin(k y_j)、y_j = (j - 1/2) 2π/n
+g = kolmogorov_force(n; k = 4, amplitude = 1e-5)   # g_x = A sin(k y_j), y_j = (j - 1/2) 2π/n
 sim = Simulation(D2Q9(), (n, n); collision = Cumulant(ν = 1e-3), force = g, friction = 1e-4)
 step!(sim, 1000)
-body_force(sim)                                      # 節点ごとの力(一様な部分を除く)
+body_force(sim)                                      # per-node force (without the uniform part)
 ```
 
-- 力は Guo forcing で入り、摩擦は速度について陰的に(閉じた式で)解く。`velocity(sim)` は力の半分を
-  引いた、時刻 `n` の速度を返す。
-- 併用: `Smagorinsky`、`sponge`、`EsotericPull`、GPU は可。`WALE`、開境界、`brinkman`、随伴、
-  `DistributedSimulation` は不可(`ArgumentError`)。場所で変わる摩擦は `brinkman`(一様な力とだけ併用)。
-- 一様な `force` だけで `friction = 0` の計算は、これまでとビット単位で同じ。
+- The force enters through Guo forcing; the friction is solved implicitly in the velocity (closed form).
+  `velocity(sim)` returns the velocity at time `n`, with half the force removed.
+- Allowed together: `Smagorinsky`, `sponge`, `EsotericPull`, GPU. Not allowed (`ArgumentError`): `WALE`,
+  open boundaries, `brinkman`, the adjoint, `DistributedSimulation`. For a friction that varies in space
+  use `brinkman` (only with a uniform force).
+- A simulation with only a uniform `force` and `friction = 0` is bit-identical to before.
 
-## 粗視化と比較の道具(2次元の周期領域)
+## Coarse-graining and comparison tools (2D periodic domain)
 
-| 関数 | 内容 |
+| Function | What it does |
 |---|---|
-| `block_average(A, r; D = 2)` | 先頭 `D` 次元の `r^D` 節点の平均 |
-| `coarse_grain(ρ, u, r)` | `ρ̄ = ⟨ρ⟩`、`ū = ⟨ρu⟩/⟨ρ⟩`。質量と運動量を保つ |
-| `fourier_resample(A, n)` | 打ち切ったフーリエ級数をセル中心で評価(粗視化にも補間にも) |
-| `vorticity(u)` | 2次の中心差分の渦度(格子幅 1) |
+| `block_average(A, r; D = 2)` | Average over `r^D` nodes in the first `D` dimensions |
+| `coarse_grain(ρ, u, r)` | `ρ̄ = ⟨ρ⟩`, `ū = ⟨ρu⟩/⟨ρ⟩`; conserves mass and momentum |
+| `fourier_resample(A, n)` | Truncated Fourier series evaluated at cell centres (coarsening or interpolation) |
+| `vorticity(u)` | Second-order central-difference vorticity (grid spacing 1) |
 | `vorticity_correlation(a, b)` | `Σab/√(Σa² Σb²)` |
-| `decorrelation_time(t, c; threshold = 0.95)` | 相関が初めて閾値を下回る時刻 |
-| `energy_spectrum(u)` | 殻ごとの `|û|²/2`(`sum(E) = mean(|u|²)/2`) |
-| `random_velocity_field(n; seed, k0, urms)` | 発散のない乱数の速度場(SplitMix64、版によらず同じ) |
-| `write_fields(prefix, data; metadata)` / `read_fields(prefix)` | Float32 LE の生のバイト列 + JSON |
-| `distribution(sim)` / `set_distribution!(sim, f)` | 分布の取り出しと置き換え(`TwoGrid` だけ) |
+| `decorrelation_time(t, c; threshold = 0.95)` | First time the correlation drops below the threshold |
+| `energy_spectrum(u)` | Shell sums of `|û|²/2` (`sum(E) = mean(|u|²)/2`) |
+| `random_velocity_field(n; seed, k0, urms)` | Divergence-free random velocity (SplitMix64, version independent) |
+| `write_fields(prefix, data; metadata)` / `read_fields(prefix)` | Raw little-endian Float32 + JSON |
+| `distribution(sim)` / `set_distribution!(sim, f)` | Get and replace the distribution (`TwoGrid` only) |
 
-位置はすべてセル中心 `(j - 1/2) L / n` の約束。細かい格子の `r × r` のブロックの中心が粗い格子の節点に
-重なる。粗い格子の計算は、粗視化した `(ρ, u)` を `density` と `velocity` に渡して
-(`nonequilibrium = true` の既定のまま)始めると初期層が小さい(notebooks/27 の4節)。
+All positions follow the cell-centre convention `(j - 1/2) L / n`: the centre of an `r × r` block of fine
+nodes coincides with a coarse node. Start a coarse simulation by passing the coarse-grained `(ρ, u)` as
+`density` and `velocity` (keeping the default `nonequilibrium = true`); this gave the smallest initial
+layer among the options compared in notebooks/27 (section 4).

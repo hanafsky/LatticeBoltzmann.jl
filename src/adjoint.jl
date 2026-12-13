@@ -1159,7 +1159,7 @@ function _check_adjoint(sim::Simulation)
     sim.moving_walls && throw(ArgumentError("随伴は動く壁に対応していません"))
     has_sponge(sim.collision) && throw(ArgumentError("随伴はスポンジ層(sponge)に対応していません"))
     sim.collision isa BodyForce && throw(ArgumentError(
-        "随伴は空間に依存する force・friction(BodyForce)に対応していません"))
+        "the adjoint does not support a spatially varying force or friction (BodyForce)"))
     _check_adjoint_collision(base_collision(sim.collision))
     sim.f isa Array || throw(ArgumentError("随伴は CPU の Array でだけ使えます(GPUは未対応)"))
     return nothing
@@ -1260,7 +1260,7 @@ end
 function _parameters(sim::Simulation{D,Q,T}, collision, force, brinkman) where {D,Q,T}
     has_sponge(collision) && throw(ArgumentError("随伴はスポンジ層(sponge)に対応していません"))
     collision isa BodyForce && throw(ArgumentError(
-        "随伴は空間に依存する force・friction(BodyForce)に対応していません"))
+        "the adjoint does not support a spatially varying force or friction (BodyForce)"))
     base = base_collision(collision)
     _check_adjoint_collision(base)
     ## 差し替えた衝突演算子も、構築時と同じく格子に合うかを調べる

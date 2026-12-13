@@ -30,7 +30,9 @@ const TIMINGS = Pair{String,Float64}[]
 nothing #hide
 
 # 重い計算の結果を出力先の `cache/` に保存し、あれば読み直す。キャッシュは Julia の版に依存する
-# 形式(Serialization)で、データセット本体(`write_fields` の形式)とは別。
+# 形式(Serialization)で、データセット本体(`write_fields` の形式)とは別。キーは名前だけで、設定
+# (`U`、Re、格子)は含まない。設定を変えたら `cache/` を消すこと(データセットのファイルも同じで、
+# 既にある軌道は作り直さない)。
 function cached(f, name)
     path = joinpath(CACHE_DIR, name * ".jls")
     isfile(path) && return deserialize(path)
@@ -100,9 +102,10 @@ function kolmogorov_sim(N, u0; setup = KOLMOGOROV, make = ν -> Cumulant(ν = ν
                       velocity = (i, j) -> (U * u0[i, j, 1], U * u0[i, j, 2]))
 end
 
-# 格子 N の計算を nc 格子へブロック平均した (ρ, u)。u は格子単位のまま
+# 格子 N の計算を nc 格子へブロック平均した (ρ, u)。u は格子単位のまま。和の丸め誤差を避けるため
+# 倍精度にしてから平均する(1 に近い数を 256 個足すと、単精度では 1e-6 の誤差が出る)
 function coarse_state(sim, nc)
-    ρ, u = density(sim), velocity(sim)
+    ρ, u = Float64.(density(sim)), Float64.(velocity(sim))
     return coarse_grain(ρ, u, size(ρ, 1) ÷ nc)
 end
 
@@ -128,7 +131,7 @@ function burned_in(seed; N = 512, T = 40, setup = KOLMOGOROV)
     return velocity(sim) ./ setup.U
 end
 
-u_burn = cached("burnin_seed1") do
+u_burn = cached("burnin_seed1_U0.02_Re1000") do
     burned_in(1)
 end
 let sp = hypot.(u_burn[:, :, 1], u_burn[:, :, 2])
@@ -161,7 +164,7 @@ end
 ω64(u) = vorticity(size(u, 1) == 64 ? u : block_average(u, size(u, 1) ÷ 64))
 relerr(a, b) = sqrt(sum(abs2, ω64(a) .- ω64(b)) / sum(abs2, ω64(b)))
 
-convergence = cached("convergence") do
+convergence = cached("convergence_U0.02_Re1000") do
     trajs = Dict{Tuple{String,Int},Vector{Array{Float64,3}}}()
     trajs[("Cumulant", 2048)] = trajectory(kolmogorov_sim(2048, u_burn), 128, 0.25, 20)
     for N in (256, 512, 1024), (name, make) in OPERATORS
@@ -210,7 +213,7 @@ end
 # 伸びを測る。差が指数的に伸びる区間の傾きが最大 Lyapunov 指数の目安になる。比較のため、同じ初期場からの
 # 512² と 1024² の差も測る(離散化の誤差が摂動の役をする)。
 
-lyapunov = cached("lyapunov") do
+lyapunov = cached("lyapunov_U0.02_Re1000") do
     pert = random_velocity_field(512; seed = 999, urms = 1.0)
     runs = Dict{Any,Vector{Array{Float64,3}}}()
     for ε in (0.0, 1e-2, 1e-4, 1e-6)
@@ -276,18 +279,92 @@ function initial_layer_reference(u0; Nf = 1024, nc = 64, nsteps = 64)
     r = Nf ÷ nc
     sim = kolmogorov_sim(Nf, u0)
     step!(sim, lattice_params(Nf).steps_per_unit |> x -> 16 * round(Int, x / 16))  # 1024² で物理時間 1 の助走
-    fbar = block_average(distribution(sim), r)
-    ρf, uf = density(sim), velocity(sim)
+    f = Float64.(distribution(sim))
+    ρf, uf = Float64.(density(sim)), Float64.(velocity(sim))
+    fbar = block_average(f, r)
+    Πc = fine_stress(f, ρf, uf, Nf, nc)
     spectral = (fourier_resample(ρf, nc), fourier_resample(uf, nc))
     states = [coarse_grain(ρf, uf, r)]
     spectral_states = [spectral]
     for _ in 1:nsteps
         step!(sim, r)
-        ρf, uf = density(sim), velocity(sim)
+        ρf, uf = Float64.(density(sim)), Float64.(velocity(sim))
         push!(states, coarse_grain(ρf, uf, r))
         push!(spectral_states, (fourier_resample(ρf, nc), fourier_resample(uf, nc)))
     end
-    return (; states, spectral_states, fbar)
+    return (; states, spectral_states, fbar, Πc)
+end
+
+# 節点 (i, j) の力の合計(体積力 + 摩擦。格子 N、格子単位)
+function total_force(N, i, j, ρ, ux, uy; setup = KOLMOGOROV)
+    p = lattice_params(N, setup)
+    gx = setup.forcing ? p.amplitude * sin(setup.k * cell_center(j, N)) : 0.0
+    γ = setup.forcing ? p.γ : 0.0
+    return (gx - γ * ρ * ux, -γ * ρ * uy)
+end
+
+const C9 = LatticeBoltzmann.velocities(D2Q9())
+const W9 = LatticeBoltzmann.weights(D2Q9(), Float64)
+eq9(q, ρ, ux, uy) = (cu = C9[q][1] * ux + C9[q][2] * uy; W9[q] * ρ * (1 + 3cu + 9cu^2 / 2 - 3(ux^2 + uy^2) / 2))
+
+# 細かい格子(衝突後の分布 f)の非平衡応力を、粗い格子の衝突前の非平衡応力に直してブロック平均する。
+# 衝突後の2次のモーメントは Π^eq + (1 - ω) Π^neq + (1 - ω/2)(uF + Fu)(Guo の外力項)。格子単位の
+# ひずみ速度は粗い格子で r 倍、Π^neq ∝ τ S なので、粗い格子の値は (τ_c/τ_f) r ⟨Π^neq_f⟩
+function fine_stress(f, ρ, u, Nf, nc)
+    r = Nf ÷ nc
+    ωf, ωc = 1 / (3lattice_params(Nf).ν + 0.5), 1 / (3lattice_params(nc).ν + 0.5)
+    Π = zeros(Nf, Nf, 3)
+    for j in 1:Nf, i in 1:Nf
+        ux, uy = u[i, j, 1], u[i, j, 2]
+        Fx, Fy = total_force(Nf, i, j, ρ[i, j], ux, uy)
+        for q in 1:9
+            d = f[i, j, q] - eq9(q, ρ[i, j], ux, uy)
+            Π[i, j, 1] += C9[q][1]^2 * d
+            Π[i, j, 2] += C9[q][1] * C9[q][2] * d
+            Π[i, j, 3] += C9[q][2]^2 * d
+        end
+        Π[i, j, 1] -= (1 - ωf / 2) * 2ux * Fx
+        Π[i, j, 2] -= (1 - ωf / 2) * (ux * Fy + uy * Fx)
+        Π[i, j, 3] -= (1 - ωf / 2) * 2uy * Fy
+    end
+    return block_average(Π ./ (1 - ωf), r) .* (r * ωf / ωc)
+end
+
+# 粗い格子の衝突後の分布を (ρ, u, Π^neq) から組む: 平衡分布 + (1 - ω) × Hermite の2次の項 + Guo の力の項
+function moment_distribution(ρ, u, Π)
+    n = size(ρ, 1)
+    ω = 1 / (3lattice_params(n).ν + 0.5)
+    f = zeros(n, n, 9)
+    for j in 1:n, i in 1:n
+        ux, uy = u[i, j, 1], u[i, j, 2]
+        Fx, Fy = total_force(n, i, j, ρ[i, j], ux, uy)
+        Pxx, Pxy, Pyy = (1 - ω) .* (Π[i, j, 1], Π[i, j, 2], Π[i, j, 3])
+        for q in 1:9
+            cx, cy = C9[q]
+            neq = W9[q] * 9 / 2 * ((cx^2 - 1 / 3) * Pxx + 2cx * cy * Pxy + (cy^2 - 1 / 3) * Pyy)
+            f[i, j, q] = eq9(q, ρ[i, j], ux, uy) + neq + W9[q] * 3 * (cx * Fx + cy * Fy) / 2
+        end
+    end
+    return f
+end
+
+# 細かい格子の分布のブロック平均は、衝突後の運動量に細かい格子の力の半分 F_f/2 を含む。粗い格子の
+# `velocity` は粗い格子の力の半分 F_c/2 を引くので、力の項を `w 3 c⋅(F_c - ⟨F_f⟩)/2` だけ付け替える
+function reforce(fbar, ρ, u, Nf)
+    n = size(fbar, 1)
+    r = Nf ÷ n
+    f = copy(fbar)
+    for j in 1:n, i in 1:n
+        Fc = total_force(n, i, j, ρ[i, j], u[i, j, 1], u[i, j, 2])
+        ## 細かい格子の力のブロック平均(摩擦は ρu の平均に比例するので、粗い格子の値の 1/r)
+        gf = sum(total_force(Nf, (i - 1) * r + a, (j - 1) * r + b, 0.0, 0.0, 0.0)[1] for a in 1:r, b in 1:r) / r^2
+        gc = lattice_params(n).amplitude * sin(KOLMOGOROV.k * cell_center(j, n))
+        Ff = (gf + (Fc[1] - gc) / r, Fc[2] / r)
+        for q in 1:9
+            f[i, j, q] += W9[q] * 3 * (C9[q][1] * (Fc[1] - Ff[1]) + C9[q][2] * (Fc[2] - Ff[2])) / 2
+        end
+    end
+    return f
 end
 
 # 粗い格子の計算を、格子単位の (ρ, u) から作る
@@ -312,28 +389,30 @@ function initial_layer_errors(sim, states)
     return (; eρ, eu)
 end
 
-initial_layer = cached("initial_layer") do
+initial_layer = cached("initial_layer_U0.02_Re1000_v2") do
     ref = initial_layer_reference(u_burn)
     ρ0, u0 = ref.states[1]
     res = Dict{String,Any}()
     res["eq"] = initial_layer_errors(coarse_sim(ρ0, u0; nonequilibrium = false), ref.states)
     res["eq+neq"] = initial_layer_errors(coarse_sim(ρ0, u0), ref.states)
     res["eq+neq (ρ=1)"] = initial_layer_errors(coarse_sim(ρ0, u0; unit_density = true), ref.states)
-    res["f平均"] = initial_layer_errors(set_distribution!(coarse_sim(ρ0, u0), ref.fbar), ref.states)
+    res["f平均"] = initial_layer_errors(set_distribution!(coarse_sim(ρ0, u0), reforce(ref.fbar, ρ0, u0, 1024)), ref.states)
+    res["eq+細かい応力"] = initial_layer_errors(set_distribution!(coarse_sim(ρ0, u0), moment_distribution(ρ0, u0, ref.Πc)),
+                                             ref.states)
     ## スペクトルの打ち切り: 同じ打ち切りをした参照と比べる
     ρs, us = ref.spectral_states[1]
     res["eq+neq(スペクトル)"] = initial_layer_errors(coarse_sim(ρs, us), ref.spectral_states)
     ## BGK でも同じ傾向か
     res["eq (BGK)"] = initial_layer_errors(coarse_sim(ρ0, u0; nonequilibrium = false, make = ν -> BGK(ν = ν)), ref.states)
     res["eq+neq (BGK)"] = initial_layer_errors(coarse_sim(ρ0, u0; make = ν -> BGK(ν = ν)), ref.states)
-    res["f平均 (BGK)"] = initial_layer_errors(set_distribution!(coarse_sim(ρ0, u0; make = ν -> BGK(ν = ν)), ref.fbar),
-                                              ref.states)
+    res["f平均 (BGK)"] = initial_layer_errors(set_distribution!(coarse_sim(ρ0, u0; make = ν -> BGK(ν = ν)),
+                                                                reforce(ref.fbar, ρ0, u0, 1024)), ref.states)
     res
 end
 
 println("\n初期層: 粗い格子(64²)を粗視化した参照から始めたときの誤差(ステップ 1, 4, 16, 64)")
 println("  密度の誤差は二乗平均、速度は相対誤差(二乗和の比の平方根)")
-for name in ["eq", "eq+neq", "eq+neq (ρ=1)", "f平均", "eq+neq(スペクトル)", "eq (BGK)", "eq+neq (BGK)", "f平均 (BGK)"]
+for name in ["eq", "eq+neq", "eq+neq (ρ=1)", "f平均", "eq+細かい応力", "eq+neq(スペクトル)", "eq (BGK)", "eq+neq (BGK)", "f平均 (BGK)"]
     e = initial_layer[name]
     @printf("  %-20s ρ: %.1e %.1e %.1e %.1e   u: %.1e %.1e %.1e %.1e\n", name, e.eρ[2], e.eρ[5], e.eρ[17], e.eρ[65],
             e.eu[2], e.eu[5], e.eu[17], e.eu[65])
@@ -436,6 +515,7 @@ function generate(tr::Trajectory; dir = DATA_DIR)
     isfile(prefix * ".json") && return prefix
     s = trajectory_setup(tr)
     r = tr.Nf ÷ NC
+    spin_steps = Ref(0)
     t = @elapsed begin
         u0 = if tr.shear
             shear_layer_velocity(tr.Nf)
@@ -446,6 +526,7 @@ function generate(tr::Trajectory; dir = DATA_DIR)
         sim = kolmogorov_sim(tr.Nf, u0; setup = s)
         nspin = SNAPSHOT_STEPS * r * round(Int, tr.T_spin * lattice_params(tr.Nf, s).steps_per_unit / (SNAPSHOT_STEPS * r))
         step!(sim, nspin)
+        spin_steps[] = nspin
         data = Array{Float32}(undef, NC, NC, 3, tr.nsnap + 1)
         for k in 0:tr.nsnap
             k > 0 && step!(sim, SNAPSHOT_STEPS * r)
@@ -456,6 +537,7 @@ function generate(tr::Trajectory; dir = DATA_DIR)
     end
     meta = trajectory_metadata(tr)
     meta["generation_seconds"] = t
+    meta["reference"]["spin_up_time"] = spin_steps[] / lattice_params(tr.Nf, s).steps_per_unit
     write_fields(prefix, data; metadata = meta)
     push!(TIMINGS, "生成 $(tr.split)/$(tr.name)" => t)
     return prefix
@@ -491,7 +573,14 @@ let (data, meta) = read_fields(joinpath(DATA_DIR, "test", "seed011")), path = jo
         end
         m = Dict{String,Any}(meta)
         m["note"] = "first 3 snapshots of test/seed011, block-averaged from 64^2 to 16^2 (test fixture)"
-        m["coarse"] = Dict{String,Any}(meta["coarse"]); m["coarse"]["N"] = 16
+        p16 = lattice_params(16)
+        m["coarse"] = Dict{String,Any}("N" => 16, "nu" => p16.ν, "tau" => 3p16.ν + 0.5, "force_amplitude" => p16.amplitude,
+                                       "friction" => p16.γ, "dt_physical" => p16.Δt)
+        m["coarse_graining"] = Dict{String,Any}(meta["coarse_graining"])
+        m["coarse_graining"]["factor"] = 1024 ÷ 16
+        m["coarse_graining"]["time"] = "acoustic scaling (same U): 1 coarse step (16^2) = 64 fine steps"
+        m["snapshot_every_coarse_steps"] = 4    # 64² の 16 ステップ = 16² の 4 ステップ
+        m["nsnapshots"] = 3
         delete!(m, "generation_seconds")
         write_fields(path, tiny; metadata = filter(p -> !(p.first in ("format", "dtype", "byte_order", "order", "shape", "data_file")), m))
     end
@@ -556,7 +645,7 @@ end
 
 const STARTS = (1, 65, 129)   # 時刻 0、2、4(スナップショットの番号)
 
-baselines = cached("baselines") do
+baselines = cached("baselines_v1") do
     res = Dict{Any,Any}()
     for tr in DATASET
         tr.split in ("test", "gen_re500", "gen_re2000", "gen_shear") || continue
@@ -684,7 +773,7 @@ let
                     xlabel = "t(物理時間)", ylabel = "64² の渦度の相対差", logy = true, ylim = (1e-7, 3),
                     yticks = 10.0 .^ (-7:1:0))
     ## 初期層
-    names = ["eq", "eq+neq", "eq+neq (ρ=1)", "f平均", "eq+neq(スペクトル)"]
+    names = ["eq", "eq+neq", "eq+neq (ρ=1)", "f平均", "eq+細かい応力", "eq+neq(スペクトル)"]
     write_lines_svg(figure_path("27_initial_layer.svg"),
                     [(n, collect(0:64), initial_layer[n].eu, COLORS[i]) for (i, n) in enumerate(names)];
                     xlabel = "粗い格子のステップ", ylabel = "速度の相対誤差", logy = true, ylim = (1e-5, 1e-1),

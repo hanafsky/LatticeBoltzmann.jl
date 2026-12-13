@@ -1,29 +1,34 @@
-# Esoteric pull: 分布の配列1本だけで、その場で書き換えながら進めるstreaming。
-# M. Lehmann, "Esoteric Pull and Esoteric Push: Two Simple In-Place Streaming Schemes for the
-# Lattice Boltzmann Method on GPUs", Computation 10, 92 (2022) の方式を、論文の記述から実装した。
+# Esoteric pull: streaming with a single distribution array, updated in place.
+# The scheme of M. Lehmann, "Esoteric Pull and Esoteric Push: Two Simple In-Place Streaming Schemes for
+# the Lattice Boltzmann Method on GPUs", Computation 10, 92 (2022), implemented from the description in
+# the paper.
 #
-# 速度は逆向きの対 `(i, i+1)`(`i` は偶数、`c_{i+1} = -c_i`)に並んでいる。節点 `x` と、その
-# 「正の隣」`p = x + c_i` に注目する。節点 `x` が1ステップで触るのは、対ごとに次の2か所だけ:
+# The velocities are ordered in opposite pairs `(i, i+1)` (`i` even, `c_{i+1} = -c_i`). Consider node `x`
+# and its "positive neighbour" `p = x + c_i`. In one step, node `x` touches only these two locations per
+# pair:
 #
-#   偶数ステップ: 読む `f_i ← A[x, i]`,   `f_{i+1} ← A[p, i+1]`
-#                 書く `A[x, i] ← f*_{i+1}`, `A[p, i+1] ← f*_i`
-#   奇数ステップ: 読む `f_i ← A[x, i+1]`, `f_{i+1} ← A[p, i]`
-#                 書く `A[x, i+1] ← f*_{i+1}`, `A[p, i] ← f*_i`
+#   even step: read  `f_i ← A[x, i]`,   `f_{i+1} ← A[p, i+1]`
+#              write `A[x, i] ← f*_{i+1}`, `A[p, i+1] ← f*_i`
+#   odd step:  read  `f_i ← A[x, i+1]`, `f_{i+1} ← A[p, i]`
+#              write `A[x, i+1] ← f*_{i+1}`, `A[p, i] ← f*_i`
 #
-# (`f` は入ってくる分布、`f*` は衝突後の分布。)読む場所と書く場所が同じで、どの場所も
-# ちょうど1つの節点からしか触られないので、節点をどの順で(並列に)処理してもよい。
-# 書いた値は次のステップで、読むべき節点がちょうど読む場所に置かれている。
+# (`f` is the incoming distribution, `f*` the post-collision distribution.) A node reads and writes the
+# same locations, and every location is touched by exactly one node, so the nodes can be processed in any
+# order (in parallel). In the next step, each written value sits exactly where the node that needs it
+# reads.
 #
-# 壁(halfway bounce-back): 上流の節点が固体のとき、入ってくる分布は自分が1ステップ前に書いた
-# 逆向きの分布になる。それは同じ節点の、対のもう一方のスロットに入っている。つまり
-# 「上流が固体ならスロットを入れ替えて読む」だけでよい。読む節点は変わらない。
+# Walls (halfway bounce-back): when the upstream node is solid, the incoming distribution is the opposite
+# distribution the node itself wrote one step earlier. It is in the other slot of the pair at the same
+# node. So it is enough to "swap the slots when the upstream node is solid". The node read from does not
+# change.
 #
-# ステップの偶奇は型 `Val(P)` で渡し、偶数用と奇数用のカーネルを別々にコンパイルする。
+# The parity of the step is passed as the type `Val(P)`, and separate kernels are compiled for even and
+# odd steps.
 
 """
     esoteric_pull(walls, f, flags, u, lattice, I, Val(P))
 
-節点 `I` に入ってくる分布を集める。`P` はステップが奇数かどうか。
+Gather the distributions entering node `I`. `P` tells whether the step is odd.
 """
 @inline function esoteric_pull(::StaticWalls, f, flags, u, lat::AbstractLattice{D,Q},
                                I::CartesianIndex{D}, ::Val{P}) where {D,Q,P}
@@ -34,9 +39,10 @@
         if q == 1
             @inbounds f[I, 1]
         else
-            ## 偶数の q は自分の節点から、奇数の q は正の隣(q の上流)から読む。
-            ## どちらも上流 `J` が固体ならスロットを入れ替える。読むのは選んだ1か所だけにする:
-            ## 上流が流体なら、もう一方のスロットはこのステップで隣の節点が書く場所なので触らない
+            ## Even q is read from the node itself, odd q from the positive neighbour (upstream of q).
+            ## In both cases, swap the slots if the upstream node `J` is solid. Read only the one chosen
+            ## location: if upstream is fluid, the other slot is written by the neighbour in this step, so
+            ## do not touch it
             J = upstream(I, c[q], sz)
             K = iseven(q) ? I : J
             r = iseven(q) ? q + 1 : q - 1
@@ -52,8 +58,9 @@ end
 """
     esoteric_own(f, flags, lattice, I, Val(P))
 
-節点 `I` 自身の、直前のステップの衝突後の分布を集める。`P` は次のステップが奇数かどうか。
-ここで読む場所はステップの途中で隣の節点に書き換えられるので、ステップの合間にだけ使える。
+Gather the post-collision distributions of node `I` itself from the previous step. `P` tells whether the
+next step is odd. The locations read here are overwritten by neighbouring nodes during a step, so this can
+only be used between steps.
 """
 @inline function esoteric_own(f, flags, lat::AbstractLattice{D,Q}, I::CartesianIndex{D},
                               ::Val{P}) where {D,Q,P}
@@ -64,7 +71,7 @@ end
         if q == 1
             @inbounds f[I, 1]
         elseif iseven(q)
-            ## 正の方向の分布は正の隣に置いてある
+            ## The distribution of the positive direction is stored at the positive neighbour
             @inbounds f[upstream(I, c[q+1], sz), P ? q + 1 : q]
         else
             @inbounds f[I, P ? q - 1 : q]
@@ -72,13 +79,14 @@ end
     end
 end
 
-# 衝突後の分布 `fo` を書く。上流が流体の方向では読んだのと同じ場所になる。上流が固体の方向では
-# 読んだ場所(自分が1ステップ前に書いた、入れ替えた側のスロット)の対のスロットになるが、
-# どちらも固体節点との間のスロットで、固体節点は書かないので、他の節点とは重ならない。
+# Write the post-collision distributions `fo`. In directions whose upstream node is fluid, this is the same
+# location that was read. In directions whose upstream node is solid, it is the other slot of the pair from
+# the one read (the swapped slot the node wrote one step earlier); both slots lie between this node and the
+# solid node, and solid nodes do not write, so they do not overlap with any other node.
 #
-# `active` が偽(固体節点)なら、書き込み先をすべてその節点の静止方向のスロット `(I, 1)` に
-# 向ける。そこは他のどの節点も読み書きしない場所なので、分岐を作らずに「書かない」のと
-# 同じ効果になる。
+# If `active` is false (a solid node), all writes are directed to the rest-direction slot `(I, 1)` of that
+# node. No other node reads or writes there, so this has the same effect as "not writing", without a
+# branch.
 @inline function esoteric_store!(f, flags, lat::AbstractLattice{D,Q}, I::CartesianIndex{D},
                                  fo::NTuple{Q}, ::Val{P}, active::Bool) where {D,Q,P}
     c = velocities(lat)
@@ -102,12 +110,13 @@ end
 """
     esoteric_step!(f, flags, ρ, u, lattice, op, F, walls, I, Val(P))
 
-節点 `I` の1ステップ。`f` をその場で書き換える。
+One step at node `I`, updating `f` in place.
 
-固体節点のスロットは、隣の流体節点がbounce-backの置き場に使う。固体節点はそこに
-書いてはならない。`StaticWalls` では全節点で無条件に計算し(kernels.jl と同じ理由)、
-固体節点の書き込みだけを自分専用のスロットに逃がす。固体節点が読む場所は、このステップで
-他の節点が書かない場所に限られる(test/runtests.jl が全節点の読み書きを記録して確かめている)。
+The slots of a solid node are used by the neighbouring fluid nodes to store their bounce-back values, so a
+solid node must not write there. With `StaticWalls`, every node is computed unconditionally (for the same
+reason as in kernels.jl), and only the writes of solid nodes are redirected to their own private slot. The
+locations a solid node reads are limited to ones that no other node writes in this step (test/runtests.jl
+checks this by recording the reads and writes of every node).
 """
 @inline function esoteric_step!(f, flags, ρ, u, lat::AbstractLattice{D,Q}, op, F,
                                 walls::StaticWalls, I::CartesianIndex{D}, par::Val) where {D,Q}
@@ -162,7 +171,8 @@ end
     esoteric_macroscopic!(ρ, u, f, flags, lat, F, I, par)
 end
 
-# 節点ごとの衝突後の分布(二格子pullの配列と同じ並び)を、偶数ステップの前の配置に並べ替える。
+# Rearrange the post-collision distributions per node (in the same order as the two-grid pull array) into
+# the layout before an even step.
 function esoteric_layout(fh::Array{T}, lat::AbstractLattice{D,Q}) where {T,D,Q}
     c = velocities(lat)
     sz = size(fh)[1:D]

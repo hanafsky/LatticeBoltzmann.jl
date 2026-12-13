@@ -1,7 +1,8 @@
-# Enzyme による衝突の局所VJP(issue #48)。
+# Local VJP of the collision with Enzyme (issue #48).
 #
-# 自動微分するのは節点1つ分の衝突 `node_collide` だけ。引数はすべてisbits(`NTuple`、`SVector`、
-# 衝突演算子の構造体)で、アロケーションの無い `@inline` 関数なので、逆モードがそのまま通る。
+# Only the collision of a single node, `node_collide`, is differentiated. All its arguments are isbits
+# (`NTuple`, `SVector`, the collision operator structs) and it is an allocation-free `@inline` function,
+# so reverse mode goes through as is.
 module LatticeBoltzmannEnzymeExt
 
 using LatticeBoltzmann
@@ -9,19 +10,21 @@ using LatticeBoltzmann: AbstractCollision, AbstractLattice, SVector, node_collid
 using LatticeBoltzmann: open_node_collide
 using Enzyme: Enzyme, Active, Const, Reverse
 
-# λ との内積。これのスカラー値の勾配がVJPになる。
+# Inner product with λ. The gradient of this scalar is the VJP.
 @inline contracted(op, fl, F, λ, lat) = sum(map(*, λ, node_collide(op, fl, lat, F)))
 
 @inline function LatticeBoltzmann.enzyme_collision_vjp(op::AbstractCollision, fl::NTuple{Q,T},
                                                        lat::AbstractLattice{D,Q}, F::SVector{D,T},
                                                        λ::NTuple{Q,T}) where {D,Q,T}
-    ## Active な構造体の導関数は同じ型の構造体で返る。フィールドが緩和率についての感度
+    ## The derivative of an Active struct comes back as a struct of the same type; its fields are the
+    ## sensitivities to the relaxation rates
     dop, dfl, dF = Enzyme.autodiff(Reverse, contracted, Active, Active(op), Active(fl), Active(F),
                                    Const(λ), Const(lat))[1]
     return dfl, relaxation_rates(dop), dF
 end
 
-# 開境界の節点の更新(分布の作り直しと衝突)との内積。フラグと与えた値は定数として渡す。
+# Inner product with the update of an open-boundary node (reconstruction of the distributions and
+# collision). The flag and the prescribed values are passed as constants.
 @inline contracted_open(op, fl, λ, t, ub, δρb, lat, F) =
     sum(map(*, λ, open_node_collide(op, fl, t, ub, δρb, lat, F)))
 

@@ -1,39 +1,40 @@
 """
     AbstractStreaming
 
-分布を隣の節点へ運ぶ方式。`Simulation` の `streaming` で選ぶ。
+Streaming scheme: how the distributions move to the neighbouring nodes. Chosen with the `streaming`
+keyword of `Simulation`.
 """
 abstract type AbstractStreaming end
 
 """
     TwoGrid()
 
-分布の配列を2本持ち、一方から読んでもう一方に書く(既定)。
+Keeps two distribution arrays, reads from one and writes to the other (the default).
 """
 struct TwoGrid <: AbstractStreaming end
 
 """
     EsotericPull()
 
-分布の配列1本をその場で書き換える。分布に使うメモリが `TwoGrid` の半分になる。
-結果は `TwoGrid` と丸め誤差の範囲で一致する。速度は単精度では `TwoGrid` と同程度、
-CPUの倍精度では遅くなる(benchmark/mlups.jl)。
+Updates a single distribution array in place, so the memory for the distributions is half that of
+`TwoGrid`. The results agree with `TwoGrid` to rounding error. The speed is about the same as `TwoGrid`
+in single precision, and slower in double precision on the CPU (benchmark/mlups.jl).
 """
 struct EsotericPull <: AbstractStreaming end
 
 """
     Simulation(lattice, dims; collision, kwargs...)
 
-格子 `lattice`、寸法 `dims` の計算を組み立てる。引数は緩い型で受け取り、
-内部ではすべて精度 `T` の具体型に揃える。
+Build a simulation on the lattice `lattice` with dims `dims`. The arguments are accepted with loose
+types and converted internally to concrete types of precision `T`.
 
-# キーワード引数
-- `collision`: 衝突演算子(必須)。`BGK(ν = 0.1)`、`TRT(ν = 0.1)`、`Regularized(ν = 0.1)`、
-  `RecursiveRegularized(ν = 0.1)`、`CentralMoment(ν = 0.1)`、`Cumulant(ν = 0.1)`。乱流モデルは
-  これらを包んで指定する: `Smagorinsky(TRT(ν = 1e-4))`、`WALE(TRT(ν = 1e-4))`
-- `T = Float32`: 計算の精度
-- `backend = CPU()`: KernelAbstractionsのバックエンド。`MetalBackend()` や `CUDABackend()` も渡せる
-- `streaming = TwoGrid()`: streamingの方式。`EsotericPull()` でメモリを節約できる
+# Keyword arguments
+- `collision`: collision operator (required). `BGK(ν = 0.1)`, `TRT(ν = 0.1)`, `Regularized(ν = 0.1)`,
+  `RecursiveRegularized(ν = 0.1)`, `CentralMoment(ν = 0.1)`, `Cumulant(ν = 0.1)`. A turbulence model
+  wraps one of these: `Smagorinsky(TRT(ν = 1e-4))`, `WALE(TRT(ν = 1e-4))`
+- `T = Float32`: precision of the simulation
+- `backend = CPU()`: KernelAbstractions backend. `MetalBackend()` or `CUDABackend()` also work
+- `streaming = TwoGrid()`: streaming scheme. `EsotericPull()` saves memory
 - `force`: body force density. A tuple or vector of length `D` gives a uniform force. An array
   of shape `(dims..., D)`, or a function that takes the indices `(i, j[, k])` and returns a tuple
   of length `D` (or `nothing` for zero), gives a per-node force (e.g. buoyancy or an electric
@@ -42,55 +43,63 @@ struct EsotericPull <: AbstractStreaming end
   [`set_force!`](@ref). A per-node force cannot be combined with open boundaries or with the
   adjoint, and it doubles the memory for the force (`2 D` numbers per node, to keep
   `velocity(sim)` consistent across [`set_force!`](@ref))
-- `solid`: 固体節点。`Bool` の配列か、添字 `(i, j[, k])` を受けて `Bool` を返す関数
-- `wall_velocity`: 固体節点の壁の速度。添字を受けて長さ `D` のタプルを返す関数。壁の補正は
-  基準の密度 1 で行うので、流体の密度は 1 の近くで使う(密度 ρ0 の流体には速度 `U/ρ0` の壁として働く)
-- `velocity_bc`: 速度を与える開境界。添字を受けて、境界の節点なら速度のタプル、
-  そうでなければ `nothing` を返す関数
-- `density_bc`: 密度を与える開境界。添字を受けて、境界の節点なら密度、そうでなければ
-  `nothing` を返す関数。圧力は `p = (ρ - 1) / 3`
-- `sponge`: スポンジ層。添字を受けて、その節点の動粘性係数に掛ける倍率(正の数。`nothing` は1)を
-  返す関数か、倍率の配列。[`sponge_layer`](@ref) で流出の手前の層を作れる
+- `solid`: solid nodes. A `Bool` array, or a function that takes the indices `(i, j[, k])` and returns a `Bool`
+- `wall_velocity`: wall velocity of the solid nodes. A function that takes the indices and returns a tuple of
+  length `D`. The wall correction uses the reference density 1, so keep the fluid density close to 1 (for a
+  fluid of density ρ0 it acts as a wall moving at `U/ρ0`)
+- `velocity_bc`: velocity boundary (open boundary). A function that takes the indices and returns a velocity
+  tuple on boundary nodes and `nothing` elsewhere
+- `density_bc`: density boundary (open boundary). A function that takes the indices and returns the density on
+  boundary nodes and `nothing` elsewhere. The pressure is `p = (ρ - 1) / 3`
+- `sponge`: sponge layer. A function that takes the indices and returns the factor applied to the kinematic
+  viscosity at that node (a positive number; `nothing` means 1), or an array of factors. [`sponge_layer`](@ref)
+  builds a layer in front of the outflow
 - `brinkman`: inverse permeability `α` of the Brinkman porosity model (`0 ≤ α < 2`): a number, an array
   of the grid size, or a function of the indices (`nothing` means 0). Each fluid node gets the drag
   `-α ρ u`; `α` must be 0 on open-boundary nodes. Change it later with [`set_inverse_permeability!`](@ref).
   A uniform number gives a linear friction (as in forced Kolmogorov flow). Can be combined with
   `Smagorinsky` (also in the adjoint), not with `WALE`
-- `shape`: 形状。SDF(`Sphere`、`Box` などとその合成)、三角形メッシュ(`TriangleMesh`)、
-  CADの形状(`read_geometry` の戻り値)。固体の節点は `solid_mask(shape, grid)` で決まり、
-  `solid` と両方あれば和を取る。メッシュは3次元だけ
-- `grid = Grid(dims)`: `shape` の座標と節点の対応
-- `interpolated`: 壁までの距離を使う補間bounce-back(線形Bouzidi)にするか。`shape` があれば
-  既定で `true`。曲がった壁や斜めの壁の位置が、節点の中間に限られなくなる
-- `density = 1`: 初期密度。数か、添字を受ける関数
-- `velocity`: 初期速度。添字を受けて長さ `D` のタプルを返す関数
-- `nonequilibrium = true`: 初期速度の勾配から分布の非平衡部分を与えるか
+- `shape`: shape. An SDF (`Sphere`, `Box` and so on, and their combinations), a triangle mesh
+  (`TriangleMesh`), or CAD geometry (the return value of `read_geometry`). The solid nodes are given by
+  `solid_mask(shape, grid)`; if `solid` is also given, the union is taken. Meshes are 3D only
+- `grid = Grid(dims)`: mapping between the coordinates of `shape` and the nodes
+- `interpolated`: whether to use interpolated bounce-back (linear Bouzidi) with the distance to the wall.
+  Defaults to `true` when `shape` is given. Curved and inclined walls are then no longer restricted to
+  halfway between nodes
+- `density = 1`: initial density. A number, or a function of the indices
+- `velocity`: initial velocity. A function that takes the indices and returns a tuple of length `D`
+- `nonequilibrium = true`: whether to set the non-equilibrium part of the distributions from the gradient
+  of the initial velocity
 
-領域の端は周期的につながる。周期でない境界は固体節点で作る。壁の位置は
-固体節点と流体節点の中間になる。
+The edges of the domain are periodic. Non-periodic boundaries are made with solid nodes. Walls lie halfway
+between a solid node and a fluid node.
 
-構築直後の `density(sim)` と `velocity(sim)` は与えた初期場に一致し、`n` ステップ後には
-時刻 `n` の場を返す。`nonequilibrium = true`(既定)では、初期速度の勾配(中心差分)から
-分布の非平衡部分も与えるので、初期のせん断応力が初期速度場と整合する。`false` では
-平衡分布だけで始める。
+Right after construction, `density(sim)` and `velocity(sim)` match the given initial fields; after `n`
+steps they return the fields at time `n`. With `nonequilibrium = true` (the default), the non-equilibrium
+part of the distributions is also set from the gradient of the initial velocity (central differences), so
+the initial shear stress is consistent with the initial velocity field. With `false` the simulation starts
+from the equilibrium distribution only.
 
-開境界(`velocity_bc`、`density_bc`)の節点は流体として扱われ、毎ステップ、与えた値に合うように
-分布が作り直される(regularized境界条件)。開境界の節点は平らな面に並べ、面の片側だけが
-流体になるようにする: 軸方向の隣に、ただの流体節点がちょうど1つ必要で、その向きが内向きの
-法線になる。流入と流出を領域の両端に置けば、端の周期的なつながりは開境界で断ち切られる。
-開境界は外力 `force` と併用できず、開境界に接する壁は静止していなければならない。
-開境界の節点には初期場の非平衡部分を与えない。
+Open-boundary nodes (`velocity_bc`, `density_bc`) are treated as fluid, and at every step their
+distributions are rebuilt to match the given values (regularized boundary condition). Place the
+open-boundary nodes on a flat face with fluid on one side only: each node needs exactly one plain fluid
+node among its axial neighbours, and that direction is the inward normal. With the inflow and outflow at
+opposite ends of the domain, the periodic connection across those ends is cut by the open boundaries.
+Open boundaries cannot be combined with a body force `force`, and walls touching an open boundary must be
+stationary. Open-boundary nodes do not get the non-equilibrium part of the initial fields.
 
-開境界には安定限界がある。境界での流速 `U` と動粘性係数 `ν` の比 `U/ν`(格子Reynolds数)が
-大きいと、境界に張り付いたモードが成長して発散する。密度を与える境界から流れが出ていく場合の限界は
-BGK で 7〜8、`Regularized` で 5〜6、TRT(`Λ = 3/16`)で約 20。TRT では速度を与える流入側にも限界があり、
-`Λ = 3/16` で 10〜14(`Λ` を小さくすると上がる)。構築時に分かる範囲で超えていれば警告が出る。
-緩和時間が 1/2 に近い計算では、開境界の近くに粘性を上げた層を置く(`sponge`)。層の中では粘性が
-変わるので、測りたい領域(物体や検査面)は層の外に置く。
+Open boundaries have a stability limit. When the ratio `U/ν` (lattice Reynolds number) of the flow speed
+`U` at the boundary to the kinematic viscosity `ν` is large, a mode attached to the boundary grows and the
+simulation diverges. For flow leaving through a density boundary the limit is 7–8 for BGK, 5–6 for
+`Regularized` and about 20 for TRT (`Λ = 3/16`). With TRT the velocity boundary on the inflow side also has a
+limit, 10–14 at `Λ = 3/16` (it rises as `Λ` is made smaller). A warning is issued when a limit is exceeded,
+as far as can be seen at construction. In simulations with a relaxation time close to 1/2, put a layer of
+increased viscosity near the open boundaries (`sponge`). The viscosity changes inside the layer, so keep
+the region you measure (bodies, control surfaces) outside it.
 
-構築後に壁の速度を変えるには [`set_wall_velocity!`](@ref) を使う。`sim.u` を直接書き換えると、
-カーネルの選び直しと開境界の検査が行われない(静止壁だけの計算は、壁の速度を読まない
-カーネルで進める)。
+To change the wall velocity after construction, use [`set_wall_velocity!`](@ref). Writing to `sim.u`
+directly skips the kernel reselection and the open-boundary checks (a simulation with only stationary walls
+runs a kernel that does not read the wall velocity).
 """
 mutable struct Simulation{D,Q,T<:AbstractFloat,L<:AbstractLattice{D,Q},C<:AbstractCollision,
                           S<:AbstractStreaming,B,
@@ -108,18 +117,18 @@ mutable struct Simulation{D,Q,T<:AbstractFloat,L<:AbstractLattice{D,Q},C<:Abstra
     force_pending::Bool
     const backend::B
     f::AF
-    ## `TwoGrid` の書き込み先。`EsotericPull` では使わないので長さ0
+    ## Write target of `TwoGrid`. Unused by `EsotericPull`, so of length 0
     ftmp::AF
     const flags::AG
     const ρ::AR
     const u::AF
-    ## 壁までの距離(補間bounce-back用)。`qw[I, q]` は、方向 `q` の上流が固体のときの、`I` から
-    ## 壁までの距離を1リンクの長さで割った値。使わないときは長さ0
+    ## Wall distances (for interpolated bounce-back). `qw[I, q]` is the distance from `I` to the wall,
+    ## divided by the link length, when the upstream node in direction `q` is solid. Length 0 when unused
     const qw::AF
-    ## 動く壁があるか。壁の速度から決まり、カーネルの形を選ぶ(kernels.jl)。
-    ## `set_wall_velocity!` で変わる。
+    ## Whether there are moving walls. Set from the wall velocity; selects the kernel variant (kernels.jl).
+    ## Changed by `set_wall_velocity!`.
     moving_walls::Bool
-    ## 開境界の節点があるか。あれば一般形のカーネルを使う
+    ## Whether there are open-boundary nodes. If so, the general kernel is used
     const open_boundaries::Bool
     nsteps::Int
 end
@@ -141,10 +150,10 @@ function Simulation(lattice::AbstractLattice{D,Q}, dims; collision::AbstractColl
                             sponge, brinkman, shape, grid, interpolated)
 end
 
-# `Simulation` の本体。`owned` は、開境界の配置を検査する節点の範囲(`nothing` はすべての節点)。
-# 分割実行(distributed.jl)は、局所の窓のうち自分の内部の節点だけを渡す: halo の節点の隣は窓の
-# 反対側に折り返していて、そこで検査すると誤って失敗する。halo の節点の配置は、その節点を内部に
-# 持つランクが検査する。
+# The body of `Simulation`. `owned` is the range of nodes where the open-boundary layout is checked
+# (`nothing` means all nodes). The distributed run (distributed.jl) passes only its own interior nodes of
+# the local window: the neighbours of halo nodes wrap around to the other side of the window, and a check
+# there would fail wrongly. The layout at a halo node is checked by the rank that owns it as interior.
 function build_simulation(lattice::AbstractLattice{D,Q}, dims, owned; collision::AbstractCollision,
                           T::Type{<:AbstractFloat} = Float32, backend = CPU(),
                           streaming::AbstractStreaming = TwoGrid(),
@@ -153,33 +162,33 @@ function build_simulation(lattice::AbstractLattice{D,Q}, dims, owned; collision:
                           velocity_bc = nothing, density_bc = nothing, sponge = nothing,
                           brinkman = nothing, shape = nothing, grid = nothing,
                           interpolated::Bool = shape !== nothing) where {D,Q}
-    length(dims) == D || throw(ArgumentError("dims の長さは格子の次元 $D と一致させてください"))
+    length(dims) == D || throw(ArgumentError("the length of dims must equal the lattice dimension $D"))
     check_collision(collision, lattice)
     sz = ntuple(d -> Int(dims[d]), Val(D))
     Fh = _host_force(T, force, sz)
 
-    ## 形状(SDF)から固体の節点を決める。`solid` と両方あれば和を取る
+    ## Solid nodes from the shape (SDF). If `solid` is also given, take the union
     usersolid = nothing
     if shape === nothing
-        interpolated && throw(ArgumentError("interpolated = true には shape が必要です"))
-        grid === nothing || throw(ArgumentError("grid は shape と一緒に指定してください"))
+        interpolated && throw(ArgumentError("interpolated = true requires shape"))
+        grid === nothing || throw(ArgumentError("grid must be given together with shape"))
     else
         grid = grid === nothing ? Grid(sz) : grid
         _isgrid(grid, Val(D)) && size(grid) == sz ||
-            throw(ArgumentError("grid の節点数 $(size(grid)) が dims $sz と一致しません"))
+            throw(ArgumentError("the number of nodes of grid $(size(grid)) does not match dims $sz"))
         shape isa AbstractShape && !(shape isa AbstractShape{D}) &&
-            throw(ArgumentError("shape の次元が格子の次元 $D と一致しません"))
+            throw(ArgumentError("the dimension of shape does not match the lattice dimension $D"))
         shape isa AbstractShape || D == 3 ||
-            throw(ArgumentError("メッシュの形状は3次元の格子でだけ使えます"))
+            throw(ArgumentError("mesh shapes can only be used with a 3D lattice"))
         inshape = _shape_mask(shape, grid)
-        ## `solid` で与えた壁は、形状と重なっていても節点の中間にある壁として扱う
+        ## Walls given by `solid` are treated as halfway walls, even where they overlap the shape
         usersolid = solid === nothing ? nothing : [Bool(_at(solid, I)) for I in CartesianIndices(sz)]
         solid = usersolid === nothing ? inshape : inshape .| usersolid
     end
     solid isa AbstractArray && size(solid) != sz &&
-        throw(ArgumentError("solid の大きさ $(size(solid)) が dims $sz と一致しません"))
+        throw(ArgumentError("the size of solid $(size(solid)) does not match dims $sz"))
 
-    ## 初期場はホスト側で組み立ててからバックエンドに送る
+    ## Initial fields are built on the host, then sent to the backend
     flags = fill(FLUID, sz)
     ρ = Array{T}(undef, sz)
     u = zeros(T, sz..., D)
@@ -190,8 +199,8 @@ function build_simulation(lattice::AbstractLattice{D,Q}, dims, owned; collision:
         ub = issolid || velocity_bc === nothing ? nothing : velocity_bc(Tuple(I)...)
         ρb = issolid || density_bc === nothing ? nothing : density_bc(Tuple(I)...)
         ub === nothing || ρb === nothing ||
-            throw(ArgumentError("節点 $(Tuple(I)) に velocity_bc と density_bc の両方が指定されています"))
-        ## 開境界の種別だけ先に入れ、法線は全節点の種別が決まってから求める
+            throw(ArgumentError("node $(Tuple(I)) is given both velocity_bc and density_bc"))
+        ## Set only the open-boundary kind now; normals are found once the kinds of all nodes are known
         ub === nothing || (flags[I] = VELOCITY_BC)
         ρb === nothing || (flags[I] = DENSITY_BC)
         ρ[I] = issolid ? one(T) : T(ρb === nothing ? _at(density, I) : ρb)
@@ -209,22 +218,23 @@ function build_simulation(lattice::AbstractLattice{D,Q}, dims, owned; collision:
             moving_walls |= !iszero(vI)
             f[I, :] .= zero(T)
         else
-            ## 分布は重みを引いた形で持つ(collision.jl)。偏差は与えられた型のまま引いてから丸める。
+            ## Distributions are stored with the weights subtracted (collision.jl). The deviation is taken in
+            ## the given type, then rounded.
             f[I, :] .= equilibrium(T((ρb === nothing ? _at(density, I) : ρb) - 1), vI, lattice)
         end
     end
     owned = owned === nothing ? CartesianIndices(sz) : owned
     open_boundaries = _set_normals!(flags, lattice, owned)
     if open_boundaries
-        ## 開境界の作り直しは外力を考慮していない
+        ## The open-boundary reconstruction does not include a force
         _check_open_force(Fh)
         _check_open_neighbors(flags, u, lattice, owned)
     end
 
     qw = if interpolated
-        moving_walls && throw(ArgumentError("補間bounce-back(shape)と動く壁は併用できません"))
+        moving_walls && throw(ArgumentError("interpolated bounce-back (shape) cannot be combined with moving walls"))
         streaming isa TwoGrid || throw(ArgumentError(
-            "補間bounce-back(shape)は streaming = TwoGrid() でだけ使えます"))
+            "interpolated bounce-back (shape) is only available with streaming = TwoGrid()"))
         _wall_distances(T, shape, grid, flags, usersolid, lattice)
     else
         Array{T}(undef, ntuple(_ -> 0, Val(D + 1)))
@@ -235,7 +245,7 @@ function build_simulation(lattice::AbstractLattice{D,Q}, dims, owned; collision:
     open_boundaries && _check_open_stability(flags, u, lattice, op, scale, owned)
     if scale !== nothing
         applicable(scale_viscosity, op, one(T)) || throw(ArgumentError(
-            "衝突演算子 $(nameof(typeof(op))) はスポンジ層(sponge)に対応していません"))
+            "the collision operator $(nameof(typeof(op))) does not support a sponge layer (sponge)"))
         op = LocalViscosity(op, scale)
     end
     α = _brinkman_field(T, brinkman, flags)
@@ -289,20 +299,21 @@ end
 # A per-node force is rejected as a whole: checking that it vanishes on the boundary nodes would need a
 # pass over the array at every `set_force!`, which the device-array path is meant to avoid.
 _check_open_force(F::SVector) = iszero(F) || throw(ArgumentError(
-    "開境界(velocity_bc、density_bc)と外力 force は併用できません"))
+    "open boundaries (velocity_bc, density_bc) cannot be combined with a body force (force)"))
 _check_open_force(::NodeForce) = throw(ArgumentError(
     "open boundaries (velocity_bc, density_bc) cannot be combined with a per-node force " *
     "(force given as an array or a function); the open-boundary reconstruction does not include a force"))
 
-# `grid` に渡せる型(分割実行の窓の格子は distributed.jl で足す)と、形状の固体の節点
+# Types accepted for `grid` (the grid of a window of the distributed run is added in distributed.jl), and the
+# solid nodes of a shape
 _isgrid(::Grid{D}, ::Val{D}) where {D} = true
 _isgrid(grid, ::Val) = false
 _shape_mask(shape, grid::Grid) = solid_mask(shape, grid)
 
-# 補間bounce-back用の壁までの距離。方向 `q` の上流が固体である流体節点について、逆向きに形状の
-# 表面まで進む距離を求める。形状の表面が見つからないリンク(`solid` で与えた壁や、領域の端の
-# 周期をまたぐリンク)は 1/2、つまりhalfway bounce-backにする。リンクの先が `solid` で与えた
-# 壁でもあるなら、近い方の壁を取る。
+# Wall distances for interpolated bounce-back. For each fluid node whose upstream node in direction `q` is
+# solid, find the distance travelled backwards to the surface of the shape. Links where no surface is found
+# (walls given by `solid`, links crossing the periodic edge of the domain) get 1/2, i.e. halfway
+# bounce-back. If the node at the end of the link is also a wall given by `solid`, take the nearer wall.
 function _wall_distances(::Type{T}, shape, grid, flags::Array{UInt8,D}, usersolid,
                          lattice::AbstractLattice{D,Q}) where {T,D,Q}
     c = velocities(lattice)
@@ -315,7 +326,7 @@ function _wall_distances(::Type{T}, shape, grid, flags::Array{UInt8,D}, usersoli
         for q in 2:Q
             J = upstream(I, c[q], sz)
             flags[J] == SOLID || continue
-            ## メッシュで交点が見つからないリンクは、節点の中間の壁(0.5)のままにする
+            ## Links with no intersection on the mesh keep the halfway wall (0.5)
             d = distance(I, x, -c[q])
             d <= 1 || continue
             qw[I, q] = usersolid !== nothing && usersolid[J] ? T(min(d, 0.5)) : T(d)
@@ -324,10 +335,11 @@ function _wall_distances(::Type{T}, shape, grid, flags::Array{UInt8,D}, usersoli
     return qw
 end
 
-# 開境界の節点に内向きの法線を書き込む。開境界の節点が1つでもあれば `true` を返す。
-# 法線は、軸方向の隣がただの流体節点である向き。ちょうど1つでなければ決められない。
-# `owned` の外の節点(分割実行の halo)では、決まらなくても例外にせず、軸方向の向きのどれかを
-# 入れておく(カーネルが範囲外の番号を読まないように。halo の節点の計算結果は使われない)。
+# Write the inward normals of the open-boundary nodes. Return `true` if there is any open-boundary node.
+# The normal is the axial direction whose neighbour is a plain fluid node; it is undetermined unless there is
+# exactly one. At nodes outside `owned` (the halo of the distributed run), an undetermined normal is not an
+# error: some axial direction is stored instead (so the kernel never reads an out-of-range index; the results
+# at halo nodes are not used).
 function _set_normals!(flags::Array{UInt8,D}, lattice::AbstractLattice{D,Q},
                        owned::CartesianIndices{D} = CartesianIndices(flags)) where {D,Q}
     c = velocities(lattice)
@@ -337,12 +349,12 @@ function _set_normals!(flags::Array{UInt8,D}, lattice::AbstractLattice{D,Q},
         kind = flags[I]
         (kind == VELOCITY_BC || kind == DENSITY_BC) || continue
         found = true
-        ## 隣 I + c[q] は upstream(I, -c[q]) で、領域の端は周期で折り返す
+        ## The neighbour I + c[q] is upstream(I, -c[q]); the edges of the domain wrap around periodically
         inward = [q for q in 2:Q if sum(abs, c[q]) == 1 && flags[upstream(I, -c[q], sz)] == FLUID]
         if length(inward) != 1
             I in owned && throw(ArgumentError(
-                "開境界の節点 $(Tuple(I)) の法線が決まりません: 軸方向の隣にある流体節点が " *
-                "$(length(inward)) 個です(ちょうど1個にしてください)"))
+                "cannot determine the normal of open-boundary node $(Tuple(I)): it has " *
+                "$(length(inward)) fluid nodes among its axial neighbours (it needs exactly one)"))
             inward = [findfirst(q -> sum(abs, c[q]) == 1, 2:Q) + 1]
         end
         flags[I] = open_flag(kind, inward[1])
@@ -350,11 +362,12 @@ function _set_normals!(flags::Array{UInt8,D}, lattice::AbstractLattice{D,Q},
     return found
 end
 
-# 開境界の節点のまわりの配置を検査する。
-# - 外向き(法線と逆向きの成分を持つ方向)の隣がただの流体だと、その流体節点が領域の端の周期を
-#   越えて開境界の分布を読んでしまう。
-# - 隣の壁が動いていると、壁の補正に使う密度に、領域の外から来る意味のない分布が混ざる。
-# `owned` の外の節点(分割実行の halo)は調べない。
+# Check the layout around the open-boundary nodes.
+# - If an outward neighbour (a direction with a component opposite to the normal) is plain fluid, that fluid
+#   node reads the open-boundary distributions across the periodic edge of the domain.
+# - If a neighbouring wall moves, meaningless distributions from outside the domain enter the density used
+#   for the wall correction.
+# Nodes outside `owned` (the halo of the distributed run) are not checked.
 function _check_open_neighbors(flags::Array{UInt8,D}, u, lattice::AbstractLattice{D,Q},
                                owned::CartesianIndices{D} = CartesianIndices(flags)) where {D,Q}
     c = velocities(lattice)
@@ -366,37 +379,39 @@ function _check_open_neighbors(flags::Array{UInt8,D}, u, lattice::AbstractLattic
         for q in 2:Q
             J = upstream(I, -c[q], sz)
             if sdot(c[q], n) < 0 && flags[J] == FLUID
-                throw(ArgumentError("開境界の節点 $(Tuple(I)) の外側 $(Tuple(J)) が流体です。" *
-                                    "開境界の面の片側だけが流体になるようにしてください"))
+                throw(ArgumentError("the node $(Tuple(J)) outside open-boundary node $(Tuple(I)) is fluid; " *
+                                    "the open-boundary face must have fluid on one side only"))
             end
             if flags[J] == SOLID && !iszero(view(u, J, :))
-                throw(ArgumentError("開境界の節点 $(Tuple(I)) に動く壁 $(Tuple(J)) が接しています。" *
-                                    "開境界に接する壁は静止させてください"))
+                throw(ArgumentError("open-boundary node $(Tuple(I)) touches a moving wall $(Tuple(J)); " *
+                                    "walls touching an open boundary must be stationary"))
             end
         end
     end
     return nothing
 end
 
-# 開境界(regularized境界条件)の安定限界の目安。境界での流速 `U` と動粘性係数 `ν` の比(格子Reynolds数
-# `U/ν`)がこれを超えると、境界に張り付いたモード(境界に沿って1節点ごとに符号が変わる)が成長して
-# 発散する。一様流に小さな乱れを入れて成長率を測った値で、緩和時間にはほとんどよらない
-# (scripts/14_open_boundary_stability.jl)。`inflow` は速度を与える境界から流れが入る場合、
-# `outflow` は密度を与える境界から流れが出る場合。測っていない演算子には限界を設けない。
-# 下の関数が返すのは警告を出す目安で、測った範囲の下端かそれより少し小さい値(安全側)にしてある。
-# TRT の流入側は `6 / Λ^(1/4)`(Λ = 3/16 で 9.1、1/12 で 11.2、1/24 で 13.3)、流出側は Λ ≥ 3/16 で 18、
-# それより小さい Λ では BGK と同じ 7。
+# Rough stability limits of the open boundaries (regularized boundary condition). When the ratio of the flow
+# speed `U` at the boundary to the kinematic viscosity `ν` (lattice Reynolds number `U/ν`) exceeds this, a
+# mode attached to the boundary (alternating in sign from node to node along the boundary) grows and the
+# simulation diverges. The values come from growth rates measured on a uniform flow with a small
+# perturbation, and hardly depend on the relaxation time (scripts/14_open_boundary_stability.jl). `inflow`
+# is for flow entering through a velocity boundary, `outflow` for flow leaving through a density boundary.
+# Operators that were not measured get no limit.
+# The functions below return thresholds for the warning, set at or slightly below the lower end of the
+# measured range (on the safe side). For TRT the inflow limit is `6 / Λ^(1/4)` (9.1 at Λ = 3/16, 11.2 at
+# 1/12, 13.3 at 1/24); the outflow limit is 18 for Λ ≥ 3/16 and, for smaller Λ, 7 as for BGK.
 #
-# 成長が始まる U/ν の測定値:
+# Measured U/ν at which growth starts:
 #
-# | 演算子                 | inflow        | outflow |
-# |------------------------|---------------|---------|
-# | BGK                    | 30 まで安定   | 7〜8    |
-# | Regularized            | 30 まで安定   | 5〜6    |
-# | RecursiveRegularized   | 30 まで安定   | 6〜7    |
-# | TRT(Λ = 3/16)         | 10〜14        | 18〜22  |
-# | TRT(Λ = 1/12)         | 10〜15        | 9〜10   |
-# | TRT(Λ = 1/24)         | 14〜18        | 8〜10   |
+# | Operator               | inflow          | outflow |
+# |------------------------|-----------------|---------|
+# | BGK                    | stable up to 30 | 7–8     |
+# | Regularized            | stable up to 30 | 5–6     |
+# | RecursiveRegularized   | stable up to 30 | 6–7     |
+# | TRT (Λ = 3/16)         | 10–14           | 18–22   |
+# | TRT (Λ = 1/12)         | 10–15           | 9–10    |
+# | TRT (Λ = 1/24)         | 14–18           | 8–10    |
 open_boundary_limits(::AbstractCollision) = (inflow = Inf, outflow = Inf)
 open_boundary_limits(::BGK) = (inflow = Inf, outflow = 7.0)
 open_boundary_limits(::Regularized) = (inflow = Inf, outflow = 5.0)
@@ -406,18 +421,21 @@ function open_boundary_limits(op::TRT)
     return (inflow = 6 / sqrt(sqrt(Λ)), outflow = Λ >= 0.18 ? 18.0 : 7.0)
 end
 
-# 構築時に分かる範囲で、開境界の格子Reynolds数を限界と比べ、超えていれば警告する。
-# - 速度境界: その節点に与えた速度が内向き(法線との内積が正)なら、その大きさを使う。
-#   速度境界から流れが出ていく場合は調べない。
-# - 密度境界: 流れの向きも大きさも計算してみるまで分からないので、開境界の節点に与えた速度
-#   (速度境界の値と、密度境界の節点の初期速度)の最大値を、どの密度境界の節点にも当てはめる。
-#   流れが入ってくる密度境界や、流速の小さい密度境界では過大な見積もりになる。
-# `scale` はスポンジ層の粘性の倍率(無ければ `nothing`)。`owned` の外の節点(分割実行の halo)は見ない。
+# Compare the lattice Reynolds number of the open boundaries with the limits, as far as can be seen at
+# construction, and warn if a limit is exceeded.
+# - Velocity boundary: if the velocity given at the node points inward (positive dot product with the
+#   normal), use its magnitude. Flow leaving through a velocity boundary is not checked.
+# - Density boundary: neither the direction nor the magnitude of the flow is known before running, so the
+#   largest velocity given at open-boundary nodes (velocity-boundary values and initial velocities at
+#   density-boundary nodes) is applied to every density-boundary node. This overestimates for density
+#   boundaries with inflow or with slow flow.
+# `scale` is the viscosity factor of the sponge layer (`nothing` if none). Nodes outside `owned` (the halo of
+# the distributed run) are not looked at.
 function _check_open_stability(flags::Array{UInt8,D}, u::Array{T}, lattice::AbstractLattice{D},
                                op::AbstractCollision, scale,
                                owned::CartesianIndices{D} = CartesianIndices(flags)) where {D,T}
     limits = open_boundary_limits(op)
-    ## 限界を設けていない演算子では何も調べない(`viscosity` を持たない演算子でも通る)
+    ## Check nothing for operators without limits (this also passes operators without `viscosity`)
     isfinite(limits.inflow) || isfinite(limits.outflow) || return nothing
     ν = viscosity(op)
     c = velocities(lattice)
@@ -437,20 +455,21 @@ function _check_open_stability(flags::Array{UInt8,D}, u::Array{T}, lattice::Abst
         end
     end
     if inflow > limits.inflow
-        @warn "速度を与える開境界(velocity_bc)での格子Reynolds数 |u|/ν が大きく、流入側で発散するおそれが" *
-              "あります。境界の近くで粘性を上げる(sponge)か、TRT の Λ を小さくしてください。" inflow limit =
+        @warn "the lattice Reynolds number |u|/ν at the velocity boundary (velocity_bc) is large, and the inflow " *
+              "may diverge. Increase the viscosity near the boundary (sponge) or make Λ of TRT smaller." inflow limit =
             limits.inflow
     end
     if outflow > limits.outflow
-        @warn "密度を与える開境界(density_bc)での格子Reynolds数 |u|/ν が大きく、流出側で発散するおそれが" *
-              "あります。流出の手前で粘性を上げてください(sponge = sponge_layer(...))。" outflow limit =
+        @warn "the lattice Reynolds number |u|/ν at the density boundary (density_bc) is large, and the outflow " *
+              "may diverge. Increase the viscosity in front of the outflow (sponge = sponge_layer(...))." outflow limit =
             limits.outflow
     end
     return nothing
 end
 
-# 節点 `I` での速度の勾配 `g[a] = ∂u/∂x_a` を中心差分で求める。領域の端は周期で折り返す。
-# 差分が固体節点にかかる方向は(壁の位置が半格子ずれていて差分が合わないので)ゼロとする。
+# Velocity gradient `g[a] = ∂u/∂x_a` at node `I` by central differences. The edges of the domain wrap around
+# periodically. Directions where the difference reaches a solid node are set to zero (the wall is offset by
+# half a lattice spacing, so the difference would not fit).
 function _velocity_gradient(u::Array{T}, flags::Array{UInt8,D}, I::CartesianIndex{D}) where {T,D}
     sz = size(flags)
     return ntuple(Val(D)) do a
@@ -465,32 +484,34 @@ function _velocity_gradient(u::Array{T}, flags::Array{UInt8,D}, I::CartesianInde
     end
 end
 
-# 平衡分布で埋めた `f` を、内部で持つ形(時刻0の衝突後の分布)に直す。
+# Turn `f`, filled with the equilibrium distribution, into the stored form (the post-collision
+# distribution at time 0).
 #
-# - 衝突は運動量を `F` だけ増やす。衝突後の運動量が `ρu + F/2` になるよう1次の項を足す。
-#   こうすると `velocity(sim)` が構築直後に与えた速度を返す(kernels.jl の `macroscopic!`)。
-# - `nonequilibrium` なら、Chapman-Enskog展開の1次の非平衡部分
-#   `f¹_q = -3 τ w_q ρ (c_q c_q - I/3) : ∇u` を衝突させたもの `(1 - ω) f¹_q` を足す。
-#   応力で書けば `(1 - ω) Π¹`、`Π¹ = -(τ ρ / 3) (∇u + ∇uᵀ)` の射影。
-# - 衝突演算子が3次以上の成分を持つなら(`RecursiveRegularized`)、それも足す(`initial_higher`)。
-#   一様な流れが衝突で変わらない分布になる。
+# - Collision increases the momentum by `F`. Add a first-order term so that the post-collision momentum is
+#   `ρu + F/2`. Then `velocity(sim)` returns the given velocity right after construction (`macroscopic!` in
+#   kernels.jl).
+# - With `nonequilibrium`, add the first-order non-equilibrium part of the Chapman-Enskog expansion
+#   `f¹_q = -3 τ w_q ρ (c_q c_q - I/3) : ∇u` after collision, `(1 - ω) f¹_q`.
+#   In terms of stress, the projection of `(1 - ω) Π¹` with `Π¹ = -(τ ρ / 3) (∇u + ∇uᵀ)`.
+# - If the collision operator has third- or higher-order components (`RecursiveRegularized`), add them as
+#   well (`initial_higher`), so that a uniform flow gives a distribution that collision does not change.
 function _to_postcollision!(f::Array{T}, u::Array{T}, flags::Array{UInt8,D},
                             lattice::AbstractLattice{D,Q}, op, F::Union{SVector{D,T},NodeForce{D,T}},
                             nonequilibrium::Bool) where {T,D,Q}
     c, w = velocities(lattice), weights(lattice, T)
     for I in CartesianIndices(flags)
         flags[I] == FLUID || continue
-        ## スポンジ層では節点ごとに緩和率が違う
+        ## In a sponge layer the relaxation rate differs from node to node
         opI = local_collision(op, I)
         ω = shear_relaxation(opI)
         ρI = node_density(f, I, Val(Q))
         g = nonequilibrium ? _velocity_gradient(u, flags, I) : ntuple(_ -> zero(SVector{D,T}), Val(D))
         divu = sum(ntuple(a -> g[a][a], Val(D)))
-        ## 衝突後の応力(行の組)。`g[a][b] = ∂u_b/∂x_a`
+        ## Post-collision stress (as a tuple of rows). `g[a][b] = ∂u_b/∂x_a`
         Πo = ntuple(a -> SVector{D,T}(ntuple(b -> -(1 - ω) / ω * ρI / 3 * (g[a][b] + g[b][a]), Val(D))),
                     Val(D))
         high = initial_higher(opI, lattice, ρI, Πo, node_velocity(u, I, T))
-        ## 多孔質の節点では、抵抗力も含めた力を使う(porosity.jl)
+        ## At porous-medium nodes, use the force including the drag (porosity.jl)
         FI = local_force(opI, node_force(F, I), ρI, node_velocity(u, I, T))
         for q in 1:Q
             cgc = sum(ntuple(a -> c[q][a] * sdot(c[q], g[a]), Val(D)))
@@ -500,14 +521,14 @@ function _to_postcollision!(f::Array{T}, u::Array{T}, flags::Array{UInt8,D},
     return f
 end
 
-# 関数バリア: ここから先は型が確定している。
+# Function barrier: from here on, the types are concrete.
 function _simulation(lattice::L, collision::C, streaming::S, forceh, backend::B,
                      fh::Array{T}, flagsh::Array{UInt8,D}, ρh::Array{T,D},
                      uh::Array{T}, qwh::Array{T}, moving_walls::Bool,
                      open_boundaries::Bool) where {D,Q,T,L<:AbstractLattice{D,Q},C,S,B}
     collision = _to_backend(backend, collision)
     flags = KA.allocate(backend, UInt8, size(flagsh))
-    ## ホストのメモリで走るバックエンド(CPU)では、分布の配列に余白を付けることがある
+    ## On backends that run in host memory (CPU), the distribution array may get padding
     pad = flags isa Array ? _storage_padding(lattice, size(flagsh), sizeof(T)) : ntuple(_ -> 0, Val(D))
     fh = _padded(_layout(streaming, fh, lattice), pad)
     f = KA.allocate(backend, T, size(fh))
@@ -521,7 +542,7 @@ function _simulation(lattice::L, collision::C, streaming::S, forceh, backend::B,
     copyto!(u, uh)
     qw = KA.allocate(backend, T, size(qwh))
     isempty(qwh) || copyto!(qw, qwh)
-    ## 速度の配列を読む演算子(WALE)に配列を持たせる。ふつうの演算子では何もしない(turbulence.jl)
+    ## Give the arrays to operators that read the velocity array (WALE). A no-op for other operators (turbulence.jl)
     collision = attach_fields(collision, flags, u)
     force, last_force = _force_to_backend(backend, forceh), _force_to_backend(backend, forceh)
     return Simulation{D,Q,T,L,typeof(collision),S,B,typeof(f),typeof(flags),typeof(ρ),typeof(force)}(
@@ -547,7 +568,7 @@ end
     return nothing
 end
 
-# 衝突演算子が持つ配列(スポンジ層の倍率)をバックエンドに送る
+# Send the arrays held by the collision operator (the factors of the sponge layer) to the backend
 _to_backend(backend, op::AbstractCollision) = op
 function _to_backend(backend, lv::LocalViscosity)
     scale = KA.allocate(backend, eltype(lv.scale), size(lv.scale))
@@ -570,11 +591,11 @@ end
 """
     step!(sim, n = 1)
 
-`n` ステップ進める。
+Advance `n` steps.
 """
 function step!(sim::Simulation, n::Integer = 1)
-    n >= 0 || throw(ArgumentError("ステップ数は0以上にしてください: $n"))
-    ## 壁の扱いは型で選ぶ。ここで分けておけば、その先は型が確定している。
+    n >= 0 || throw(ArgumentError("the number of steps must be non-negative: $n"))
+    ## The wall treatment is chosen by type. Branching here makes the types concrete from here on.
     if !isempty(sim.qw)
         _step!(sim, InterpolatedWalls(), Int(n))
     elseif sim.open_boundaries
@@ -590,24 +611,25 @@ end
 """
     set_wall_velocity!(sim, wall_velocity)
 
-固体節点の壁の速度を入れ直す。`wall_velocity` は構築時と同じく、添字を受けて長さ `D` の
-タプル(または静止を表す `nothing`)を返す関数。すべての固体節点について呼ばれる。
+Reset the wall velocity of the solid nodes. As at construction, `wall_velocity` is a function that takes
+the indices and returns a tuple of length `D` (or `nothing` for a stationary wall). It is called for every
+solid node.
 
-ステップの合間に呼べば、時間変化する壁(振動する板、加速する蓋など)を扱える。
-静止していた壁を動かすことも、その逆もできる。
+Called between steps, it handles time-dependent walls (an oscillating plate, an accelerating lid, and so
+on). Stationary walls can be set in motion, and moving walls can be stopped.
 
 ```julia
 for n in 1:1000
-    ## 時刻 n-1 から n へ進むステップなので、中間の時刻の速度を与える
+    ## This step goes from time n-1 to n, so give the velocity at the midpoint
     set_wall_velocity!(sim, (i, j) -> j == ny ? (U * sin(ω * (n - 0.5)), 0) : nothing)
     step!(sim)
 end
 ```
 
-制約:
-- 補間bounce-back(`shape`)の壁は動かせない。
-- 開境界に接する壁は静止していなければならない。
-- 速度の配列をホストで組んで転送するので、GPUでは呼ぶたびに転送が入る。
+Constraints:
+- Walls with interpolated bounce-back (`shape`) cannot be moved.
+- Walls touching an open boundary must be stationary.
+- The velocity array is built on the host and transferred, so on a GPU every call includes a transfer.
 """
 function set_wall_velocity!(sim::Simulation, wall_velocity)
     u, moving = _wall_velocity_field(sim, wall_velocity, CartesianIndices(size(sim)))
@@ -702,10 +724,11 @@ _filled_force(F::SVector{D,T}, sz::NTuple{D,Int}) where {D,T} =
 _host_copy(F::SVector) = F
 _host_copy(F::NodeForce{D,T}) where {D,T} = NodeForce{D,T}(Array(F.F))
 
-# 壁の速度を入れた速度の配列(ホスト)と、動く壁があるかを返す。書き込みはしない。
-# 開境界の配置は `owned` の節点だけ検査する(分割実行では halo を除く)。
+# Return the velocity array (on the host) with the wall velocities filled in, and whether there are moving
+# walls. Writes nothing. The open-boundary layout is checked only at the nodes in `owned` (the distributed
+# run excludes the halo).
 function _wall_velocity_field(sim::Simulation{D,Q,T}, wall_velocity, owned::CartesianIndices{D}) where {D,Q,T}
-    isempty(sim.qw) || throw(ArgumentError("補間bounce-back(shape)の壁は動かせません"))
+    isempty(sim.qw) || throw(ArgumentError("walls with interpolated bounce-back (shape) cannot be moved"))
     flags = Array(sim.flags)
     u = Array(sim.u)
     moving = false
@@ -713,38 +736,42 @@ function _wall_velocity_field(sim::Simulation{D,Q,T}, wall_velocity, owned::Cart
         flags[I] == SOLID || continue
         v = wall_velocity(Tuple(I)...)
         vI = v === nothing ? zero(SVector{D,T}) : SVector{D,T}(v)
-        all(isfinite, vI) || throw(ArgumentError("壁の速度が有限ではありません: 節点 $(Tuple(I))"))
+        all(isfinite, vI) || throw(ArgumentError("the wall velocity is not finite at node $(Tuple(I))"))
         for d in 1:D
             u[I, d] = vI[d]
         end
         moving |= !iszero(vI)
     end
-    ## 検査を通ってから書き込む(失敗したら元のまま)
+    ## Write only after the checks pass (on failure nothing changes)
     sim.open_boundaries && _check_open_neighbors(flags, u, sim.lattice, owned)
     return u, moving
 end
 
-# 分布の配列の余白。
+# Padding of the distribution array.
 #
-# カーネルは方向ごとに読む流れと書く流れ(二格子pullで合計 2Q 本)を同時に進める。分布の配列は
-# `f[節点..., q]` の並びなので、流れどうしのアドレスの差は「方向ごとの面」の大きさで決まる。
-# 面のバイト数がキャッシュの1ウェイの大きさの倍数に近いと、多くの流れが同じセットに入って
-# 追い出し合う。Apple M2 では、L1データキャッシュ(8ウェイ、1ウェイ16 KiB)の同じセットに
-# 9本以上入る寸法(1024²、128³ のほか 96³ や 1000×1024 も)で、速度が半分近くまで落ちる
-# (scripts/13_cpu_performance.jl)。
+# The kernel advances a read stream and a write stream per direction at the same time (2Q streams in total
+# for two-grid pull). The distribution array is laid out as `f[node..., q]`, so the address difference
+# between streams is set by the size of the "plane per direction". When the plane size in bytes is close to
+# a multiple of the size of one cache way, many streams fall into the same set and evict each other. On the
+# Apple M2, for dims that put 9 or more streams into the same set of the L1 data cache (8 ways, 16 KiB per
+# way) (1024² and 128³, but also 96³ and 1000×1024), the speed drops to nearly half
+# (scripts/13_cpu_performance.jl).
 #
-# そこで、配列の空間方向の寸法を計算領域より少し大きく取って、面の大きさをずらす。カーネルは
-# 節点の範囲を `flags` の大きさから決めるので、余白の要素は読まれも書かれもせず、計算の結果は
-# 1ビットも変わらない。余白は、重なりが小さければ付けない。流れの数え方は二格子pullのものだが、
-# Esoteric pull でも読み書きの流れは同じ面の間隔で並ぶので、同じ余白を使う(効果は測ってある)。
+# So the spatial dims of the array are taken slightly larger than the domain, to shift the plane size. The
+# kernel takes the node range from the size of `flags`, so the padding elements are never read or written
+# and the results do not change by a single bit. No padding is added when the overlap is small. The streams
+# are counted as for two-grid pull, but with Esoteric pull the read and write streams are spaced by the same
+# plane size, so the same padding is used (its effect has been measured).
 
-# 周期 `period` バイトで折り返したとき、幅 `width` バイトの窓に同時に入る流れの最大数。
+# Largest number of streams that fall into a window of `width` bytes at the same time, wrapping around with
+# a period of `period` bytes.
 _crowding(offsets, period, width) =
     maximum(a -> count(b -> mod(b - a, period) < width, offsets), offsets)
 
-# 空間方向の寸法が `psz`、要素が `s` バイトの配列での、流れの重なり。
-# 1つ目はL1キャッシュの同じセット(16 KiB 周期、64 B の行)に入る流れの数、2つ目はページ番号の
-# 下位が同じになる(1 MiB 周期、16 KiB のページ)流れの数。定数は Apple M2 のもの。
+# Overlap of streams for an array with spatial dims `psz` and elements of `s` bytes.
+# The first value is the number of streams in the same L1 cache set (16 KiB period, 64 B lines), the second
+# the number of streams with the same low bits of the page number (1 MiB period, 16 KiB pages). The
+# constants are those of the Apple M2.
 function _stream_crowding(lattice::AbstractLattice{D,Q}, psz::NTuple{D,Int}, s::Int) where {D,Q}
     c = velocities(lattice)
     stride = ntuple(d -> s * prod(psz[1:d-1]), Val(D))
@@ -753,9 +780,10 @@ function _stream_crowding(lattice::AbstractLattice{D,Q}, psz::NTuple{D,Int}, s::
     return _crowding(offsets, 16384, 64), _crowding(offsets, 1 << 20, 16384)
 end
 
-# 各方向の余白(0〜4)のうち、重なりが許容範囲(セットに4本、ページに8本まで)に収まる
-# いちばん小さいものを選ぶ。収まるものが無ければ、重なりがいちばん小さいものにする。
-# 面が1ウェイより小さい計算では流れが近いのは当たり前で、害もないので、余白を付けない。
+# Among paddings of 0–4 per direction, choose the smallest one whose overlap is acceptable (up to 4 streams
+# per set and 8 per page). If none is, take the one with the smallest overlap.
+# When the plane is smaller than one way, streams are naturally close and it does no harm, so no padding is
+# added.
 function _storage_padding(lattice::AbstractLattice{D}, sz::NTuple{D,Int}, s::Int) where {D}
     best, bestkey = ntuple(_ -> 0, Val(D)), nothing
     s * prod(sz) < 16384 && return best
@@ -770,7 +798,7 @@ function _storage_padding(lattice::AbstractLattice{D}, sz::NTuple{D,Int}, s::Int
     return best
 end
 
-# 分布の配列の空間方向に余白を付ける。余白の中身はゼロ(使われない)。
+# Pad the distribution array in the spatial directions. The padding holds zeros (never used).
 function _padded(fh::Array{T}, pad::NTuple{D,Int}) where {T,D}
     all(iszero, pad) && return fh
     sz = size(fh)
@@ -779,7 +807,8 @@ function _padded(fh::Array{T}, pad::NTuple{D,Int}) where {T,D}
     return A
 end
 
-# ホスト側で組んだ分布(節点ごとの衝突後の分布)を、streamingの方式が使う配置に直す。
+# Convert the distributions built on the host (post-collision, per node) to the layout used by the
+# streaming scheme.
 _layout(::TwoGrid, fh, lattice) = fh
 _layout(::EsotericPull, fh, lattice) = esoteric_layout(fh, lattice)
 _scratch_size(::TwoGrid, sz) = sz
@@ -790,7 +819,7 @@ function _step!(sim::Simulation{D,Q,T,L,C,EsotericPull}, walls, n::Int) where {D
     nd = size(sim.flags)
     for k in 0:n-1
         _before_kernel!(sim, sim.nsteps + k)
-        ## 偶奇は型で渡す。分岐して書くことで、どちらの呼び出しも型が確定する
+        ## The parity is passed as a type. With an explicit branch, both calls have concrete types
         if isodd(sim.nsteps + k)
             kernel!(sim.f, sim.flags, sim.ρ, sim.u, sim.lattice, sim.collision, sim.force, walls,
                     Val(true);
@@ -836,13 +865,14 @@ function _step!(sim::Simulation{D,Q,T,L,C,TwoGrid}, walls, n::Int) where {D,Q,T,
     return nothing
 end
 
-# カーネルが書いた巨視量の、衝突演算子ごとの補正。多孔度(porosity.jl)だけが使う。
+# Per-collision-operator correction of the macroscopic fields written by the kernel. Used only by the
+# porosity model (porosity.jl).
 correct_macroscopic!(sim, ::AbstractCollision) = nothing
 
 """
     macroscopic!(sim)
 
-流体節点の密度と速度を計算して `sim.ρ` と `sim.u` に書き込む。
+Compute the density and velocity of the fluid nodes and write them to `sim.ρ` and `sim.u`.
 """
 function macroscopic!(sim::Simulation{D,Q,T,L,C,TwoGrid}) where {D,Q,T,L,C}
     macroscopic_kernel!(sim.backend)(sim.ρ, sim.u, sim.f, sim.flags, sim.lattice, _macroscopic_force(sim);
@@ -868,21 +898,22 @@ end
 """
     density(sim)
 
-現在の密度場をホストの `Array` で返す。
+Return the current density field as a host `Array`.
 """
 density(sim::Simulation) = Array(macroscopic!(sim).ρ)
 
 """
     velocity(sim)
 
-現在の速度場をホストの `Array` で返す。形は `(格子寸法..., D)`。固体節点には壁の速度が入る。
+Return the current velocity field as a host `Array` of shape `(dims..., D)`. Solid nodes hold the wall
+velocity.
 """
 velocity(sim::Simulation) = Array(macroscopic!(sim).u)
 
 """
     issolid(sim)
 
-固体節点を示す `Bool` 配列をホストの `Array` で返す。
+Return a `Bool` array marking the solid nodes, as a host `Array`.
 """
 issolid(sim::Simulation) = Array(sim.flags) .== SOLID
 
@@ -935,46 +966,48 @@ _set_distribution!(::AbstractStreaming, sim, f) =
 """
     wall_force(sim, body)
 
-流体が物体に及ぼす力(格子単位、1ステップあたりの運動量)。`body` は物体の固体節点を選ぶ
-`Bool` の配列か、添字を受ける関数。
+Force exerted by the fluid on a body (lattice units, momentum per step). `body` selects the solid nodes of
+the body: a `Bool` array, or a function of the indices.
 
-momentum exchange法(Ladd, J. Fluid Mech. 271, 285 (1994))による。流体節点 `x` から物体へ
-向かうリンク `o` ごとに、壁へ向かう衝突後の分布と、壁から戻ってくる分布(逆向き `q`)の和が
-壁に渡る運動量になる:
+Uses the momentum exchange method (Ladd, J. Fluid Mech. 271, 285 (1994)). For each link `o` from a fluid
+node `x` towards the body, the momentum passed to the wall is the sum of the post-collision distribution
+heading to the wall and the distribution coming back from the wall (opposite direction `q`):
 
-    F = Σ c_o (f*_o(x) + f_q(x, 次のステップ))
+    F = Σ c_o (f*_o(x) + f_q(x, next step))
 
-戻ってくる分布は、ステップと同じ壁の扱い(halfway、または補間bounce-back)で求める。
-現在の状態から次の1ステップの間の力にあたる。分布は重みを引いた形のまま足す: 流体に囲まれた
-閉じた物体では重みの寄与は打ち消し合うので結果は変わらず、単精度での桁落ちが減る。
-閉じていない選び方(片側の壁だけ、他の固体に接する物体)では、基準の圧力(密度1)を
-差し引いた力になる。
+The returning distribution is computed with the same wall treatment as the step (halfway or interpolated
+bounce-back). The result is the force over the next step from the current state. The distributions are
+summed with the weights subtracted: for a closed body surrounded by fluid the contributions of the weights
+cancel, so the result is the same and the cancellation error in single precision is smaller. For a
+selection that is not closed (a wall on one side only, a body touching other solids), the force has the
+reference pressure (density 1) subtracted.
 
-開境界の節点から出るリンクは数えない(そこでは壁から戻る分布が使われない)。物体は開境界から
-離して選ぶ。
+Links leaving open-boundary nodes are not counted (the distribution coming back from the wall is not used
+there). Choose bodies away from the open boundaries.
 
-壁が静止していて、`streaming = TwoGrid()` の計算でだけ使える。分布をホストに写して計算する。
+Only available for simulations with stationary walls and `streaming = TwoGrid()`. The distributions are
+copied to the host for the computation.
 """
 function wall_force(sim::Simulation, body)
     sim.streaming isa TwoGrid ||
-        throw(ArgumentError("wall_force は streaming = TwoGrid() の計算でだけ使えます"))
-    sim.moving_walls && throw(ArgumentError("wall_force は壁が静止している計算でだけ使えます"))
+        throw(ArgumentError("wall_force is only available with streaming = TwoGrid()"))
+    sim.moving_walls && throw(ArgumentError("wall_force is only available when the walls are stationary"))
     f, flags, qw = Array(sim.f), Array(sim.flags), Array(sim.qw)
     if body isa AbstractArray
         size(body) == size(flags) ||
-            throw(ArgumentError("body の大きさ $(size(body)) が計算領域 $(size(flags)) と一致しません"))
+            throw(ArgumentError("the size of body $(size(body)) does not match the domain $(size(flags))"))
         body = Array(body)
     end
     return _wall_force(f, flags, qw, sim.lattice, body)
 end
 
-# `nodes` は和を取る流体節点の範囲(分割実行では halo を除いた内部)。
+# `nodes` is the range of fluid nodes to sum over (in the distributed run, the interior without the halo).
 function _wall_force(f::Array{T}, flags::Array{UInt8,D}, qw::Array{T},
                      lat::AbstractLattice{D,Q}, body,
                      nodes::CartesianIndices{D} = CartesianIndices(flags)) where {T,D,Q}
     c = velocities(lat)
     sz = size(flags)
-    ## 和は倍精度で取る
+    ## Sum in double precision
     F = zero(SVector{D,Float64})
     for I in nodes
         flags[I] == FLUID || continue

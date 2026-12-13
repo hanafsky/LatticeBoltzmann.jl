@@ -1,42 +1,48 @@
-# Brinkman 多孔度モデル(issue #49): 節点ごとの逆透過率 `α(x)` による抵抗力。
+# Brinkman porosity model (issue #49): a drag force from the per-node inverse permeability `α(x)`.
 #
-# 流体に、速度に比例する抵抗力 `F = G - α ρ u` を掛ける(`G` は一様な外力)。`α = 0` はただの流体、
-# `α` が大きい節点は流れを通しにくい多孔質で、固体の近似になる。トポロジー最適化では、設計変数から
-# `α` を作って、固体と流体の配置を連続な量で表す(Borrvall & Petersson, Int. J. Numer. Meth. Fluids
-# 41, 77 (2003))。
+# The fluid is subject to a drag force proportional to the velocity, `F = G - α ρ u` (`G` is the uniform force).
+# `α = 0` is plain fluid; a node with large `α` is a porous medium that hardly lets the flow through, and
+# approximates a solid. In topology optimization `α` is built from the design variables, so that the layout
+# of solid and fluid is described by a continuous quantity (Borrvall & Petersson, Int. J. Numer. Meth. Fluids
+# 41, 77 (2003)).
 #
-# Guo forcing の速度は `ρu = Σ c f + F/2` で、力が速度に依存するので陰的な式になるが、1次式なので
-# 閉じた形に解ける。入ってくる分布の運動量を `m = Σ c f` とすると
+# The Guo forcing velocity is `ρu = Σ c f + F/2`. The force depends on the velocity, so the equation is
+# implicit, but it is linear and can be solved in closed form. With the momentum of the incoming
+# distributions `m = Σ c f`,
 #
 #     ρu = (m + G/2) / (1 + α/2),      F = G - α ρ u
 #
-# 衝突は運動量を `F` だけ増やすので、衝突後の運動量は `m* = m + F`、つまり
+# The collision increases the momentum by `F`, so the post-collision momentum is `m* = m + F`, that is
 #
 #     m* - G/2 = (1 - α/2) ρu
 #
-# 1ステップで運動量(から `G/2` を引いたもの)が `(1 - α/2)/(1 + α/2)` 倍になる。`α = 2` で衝突後の
-# `m* - G/2` がゼロになり、これがいちばん強い抵抗。そこでは衝突後の分布から速度が求まらない
-# (`0/0`)。`α > 2` では衝突のたびに `m* - G/2` の符号が変わる。それで `0 ≤ α < 2` に限る。
-# `α` が 2 に近いと、衝突後の分布から速度を求める割り算 `1/(1 - α/2)` の条件が悪くなる。
+# In one step the momentum (minus `G/2`) is multiplied by `(1 - α/2)/(1 + α/2)`. At `α = 2` the post-collision
+# `m* - G/2` is zero; this is the strongest drag. There the velocity cannot be recovered from the
+# post-collision distributions (`0/0`). For `α > 2` the sign of `m* - G/2` flips at every collision. Hence
+# `0 ≤ α < 2`. When `α` is close to 2, the division `1/(1 - α/2)` that recovers the velocity from the
+# post-collision distributions becomes ill-conditioned.
 #
-# `α = 0` では包まない計算と同じ値になる(`s = 1` を掛け、`0 × v` を引くだけ)。ただし符号つきの
-# ゼロは別で、外力の成分が `-0.0` のとき `-0.0 - (-0.0) = +0.0` になる(値としては等しい)。
+# With `α = 0` the values are the same as without the wrapper (it only multiplies by `s = 1` and subtracts
+# `0 × v`). Signed zeros are the exception: a force component of `-0.0` becomes `-0.0 - (-0.0) = +0.0`
+# (equal as values).
 #
-# 順方向の経路は、スポンジ層(sponge.jl の `LocalViscosity`)と同じく衝突演算子を包む形にした。
-# カーネルは `collide(local_collision(op, I), hl, δρ, u, lattice, G)` を呼ぶので、`local_collision` が
-# 節点の `α` を持った `BrinkmanNode` を返し、その `collide` が速度と力を直してから中の演算子を呼ぶ。
-# カーネル(kernels.jl、esoteric.jl)は変えていない。多孔度を使わない計算では `local_collision` が
-# 演算子をそのまま返すので、生成されるコードも結果も変わらない。
+# On the forward path, the collision operator is wrapped, as for the sponge layer (`LocalViscosity` in
+# sponge.jl). The kernels call `collide(local_collision(op, I), hl, δρ, u, lattice, G)`, so `local_collision`
+# returns a `BrinkmanNode` holding the `α` of the node, and its `collide` corrects the velocity and the force
+# before calling the wrapped operator. The kernels (kernels.jl, esoteric.jl) are unchanged. In simulations
+# without porosity `local_collision` returns the operator as it is, so neither the generated code nor the
+# results change.
 #
-# 比べた別の形は、カーネルに節点ごとの力の配列を渡す形。力が速度に依存するので配列には `α` を
-# 入れることになり、すべてのカーネル(壁の扱い4種類 × streaming 2種類)の引数と中身を変える
-# 必要がある。包む形なら、壁の扱いにもstreamingの方式にもバックエンドにもよらずに動く。
+# The alternative considered was to pass a per-node force array to the kernels. Since the force depends on
+# the velocity, the array would have to hold `α`, and the arguments and bodies of all kernels (4 wall
+# treatments × 2 streaming schemes) would have to change. The wrapper works independently of the wall
+# treatment, the streaming scheme and the backend.
 
 """
     Brinkman(op, α)
 
-衝突演算子 `op` と、節点ごとの逆透過率 `α`(格子と同じ寸法の配列)の組。`Simulation` に `brinkman` を
-指定すると、`sim.collision` がこの型になる。抵抗力は `F = -α ρ u`。
+A collision operator `op` paired with the per-node inverse permeability `α` (an array with the same dims
+as the lattice). When `brinkman` is given to `Simulation`, `sim.collision` has this type. The drag force is `F = -α ρ u`.
 """
 struct Brinkman{C<:AbstractCollision,A} <: AbstractCollision
     op::C
@@ -46,15 +52,15 @@ end
 """
     BrinkmanNode(op, α)
 
-節点1つ分の [`Brinkman`](@ref): 衝突演算子 `op` と、その節点の逆透過率 `α`(数)。isbits で、
-`collide`、`node_collide`、`collision_vjp` にそのまま渡せる。
+[`Brinkman`](@ref) for a single node: the collision operator `op` and the inverse permeability `α` of that
+node (a number). It is isbits and can be passed as it is to `collide`, `node_collide` and `collision_vjp`.
 """
 struct BrinkmanNode{C<:AbstractCollision,T<:AbstractFloat} <: AbstractCollision
     op::C
     α::T
 end
 
-# カーネルに渡すとき、中の配列をデバイス側の表現に直す
+# When passed to a kernel, convert the array inside to its device-side representation
 Adapt.adapt_structure(to, b::Brinkman) = Brinkman(Adapt.adapt(to, b.op), Adapt.adapt(to, b.α))
 
 viscosity(b::Union{Brinkman,BrinkmanNode}) = viscosity(b.op)
@@ -71,10 +77,11 @@ has_sponge(b::Brinkman) = has_sponge(b.op)
 
 @inline local_collision(b::Brinkman, I) = BrinkmanNode(local_collision(b.op, I), @inbounds(b.α[I]))
 
-# 節点の速度と力を直してから、中の演算子で衝突させる。渡ってくる `u` は `(m + G/2)/ρ`(`moments`)
-# なので、`1/(1 + α/2)` を掛ければ抵抗力を含めた速度になる。開境界の節点では `u` は与えられた速度で、
-# そこでは `α = 0`(構築時に確かめる)なので何も変わらない。`α = 0` なら `s = 1`、`F = G` が丸め誤差
-# なしで成り立ち、結果は包まない演算子とビット単位で一致する。
+# Correct the velocity and force of the node, then collide with the wrapped operator. The incoming `u` is
+# `(m + G/2)/ρ` (`moments`), so multiplying by `1/(1 + α/2)` gives the velocity including the drag force. At
+# open-boundary nodes `u` is the prescribed velocity, and there `α = 0` (checked at construction), so nothing
+# changes. With `α = 0`, `s = 1` and `F = G` hold without rounding error, and the result matches the unwrapped
+# operator bit for bit.
 @inline function collide(b::BrinkmanNode{C,T}, fl::NTuple{Q,T}, δρ::T, u::SVector{D,T},
                          lat::AbstractLattice{D,Q}, F::SVector{D,T}) where {C,D,Q,T}
     s = 1 / (1 + b.α / 2)
@@ -94,21 +101,22 @@ end
 """
     local_force(op, F, ρ, u)
 
-節点の演算子 `op`(`local_collision(op, I)` の戻り値)、一様な外力 `F`、密度 `ρ`、速度 `u` から、
-その節点にかかる力を返す。多孔度が無ければ `F` そのもの。初期の分布を組むときに使う。
+Return the force acting on a node, from the node operator `op` (the return value of `local_collision(op, I)`),
+the uniform force `F`, the density `ρ` and the velocity `u`. Without porosity it is `F` itself. Used when
+building the initial distributions.
 """
 @inline local_force(::AbstractCollision, F, ρ, u) = F
 @inline local_force(b::BrinkmanNode, F, ρ, u) = F - (b.α * ρ) * u
 
-# 衝突後の分布から求めた `(m* - G/2)/ρ` を速度に直す倍率。
+# Factor that converts `(m* - G/2)/ρ`, obtained from the post-collision distributions, to the velocity.
 @inline brinkman_velocity_factor(α) = 1 / (1 - α / 2)
 
-# `brinkman`(関数・配列・数)から、節点ごとの逆透過率の配列を作る。固体節点では使わないので 0 にする。
+# Build the per-node inverse permeability array from `brinkman` (function, array or number). Solid nodes do not use it, so they get 0.
 function _brinkman_field(::Type{T}, brinkman, flags::Array{UInt8,D}) where {T,D}
     brinkman === nothing && return nothing
     sz = size(flags)
     brinkman isa AbstractArray && size(brinkman) != sz &&
-        throw(ArgumentError("brinkman の大きさ $(size(brinkman)) が dims $sz と一致しません"))
+        throw(ArgumentError("the size of brinkman $(size(brinkman)) does not match dims $sz"))
     α = zeros(T, sz)
     for I in CartesianIndices(sz)
         flags[I] == SOLID && continue
@@ -122,9 +130,9 @@ end
 
 function _check_inverse_permeability(a::Real, t::UInt8, I)
     isfinite(a) && 0 <= a < 2 || throw(ArgumentError(
-        "brinkman(逆透過率 α)は 0 ≤ α < 2 の範囲で指定してください: 節点 $(Tuple(I)) で $a"))
+        "brinkman (the inverse permeability α) must satisfy 0 ≤ α < 2: got $a at node $(Tuple(I))"))
     t == FLUID || t == SOLID || iszero(a) || throw(ArgumentError(
-        "開境界の節点 $(Tuple(I)) では brinkman(逆透過率 α)を 0 にしてください"))
+        "brinkman (the inverse permeability α) must be 0 at the open-boundary node $(Tuple(I))"))
     return nothing
 end
 
@@ -137,7 +145,7 @@ end
 """
     inverse_permeability(sim)
 
-節点ごとの逆透過率 `α` をホストの `Array` で返す。`brinkman` を指定していない計算ではゼロの配列。
+Return the per-node inverse permeability `α` as a host `Array`. An array of zeros for a simulation without `brinkman`.
 """
 inverse_permeability(sim::Simulation{D,Q,T}) where {D,Q,T} =
     sim.collision isa Brinkman ? Array(sim.collision.α) : zeros(T, size(sim.flags))
@@ -145,20 +153,21 @@ inverse_permeability(sim::Simulation{D,Q,T}) where {D,Q,T} =
 """
     set_inverse_permeability!(sim, α)
 
-節点ごとの逆透過率を入れ直す。`α` は構築時の `brinkman` と同じく、数、格子と同じ寸法の配列、
-添字を受ける関数のどれか。`Simulation` を `brinkman` つきで作ってあること(はじめは流体だけなら
-`brinkman = 0`)。分布は変えないので、最適化の反復で前の流れ場から計算を続けられる。
+Replace the per-node inverse permeability. As with `brinkman` at construction, `α` is a number, an array
+with the same dims as the lattice, or a function of the node indices. The `Simulation` must have been built
+with `brinkman` (`brinkman = 0` if it starts as fluid only). The distributions are not changed, so
+optimization iterations can continue the simulation from the previous flow field.
 """
 function set_inverse_permeability!(sim::Simulation{D,Q,T}, brinkman) where {D,Q,T}
     sim.collision isa Brinkman || throw(ArgumentError(
-        "set_inverse_permeability! は brinkman を指定して作った Simulation でだけ使えます"))
-    brinkman === nothing && throw(ArgumentError("逆透過率 α を指定してください"))
+        "set_inverse_permeability! is only available for a Simulation built with brinkman"))
+    brinkman === nothing && throw(ArgumentError("give the inverse permeability α"))
     copyto!(sim.collision.α, _brinkman_field(T, brinkman, Array(sim.flags)))
     return sim
 end
 
-# 多孔質の節点の速度の補正。`macroscopic!` のカーネルは `(m* - G/2)/ρ` を書くので、
-# `1/(1 - α/2)` を掛けて直す。流体節点だけ(開境界の節点では α = 0)。
+# Velocity correction at porous nodes. The `macroscopic!` kernel writes `(m* - G/2)/ρ`, so it is corrected by
+# multiplying by `1/(1 - α/2)`. Fluid nodes only (α = 0 at open-boundary nodes).
 @inline function brinkman_velocity!(u, flags, α, ::Val{D}, I) where {D}
     if @inbounds(flags[I]) == FLUID
         s = brinkman_velocity_factor(@inbounds(α[I]))

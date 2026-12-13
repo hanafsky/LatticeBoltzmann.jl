@@ -1,39 +1,39 @@
-# 随伴の checkpointing(issue #85)。
+# Checkpointing for the adjoint (issue #85).
 #
-# 非定常の随伴は、順方向の状態 f^0 … f^N を逆の順に使う。全部を保存するとメモリが
-# `(N + 1) × 分布の配列` になるので、一部の時刻の状態(チェックポイント)だけを持ち、残りは
-# チェックポイントから順方向を計算し直して作る。順方向は決定的(節点ごとの書き込みだけで、和を取らない)
-# なので、計算し直した状態は保存した状態とビット単位で一致する。
+# The unsteady adjoint uses the forward states f^0 … f^N in reverse order. Storing them all takes
+# `(N + 1) × the distribution array` of memory, so only the states at some times (checkpoints) are kept,
+# and the rest are rebuilt by recomputing forward from a checkpoint. The forward pass is deterministic
+# (per-node writes only, no reductions), so a recomputed state matches the stored one bit for bit.
 #
-# 保存と再生はこのファイルの `_reverse_sweep!` に閉じ込める。呼び出し側(adjoint.jl の
-# `_adjoint_gradient`)は
+# Storing and replaying are confined to `_reverse_sweep!` in this file. The caller (`_adjoint_gradient`
+# in adjoint.jl) passes three functions:
 #
-#     step!(dst, src)       # 順方向の1ステップ(dst ← Φ(src))
-#     onforward(n, f)       # 状態 f^n が初めてできたとき(n = 0, 1, …, N の順に1回ずつ)
-#     onreverse(n, f)       # 逆向きの処理(n = N, N-1, …, 0 の順に1回ずつ)
+#     step!(dst, src)       # one forward step (dst ← Φ(src))
+#     onforward(n, f)       # when state f^n is first produced (once each, in the order n = 0, 1, …, N)
+#     onreverse(n, f)       # the reverse processing (once each, in the order n = N, N-1, …, 0)
 #
-# の3つを渡す。`onreverse` に渡した配列は、呼び出しから戻ったあと書き換えられることがある。
+# An array passed to `onreverse` may be overwritten after the call returns.
 
 """
     BinomialCheckpoints(snapshots)
 
-[`adjoint_gradient`](@ref) の `checkpoints` に渡す、binomial checkpointing(Griewank の Revolve 型)の指定。
-同時に持つ状態(チェックポイント)を `snapshots` 個(初期状態を含む)に抑え、その条件で順方向の計算し直しが
-最も少なくなる順に進める。`snapshots ≥ 1`。
+Binomial checkpointing (Griewank's Revolve type), passed as `checkpoints` to [`adjoint_gradient`](@ref).
+It keeps at most `snapshots` states (checkpoints) at a time (including the initial state) and proceeds
+in the order that minimizes forward recomputation under that limit. `snapshots ≥ 1`.
 
-`nsteps` ステップの展開で、`β(s, t) = binomial(s + t, s) ≥ nsteps` となる最小の `t` を使うと、順方向の
-ステップ数は(最初の1回を含めて)およそ `t × nsteps` で済む(`s = snapshots`)。メモリは状態 `s` 個と作業用の
-数個で、展開の長さによらない。
+For an unroll of `nsteps` steps, with the smallest `t` such that `β(s, t) = binomial(s + t, s) ≥ nsteps`,
+the number of forward steps (including the first pass) is about `t × nsteps` (`s = snapshots`). The
+memory is `s` states plus a few work arrays, independent of the unroll length.
 """
 struct BinomialCheckpoints
     snapshots::Int
     function BinomialCheckpoints(s::Integer)
-        s >= 1 || throw(ArgumentError("BinomialCheckpoints のスナップショット数は1以上にしてください: $s"))
+        s >= 1 || throw(ArgumentError("the number of snapshots of BinomialCheckpoints must be at least 1: $s"))
         return new(Int(s))
     end
 end
 
-# 一様な checkpointing: `interval` ステップごとに保存する。`interval = 1` が全保存。
+# Uniform checkpointing: store every `interval` steps. `interval = 1` stores everything.
 struct UniformCheckpoints
     interval::Int
 end
@@ -41,40 +41,41 @@ end
 """
     checkpoint_schedule(checkpoints, nsteps)
 
-[`adjoint_gradient`](@ref) の `checkpoints` の値を、内部のスケジュールに直す。
+Convert the `checkpoints` value of [`adjoint_gradient`](@ref) into the internal schedule.
 
-- `:all`: 全ステップを保存する(`interval = 1`)
-- 正の整数 `k`: `k` ステップごとに保存し、逆向きには区間ごとに順方向を計算し直す
-- `:auto`: `k = round(√nsteps)`(メモリは状態およそ `2√nsteps` 個)
-- [`BinomialCheckpoints`](@ref)`(s)`: 状態を `s` 個までに抑える binomial checkpointing
+- `:all`: store every step (`interval = 1`)
+- a positive integer `k`: store every `k` steps and, in the reverse pass, recompute forward segment by segment
+- `:auto`: `k = round(√nsteps)` (memory of about `2√nsteps` states)
+- [`BinomialCheckpoints`](@ref)`(s)`: binomial checkpointing with at most `s` states
 """
 function checkpoint_schedule(c::Symbol, nsteps::Integer)
     c === :all && return UniformCheckpoints(1)
     c === :auto && return UniformCheckpoints(max(1, round(Int, sqrt(nsteps))))
-    throw(ArgumentError("checkpoints は :all、:auto、正の整数、BinomialCheckpoints(s) のどれかにしてください: :$c"))
+    throw(ArgumentError("checkpoints must be :all, :auto, a positive integer or BinomialCheckpoints(s): :$c"))
 end
 checkpoint_schedule(b::Bool, nsteps::Integer) = throw(ArgumentError(
-    "checkpoints は :all、:auto、正の整数、BinomialCheckpoints(s) のどれかにしてください: $b"))
+    "checkpoints must be :all, :auto, a positive integer or BinomialCheckpoints(s): $b"))
 function checkpoint_schedule(k::Integer, nsteps::Integer)
-    k >= 1 || throw(ArgumentError("checkpoints(保存の間隔)は1以上にしてください: $k"))
+    k >= 1 || throw(ArgumentError("checkpoints (the storage interval) must be at least 1: $k"))
     return UniformCheckpoints(Int(k))
 end
 checkpoint_schedule(b::BinomialCheckpoints, nsteps::Integer) = b
 checkpoint_schedule(c, nsteps::Integer) = throw(ArgumentError(
-    "checkpoints は :all、:auto、正の整数、BinomialCheckpoints(s) のどれかにしてください: $c"))
+    "checkpoints must be :all, :auto, a positive integer or BinomialCheckpoints(s): $c"))
 
-# 状態の配列の置き場。使い終わった配列は `pool` に戻して使い回す(GC に返すより、ピークのメモリが読める)。
-# 使い回す配列には `step!` の書き込み先だけを入れるので、固体節点はゼロのまま(順方向のカーネルは固体節点に
-# ゼロを書くか、書かない)。呼び出し側の初期状態 `f0` は `pool` に入れない。
+# Storage for the state arrays. Arrays no longer needed go back to `pool` and are reused (rather than
+# returned to the GC, which makes the peak memory predictable). Only `step!` destinations go into the
+# pool, so solid nodes stay zero (the forward kernel writes zero to solid nodes or does not write them).
+# The caller's initial state `f0` never goes into `pool`.
 mutable struct StateTape{A}
     const f0::A
     const pool::Vector{A}
-    ## このテープが確保した配列の数(使い回すので、これがピークのメモリ)
+    ## Number of arrays this tape allocated (they are reused, so this is the peak memory)
     allocated::Int
-    ## チェックポイントとして持っている状態の数(初期状態を含む)と、その最大
+    ## Number of states held as checkpoints (including the initial state), and its maximum
     held::Int
     peak_held::Int
-    ## `step!` を呼んだ回数(最初の順方向を含む)
+    ## Number of `step!` calls (including the first forward pass)
     steps::Int
 end
 StateTape(f0::A) where {A} = StateTape{A}(f0, A[], 0, 1, 1, 0)
@@ -102,22 +103,23 @@ end
 """
     _reverse_sweep!(schedule, f0, N, step!, onforward, onreverse) -> StateTape
 
-順方向に `N` ステップ進めて、状態を逆の順に `onreverse` へ渡す(ファイル冒頭の説明)。戻り値のテープに、
-確保した配列の数(`allocated`)、同時に持ったチェックポイントの数(`peak_held`、初期状態を含む)、
-`step!` を呼んだ回数(`steps`)が入る。
+Advance `N` steps forward and pass the states to `onreverse` in reverse order (see the comment at the
+top of the file). The returned tape holds the number of arrays allocated (`allocated`), the maximum
+number of checkpoints held at once (`peak_held`, including the initial state) and the number of `step!`
+calls (`steps`).
 """
 function _reverse_sweep!(sched::UniformCheckpoints, f0, N::Int, step!::S, onforward::O,
                          onreverse::R) where {S,O,R}
     tape = StateTape(f0)
     k = sched.interval
-    ## 順方向: 0, k, 2k, … (< N) の状態をチェックポイントとして持つ
+    ## Forward: keep the states 0, k, 2k, … (< N) as checkpoints
     checkpoints = [f0]
     onforward(0, f0)
     cur = f0
     for n in 1:N
         dst = _take!(tape)
         _step!(tape, step!, dst, cur)
-        ## 1つ前の状態がチェックポイントでなければ、使い回す
+        ## Reuse the previous state unless it is a checkpoint
         (n - 1) % k == 0 || _give!(tape, cur)
         cur = dst
         onforward(n, cur)
@@ -126,16 +128,16 @@ function _reverse_sweep!(sched::UniformCheckpoints, f0, N::Int, step!::S, onforw
             _hold!(tape)
         end
     end
-    ## 逆方向。f^N は順方向の終わりの状態をそのまま使う
+    ## Reverse. f^N is the final state of the forward pass, used as is
     onreverse(N, cur)
     N == 0 && return tape
-    ## f^N はチェックポイントにしない(区間の始めにならない)ので、すぐ戻す
+    ## f^N is not a checkpoint (it never starts a segment), so return it right away
     _give!(tape, cur)
     segment = typeof(f0)[]
     for i in length(checkpoints):-1:1
         s = (i - 1) * k
         e = min(s + k, N)
-        ## 区間 [s, e) の状態を、チェックポイント f^s から計算し直す
+        ## Recompute the states of segment [s, e) from checkpoint f^s
         push!(segment, checkpoints[i])
         for n in s+1:e-1
             push!(segment, _step!(tape, step!, _take!(tape), segment[end]))
@@ -153,21 +155,22 @@ function _reverse_sweep!(sched::UniformCheckpoints, f0, N::Int, step!::S, onforw
     return tape
 end
 
-# β(s, t) = binomial(s + t, s): スナップショット s 個(初期状態を含む)で、順方向をそれぞれ t 回まで
-# 計算し直してよいとき、逆向きに処理できるステップ数の上限(Griewank 1992)。
+# β(s, t) = binomial(s + t, s): the maximum number of steps that can be reversed with s snapshots
+# (including the initial state) when each forward step may be recomputed at most t times (Griewank 1992).
 _binomial_reach(s::Int, t::Int) = binomial(s + t, s)
 
 """
     binomial_split(l, s) -> m
 
-binomial checkpointing で、`l` ステップの区間をスナップショット `s` 個(区間の始めの状態を含む)で逆向きに
-処理するとき、次のチェックポイントを置く位置(区間の始めから `m` ステップ先)。`l ≥ 2`、`s ≥ 2`。
+In binomial checkpointing, where to place the next checkpoint (`m` steps after the start of the
+segment) when reversing a segment of `l` steps with `s` snapshots (including the state at the start of
+the segment). `l ≥ 2`, `s ≥ 2`.
 
-`β(s, t-1) < l ≤ β(s, t)` となる `t` について、後ろの区間を `β(s-1, t-1) ≤ l - m ≤ β(s-1, t)`、
-前の区間を `β(s, t-2) ≤ m ≤ β(s, t-1)` に収めると、順方向のステップ数
-`p(l, s) = min_m [m + p(l-m, s-1) + p(m, s)] = t l - β(s+1, t-1)` が最小になる(Griewank 1992 の
-記述による。記憶による、未照合。最小になることは動的計画法と比べるテストで確かめている)。その範囲で
-後ろの区間をできるだけ長くとる。
+With `t` such that `β(s, t-1) < l ≤ β(s, t)`, keeping the later segment within
+`β(s-1, t-1) ≤ l - m ≤ β(s-1, t)` and the earlier one within `β(s, t-2) ≤ m ≤ β(s, t-1)` minimizes the
+number of forward steps `p(l, s) = min_m [m + p(l-m, s-1) + p(m, s)] = t l - β(s+1, t-1)` (following
+Griewank 1992; quoted from memory, not checked against the paper. The minimality is checked by a test
+against dynamic programming). Within that range the later segment is taken as long as possible.
 """
 function binomial_split(l::Int, s::Int)
     t = 0
@@ -186,13 +189,13 @@ function _reverse_sweep!(sched::BinomialCheckpoints, f0, N::Int, step!::S, onfor
         onreverse(0, f0)
         return tape
     end
-    ## frontier: 初めて計算した状態の添字の最大(onforward を1回ずつ呼ぶため)
+    ## frontier: the largest index of a state computed so far (so that onforward is called once each)
     frontier = Ref(0)
     _binomial!(tape, frontier, f0, 0, N, N, min(sched.snapshots, N), step!, onforward, onreverse)
     return tape
 end
 
-# f^a から n ステップ進めた状態を、新しい(テープの)配列に作る。f^a は書き換えない。
+# Build the state n steps after f^a in a new (tape) array. f^a is not modified.
 function _advance!(tape::StateTape, frontier, fa, a::Int, n::Int, step!::S, onforward::O) where {S,O}
     cur = fa
     for j in 1:n
@@ -208,14 +211,14 @@ function _advance!(tape::StateTape, frontier, fa, a::Int, n::Int, step!::S, onfo
     return cur
 end
 
-# 区間 [a, b) を逆向きに処理する(n = b-1, …, a の順に onreverse)。f^a は持っているチェックポイントで、
-# s はそれを含めて使ってよいスナップショットの数。b = N の区間では、最初に f^N も処理する。
+# Reverse the segment [a, b) (onreverse in the order n = b-1, …, a). f^a is a checkpoint already held,
+# and s is the number of snapshots available including it. For the segment with b = N, f^N is processed first.
 function _binomial!(tape::StateTape, frontier, fa, a::Int, b::Int, N::Int, s::Int, step!::S, onforward::O,
                     onreverse::R) where {S,O,R}
     l = b - a
     if l <= s + 1
-        ## 区間の状態を全部持てる(f^{a+1} … f^{b-2} をチェックポイント、f^{b-1} を作業用に)。
-        ## binomial_split が m = 1 を選び続ける場合と同じステップ数で、再帰が深くならない
+        ## All states of the segment fit (f^{a+1} … f^{b-2} as checkpoints, f^{b-1} as work array).
+        ## Same number of steps as binomial_split choosing m = 1 every time, without deep recursion
         states = [fa]
         for n in a+1:b-1
             push!(states, _advance!(tape, frontier, states[end], n - 1, 1, step!, onforward))
@@ -234,7 +237,7 @@ function _binomial!(tape::StateTape, frontier, fa, a::Int, b::Int, N::Int, s::In
             end
         end
     elseif s == 1
-        ## スナップショットが始めの状態だけ: 毎回 f^a から進め直す
+        ## The only snapshot is the initial state: advance again from f^a every time
         for n in b-1:-1:a+1
             fn = _advance!(tape, frontier, fa, a, n - a, step!, onforward)
             if n == b - 1 && b == N

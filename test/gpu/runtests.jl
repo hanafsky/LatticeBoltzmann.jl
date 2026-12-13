@@ -43,6 +43,18 @@ end
 
 within_float32(gpu_error, cpu_error) = gpu_error <= max(FLOAT32_FACTOR * cpu_error, FLOAT32_FLOOR)
 
+# The same comparison for `TwoPhase` (not a `Simulation`). `make(backend, T)` builds the problem. Returns the
+# Float32 runs and their errors against CPU Float64: velocity and pressure relative to their maxima, φ absolute.
+function twophase_float64_reference(make; nsteps)
+    run(backend, T) = (tp = make(backend, T); step!(tp, nsteps); tp)
+    ref, cpu, gpu = run(CPU(), Float64), run(CPU(), Float32), run(GPU, Float32)
+    uref, pref, φref = velocity(ref), pressure(ref), scalar(ref)
+    uscale, pscale = maximum(abs, uref), maximum(abs, pref)
+    err(tp) = (u = maximum(abs, velocity(tp) .- uref) / uscale, p = maximum(abs, pressure(tp) .- pref) / pscale,
+               φ = maximum(abs, scalar(tp) .- φref))
+    return cpu, gpu, err(cpu), err(gpu)
+end
+
 function compare(cpu, gpu)
     uc, ug = velocity(cpu), velocity(gpu)
     ρc, ρg = density(cpu), density(gpu)
@@ -482,36 +494,53 @@ end
         @test shift < -0.05
     end
 
-    @testset "二相流 $(nameof(typeof(lat))) $collision 固体 = $walls" for
-        (lat, collision) in ((D2Q9(), :trt), (D2Q9(), :regularized), (D3Q19(), :trt), (D3Q27(), :bgk)),
+    ## Pressure coupling: the default :invariant (replaces the pressure part of arriving populations) and
+    ## the paper's :force (pressure-correction force; overwrites the node density in place)
+    @testset "二相流 $(nameof(typeof(lat))) $collision $pressure_coupling 固体 = $walls" for
+        (lat, collision, pressure_coupling) in ((D2Q9(), :trt, :invariant), (D2Q9(), :regularized, :invariant),
+                                                (D3Q19(), :trt, :invariant), (D3Q27(), :bgk, :invariant),
+                                                (D2Q9(), :regularized, :force)),
         walls in (false, true)
 
         ## 密度比 1000 の滴が、重力と初期速度のある流体の中を動く。固体のある場合は床と天井がある
         D = spacedim(lat)
         dims = ntuple(d -> d == D ? 34 : 28, D)
-        runs = map((CPU(), GPU)) do backend
-            tp = TwoPhase(lat, dims; density = (1000, 1), viscosity = (0.05, 0.1), surface_tension = 2.0f-3,
-                          width = 4, mobility = 0.02, T = Float32, backend, collision,
-                          gravity = ntuple(d -> d == D ? -2.0f-6 : 0, D),
-                          force = ntuple(d -> d == D ? 2.0f-6 : 0, D),
-                          velocity = ntuple(d -> d == 1 ? 0.02f0 : 0, D),
-                          solid = walls ? (I...) -> I[end] == 1 || I[end] == 34 : nothing,
-                          phase = (I...) -> interface_profile(7 - sqrt(sum(abs2, I .- 14.5f0)), 4))
-            φ0 = scalar(tp)
-            step!(tp, 300)
-            tp, φ0
-        end
-        (cpu, φ0), (gpu, _) = runs
+        make(backend, T) = TwoPhase(lat, dims; density = (1000, 1), viscosity = (0.05, 0.1), surface_tension = 2.0f-3,
+                                    width = 4, mobility = 0.02, T, backend, collision, pressure_coupling,
+                                    gravity = ntuple(d -> d == D ? -2.0f-6 : 0, D),
+                                    force = ntuple(d -> d == D ? 2.0f-6 : 0, D),
+                                    velocity = ntuple(d -> d == 1 ? 0.02f0 : 0, D),
+                                    solid = walls ? (I...) -> I[end] == 1 || I[end] == 34 : nothing,
+                                    phase = (I...) -> interface_profile(7 - sqrt(sum(abs2, I .- 14.5f0)), 4))
+        φ0 = scalar(make(CPU(), Float32))
+        ## Early steps, before roundoff grows: compare CPU and GPU Float32 directly (a race or a wrong read
+        ## time of neighbour densities or pressures shows up here). The pressure is not compared directly:
+        ## in Float32 the heavy-phase pressure already carries 0.05-0.5% roundoff after 20 steps (below)
+        early = map(backend -> (tp = make(backend, Float32); step!(tp, 20); tp), (CPU(), GPU))
+        uscale = maximum(abs, velocity(early[1]))
+        @test maximum(abs, velocity(early[1]) .- velocity(early[2])) < RTOL * uscale
+        @test maximum(abs, scalar(early[1]) .- scalar(early[2])) < RTOL
+        ## After 300 steps: errors against CPU Float64. The heavy-phase pressure is `ρ c_s² p*`, and the last
+        ## bit of `p*` is amplified by the density ratio 1000: the CPU Float32 pressure error is 4e-4 to 8e-3 of
+        ## the maximum pressure (velocity 1e-6 to 4e-6, φ 1e-6 to 3e-6; Metal measurements for these ten
+        ## cases, section 6 of scripts/27). The error is localized at the heavy side of the interface;
+        ## subtracting the mean (the gauge) changes it by less than 5%, so the raw pressure is compared.
+        ## GPU errors must be within `FLOAT32_FACTOR` times the CPU errors, with fixed caps.
+        cpu, gpu, ecpu, egpu = twophase_float64_reference(make; nsteps = 300)
         @test !(gpu.g isa Array)
         @test cpu.phase.walls === gpu.phase.walls === Val(walls)
         φc, φg = scalar(cpu), scalar(gpu)
-        uc, ug = velocity(cpu), velocity(gpu)
+        ug = velocity(gpu)
         @test φg isa Array{Float32,D} && ug isa Array{Float32,D + 1}
         @test all(isfinite, ug)
-        @test maximum(abs, φc .- φg) < PHASE_TOL
-        @test maximum(abs, uc .- ug) < 1.0f-5
-        pc, pg = pressure(cpu), pressure(gpu)
-        @test maximum(abs, pc .- pg) < 1.0f-3 * maximum(abs, pc)
+        @test ecpu.u < 5.0e-5 && ecpu.p < 2.0e-2 && ecpu.φ < 5.0e-5
+        @test within_float32(egpu.u, ecpu.u) && egpu.u < 5.0e-5
+        @test within_float32(egpu.φ, ecpu.φ) && egpu.φ < 5.0e-5
+        @test within_float32(egpu.p, ecpu.p) && egpu.p < 2.0e-2
+        ## κ is computed with `newton_inv`, which gives the same value on CPU and GPU (the GPU fast division
+        ## differed in the last bit and grew into a 0.5% pressure difference). On Metal the arithmetic matches
+        ## the CPU, so the results agree bitwise
+        BACKEND_NAME == "Metal" && @test pressure(cpu) == pressure(gpu) && φc == φg
         ## 滴は動いていて、総量は保存している
         @test maximum(abs, φg .- φ0) > 0.3
         @test abs(sum(Float64, φg) / sum(Float64, φ0) - 1) < 1e-5

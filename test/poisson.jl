@@ -138,6 +138,35 @@ plates(n) = (I...) -> I[end] == 1 || I[end] == n
         @test_throws ArgumentError PoissonSolver((16, 16); solid = ring)
         ## a fixed value on the ring anchors both parts
         @test PoissonSolver((16, 16); solid = ring, wall_value = 0.0).nfloating == 0
+
+        ## one floating pocket next to an anchored part: plates with fixed values, a zero-flux ring
+        ## around the pocket. Outside: the same as with the pocket filled; inside: zero mean, the
+        ## discrete equation with the pocket mean as background
+        n = 20
+        plates2(i, j) = j == 1 || j == n
+        ring2(i, j) = 4 <= max(abs(i - 10), abs(j - 10)) <= 5
+        inside(i, j) = max(abs(i - 10), abs(j - 10)) < 4
+        fv(i, j) = 1e-3 * (1 + sin(0.7i) * cos(0.4j))
+        f = [fv(i, j) for i in 1:n, j in 1:n]
+        ε = 2.0
+        s = PoissonSolver((n, n); T = Float64, ε, solid = (i, j) -> plates2(i, j) || ring2(i, j),
+                          wall_value = (i, j) -> plates2(i, j) ? 0.1 * j : nothing)
+        filled = PoissonSolver((n, n); T = Float64, ε,
+                               solid = (i, j) -> plates2(i, j) || ring2(i, j) || inside(i, j),
+                               wall_value = (i, j) -> plates2(i, j) ? 0.1 * j : nothing)
+        @test s.nfloating == count(I -> inside(Tuple(I)...), CartesianIndices((n, n)))
+        ψ, ψf = fill(5.0, n, n), zeros(n, n)
+        st = solve_poisson!(s, ψ, f; tol = 1e-14)
+        solve_poisson!(filled, ψf, f; tol = 1e-14)
+        pocket = [inside(i, j) for i in 1:n, j in 1:n]
+        outside = .!issolid(s) .& .!pocket
+        @test st.converged
+        @test st.background ≈ sum(f[pocket]) / count(pocket)
+        @test maximum(abs, ψ[outside] - ψf[outside]) < 1e-12
+        @test abs(sum(ψ[pocket])) < 1e-12
+        lap = [pocket[i, j] ? ε * sum(ψ[i, j] - ψ[i + a, j + b] for (a, b) in ((1, 0), (-1, 0), (0, 1), (0, -1))
+                                      if pocket[i + a, j + b]) : 0.0 for i in 1:n, j in 1:n]
+        @test maximum(abs, (lap - f .+ st.background)[pocket]) < 1e-12
     end
 
     @testset "warm start" begin

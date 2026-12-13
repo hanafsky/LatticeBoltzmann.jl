@@ -22,6 +22,7 @@ kernels run in two and three dimensions, on the CPU and on GPUs.
   velocity inlets, pressure outlets and sponge layers
 - Geometry from signed distance functions, STL files and CAD exports
 - Advection–diffusion of scalars, a conservative phase field and two-phase flow
+  (experimental)
 - Discrete adjoint gradients, topology optimization and shape optimization
 - Domain decomposition with MPI (package extension)
 - Output of forces and of ParaView `.vti` / `.pvd` files
@@ -29,6 +30,11 @@ kernels run in two and three dimensions, on the CPU and on GPUs.
 ## Where to go next
 
 - [Getting started](@ref) runs a first simulation.
+- The Tutorials go through complete cases:
+  [a geometry made with build123d](@ref "From build123d to a flow simulation"),
+  [the flow past a cylinder in a channel](@ref "Cylinder in a channel"),
+  [three-dimensional flow on a GPU](@ref "Three dimensions and GPUs"), and
+  [what to check when a complex geometry gives trouble](@ref "Complex geometries: troubleshooting").
 - The Manual explains each part of the package.
 - The [API reference](@ref) lists the docstrings that are not covered in the Manual,
   and [Internals](@ref) the docstrings of names that are not exported.

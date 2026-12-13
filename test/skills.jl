@@ -275,7 +275,7 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
         ## 誤りで出た別の ArgumentError で通らないようにする
         prohibited = Pair{String,Function}[
             "+ `force`" => function ()
-                @test_throws r"force は併用できません" flow(; open..., force = (1e-5, 0))
+                @test_throws r"cannot be combined with a body force" flow(; open..., force = (1e-5, 0))
             end,
             "per-node `force` (array or function) + open" => function ()
                 @test_throws r"per-node force" flow(; open..., force = zeros(16, 8, 2))
@@ -295,30 +295,30 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                 @test isfinite(adjoint_gradient(step!(sim), KineticEnergy(), 1).value)
             end,
             "開境界に接する壁が動く" => function ()
-                @test_throws r"動く壁" flow(; open..., wall_velocity = (i, j) -> (0.01, 0.0))
-                @test_throws r"動く壁" set_wall_velocity!(flow(; open...), (i, j) -> (0.01, 0.0))
+                @test_throws r"touches a moving wall" flow(; open..., wall_velocity = (i, j) -> (0.01, 0.0))
+                @test_throws r"touches a moving wall" set_wall_velocity!(flow(; open...), (i, j) -> (0.01, 0.0))
             end,
             "の両方" => function ()
-                @test_throws r"両方が指定" flow(; solid = wall, velocity_bc = inflow,
+                @test_throws r"both velocity_bc and density_bc" flow(; solid = wall, velocity_bc = inflow,
                                                 density_bc = (i, j) -> i == 1 ? 1.0 : nothing)
             end,
             "補間 bounce-back + 動く壁" => function ()
-                @test_throws r"動く壁は併用できません" flow(; shape = circle, solid = wall, wall_velocity = moving_wall)
-                @test_throws r"壁は動かせません" set_wall_velocity!(flow(; shape = circle), (i, j) -> (0.01, 0.0))
+                @test_throws r"cannot be combined with moving walls" flow(; shape = circle, solid = wall, wall_velocity = moving_wall)
+                @test_throws r"cannot be moved" set_wall_velocity!(flow(; shape = circle), (i, j) -> (0.01, 0.0))
                 ## interpolated = false なら halfway の壁で、制約はかからない
                 @test flow(; shape = circle, interpolated = false, solid = wall,
                            wall_velocity = moving_wall) isa Simulation
             end,
             "補間 bounce-back + `EsotericPull()`" => function ()
-                @test_throws r"TwoGrid\(\) でだけ" flow(; shape = circle, streaming = EsotericPull())
+                @test_throws r"interpolated bounce-back \(shape\) is only available with streaming = TwoGrid\(\)" flow(; shape = circle, streaming = EsotericPull())
                 @test flow(; shape = circle, interpolated = false, streaming = EsotericPull()) isa Simulation
             end,
             "`shape` なしで" => function ()
-                @test_throws r"shape が必要" flow(; interpolated = true)
-                @test_throws r"grid は shape と一緒" flow(; grid = Grid((16, 8)))
+                @test_throws r"requires shape" flow(; interpolated = true)
+                @test_throws r"grid must be given together with shape" flow(; grid = Grid((16, 8)))
             end,
             "2次元の格子で" => function ()
-                @test_throws r"3次元の格子でだけ" flow(; shape = TriangleMesh([tri]))
+                @test_throws r"only be used with a 3D lattice" flow(; shape = TriangleMesh([tri]))
             end,
             "+ `D3Q19()`" => function ()
                 for op in (CentralMoment(ν = 0.1), Cumulant(ν = 0.1))
@@ -336,8 +336,8 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
             end,
             "`wall_force` +" => function ()
                 body = (i, j) -> wall(i, j)
-                @test_throws r"TwoGrid\(\) の計算でだけ" wall_force(flow(; solid = wall, streaming = EsotericPull()), body)
-                @test_throws r"静止している計算でだけ" wall_force(flow(; solid = wall, wall_velocity = moving_wall), body)
+                @test_throws r"wall_force is only available with streaming = TwoGrid\(\)" wall_force(flow(; solid = wall, streaming = EsotericPull()), body)
+                @test_throws r"walls are stationary" wall_force(flow(; solid = wall, wall_velocity = moving_wall), body)
             end,
             "随伴 + `EsotericPull`" => function ()
                 obj = KineticEnergy()

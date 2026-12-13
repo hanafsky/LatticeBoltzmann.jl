@@ -1,8 +1,8 @@
 """
     LatticeBoltzmann
 
-格子ボルツマン法のソルバー。同じカーネルが2次元・3次元、CPU・GPUで動く。
-全面書き直し中で、旧実装はタグ `v0.1.0` にある。
+A lattice Boltzmann solver. The same kernels run in 2D and 3D, on CPUs and GPUs.
+The package is being rewritten from scratch; the old implementation is at tag `v0.1.0`.
 """
 module LatticeBoltzmann
 

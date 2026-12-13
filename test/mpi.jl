@@ -120,7 +120,7 @@ include(joinpath(@__DIR__, "mpi", "cases.jl"))
         open = only(filter(c -> c.name == "開境界と障害物", open_cases(D2Q9())))
         dsim = DistributedSimulation(D2Q9(), dims; comm = LocalExchange(), halo = :all,
                                      collision = TRT(ν = 0.05), open.kw...)
-        @test_throws r"動く壁" set_wall_velocity!(dsim, (i, j) -> j == 10 ? (0.01, 0.0) : nothing)
+        @test_throws r"touches a moving wall" set_wall_velocity!(dsim, (i, j) -> j == 10 ? (0.01, 0.0) : nothing)
         @test !dsim.sim.moving_walls
         ## 開境界から離れた障害物だけなら動かせる
         set_wall_velocity!(dsim, (i, j) -> j in 2:9 ? (0.0, 0.01) : nothing)
@@ -134,9 +134,9 @@ include(joinpath(@__DIR__, "mpi", "cases.jl"))
         ## 開境界の配置の誤り(内部の節点の法線が決まらない)は単一領域と同じく例外。halo では
         ## 例外にしないので、全体の端に接する開境界の節点(halo = :all では halo にも現れる)も通る
         wall = (i, j) -> j == 1 || j == 8
-        @test_throws r"法線が決まりません" DistributedSimulation(D2Q9(), dims; comm = ex, halo = :all,
+        @test_throws r"cannot determine the normal" DistributedSimulation(D2Q9(), dims; comm = ex, halo = :all,
             collision = TRT(ν = 0.1), solid = wall, velocity_bc = (i, j) -> i == 3 && !wall(i, j) ? (0.01, 0.0) : nothing)
-        @test_throws r"force は併用できません" DistributedSimulation(D2Q9(), dims; comm = ex, halo = :all,
+        @test_throws r"cannot be combined with a body force" DistributedSimulation(D2Q9(), dims; comm = ex, halo = :all,
             collision = TRT(ν = 0.1), solid = (i, j) -> wall(i, j) || i == 8, force = (1e-5, 0),
             density_bc = (i, j) -> i == 1 && !wall(i, j) ? 1.0 : nothing)
         ## メッシュの形状と、全体と寸法の違う grid・brinkman
@@ -148,7 +148,7 @@ include(joinpath(@__DIR__, "mpi", "cases.jl"))
                                                          shape = Sphere((4.0, 4.0), 1.5), grid = Grid((10, 8)))
         @test_throws r"brinkman の大きさ" DistributedSimulation(D2Q9(), dims; comm = ex, collision = TRT(ν = 0.1),
                                                               brinkman = zeros(4, 4))
-        @test_throws r"shape と一緒" DistributedSimulation(D2Q9(), dims; comm = ex, collision = TRT(ν = 0.1),
+        @test_throws r"together with shape" DistributedSimulation(D2Q9(), dims; comm = ex, collision = TRT(ν = 0.1),
                                                            grid = Grid(dims))
         @test_throws ArgumentError DistributedSimulation(D2Q9(), dims; comm = ex, collision = BGK(ν = 0.1),
                                                          procs = (2, 1))

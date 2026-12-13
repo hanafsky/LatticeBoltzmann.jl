@@ -1,18 +1,19 @@
-# streamingと、KernelAbstractionsの薄い殻。
+# Streaming, and thin KernelAbstractions wrappers.
 #
-# 配列の形: 分布 `f` は (格子寸法..., Q)、速度 `u` は (格子寸法..., D)。
-# `f` に入っているのは衝突後の分布で、次のステップの冒頭でpullして使う。
+# Array shapes: distributions `f` are (dims..., Q), velocity `u` is (dims..., D).
+# `f` holds the post-collision distributions, pulled at the start of the next step.
 
 const FLUID = 0x00
 const SOLID = 0x01
-# 開境界の節点。下位2ビットが種別で、その上に内向きの法線(流体側を向く格子速度の番号)を持つ。
-const VELOCITY_BC = 0x02   # 速度を与える。値は `u` に入っている
-const DENSITY_BC = 0x03    # 密度(圧力)を与える。値は `ρ` に入っている
+# Open-boundary nodes. The low 2 bits are the kind; above them is the inward normal (the index of the
+# lattice velocity pointing to the fluid side).
+const VELOCITY_BC = 0x02   # velocity given. The value is stored in `u`
+const DENSITY_BC = 0x03    # density (pressure) given. The value is stored in `ρ`
 @inline node_kind(t::UInt8) = t & 0x03
 @inline node_normal(t::UInt8) = Int(t >> 2)
 @inline open_flag(kind::UInt8, normal::Integer) = kind | (UInt8(normal) << 2)
 
-# 上流の節点。領域の端は周期的につなぐ(周期でない境界は固体節点で作る)。
+# Upstream node. The edges of the domain are periodic (non-periodic boundaries are made with solid nodes).
 @inline function upstream(I::CartesianIndex{D}, c::SVector{D,Int}, sz::NTuple{D,Int}) where {D}
     return CartesianIndex(ntuple(Val(D)) do d
         @inline
@@ -55,26 +56,28 @@ loop can still be vectorized on the CPU.
 @inline node_force(F::SVector, I) = F
 @inline node_force(F::NodeForce{D,T}, I) where {D,T} = node_velocity(F.F, I, T)
 
-# 壁の扱い。カーネルの形を型で選ぶ。
+# Wall treatment. The kernel variant is chosen by type.
 #
-# CPUバックエンド(PoCL)は節点のループ(work-itemのループ)をまたいでベクトル化する。
-# それが効くのは、節点更新に条件付きの読み書きも内側のループも無いときだけで、
-# 効くかどうかでFloat32では2倍以上の差がつく(benchmark/mlups.jl)。
-# 動く壁の補正は固体節点の `u` を方向ごとに読むので分岐なしでは割に合わない。そこで
-# 壁がすべて静止している計算(大半の計算)には、分岐のない専用の形を使う。
+# The CPU backend (PoCL) vectorizes across the node loop (the loop over work-items). This only works when
+# the node update has no conditional reads or writes and no inner loop, and whether it works makes a
+# difference of at least 2x in Float32 (benchmark/mlups.jl).
+# The moving-wall correction reads `u` of the solid nodes per direction, which does not pay off without
+# branches. So simulations whose walls are all stationary (most simulations) use a dedicated branch-free
+# variant.
 struct StaticWalls end
 struct MovingWalls end
-# 開境界(速度・密度を与える節点)がある計算。動く壁も扱う一般形。
+# Simulations with open boundaries (nodes with a given velocity or density). The general variant, which
+# also handles moving walls.
 struct OpenBoundaries end
-# 壁までの距離を使う補間bounce-back。壁は静止。開境界も扱う。
+# Interpolated bounce-back using the wall distances. Walls are stationary. Also handles open boundaries.
 struct InterpolatedWalls end
 
 """
     pull(f, flags, lattice, I)
 
-節点 `I` に入ってくる分布を上流から集める。上流が固体なら自分の逆方向の分布を
-使う(halfway bounce-back)。壁はすべて静止しているとみなす。
-読み込みはすべて無条件で、選択は `ifelse` で行う(分岐を作らない)。
+Gather the distributions entering node `I` from upstream. If the upstream node is solid, use the node's own
+distribution in the opposite direction (halfway bounce-back). All walls are taken as stationary.
+All reads are unconditional and the selection uses `ifelse` (no branches).
 """
 @inline function pull(f, flags, lat::AbstractLattice{D,Q}, I::CartesianIndex{D}) where {D,Q}
     c = velocities(lat)
@@ -89,28 +92,33 @@ end
 """
     wall_correction(fl, f, flags, u, lattice, I)
 
-動く壁の運動量の補正。`fl` は壁を静止とみなして集めた分布(halfway bounce-back済み)で、
-上流が固体の方向に `6 w_q ρ_w (c_q · u_w)` を加える。壁の速度は固体節点の `u` に入っている。
+Momentum correction for moving walls. `fl` holds the distributions gathered as if the walls were stationary
+(halfway bounce-back already applied); `6 w_q ρ_w (c_q · u_w)` is added in the directions whose upstream
+node is solid. The wall velocity is stored in `u` at the solid nodes.
 
-壁の密度 `ρ_w` には基準の密度 1(重みを引いた形の基準と同じ)を使い、節点の密度は使わない
-(issue #83、scripts/25_cavity_instability.jl)。節点の密度(この節点に入ってくる分布の和)を
-使うと、補正に密度の偏差に比例する項 `6 w_q δρ (c_q · u_w)` が加わり、
+The wall density `ρ_w` is the reference density 1 (the same reference as for the stored form with the
+weights subtracted), not the density of the node (issue #83, scripts/25_cavity_instability.jl). Using the
+density of the node (the sum of the distributions entering it) adds a term proportional to the density
+deviation, `6 w_q δρ (c_q · u_w)`, to the correction, and
 
-- lid-driven cavity で、1ステップごとに符号が変わり、x 方向にも1節点ごとに符号が変わる縞状のモード(固有値が -1 に近い)が
-  これに押されて成長し、数万〜数十万ステップで発散した。
-- 隣りあう壁の節点の斜めのリンクの補正が全体で打ち消し合わなくなり、壁の速度が場所によって
-  違うと(cavity の隅を止める、滑らかな速度分布)質量が増減した。
+- in the lid-driven cavity, a striped mode that alternates in sign every step and from node to node in x
+  (eigenvalue close to -1) was driven by it and grew, diverging after tens of thousands to hundreds of
+  thousands of steps.
+- the corrections on diagonal links of neighbouring wall nodes no longer cancelled overall, and when the
+  wall velocity varied in space (stopping the corners of the cavity, a smooth velocity profile) the mass
+  increased or decreased.
 
-基準の密度を使えば、補正の和は壁の速度だけで決まる。平らな壁が一様な速度で接線方向に動くなら
-節点ごとに和がゼロになる。速度が場所によって違うと節点ごとにはゼロにならないが、壁に沿って足すと
-隣どうしで打ち消し合い、動く区間の両端の項だけが残る(両端で壁の速度がそろっていればゼロ)。
-節点の密度を使う場合との差は O(δρ u_w) で、圧縮性の誤差と同じ程度。初期密度を 1 から大きく
-離すと(例えば `density = 2`)、密度 ρ0 の流体には速度 `u_w/ρ0` の壁として働く。
+With the reference density, the sum of the corrections depends only on the wall velocity. For a flat wall
+moving tangentially at a uniform velocity, the sum is zero at each node. When the velocity varies in space it
+is not zero at each node, but summed along the wall the neighbours cancel and only the terms at the two ends
+of the moving section remain (zero if the wall velocity is the same at both ends). The difference from using
+the density of the node is O(δρ u_w), the same order as the compressibility error. With an initial density
+far from 1 (e.g. `density = 2`), the wall acts on a fluid of density ρ0 as a wall moving at `u_w/ρ0`.
 """
 @inline function wall_correction(fl::NTuple{Q,T}, flags, u::AbstractArray{T},
                                  lat::AbstractLattice{D,Q}, I::CartesianIndex{D}) where {T,D,Q}
-    # `T` は型パラメータから取る。`T = eltype(f)` をクロージャに取り込むと、Julia 1.10 では
-    # 具体型として伝わらず、カーネルがコンパイルできなくなる。
+    # `T` comes from the type parameter. Capturing `T = eltype(f)` in a closure does not propagate as a
+    # concrete type on Julia 1.10, and the kernel fails to compile.
     c = velocities(lat)
     w = weights(lat, T)
     sz = size(flags)
@@ -129,7 +137,7 @@ end
 """
     pull(f, flags, u, lattice, I)
 
-節点 `I` に入ってくる分布を上流から集める。壁が動いている場合の形。
+Gather the distributions entering node `I` from upstream. The variant for moving walls.
 """
 @inline pull(f, flags, u, lat, I) = wall_correction(pull(f, flags, lat, I), flags, u, lat, I)
 
@@ -137,8 +145,8 @@ end
 @inline pull(::MovingWalls, f, flags, u, lat, I) = pull(f, flags, u, lat, I)
 @inline pull(::OpenBoundaries, f, flags, u, lat, I) = pull(f, flags, u, lat, I)
 
-# 書き込みは `for q in 1:Q` で回さず展開する。ループのままだとQ=19では展開されずに残り、
-# タプルがスタックに置かれ、節点のループがベクトル化されなくなる。
+# The writes are unrolled instead of a `for q in 1:Q` loop. As a loop, Q=19 is not unrolled, the tuple is
+# put on the stack, and the node loop is no longer vectorized.
 @inline function store!(f, I, fl::NTuple{Q}) where {Q}
     ntuple(@inline(q -> (@inbounds f[I, q] = fl[q]; nothing)), Val(Q))
     return nothing
@@ -152,17 +160,18 @@ end
 """
     pull_interpolated(f, flags, qw, lattice, I)
 
-節点 `I` に入ってくる分布を集める。上流が固体の方向は、壁までの距離を使う線形の補間bounce-back
-(Bouzidi, Firdaouss & Lallemand, Phys. Fluids 13, 3452 (2001))で与える。
+Gather the distributions entering node `I`. Directions whose upstream node is solid use linear interpolated
+bounce-back with the wall distance (Bouzidi, Firdaouss & Lallemand, Phys. Fluids 13, 3452 (2001)).
 
-入ってくる方向を `q`、その逆(壁へ向かう方向)を `o` とし、`I` から壁までの距離を1リンクの
-長さで割ったものを `d = qw[I, q]` とする(0 < d ≤ 1)。衝突後の分布 `f` から
+Let `q` be the incoming direction, `o` its opposite (towards the wall), and `d = qw[I, q]` the distance
+from `I` to the wall divided by the link length (0 < d ≤ 1). From the post-collision distributions `f`:
 
-- `d < 1/2`: `2d f[I, o] + (1 - 2d) f[I + c_q, o]`(壁から遠い側の隣を使う)
+- `d < 1/2`: `2d f[I, o] + (1 - 2d) f[I + c_q, o]` (uses the neighbour on the side away from the wall)
 - `d ≥ 1/2`: `(f[I, o] + (2d - 1) f[I, q]) / 2d`
 
-`d = 1/2` ではどちらもhalfway bounce-backに一致する。`d < 1/2` で遠い側の隣が固体なら
-halfway bounce-backにする。重みの和が1なので、重みを引いた分布のままで成り立つ。
+At `d = 1/2` both reduce to halfway bounce-back. If `d < 1/2` and the neighbour on the far side is solid,
+halfway bounce-back is used. The weights sum to 1, so this holds for the distributions with the weights
+subtracted as well.
 """
 @inline function pull_interpolated(f::AbstractArray{T}, flags, qw, lat::AbstractLattice{D,Q},
                                    I::CartesianIndex{D}) where {T,D,Q}
@@ -189,21 +198,23 @@ end
 """
     open_boundary(fl, t, ub, δρb, lattice)
 
-開境界の節点で、入ってくる分布 `fl` を作り直し、密度の偏差と速度と合わせて返す。
-`t` は節点のフラグ、`ub` と `δρb` は与えられた速度と密度の偏差(種別に応じて片方だけ使う)。
+At an open-boundary node, rebuild the incoming distributions `fl` and return them together with the density
+deviation and the velocity. `t` is the node flag; `ub` and `δρb` are the given velocity and density deviation
+(only one of them is used, depending on the kind).
 
-内向きの法線を `n` とすると、`c·n > 0` の方向の分布は領域の外から来るはずのもので、
-集めた値には意味がない。残りの分布から次のように閉じる(regularized境界条件、
-Latt & Chopard, Phys. Rev. E 77, 056703 (2008))。
+With `n` the inward normal, the distributions in directions with `c·n > 0` should come from outside the
+domain, and the gathered values are meaningless. The node is closed from the remaining distributions as
+follows (regularized boundary condition, Latt & Chopard, Phys. Rev. E 77, 056703 (2008)).
 
-1. 質量の関係 `ρ (1 - u·n) = Σ_{c·n=0} f + 2 Σ_{c·n<0} f` から、速度境界なら密度を、
-   密度境界なら法線方向の速度を求める(密度境界では接線方向の速度をゼロとする)。
-2. 外から来る方向の非平衡部分を、逆向きの方向の非平衡部分で置き換えて(bounce-back)、
-   非平衡の応力 `Π = Σ c c f^neq` を求める。
-3. 全方向の分布を `f^eq + (9/2) w (c c - I/3) : Π` で作り直す。
+1. From the mass relation `ρ (1 - u·n) = Σ_{c·n=0} f + 2 Σ_{c·n<0} f`, find the density for a velocity
+   boundary, or the normal velocity for a density boundary (the tangential velocity is set to zero on a
+   density boundary).
+2. Replace the non-equilibrium part of the directions coming from outside by that of the opposite directions
+   (bounce-back), and compute the non-equilibrium stress `Π = Σ c c f^neq`.
+3. Rebuild the distributions in all directions as `f^eq + (9/2) w (c c - I/3) : Π`.
 
-節点の中だけで閉じていて、次元にも格子にもstreamingの方式にもよらない。
-外力 `F` は考慮していない。
+Everything is local to the node and independent of the dimension, the lattice and the streaming scheme.
+The body force `F` is not included.
 """
 @inline function open_boundary(fl::NTuple{Q,T}, t::UInt8, ub::SVector{D,T}, δρb::T,
                                lat::AbstractLattice{D,Q}) where {D,Q,T}
@@ -213,21 +224,22 @@ Latt & Chopard, Phys. Rev. E 77, 056703 (2008))。
     S = tuplesum(ntuple(@inline(q -> ifelse(cn[q] == 0, fl[q], ifelse(cn[q] < 0, 2 * fl[q], zero(T)))), Val(Q)))
     isvelocity = node_kind(t) == VELOCITY_BC
     δρ = isvelocity ? (S + sdot(n, ub)) / (1 - sdot(n, ub)) : δρb
-    ## 1 に近い数どうしの引き算を避けた形(単精度での桁落ちを防ぐ)
+    ## Written to avoid subtracting numbers close to 1 (prevents cancellation error in single precision)
     v = isvelocity ? ub : (δρb - S) / (1 + δρb) * n
     feq = equilibrium(δρ, v, lat)
     fneq = ntuple(@inline(q -> ifelse(cn[q] > 0, fl[opposite(q)] - feq[opposite(q)], fl[q] - feq[q])), Val(Q))
-    ## 応力の各行 Π[a, :]
+    ## Rows of the stress Π[a, :]
     Π = ntuple(@inline(a -> tuplesum(ntuple(@inline(q -> (fneq[q] * c[q][a]) * SVector{D,T}(c[q])), Val(Q)))), Val(D))
     freg = ntuple(@inline(q -> feq[q] + stress_projection(Π, lat, q)), Val(Q))
     return freg, δρ, v
 end
 
-# 各格子速度の、法線(格子速度 `k` 番)方向の成分。格子速度の組を引数の型で受けるのは、
-# 格子を抽象型のまま解析する静的解析(JET)が、別々の格子の速度どうしの内積を疑わないようにするため。
+# Component of each lattice velocity along the normal (lattice velocity number `k`). The set of lattice
+# velocities is taken through the argument type so that static analysis (JET), which analyses the lattice
+# as an abstract type, does not suspect dot products between velocities of different lattices.
 @inline normal_components(c::Tuple, k::Int) = map(@inline(cq -> sdot(cq, @inbounds(c[k]))), c)
 
-# 節点の種別に応じて、衝突に渡す分布と巨視量を決める。
+# Decide the distributions and macroscopic fields passed to the collision, according to the node kind.
 @inline function node_state(fl::NTuple{Q,T}, t::UInt8, ρ, u::AbstractArray{T}, lat::AbstractLattice{D,Q}, F,
                             I::CartesianIndex{D}) where {D,Q,T}
     if t == FLUID
@@ -241,11 +253,11 @@ end
 """
     stream_collide!(fnew, f, flags, ρ, u, lattice, op, F, walls, I)
 
-節点 `I` の1ステップ(pullと衝突)。カーネルの中身で、バックエンドを知らない。
+One step (pull and collision) at node `I`. The body of the kernel, unaware of the backend.
 
-`StaticWalls` では全節点で無条件に計算して書き込む。固体節点には初期化と同じ値
-(重みを引いた形ではゼロ)を書くので、固体節点の中身は書き込まない場合と変わらない。固体節点の分布は
-どこからも読まれない。
+With `StaticWalls`, every node is computed and written unconditionally. Solid nodes get the same value as
+at initialization (zero in the form with the weights subtracted), so their contents are the same as if
+nothing were written. The distributions at solid nodes are never read.
 """
 @inline function stream_collide!(fnew, f, flags, ρ, u, lat::AbstractLattice{D,Q}, op, F,
                                  ::StaticWalls, I::CartesianIndex{D}) where {D,Q}
@@ -280,7 +292,7 @@ end
     return nothing
 end
 
-# 補間bounce-backの1ステップ。固体でない節点だけを更新する。
+# One step with interpolated bounce-back. Only non-solid nodes are updated.
 @inline function stream_collide_interpolated!(fnew, f, flags, ρ, u, qw, lat::AbstractLattice{D,Q},
                                               op, F, I::CartesianIndex{D}) where {D,Q}
     t = @inbounds flags[I]
@@ -292,12 +304,14 @@ end
     return nothing
 end
 
-# 流体節点の密度と速度を書き出す。固体節点の `u`(壁の速度)には触れない。開境界の節点では、
-# 与えられた値(速度境界の `u`、密度境界の `ρ`)を上書きしない。
+# Write out the density and velocity of the fluid nodes. `u` at solid nodes (the wall velocity) is left
+# untouched. At open-boundary nodes the given values (`u` of a velocity boundary, `ρ` of a density boundary)
+# are not overwritten.
 #
-# `f` が持つのは衝突後の分布。衝突は質量を変えず、運動量を `F` だけ増やす。Guo forcingの速度は
-# 衝突前の運動量に `F/2` を足したものなので、衝突後の運動量から `F/2` を引けば同じ値になる。
-# したがって隣を読まずにその節点だけで、同じ時刻の密度と速度が求まる。
+# `f` holds the post-collision distributions. Collision keeps the mass and increases the momentum by `F`.
+# The Guo forcing velocity is the pre-collision momentum plus `F/2`, so subtracting `F/2` from the
+# post-collision momentum gives the same value. Hence the density and velocity at the same time are found
+# from the node alone, without reading the neighbours.
 @inline function macroscopic!(ρ, u, f, flags, lat::AbstractLattice{D,Q}, F, I) where {D,Q}
     t = @inbounds flags[I]
     if t != SOLID
@@ -313,10 +327,10 @@ end
     return nothing
 end
 
-# KernelAbstractionsの殻。本体に添字を使う式を直接書かない: `@kernel` の本体に書いた
-# クロージャの中には `inbounds = true` が届かず、境界検査の分岐が残る。
+# KernelAbstractions wrappers. Do not write indexing expressions directly in the body: `inbounds = true`
+# does not reach closures written in the body of a `@kernel`, and the bounds-check branches remain.
 
-# streamingと衝突を融合した二格子pullの1ステップ。
+# One step of two-grid pull with streaming and collision fused.
 @kernel inbounds = true function stream_collide_kernel!(fnew, @Const(f), @Const(flags), @Const(ρ),
                                                         @Const(u), lat, op, F, walls)
     I = @index(Global, Cartesian)

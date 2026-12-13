@@ -1,38 +1,49 @@
-# # QA のアロケーション検査: 何回目の呼び出しで 0 になるか
-#
-# issue #69(PhaseField の `step!` のアロケーション検査がまれに落ちる)と、
-# `solve_poisson!` / `electric_field!` の検査がローカルで 160 B を確保して落ちる件の調査。
-#
-# test/qa/runtests.jl のアロケーション検査は、どれも「1回(または2回)呼んでから `@allocated` で1回測る」
-# 形になっている。ここでは同じ対象を、新しく作ったオブジェクトで続けて 8 回測り、各回の確保量を並べる。
-#
-# - 1回目が大きく、2回目以降 0: 初回のコンパイルや KernelAbstractions のカーネルの準備によるもの。
-#   ウォームアップを1回すれば十分。
-# - 2回目、3回目までゼロにならない: ウォームアップの回数が足りない(計測の仕方の問題)。
-# - 何回呼んでも同じ量: 定常的な割り当て(src/ を直す対象)。
-# - ときどき不規則に出る: 他のスレッド・タスクの割り当てが `@allocated` に混ざっている可能性。
-#   Julia 1.12 の `@allocated` は `jl_gc_get_total_bytes`(全スレッドの合計)の差を取るので、
-#   計測中に別のタスクが確保した分も数える。
-#
-# QA の環境(test/qa)で実行する:
-#
-#     include("scripts/42_qa_allocation_warmup.jl")
+```@meta
+EditURL = "../scripts/46_qa_allocation_warmup.jl"
+```
 
+# QA のアロケーション検査: 何回目の呼び出しで 0 になるか
+
+issue #69(PhaseField の `step!` のアロケーション検査がまれに落ちる)と、
+`solve_poisson!` / `electric_field!` の検査がローカルで 160 B を確保して落ちる件の調査。
+
+test/qa/runtests.jl のアロケーション検査は、どれも「1回(または2回)呼んでから `@allocated` で1回測る」
+形になっている。ここでは同じ対象を、新しく作ったオブジェクトで続けて 8 回測り、各回の確保量を並べる。
+
+- 1回目が大きく、2回目以降 0: 初回のコンパイルや KernelAbstractions のカーネルの準備によるもの。
+  ウォームアップを1回すれば十分。
+- 2回目、3回目までゼロにならない: ウォームアップの回数が足りない(計測の仕方の問題)。
+- 何回呼んでも同じ量: 定常的な割り当て(src/ を直す対象)。
+- ときどき不規則に出る: 他のスレッド・タスクの割り当てが `@allocated` に混ざっている可能性。
+  Julia 1.12 の `@allocated` は `jl_gc_get_total_bytes`(全スレッドの合計)の差を取るので、
+  計測中に別のタスクが確保した分も数える。
+
+QA の環境(test/qa)で実行する:
+
+    include("scripts/46_qa_allocation_warmup.jl")
+
+````@example 46_qa_allocation_warmup
 using LatticeBoltzmann
 using LatticeBoltzmann: CentralMoment, Cumulant
 using Printf
+````
 
-# 同じ呼び出しを n 回続けて測る。各回の `@allocated` は関数の中で取る(グローバル変数の参照を混ぜない)。
+同じ呼び出しを n 回続けて測る。各回の `@allocated` は関数の中で取る(グローバル変数の参照を混ぜない)。
+
+````@example 46_qa_allocation_warmup
 sequence(f, n = 8) = [(@allocated f()) for _ in 1:n]
 
 function show_sequence(label, s)
     @printf("%-60s %s\n", label, join(lpad.(s, 5), " "))
 end
+````
 
-# ## 背景の割り当て(何もしない関数を測る)
-#
-# 何もしない呼び出しを多数回測り、0 でない回があるかを見る。0 でない回があれば、
-# 別のタスク(julia-mcp の入出力、Revise の監視など)の確保が計測に混ざっている。
+## 背景の割り当て(何もしない関数を測る)
+
+何もしない呼び出しを多数回測り、0 でない回があるかを見る。0 でない回があれば、
+別のタスク(julia-mcp の入出力、Revise の監視など)の確保が計測に混ざっている。
+
+````@example 46_qa_allocation_warmup
 noop() = nothing
 function background(n)
     nz = 0
@@ -47,9 +58,11 @@ end
 background(10)
 nz, mx = background(10^6)
 println("noop: nonzero = $nz / 10^6, max = $mx B")
+````
 
-# ## step! の系統(KernelAbstractions のカーネルを起動するもの)
+## step! の系統(KernelAbstractions のカーネルを起動するもの)
 
+````@example 46_qa_allocation_warmup
 println("\n== Simulation step!(sim, 9) ==")
 for lat in (D2Q9(), D3Q19(), D3Q27()), T in (Float32, Float64), streaming in (TwoGrid(), EsotericPull()),
     collision in (TRT(ν = 0.1), Cumulant(τ = 0.8, ωb = 1.2, ωh = 0.9))
@@ -95,8 +108,11 @@ for (dims, kw) in (((16, 16), (; solid = (i, j) -> j == 1, wall_value = 0.0)), (
     show_sequence("$tag solve(c)", sequence(() -> (fill!(ψ, 0); solve_poisson!(s, ψ, T(1e-3)))))
     show_sequence("$tag electric_field!", sequence(() -> electric_field!(E, s, ψ)))
 end
+````
 
-# 新しい solver で electric_field! を先に呼んだ場合(solve より前)
+新しい solver で electric_field! を先に呼んだ場合(solve より前)
+
+````@example 46_qa_allocation_warmup
 println("\n== electric_field! on a fresh solver (before solve) ==")
 for T in (Float32, Float64)
     s = PoissonSolver((16, 16); T)
@@ -132,13 +148,15 @@ for lat in (D2Q9(), D3Q19()), T in (Float32, Float64)
     ws = AdjointWorkspace(sim)
     show_sequence("adjoint_step! $(nameof(typeof(lat))) $T", sequence(() -> adjoint_step!(ws, sim.f)))
 end
+````
 
-# ## 不規則に出る 160 B の出どころ
-#
-# 上の表では、ウォームアップの済んだ呼び出しの途中で、0 の後に 160 B がときどき現れる
-# (例: `electric_field!` で `0 160 160 0`、`adjoint_step!` で `0 160 0`)。回数を増やして頻度を数え、
-# `Profile.Allocs` でその割り当てのスタックを記録する。
+## 不規則に出る 160 B の出どころ
 
+上の表では、ウォームアップの済んだ呼び出しの途中で、0 の後に 160 B がときどき現れる
+(例: `electric_field!` で `0 160 160 0`、`adjoint_step!` で `0 160 0`)。回数を増やして頻度を数え、
+`Profile.Allocs` でその割り当てのスタックを記録する。
+
+````@example 46_qa_allocation_warmup
 using Profile
 
 function sporadic(f, n)
@@ -167,8 +185,11 @@ phase = PhaseField(D2Q9(), (8, 8); mobility = 0.05, width = 3, T = Float32, velo
                    initial = (I...) -> interface_profile(2 - abs(I[1] - 4.5), 3))
 ph() = step!(phase, 9)
 println("PhaseField step!(phase, 9) D2Q9 Float32, 5000 calls: ", sporadic(ph, 5000))
+````
 
-# 割り当てのスタック。全部の割り当てを記録する(sample_rate = 1)
+割り当てのスタック。全部の割り当てを記録する(sample_rate = 1)
+
+````@example 46_qa_allocation_warmup
 Profile.Allocs.clear()
 Profile.Allocs.@profile sample_rate = 1 for _ in 1:20_000
     ef()
@@ -181,10 +202,13 @@ for a in prof.allocs[1:min(end, 5)]
         println("    ", fr)
     end
 end
+````
 
-# 上の割り当ては全部 `GPUCompiler.cached_lookup_slow` の中(カーネルの検索キャッシュを外したとき)。
-# このキャッシュは world age が一致するときだけ当たる(GPUCompiler の `cached_lookup` の docstring)。
-# 割り当てが出た回の world age を記録して、world の変化と一致するかを見る。
+上の割り当ては全部 `GPUCompiler.cached_lookup_slow` の中(カーネルの検索キャッシュを外したとき)。
+このキャッシュは world age が一致するときだけ当たる(GPUCompiler の `cached_lookup` の docstring)。
+割り当てが出た回の world age を記録して、world の変化と一致するかを見る。
+
+````@example 46_qa_allocation_warmup
 function world_trace(f, n)
     f(); f()
     rows = Tuple{Int,UInt,UInt,Int}[]
@@ -196,8 +220,11 @@ function world_trace(f, n)
     return rows
 end
 println("electric_field! world trace: ", world_trace(ef, 20_000))
+````
 
-# 新しい world で呼ぶ(メソッドを1つ定義してから `invokelatest` で呼ぶ)と、各カーネルの初回が外れる
+新しい world で呼ぶ(メソッドを1つ定義してから `invokelatest` で呼ぶ)と、各カーネルの初回が外れる
+
+````@example 46_qa_allocation_warmup
 function after_new_method(f, k)
     out = Int[]
     for i in 1:k
@@ -209,10 +236,13 @@ function after_new_method(f, k)
 end
 println("electric_field! after a new method (pairs: 1st, 2nd call in the new world): ", after_new_method(ef, 3))
 println("PhaseField step! after a new method: ", after_new_method(ph, 3))
+````
 
-# 新しい world での2回目の呼び出しだけを記録し、どの分岐(compiled_tt の違い)でキャッシュを外したかを見る。
-# backend_launch.jl の行番号で分岐が分かる(174: 最初の kernel_function_as、201: launch_split 用の
-# 境界検査なしのカーネル)。
+新しい world での2回目の呼び出しだけを記録し、どの分岐(compiled_tt の違い)でキャッシュを外したかを見る。
+backend_launch.jl の行番号で分岐が分かる(174: 最初の kernel_function_as、201: launch_split 用の
+境界検査なしのカーネル)。
+
+````@example 46_qa_allocation_warmup
 function second_call_sites(f, k)
     out = Vector{Vector{String}}()
     for i in 1:k
@@ -230,9 +260,12 @@ function second_call_sites(f, k)
     return out
 end
 println("electric_field! 2nd call in a new world: ", second_call_sites(ef, 6))
+````
 
-# 2回目の割り当ては `KI.launch` の中(backend_launch.jl:210)。新しい world で4回試し、2回目の呼び出しの
-# 割り当ての型と、POCL・ThreadTeams・GPUCompiler のフレームを表示する。
+2回目の割り当ては `KI.launch` の中(backend_launch.jl:210)。新しい world で4回試し、2回目の呼び出しの
+割り当ての型と、POCL・ThreadTeams・GPUCompiler のフレームを表示する。
+
+````@example 46_qa_allocation_warmup
 function second_call_detail(f, k)
     for i in 1:k
         @eval $(Symbol(:dummy3_method_, i))() = nothing
@@ -254,27 +287,33 @@ function second_call_detail(f, k)
     end
 end
 second_call_detail(ef, 4)
+````
 
-# ## まとめ(2026-12、Julia 1.12.5、4 スレッド、KernelAbstractions 0.10.9 の POCL バックエンド)
-#
-# 測った結果(他の worker の計算と重なった状態):
-#
-# - 何もしない関数: 10^6 回で 0 B。`@allocated` そのものの雑音は無い。
-# - `step!`(Simulation、PhaseField、ScalarField、TwoPhase、領域分割)、`adjoint_step!`、`solve_poisson!`:
-#   1回目だけコンパイルで数十〜数百 MB、2回目以降はほぼ 0。定常的な割り当ては見つからなかった。
-# - ただし、ウォームアップの済んだ後にも 160 B 前後が不規則に出る
-#   (`electric_field!` で `… 0 160 160 0`、`adjoint_step!` で `… 0 160 0`。新しい solver での
-#   `electric_field!` は `624 160 0`)。同じ world で 2 万回続けて測ると 0 B だけ。
-# - 出どころは二つ。どちらも KernelAbstractions の中の、world age ごとに作り直す遅延キャッシュ:
-#   1. GPUCompiler の `cached_lookup`(カーネルの検索)。world age が完全に一致するときだけ当たり、
-#      外れると `CompilerConfig`(160 B)などを作る。新しい world の初回の呼び出しで 600〜750 B。
-#   2. ThreadTeams の `prepare_job_closure`(スレッドのチームで起動するときのジョブのクロージャ、
-#      約 130 B)。これも world が古いと作り直す。チームで起動するか(と work stealing するか)は、
-#      それまでの起動の所要時間から決まるので、マシンが混んでいると「何回目の呼び出しで初めて
-#      チームになるか」が変わる。1 スレッド(CI)ではチームにならない。
-# - なので「決まった回数ウォームアップしてから1回測る」では、何回にしても確実ではない
-#   (#69 の PhaseField と、`electric_field!` の 2 回のウォームアップ)。src/ 側の問題ではない。
-#
-# test/qa/runtests.jl では、全部のアロケーション検査を `min_allocated`(2 回ウォームアップしてから
-# 最大 10 回測り、最小値を返す。0 が出たらそこで止める)にそろえた。定常的な割り当ては毎回の
-# 測定に入るので最小値にも残り、検査の厳しさは変わらない。
+## まとめ(2026-12、Julia 1.12.5、4 スレッド、KernelAbstractions 0.10.9 の POCL バックエンド)
+
+測った結果(他の worker の計算と重なった状態):
+
+- 何もしない関数: 10^6 回で 0 B。`@allocated` そのものの雑音は無い。
+- `step!`(Simulation、PhaseField、ScalarField、TwoPhase、領域分割)、`adjoint_step!`、`solve_poisson!`:
+  1回目だけコンパイルで数十〜数百 MB、2回目以降はほぼ 0。定常的な割り当ては見つからなかった。
+- ただし、ウォームアップの済んだ後にも 160 B 前後が不規則に出る
+  (`electric_field!` で `… 0 160 160 0`、`adjoint_step!` で `… 0 160 0`。新しい solver での
+  `electric_field!` は `624 160 0`)。同じ world で 2 万回続けて測ると 0 B だけ。
+- 出どころは二つ。どちらも KernelAbstractions の中の、world age ごとに作り直す遅延キャッシュ:
+  1. GPUCompiler の `cached_lookup`(カーネルの検索)。world age が完全に一致するときだけ当たり、
+     外れると `CompilerConfig`(160 B)などを作る。新しい world の初回の呼び出しで 600〜750 B。
+  2. ThreadTeams の `prepare_job_closure`(スレッドのチームで起動するときのジョブのクロージャ、
+     約 130 B)。これも world が古いと作り直す。チームで起動するか(と work stealing するか)は、
+     それまでの起動の所要時間から決まるので、マシンが混んでいると「何回目の呼び出しで初めて
+     チームになるか」が変わる。1 スレッド(CI)ではチームにならない。
+- なので「決まった回数ウォームアップしてから1回測る」では、何回にしても確実ではない
+  (#69 の PhaseField と、`electric_field!` の 2 回のウォームアップ)。src/ 側の問題ではない。
+
+test/qa/runtests.jl では、全部のアロケーション検査を `min_allocated`(2 回ウォームアップしてから
+最大 10 回測り、最小値を返す。0 が出たらそこで止める)にそろえた。定常的な割り当ては毎回の
+測定に入るので最小値にも残り、検査の厳しさは変わらない。
+
+---
+
+*This page was generated using [Literate.jl](https://github.com/fredrikekre/Literate.jl).*
+

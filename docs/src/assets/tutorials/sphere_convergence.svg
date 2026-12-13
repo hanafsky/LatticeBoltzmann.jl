@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="520" height="300" viewBox="0 0 520 300" font-family="sans-serif" font-size="12">
+<rect width="100%" height="100%" fill="#fff"/>
+<line x1="70" x2="500" y1="254.0" y2="254.0" stroke="#e3e3e3"/>
+<text x="64" y="258.0" text-anchor="end">0.1</text>
+<line x1="70" x2="500" y1="211.5" y2="211.5" stroke="#e3e3e3"/>
+<text x="64" y="215.5" text-anchor="end">0.2</text>
+<line x1="70" x2="500" y1="155.3" y2="155.3" stroke="#e3e3e3"/>
+<text x="64" y="159.3" text-anchor="end">0.5</text>
+<line x1="70" x2="500" y1="112.7" y2="112.7" stroke="#e3e3e3"/>
+<text x="64" y="116.7" text-anchor="end">1</text>
+<line x1="70" x2="500" y1="70.2" y2="70.2" stroke="#e3e3e3"/>
+<text x="64" y="74.2" text-anchor="end">2</text>
+<line x1="70" x2="500" y1="14.0" y2="14.0" stroke="#e3e3e3"/>
+<text x="64" y="18.0" text-anchor="end">5</text>
+<line x1="112.5" x2="112.5" y1="14" y2="254" stroke="#e3e3e3"/>
+<text x="112.5" y="270" text-anchor="middle">16</text>
+<line x1="241.7" x2="241.7" y1="14" y2="254" stroke="#e3e3e3"/>
+<text x="241.7" y="270" text-anchor="middle">24</text>
+<line x1="333.3" x2="333.3" y1="14" y2="254" stroke="#e3e3e3"/>
+<text x="333.3" y="270" text-anchor="middle">32</text>
+<line x1="462.5" x2="462.5" y1="14" y2="254" stroke="#e3e3e3"/>
+<text x="462.5" y="270" text-anchor="middle">48</text>
+<rect x="70" y="14" width="430" height="240" fill="none" stroke="#000"/>
+<text transform="translate(16 134.0) rotate(-90)" text-anchor="middle">|K / K_ref − 1| (%)</text>
+<polyline fill="none" stroke="#c2541b" stroke-width="1.6" points="112.5,76.7 241.7,84.1 333.3,89.4 462.5,96.9"/>
+<circle cx="112.5" cy="76.7" r="3.5" fill="#c2541b"/>
+<circle cx="241.7" cy="84.1" r="3.5" fill="#c2541b"/>
+<circle cx="333.3" cy="89.4" r="3.5" fill="#c2541b"/>
+<circle cx="462.5" cy="96.9" r="3.5" fill="#c2541b"/>
+<line x1="80" x2="104" y1="30" y2="30" stroke="#c2541b" stroke-width="2"/>
+<text x="110" y="34">halfway bounce-back</text>
+<polyline fill="none" stroke="#1f5fa8" stroke-width="1.6" points="112.5,45.3 241.7,95.1 333.3,130.4 462.5,180.1"/>
+<circle cx="112.5" cy="45.3" r="3.5" fill="#1f5fa8"/>
+<circle cx="241.7" cy="95.1" r="3.5" fill="#1f5fa8"/>
+<circle cx="333.3" cy="130.4" r="3.5" fill="#1f5fa8"/>
+<circle cx="462.5" cy="180.1" r="3.5" fill="#1f5fa8"/>
+<line x1="80" x2="104" y1="46" y2="46" stroke="#1f5fa8" stroke-width="2"/>
+<text x="110" y="50">interpolated bounce-back</text>
+<polyline fill="none" stroke="#777" stroke-width="1.6" stroke-dasharray="6 4" points="112.5,45.3 241.7,95.1 333.3,130.4 462.5,180.1"/>
+<line x1="80" x2="104" y1="62" y2="62" stroke="#777" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="110" y="66">slope −2</text>
+<text x="285.0" y="292" text-anchor="middle">cells per side L (φ = 0.125, sphere diameter ≈ 0.62 L)</text>
+</svg>

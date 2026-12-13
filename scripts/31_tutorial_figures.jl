@@ -16,13 +16,14 @@
 # The reference values and the state of their verification are listed in `docs/references.md`.
 # The GPU runs use Metal when it is available and fall back to the CPU otherwise.
 #
-# The whole script takes about 15 minutes on an Apple M2 (4 threads + Metal).
+# The whole script takes about 40 minutes on an Apple M2 (4 threads + Metal).
 
 using LatticeBoltzmann
 using Metal
 using Printf
 
-repo() = dirname(@__DIR__)
+## The root of the repository (the package is dev'd into the `scripts` environment)
+repo() = pkgdir(LatticeBoltzmann)
 figure_path(name) = joinpath(repo(), "docs", "src", "assets", "tutorials", name)
 gpu_backend() = Metal.functional() ? MetalBackend() : CPU()
 
@@ -171,7 +172,7 @@ function line_svg(path, panels; xlabel, xlim, xticks = nothing, xlog = false, wi
                 y = Y(v)
                 println(io, @sprintf("""<line x1="%d" x2="%d" y1="%.1f" y2="%.1f" stroke="#555" stroke-dasharray="5 4"/>""",
                                      ml, width - mr, y, y))
-                println(io, @sprintf("""<text x="%d" y="%.1f" text-anchor="end" fill="#555">%s</text>""",
+                println(io, @sprintf("""<text x="%d" y="%.1f" text-anchor="end" fill="#555" stroke="#fff" stroke-width="3" paint-order="stroke">%s</text>""",
                                      width - mr - 4, y - 4, s))
             end
             ## series
@@ -188,7 +189,7 @@ function line_svg(path, panels; xlabel, xlim, xticks = nothing, xlog = false, wi
                 ## legend
                 ly = top + 16 + 16 * (k - 1)
                 println(io, """<line x1="$(ml + 10)" x2="$(ml + 34)" y1="$ly" y2="$ly" stroke="$(s.colour)" stroke-width="2"$dash/>""")
-                println(io, """<text x="$(ml + 40)" y="$(ly + 4)">$(s.label)</text>""")
+                println(io, """<text x="$(ml + 40)" y="$(ly + 4)" stroke="#fff" stroke-width="3" paint-order="stroke">$(s.label)</text>""")
             end
         end
         println(io, @sprintf("""<text x="%.1f" y="%d" text-anchor="middle">%s</text>""",
@@ -258,8 +259,9 @@ function cad_midplane_figure(r)
     speed = [sqrt(sum(abs2, (u[i, j, k, :] .+ u[i, j, k+1, :]) ./ 2)) / 0.04
              for i in axes(u, 1), j in axes(u, 2)]
     mask = solid[:, :, k] .| solid[:, :, k+1]
-    field_svg(figure_path("cad_midplane_speed.svg"), speed, mask; vmin = 0, vmax = 1.6,
-              stops = VIRIDIS, label = "|u| / ū", ticks = 0:0.4:1.6, scale = 2,
+    vmax = ceil(maximum(speed[.!mask]) / 0.4) * 0.4
+    field_svg(figure_path("cad_midplane_speed.svg"), speed, mask; vmin = 0, vmax,
+              stops = VIRIDIS, label = "|u| / ū", ticks = 0:0.4:vmax, scale = 3,
               tickformat = v -> @sprintf("%.1f", v))
 end
 
@@ -338,7 +340,7 @@ end
 # The functions of `08_cylinder_vortex_shedding.jl` (without running its report).
 
 SHEDDING_REPORT = false
-include(joinpath(@__DIR__, "08_cylinder_vortex_shedding.jl"))
+include(joinpath(repo(), "scripts", "08_cylinder_vortex_shedding.jl"))
 
 function vorticity(u, solid)
     nx, ny = size(solid)
@@ -365,12 +367,14 @@ function shedding_figures(s; shown_periods = 5)
     period = 1 / r.St
     keep = t .>= t[end] - shown_periods * period
     tk = t[keep]
+    cdlo = floor(minimum(h.cd[keep]) * 20) / 20
+    cdhi = ceil(max(maximum(h.cd[keep]), 3.2274) * 20) / 20 + 0.05
     line_svg(figure_path("cylinder_2d2_history.svg"),
              [(; series = [(; x = tk, y = h.cd[keep], colour = "#1f5fa8", label = "this run (N = 20)")],
-               ylabel = "C_D", ylim = (3.10, 3.30),
+               ylabel = "C_D", ylim = (cdlo, cdhi),
                refs = [(3.2274, "C_Dmax, FEATFLOW 2014 data")]),
               (; series = [(; x = tk, y = h.cl[keep], colour = "#c2541b", label = "this run (N = 20)")],
-               ylabel = "C_L", ylim = (-1.2, 1.2),
+               ylabel = "C_L", ylim = (-1.3, 1.6),
                refs = [(0.9866, "C_Lmax, FEATFLOW 2014 data"), (-1.0213, "C_Lmin")])];
              xlabel = "time t Ū / D", xlim = (tk[1], tk[end]), panel_height = 170)
     ω = vorticity(velocity(h.sim), issolid(h.sim)) .* (h.D / h.ū)

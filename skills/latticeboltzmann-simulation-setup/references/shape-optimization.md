@@ -1,79 +1,79 @@
-# 形状最適化(少数のパラメータで決まる物体)
+# Shape optimization (bodies set by a few parameters)
 
-数値と結果は notebooks/22_shape_optimization.md にあるもの。条件は Apple M2、倍精度、D2Q9、TRT。
-流路は 181×51、物体の直径 12、Re = 20 で、速度流入・密度流出。
-勾配の確かめ方の最小の例は scripts/shape_gradient.jl(数秒)。最適化までの例はリポジトリの
-scripts/22_shape_optimization.jl(数十分)。随伴そのものの条件は references/adjoint.md。
+Numbers and results are those in notebooks/22_shape_optimization.md. Conditions: Apple M2, double precision, D2Q9, TRT.
+The channel is 181×51, the body diameter is 12, Re = 20, with a velocity inflow and a density outflow.
+The smallest example of checking the gradient is scripts/shape_gradient.jl (a few seconds). The example that runs the optimization is
+scripts/22_shape_optimization.jl in the repository (tens of minutes). The conditions of the adjoint itself are in references/adjoint.md.
 
-## 形: `FourierShape`
+## Shape: `FourierShape`
 
-- `FourierShape(center, radius, a)` は面積を保つ星形の2次元の形状。
-  - 輪郭の半径は `r₀ (1 + Σ_k a_k cos kφ)`(`k = 2, 3, …`)。
-  - `r₀ = radius / √(1 + Σa²/2)` なので、面積は係数によらず `π radius²` のまま。面積の制約が要らない。
-  - `Σ|a_k| < 1` でなければ `ArgumentError`。
-  - `k = 2` は縦横比、`k = 3` は前後の非対称を変える。
-  - `center` は極座標の原点で、重心ではない。
-- `FourierBody(center, radius)` は `p -> FourierShape(center, radius, p)` を作る(形状の族)。
-- SDF のパラメータ微分は手書き(`sdf_parameter_gradient`)で、Enzyme と 3e-16 で一致する。
-  - ほかの族(`p` を受けて形状を返す任意の関数)では、`sdf_with_gradient` が中心差分を使う。精度は 1e-9 程度。
+- `FourierShape(center, radius, a)` is an area-preserving star-shaped 2D shape.
+  - The contour radius is `r₀ (1 + Σ_k a_k cos kφ)` (`k = 2, 3, …`).
+  - `r₀ = radius / √(1 + Σa²/2)`, so the area stays `π radius²` whatever the coefficients. No area constraint is needed.
+  - `ArgumentError` unless `Σ|a_k| < 1`.
+  - `k = 2` changes the aspect ratio, `k = 3` the front-back asymmetry.
+  - `center` is the origin of the polar coordinates, not the centroid.
+- `FourierBody(center, radius)` builds `p -> FourierShape(center, radius, p)` (a shape family).
+- The parameter derivative of the SDF is hand-written (`sdf_parameter_gradient`) and agrees with Enzyme to 3e-16.
+  - For other families (any function that takes `p` and returns a shape), `sdf_with_gradient` uses central differences. Accuracy is about 1e-9.
 
-## 2つの経路
+## Two routes
 
-`design = ShapeDesign(family, sim; grid, width = 1, αmax = 1.5)` を、物体の無い計算 `sim` から作る。
-- `brinkman = 0`、`T = Float64`、CPU、`TwoGrid` にする。
-- `grid` は格子の座標で、`shape` を渡す計算と同じものにする。
-- `design.active` は物体を置ける節点(`sim` の流体節点)。
+Build `design = ShapeDesign(family, sim; grid, width = 1, αmax = 1.5)` from a simulation `sim` without the body.
+- Use `brinkman = 0`, `T = Float64`, CPU, `TwoGrid`.
+- `grid` is the lattice coordinates. Use the same one as in the simulation you pass `shape` to.
+- `design.active` is the nodes where the body may be placed (the fluid nodes of `sim`).
 
-**経路A: SDF → 平滑な多孔度**
-- 写像: `α = αmax (1 - tanh(d/ε))/2`(`ε = width`)。`inverse_permeability(design, p)` で求め、
-  `set_inverse_permeability!` で入れる。
-- 目的関数: `BrinkmanForce(direction; region)`(物体が受ける抵抗力の和 `Σ α ρ u`)。
-  - 圧力損失(`pressure_objective`)は流路の壁の摩擦を含むので、物体の抗力の代わりにならない。
-- 勾配: `design_gradient(design, p, r.brinkman_field)`。
-- 滑らかにした面積は `body_area(design, p)`。厳密には一定でなく、notebooks/22 の最適化で 115.68 → 116.73 だった。
+**Route A: SDF → smooth porosity**
+- Map: `α = αmax (1 - tanh(d/ε))/2` (`ε = width`). Compute it with `inverse_permeability(design, p)` and
+  set it with `set_inverse_permeability!`.
+- Objective: `BrinkmanForce(direction; region)` (the sum of the drag force on the body `Σ α ρ u`).
+  - The pressure drop (`pressure_objective`) includes the friction of the channel walls, so it cannot replace the body drag.
+- Gradient: `design_gradient(design, p, r.brinkman_field)`.
+- The smoothed area is `body_area(design, p)`. It is not exactly constant: in the notebooks/22 optimization it went 115.68 → 116.73.
 
-**経路B: SDF → 壁までの距離 → 補間 bounce-back**
-- 計算: `Simulation(...; grid, shape = family(p))`。
-- 目的関数: `wall_force_objective(sim, body, direction)` が `InterpolatedWallForce` を返す。
-  - 戻ってくる分布の補間が `qw` に依存するので、`qw` についての陽な勾配も持つ。
-  - `body` は物体の固体節点で、`issolid(sim) .& design.active` で作る。
-- 随伴(`adjoint_gradient`、`steady_adjoint`)は、リンクごとの壁までの距離についての感度 `wall_distance_field` を返す。
-- 勾配: `wall_distance_gradient(design, p, sim, r.wall_distance_field)`。陰関数の定理で `p` に連鎖する。
-- 別の `p` の距離は `wall_distances(design, p, sim)` で求める。
-  - 固体節点の配置が `p` の形と変われば `ArgumentError`。
-  - 順方向の評価は `forward_objective(sim, obj, n; wall_distance = qw)`。
-  - `wall_force_objective(...; wall_distance = qw)` も同じ `qw` で作り直す。
-- `steady_adjoint` は `sim.qw` を使う。
-  - 距離を変えるときは、新しい形で計算を作り直して定常まで進める。
-  - 密度を与える境界につながらない流体があると `ArgumentError`(補間は質量を厳密には保存しない)。
+**Route B: SDF → wall distance → interpolated bounce-back**
+- Simulation: `Simulation(...; grid, shape = family(p))`.
+- Objective: `wall_force_objective(sim, body, direction)` returns `InterpolatedWallForce`.
+  - The interpolation of the returning distributions depends on `qw`, so it also has an explicit gradient with respect to `qw`.
+  - `body` is the solid nodes of the body. Build it with `issolid(sim) .& design.active`.
+- The adjoint (`adjoint_gradient`, `steady_adjoint`) returns `wall_distance_field`, the sensitivity with respect to the per-link wall distance.
+- Gradient: `wall_distance_gradient(design, p, sim, r.wall_distance_field)`. It chains to `p` by the implicit function theorem.
+- Compute the distances for another `p` with `wall_distances(design, p, sim)`.
+  - `ArgumentError` if the layout of solid nodes differs from that of the shape given by `p`.
+  - Forward evaluation is `forward_objective(sim, obj, n; wall_distance = qw)`.
+  - Rebuild `wall_force_objective(...; wall_distance = qw)` with the same `qw` too.
+- `steady_adjoint` uses `sim.qw`.
+  - To change the distances, rebuild the simulation with the new shape and run it to the steady state.
+  - `ArgumentError` if some fluid is not connected to a density boundary (interpolation does not conserve mass exactly).
 
 ```julia
 r = adjoint_gradient(sim, wall_force_objective(sim, body, 1), 120)
 g = wall_distance_gradient(design, p, sim, r.wall_distance_field)
 ```
 
-## 記録(notebooks/22)
+## Record (notebooks/22)
 
-- 勾配チェック(中心差分との相対誤差):
-  - 非定常: 経路A 3e-10、経路Bの `q` について 2.6e-9、`p` について 1e-8。
-  - 定常: 経路A 0.6〜1.0e-6、経路B 5e-7。刻み幅を小さくすると、定常への収束の誤差で底を打つ。
-- 最適化(円から、勾配降下 + Armijo、抗力が実際に減った点だけを受け入れる): どちらの経路も抗力は単調に減った。
-  - 経路A: −23.5%(20 反復)。最終形は長さ 17.7、幅 8.2(円は直径 12)。
-  - 経路Aの最適形を鋭い壁で評価し直すと −24.0%。
-  - 経路B: −26.2%(15 反復)。
-- 多孔質の物体の抗力は、同じ形の鋭い壁の約 1.5 倍(ε = 1、αmax = 1.5)。物体が実質的に太くなるため。
-  形による変化率はよく合う。
-- 固体節点が入れ替わるところで、抗力は 2〜3e-5 跳ぶ。これは1刻み(Δa₂ = 0.0025)ぶんの変化の 15〜25%。
+- Gradient check (relative error against central differences):
+  - Unsteady: route A 3e-10, route B 2.6e-9 with respect to `q` and 1e-8 with respect to `p`.
+  - Steady: route A 6e-7 to 1.0e-6, route B 5e-7. Making the step size smaller, the error bottoms out at the error of convergence to the steady state.
+- Optimization (from a circle, gradient descent + Armijo, accepting only points where the drag actually decreased): the drag decreased monotonically on both routes.
+  - Route A: −23.5% (20 iterations). The final shape has length 17.7 and width 8.2 (the circle has diameter 12).
+  - Re-evaluating the route A optimum with a sharp wall gives −24.0%.
+  - Route B: −26.2% (15 iterations).
+- The drag of the porous body is about 1.5 times that of a sharp wall with the same shape (ε = 1, αmax = 1.5), because the body is effectively thicker.
+  The relative change with shape agrees well.
+- Where solid nodes switch, the drag jumps by 2e-5 to 3e-5. This is 15 to 25% of the change over one step (Δa₂ = 0.0025).
 
-## 限界
+## Limitations
 
-- 経路Bの勾配は、固体節点の配置を固定したもの。配置の入れ替わりの不連続は勾配に入らない。
-  - 直線探索で減った点だけを受け入れて、単調な減少を保っている。
-  - 壁をかすめるリンクでは `∂q/∂p` が大きくなり、勾配が跳ねることがある。
-- 経路Bの最適化は、形の制約 `Σ|a_k| ≤ 0.8` に当たって止まった。上下に小さなこぶのある形で、物理的な意味は確かめていない。
-- 開境界の流れは、一様な流入から始めると `steady_state!` が収束しきらない(流出の近くに2ステップ周期の成分が残る、#79)。
-  - scripts/22_shape_optimization.jl では、続けた2ステップを平均して落としている。
-- 既知の最適形との比較はしていない。Stokes 流れの最小抗力形状は、3次元で先端が頂角 120° の円錐に接する形
-  (Pironneau 1973、原典で確認)、2次元で先端の内角が前後とも 102.5° の形(Richardson 1995、二次資料で確認)。
-  出典は docs/references.md。4項の Fourier の形は尖った先を表せない。
-- 物体の直径は 12 節点だけ。格子を細かくしたときの変化、3次元、GPU は試していない。
+- The route B gradient keeps the layout of solid nodes fixed. The discontinuity from switching the layout is not in the gradient.
+  - The line search accepts only points that decrease, which keeps the decrease monotonic.
+  - For links that graze the wall, `∂q/∂p` becomes large and the gradient may jump.
+- The route B optimization stopped at the shape constraint `Σ|a_k| ≤ 0.8`. The shape has small bumps on top and bottom. Its physical meaning has not been checked.
+- For open-boundary flow started from a uniform inflow, `steady_state!` does not fully converge (a period-2 component remains near the outflow, #79).
+  - scripts/22_shape_optimization.jl removes it by averaging two consecutive steps.
+- No comparison with known optimal shapes. The minimum-drag shape in Stokes flow is, in 3D, tangent to a cone with a 120° apex angle at the tips
+  (Pironneau 1973, checked in the original), and in 2D has an interior angle of 102.5° at both front and rear tips (Richardson 1995, checked in secondary sources).
+  Sources are in docs/references.md. The 4-term Fourier shape cannot represent sharp tips.
+- The body diameter is only 12 nodes. Grid refinement, 3D and GPU have not been tried.

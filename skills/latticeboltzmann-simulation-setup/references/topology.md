@@ -1,67 +1,67 @@
-# Brinkman 多孔度モデルとトポロジー最適化
+# Brinkman porosity model and topology optimization
 
-数値と結果は notebooks/20_topology_optimization.md(Apple M2、倍精度、D2Q9、TRT)にあるもの。
-少数のパラメータで決まる物体の形(SDF から多孔度、または補間 bounce-back)の最適化は
-references/shape-optimization.md。
+Numbers and results are those in notebooks/20_topology_optimization.md (Apple M2, double precision, D2Q9, TRT).
+Optimization of a body shape set by a few parameters (porosity from an SDF, or interpolated bounce-back) is in
+references/shape-optimization.md.
 
-## Brinkman 多孔度モデル(`brinkman`)
+## Brinkman porosity model (`brinkman`)
 
-`Simulation(...; brinkman = α)` で、節点ごとの逆透過率 `α` による抵抗力 `-α ρ u` を掛ける。
-`α = 0` はただの流体、大きい `α` は流れを通しにくい多孔質(固体の近似)。
+`Simulation(...; brinkman = α)` applies the drag force `-α ρ u` with the per-node inverse permeability `α`.
+`α = 0` is plain fluid. A large `α` is a porous medium that hardly lets flow through (an approximation of a solid).
 
-- `α` は数、格子と同じ寸法の配列、添字を受ける関数のどれか。範囲は `0 ≤ α < 2`(格子単位の上限。
-  外れると `ArgumentError`)。開境界の節点では 0 にする(0 でなければ `ArgumentError`)。
-- あとから `set_inverse_permeability!(sim, α)` で入れ直せる(分布はそのまま)。そのためには
-  構築時に `brinkman` を指定しておく(はじめが流体だけなら `brinkman = 0`)。現在の値は
-  `inverse_permeability(sim)`。
-- `Smagorinsky` とは併用できる(随伴も)。`WALE` とは併用できない(`ArgumentError`)。
-- `α = 0` を指定した計算は、指定しない計算と同じ分布になる(notebooks/20)。
-- 精度(notebooks/20、34 節点の流路と Brinkman 方程式の解析解): 相対誤差は TRT で 2.4e-4(`α = 0.002`)から
-  2.2e-2(`α = 1.9`)、BGK で 1.4e-3 から 7.5e-2。`α` が大きいほど境界層が格子幅より薄くなり誤差が増える。
-- `α` が 2 未満なので固体の中にも弱い流れが残る(`α = 0.2` で流量は流体だけの 6e-3 倍)。
-  壁をはっきり置きたいなら `solid` を使う。
+- `α` is a number, an array with the same dims as the lattice, or a function of the indices. The range is `0 ≤ α < 2` (the upper limit in lattice units.
+  Outside it you get `ArgumentError`). Set it to 0 at open-boundary nodes (otherwise `ArgumentError`).
+- You can reset it later with `set_inverse_permeability!(sim, α)` (the distributions stay as they are). For this,
+  give `brinkman` at construction (`brinkman = 0` if it starts as pure fluid). The current value is
+  `inverse_permeability(sim)`.
+- Can be combined with `Smagorinsky` (adjoint too). Cannot be combined with `WALE` (`ArgumentError`).
+- A simulation with `α = 0` gives the same distributions as one without it (notebooks/20).
+- Accuracy (notebooks/20, a 34-node channel against the analytic solution of the Brinkman equation): the relative error is 2.4e-4 (`α = 0.002`) to
+  2.2e-2 (`α = 1.9`) with TRT, and 1.4e-3 to 7.5e-2 with BGK. With larger `α` the boundary layer becomes thinner than the lattice spacing, and the error grows.
+- Since `α` is below 2, a weak flow remains inside the solid (with `α = 0.2` the flow rate is 6e-3 times that of pure fluid).
+  If you need a sharp wall, use `solid`.
 
-## トポロジー最適化
+## Topology optimization
 
-設計変数 `γ`(格子と同じ寸法、1 が流体、0 が固体)から逆透過率を作り、定常流れの目的関数を
-体積率の制約のもとで小さくする。実行できる最小の例は scripts/topology_pipe_bend.jl。
+Build the inverse permeability from the design variable `γ` (same dims as the lattice, 1 is fluid, 0 is solid), and minimize an objective of the steady flow
+under a volume fraction constraint. The smallest runnable example is scripts/topology_pipe_bend.jl.
 
-1. `brinkman = 0`、`T = Float64`、CPU、`TwoGrid` で `Simulation` を作る(随伴の条件。
-   references/adjoint.md)。流入は `velocity_bc`、流出は `density_bc`。
-2. `design = TopologyDesign(sim; radius, αmax, q = 0.1, β = 1, η = 0.5, fluid, solid)`。
-   写像は 円錐の密度フィルタ(`radius`)→ tanh の Heaviside 射影(`β`、`η`)→ 補間
-   `α = αmax q (1 - γ̄) / (q + γ̄)`。`αmax < 2`。流入・流出のすぐ内側は `fluid` で流体に固定する。
-3. 目的関数を選ぶ。圧力損失は `pressure_objective(sim, region)`(流入のすぐ内側の列を `region` に。
-   開境界の節点そのものは数えない)。ほかに `BrinkmanDissipation()`、`FlowRate`、`KineticEnergy`。
-4. `topology_optimize!(γ, sim, objective, design; volume, iterations = 50, steady, adjoint, callback)`。
-   1回の反復は、`α` を入れる → `steady_state!` → `steady_adjoint`(前の随伴変数から)→
-   `design_gradient` → `mma_update!`(制約1本の MMA)。戻り値は反復ごとの `value`(更新前の値)、
-   `volume`、`change`、`converged`。
-5. 最後の設計は `steady_state!(sim)` で定常まで進めてから `objective_value(sim, objective)` で評価する。
+1. Build `Simulation` with `brinkman = 0`, `T = Float64`, CPU, `TwoGrid` (the adjoint conditions.
+   references/adjoint.md). Use `velocity_bc` for the inflow and `density_bc` for the outflow.
+2. `design = TopologyDesign(sim; radius, αmax, q = 0.1, β = 1, η = 0.5, fluid, solid)`.
+   The map is a cone density filter (`radius`) → tanh Heaviside projection (`β`, `η`) → interpolation
+   `α = αmax q (1 - γ̄) / (q + γ̄)`. `αmax < 2`. Fix the nodes just inside the inflow and outflow to fluid with `fluid`.
+3. Choose the objective. For the pressure drop use `pressure_objective(sim, region)` (put the column just inside the inflow in `region`.
+   The open-boundary nodes themselves are not counted). Others: `BrinkmanDissipation()`, `FlowRate`, `KineticEnergy`.
+4. `topology_optimize!(γ, sim, objective, design; volume, iterations = 50, steady, adjoint, callback)`.
+   One iteration is: set `α` → `steady_state!` → `steady_adjoint` (from the previous adjoint variable) →
+   `design_gradient` → `mma_update!` (MMA with one constraint). It returns per-iteration `value` (the value before the update),
+   `volume`, `change` and `converged`.
+5. Evaluate the final design by running `steady_state!(sim)` to the steady state and then `objective_value(sim, objective)`.
 
-部品だけを使うこともできる: `physical_density`、`inverse_permeability(design, γ)`、
-`design_gradient(design, γ, r.brinkman_field)`、`volume_fraction`、`volume_gradient`、
-`MMA(n; move = 0.2)` と `mma_update!`。
+You can also use the parts alone: `physical_density`, `inverse_permeability(design, γ)`,
+`design_gradient(design, γ, r.brinkman_field)`, `volume_fraction`, `volume_gradient`,
+`MMA(n; move = 0.2)` and `mma_update!`.
 
-### continuation と局所解(notebooks/20)
+### Continuation and local optima (notebooks/20)
 
-- `design.q` と `design.β` は反復の途中で書き換えられる(`callback` の中で)。notebooks/20 は
-  `q = 0.01` で始めて 25 回目に `0.1`、`β` を 1 → 2 → 4 → 8 と上げた。切り替えた直後は目的関数が跳ねる
-  (切り替えの前後の値は比べられない)。
-- 横長(150×100)の double pipe は、`q = 0.01 → 0.1` で始めたときだけ中央で1本に合流した。はじめから
-  `q = 0.1` だと2本の管のままで、圧力損失が 41% 大きい局所解になった。
-- 最適化ループの反復には順方向・随伴の反復数の上限を付けるので、はじめのうち感度は近似になる
-  (80 回のうち、両方が収束した反復は 11〜50 回)。
+- `design.q` and `design.β` can be changed during the iterations (inside `callback`). notebooks/20
+  starts with `q = 0.01` and switches to `0.1` at iteration 25, and raises `β` 1 → 2 → 4 → 8. Right after a switch the objective jumps
+  (values before and after a switch cannot be compared).
+- The wide (150×100) double pipe merged into one pipe at the center only when started with `q = 0.01 → 0.1`. Starting with
+  `q = 0.1` from the beginning, it stayed as two pipes, a local optimum with 41% larger pressure drop.
+- Each iteration of the optimization loop caps the number of forward and adjoint iterations, so the sensitivities are approximate at first
+  (out of 80 iterations, both converged in 11 to 50).
 
-### 結果の記録と限界(notebooks/20)
+### Record of results and limitations (notebooks/20)
 
-- 最適化ループ全体の勾配は、定常まで計算し直した差分と 5.5e-8(50×50)、2.9e-8(100×100)で一致。
-- pipe bend(100×100、体積率 0.25): Re ≈ 2.7 でも Re ≈ 33 でも、流入と流出を斜めに結ぶまっすぐな管に
-  なった。円弧にはならなかった。80 回の反復で 1〜1.5 分。
-- double pipe(体積率 1/3): 正方形(100×100)では2本のまっすぐな管、横長(150×100)では合流する管。
-- Borrvall & Petersson (2003) との比較は形を見比べただけで、目的関数の値は論文と比べていない
-  (目的関数の定義と、流出の境界条件が違う。論文は流出でも速度を与える)。原論文は見ていない。
-  補間式、体積率、横長(1.5 × 1)の double pipe で合流する形が最小になることは二次資料で確認した
-  (docs/references.md)。慣性が効くと pipe bend が曲がることは Alexandersen (2023) で確認した。その Re の目安
-  (流入の最大流速と幅で 10 ならほぼまっすぐ、100 で曲がる)は、ここでの Re ≈ 33(同じ定義で約 50)と矛盾しない。
-- `αmax`(0.25 だけ)や `q` を変えたときの形の違い、3次元、GPU は試していない。
+- The gradient of the whole optimization loop agrees with finite differences recomputed to the steady state to 5.5e-8 (50×50) and 2.9e-8 (100×100).
+- pipe bend (100×100, volume fraction 0.25): at both Re ≈ 2.7 and Re ≈ 33, the result was a straight pipe connecting the inflow and outflow diagonally.
+  It did not become a circular arc. 80 iterations take 1 to 1.5 minutes.
+- double pipe (volume fraction 1/3): two straight pipes in the square (100×100) domain, merging pipes in the wide (150×100) domain.
+- The comparison with Borrvall & Petersson (2003) only compares shapes by eye. The objective values were not compared with the paper
+  (the objective definition and the outflow boundary condition differ. The paper also prescribes the velocity at the outflow). The original paper was not consulted.
+  The interpolation formula, the volume fraction, and that the merging shape is the minimum for the wide (1.5 × 1) double pipe were confirmed in secondary sources
+  (docs/references.md). That the pipe bend curves when inertia matters was confirmed in Alexandersen (2023). Its Re guide
+  (based on the maximum inflow velocity and the width: nearly straight at 10, curved at 100) does not contradict Re ≈ 33 here (about 50 with the same definition).
+- Shape changes with `αmax` (only 0.25 was used) or `q`, 3D, and GPU have not been tried.

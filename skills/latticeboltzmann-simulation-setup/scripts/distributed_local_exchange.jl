@@ -1,11 +1,13 @@
-# # 分割実行の確かめ方(MPI なし、`LocalExchange`)
+# # How to check a distributed run (no MPI, `LocalExchange`)
 #
-# `DistributedSimulation` に `comm = LocalExchange()` と `halo = :all` を渡すと、全体を1ブロックのまま、
-# 周期の折り返しを halo の交換(自分自身との交換)で置き換えた計算になる。pack / unpack、辺・角、
-# 固体節点、`EsotericPull` の偶奇の扱いがすべて通るので、MPI を使わずに分割の仕組みを確かめられる。
-# 本番の MPI 実行は references/distributed.md。
+# Passing `comm = LocalExchange()` and `halo = :all` to `DistributedSimulation` keeps the whole domain as one
+# block and replaces the periodic wrap-around with a halo exchange (an exchange with itself). This goes through
+# pack / unpack, edges and corners, solid nodes, and the even/odd handling of `EsotericPull`, so you can check
+# the domain decomposition machinery without MPI.
+# For real MPI runs, see references/distributed.md.
 #
-# 円柱(固体節点)と上下の壁のある、体積力で流す流れ。単一領域の `Simulation` とビット単位で比べる。
+# Flow driven by a body force, with a cylinder (solid nodes) and top and bottom walls. Compared bit for bit with
+# a single-domain `Simulation`.
 
 using LatticeBoltzmann
 
@@ -18,11 +20,11 @@ results = map((TwoGrid(), EsotericPull())) do streaming
     dsim = DistributedSimulation(D2Q9(), (nx, ny); comm = LocalExchange(), halo = :all, kw...)
     step!(ref, 50)
     step!(dsim, 50)
-    ## `isequal` は 0.0 と -0.0 も区別する(ビット単位の一致)
+    ## `isequal` also distinguishes 0.0 and -0.0 (match bit for bit)
     same = isequal(gather(velocity, dsim), velocity(ref)) && isequal(gather(density, dsim), density(ref))
-    same || error("$(nameof(typeof(streaming))) で単一領域と一致しません")
+    same || error("$(nameof(typeof(streaming))) does not match the single-domain run")
     nameof(typeof(streaming)) => same
 end
 
-# 検査: どちらの streaming でも単一領域と一致した。
+# Checks: both streaming schemes matched the single-domain run.
 results

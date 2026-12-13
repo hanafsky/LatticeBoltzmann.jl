@@ -262,7 +262,7 @@ LatticeBoltzmann.install_skills(joinpath(pwd(), ".agents", "skills"))  # Codex a
   `.installed-from`.
 - Only folders whose names start with `latticeboltzmann-` are copied, and no script in them is run.
 
-The skill texts are currently mostly in Japanese; they are being translated.
+The skill texts are in English.
 
 ## Documentation
 

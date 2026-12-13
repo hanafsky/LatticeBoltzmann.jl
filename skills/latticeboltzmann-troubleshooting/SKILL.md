@@ -1,148 +1,166 @@
 ---
 name: latticeboltzmann-troubleshooting
-description: LatticeBoltzmann.jl の計算がおかしいときの切り分け。発散(NaN)、結果が解析解や参照値と合わない、気液二相流(TwoPhase、two-phase)の発散と圧力の基準、遅い(MLUPS)、GPU(Metal / CUDA)のコンパイルエラー、ArgumentError、Enzyme や MPI の拡張が読み込まれない、mpiexec が起動しない。Use when a LatticeBoltzmann.jl / LBM simulation diverges, gives wrong results, runs slowly or fails to compile on GPU.
+description: Diagnosing a LatticeBoltzmann.jl simulation that behaves wrongly. Divergence (NaN), results that do not match an analytical solution or reference values, divergence and the pressure reference in two-phase flow (TwoPhase), slowness (MLUPS), GPU (Metal / CUDA) compile errors, ArgumentError, Enzyme or MPI extensions that do not load, mpiexec that does not start. Use when a LatticeBoltzmann.jl / LBM simulation diverges, gives wrong results, runs slowly or fails to compile on GPU.
 metadata:
   compat: "LatticeBoltzmann 0.2"
 ---
 
-# LatticeBoltzmann.jl: トラブルの切り分け
+# LatticeBoltzmann.jl: troubleshooting
 
-症状ごとに、上から順に確かめる。数値の出どころはリポジトリの `notebooks/`。
-選択肢の詳細(衝突演算子、開境界の限界、併用の制約)は `latticeboltzmann-simulation-setup`。
-`notebooks/`、`benchmark/`、`docs/`、番号つきの `scripts/NN_…` はパッケージのリポジトリにある
-(インストール済みなら `pkgdir(LatticeBoltzmann)` の下、または GitHub の hanafsky/LatticeBoltzmann.jl)。
+For each symptom, check the items from the top down. The numbers come from `notebooks/` in the repository.
+Details of the options (collision operators, limits of open boundaries, combination constraints) are in
+`latticeboltzmann-simulation-setup`.
+`notebooks/`, `benchmark/`, `docs/` and the numbered `scripts/NN_…` are in the package repository
+(under `pkgdir(LatticeBoltzmann)` once installed, or hanafsky/LatticeBoltzmann.jl on GitHub).
 
-## 最初に
+## First
 
-1. 再現を小さくする: 寸法を縮め、`T = Float64`、CPU で同じ症状が出るか。
-2. 設定を数値で書き出す: `ν`(と `τ = 3ν + 1/2`)、代表流速 `U`(`maximum(abs, velocity(sim))`)、
-   開境界での `U/ν`。`viscosity(sim.collision)` で分子粘性を確かめられる。
-3. 構築時の `@warn`(開境界の格子 Reynolds 数)を読み飛ばしていないか。
+1. Make the reproduction small: shrink the dims, use `T = Float64` and the CPU, and see whether the same symptom appears.
+2. Write the settings down as numbers: `ν` (and `τ = 3ν + 1/2`), the characteristic velocity `U`
+   (`maximum(abs, velocity(sim))`), and `U/ν` at the open boundaries. `viscosity(sim.collision)` gives the molecular viscosity.
+3. Check that you did not skip the `@warn` at construction (the lattice Reynolds number at open boundaries).
 
-## 発散する(NaN、速度が増え続ける)
+## Divergence (NaN, velocity keeps growing)
 
-判断の順序:
+In this order:
 
-1. **流速が大きい**: `|u|` が 0.1 を大きく超えていないか。流入速度か体積力を下げ、`ν` を合わせて
-   Reynolds 数を保つ。
-2. **開境界**: 発散が流出(密度境界)や流入(速度境界)の近くから始まるなら、境界での `U/ν` を
-   限界(BGK の流出で 7〜8、TRT(Λ = 3/16)の流入で 10〜14 など。notebooks/14)と比べる。
-   対策は `sponge = sponge_layer(nx, width, factor)` で境界の手前の粘性を上げること。衝突演算子を
-   替えても直らなかった記録がある(notebooks/11)。
-3. **`τ` が 1/2 に近い**(`ν` が小さい): 周期領域・乱流なら `Cumulant`(D2Q9 / D3Q27)か
-   `RecursiveRegularized`。BGK と TRT は double shear layer や Re = 1600 の Taylor-Green 渦で発散した
-   (notebooks/11、15)。
-4. **格子が粗い**: 代表長さの格子数を増やす(同じ Re なら `ν` が増えて `τ` が 1/2 から離れる)。
-5. 解像できない高 Re を承知で走らせるなら `Smagorinsky(op)` / `WALE(op)`。ただし `WALE(TRT)` は
-   double shear layer の発散を止められなかった(notebooks/19)。
+1. **Velocity too large**: is `|u|` well above 0.1? Lower the inflow velocity or the body force, and adjust
+   `ν` to keep the Reynolds number.
+2. **Open boundaries**: if the divergence starts near the outflow (density boundary) or the inflow
+   (velocity boundary), compare `U/ν` at the boundary with the limits (7 to 8 for a BGK outflow, 10 to 14 for
+   a TRT (Λ = 3/16) inflow, and so on; notebooks/14). The remedy is to raise the viscosity in front of the
+   boundary with `sponge = sponge_layer(nx, width, factor)`. Changing the collision operator did not fix it
+   in the records (notebooks/11).
+3. **`τ` close to 1/2** (small `ν`): for periodic domains and turbulence, use `Cumulant` (D2Q9 / D3Q27) or
+   `RecursiveRegularized`. BGK and TRT diverged in the double shear layer and the Re = 1600 Taylor-Green
+   vortex (notebooks/11, 15).
+4. **Lattice too coarse**: increase the number of nodes across the characteristic length (at the same Re,
+   `ν` grows and `τ` moves away from 1/2).
+5. If you knowingly run a high Re that is not resolved, use `Smagorinsky(op)` / `WALE(op)`. However,
+   `WALE(TRT)` did not stop the divergence of the double shear layer (notebooks/19).
 
-6. **動く壁で閉じた領域(lid-driven cavity など)が長時間の後に発散する**: 壁の補正に節点の密度を
-   使っていた版(issue #83 の修正の前)では、1ステップごとに符号が変わり、x 方向にも1節点ごとに符号が変わる縞状のモードが lid に沿って
-   成長し、N = 32、Re = 100、U = 0.1 が約 11 万ステップで発散した。衝突演算子、streaming、精度を
-   替えても直らない。今の版は基準の密度 1 を使うので起きない(notebooks/25)。今の版で似た症状が出たら、
-   連続する2つの1ステップの差(時刻 t+1 と t の差、t+2 と t+1 の差)が逆符号か(1ステップごとに符号が変わるモード)を見る。
-7. **気液二相流(`TwoPhase`)**: 既定の `:regularized` と `:dynamic`、界面幅 4〜5、移動度 0.02〜0.1、
-   動粘性係数 0.002 以上に戻す。重力があるなら初期の `pressure` に静水圧を入れる。密度が違い粘性が
-   小さい速い流れ(流速 0.05 以上)で発散するなら、既定で入る体積粘性(`bulk_relaxation = :auto` → 1)
-   が原因のことがある。`:trt` なら `:regularized` にし、流速を下げる(notebooks/27)。
-   `bulk_relaxation = nothing` にすると、密度が違うとき界面の音波が増幅するので勧めない。
+6. **A closed domain with moving walls (lid-driven cavity and so on) diverges after a long time**: in the
+   version whose wall correction used the density of the node (before the fix of issue #83), a striped mode
+   that changes sign every step, and also every node along x, grew along the lid, and N = 32, Re = 100,
+   U = 0.1 diverged after about 110,000 steps. Changing the collision operator, streaming or precision did
+   not fix it. The current version uses the reference density 1, so it does not happen (notebooks/25). If a
+   similar symptom appears with the current version, check whether two consecutive one-step differences
+   (between times t+1 and t, and between t+2 and t+1) have opposite signs (a mode that changes sign every step).
+7. **Two-phase flow (`TwoPhase`)**: go back to the default `:regularized` and `:dynamic`, an interface width
+   of 4 to 5, a mobility of 0.02 to 0.1, and a kinematic viscosity of 0.002 or more. With gravity, put the
+   hydrostatic pressure into the initial `pressure`. If a fast flow (velocity 0.05 or more) with different
+   densities and low viscosity diverges, the bulk viscosity added by default (`bulk_relaxation = :auto` → 1)
+   can be the cause. With `:trt`, switch to `:regularized` and lower the velocity (notebooks/27).
+   `bulk_relaxation = nothing` is not recommended: with different densities, sound waves at the interface grow.
 
-発散を止めることと解が正しいことは別。走り切ったら、渦度の最大値や総エネルギーを
-別の演算子・細かい格子と比べる。
+Stopping the divergence and getting a correct solution are different things. Once the run finishes,
+compare the maximum vorticity or the total energy with another operator and a finer lattice.
 
-## 結果が合わない
+## Results do not match
 
-- **精度**: 既定は `T = Float32`。まず `T = Float64` で同じ計算をして差を見る。Poiseuille(n = 34)の
-  誤差は Float64 で 3.5e-15、Float32 で 2.1e-5(notebooks/03)。分布は重みを引いた形で持つので、
-  Float32 の丸め誤差は流速の大きさにはよらない。
-- **動く壁と初期密度**: 動く壁の補正は基準の密度 1 で行う。流体の密度を一様に ρ0 にすると、壁が
-  流体に与える速度が `U/ρ0` になる(Couette の実測で ρ0 = 1.05 のとき 5% 小さい。notebooks/25)。
-  動く壁のある計算は初期密度を 1 の近くにする。
-- **壁の位置**: halfway の壁は固体節点と流体節点の中間。`j == 1` と `j == ny` が固体なら流路幅は
-  `ny - 2`、壁からの距離は `j - 3/2`。BGK・Regularized 系・Cumulant では壁の位置が `τ` で少しずれる
-  (格子幅の2乗で減る)。`τ` によらないのは TRT(Λ = 3/16)。
-- **曲がった壁**: 固体節点の階段では円の抗力が大きく出る。`shape`(補間 bounce-back)を使う。
-  Schäfer-Turek 2D-1(直径 10 格子)で C_D は halfway 5.88、補間 5.68、参照値 5.5795(notebooks/07)。
-- **圧縮性の誤差**: 流速の2乗に比例する。流入速度を半分にするごとに結果の変化がほぼ4分の1に減るか確かめる
-  (notebooks/07)。
-- **初期の過渡**: 定常に達したかを、間隔をあけた2回の値の差で確かめる。
-- **力の評価**: `wall_force` の `body` に壁や開境界に近い節点が入っていないか。
-- **乱流モデル**: Smagorinsky は層流のせん断流でも渦粘性を出して放物線からずらす。層流で使わない
-  (要るなら WALE)。
-- **気液二相流(`TwoPhase`)**: 既定の設定では、結果は圧力の基準(初期の `pressure` に足す定数)に
-  よらない(issue #76、notebooks/27)。基準で結果が変わるなら `pressure_coupling = :force` や
-  `bulk_relaxation = nothing`(PR #75 までの形)を渡していないか確かめる。単精度で基準が圧力の変化
-  よりずっと大きいと、圧力の差の引き算で桁が落ちる(基準を変化と同じ桁にする)。Laplace 則の圧力差は
-  界面幅 4 で数% 小さい。層状のせん断流れは `interpolation = :harmonic` にする。詳細は
-  latticeboltzmann-simulation-setup/references/two-phase.md。
+- **Precision**: the default is `T = Float32`. First run the same simulation with `T = Float64` and look at
+  the difference. The error of Poiseuille (n = 34) is 3.5e-15 in Float64 and 2.1e-5 in Float32 (notebooks/03).
+  The distributions are stored with the weights subtracted, so the Float32 rounding error does not depend on
+  the size of the velocity.
+- **Moving walls and the initial density**: the moving-wall correction uses the reference density 1. If the
+  fluid density is uniformly ρ0, the velocity the wall gives the fluid becomes `U/ρ0` (5% smaller for
+  ρ0 = 1.05 in a measured Couette flow; notebooks/25). Keep the initial density close to 1 in simulations
+  with moving walls.
+- **Wall position**: a halfway wall lies halfway between a solid node and a fluid node. If `j == 1` and
+  `j == ny` are solid, the channel width is `ny - 2` and the distance from the wall is `j - 3/2`. With BGK,
+  the Regularized family and Cumulant, the wall position shifts slightly with `τ` (decreasing with the square
+  of the node spacing). Only TRT (Λ = 3/16) is independent of `τ`.
+- **Curved walls**: a staircase of solid nodes gives too large a drag for a circle. Use `shape` (interpolated
+  bounce-back). For Schäfer-Turek 2D-1 (diameter 10 nodes), C_D is 5.88 with halfway, 5.68 with interpolated,
+  and the reference value is 5.5795 (notebooks/07).
+- **Compressibility error**: proportional to the square of the velocity. Check that each halving of the inflow
+  velocity cuts the change in the result to about a quarter (notebooks/07).
+- **Initial transient**: check that the steady state is reached from the difference of two values taken some time apart.
+- **Force evaluation**: check that the `body` of `wall_force` does not include nodes near walls or open boundaries.
+- **Turbulence models**: Smagorinsky produces eddy viscosity even in laminar shear flow and moves it away from
+  the parabola. Do not use it for laminar flow (use WALE if a model is needed).
+- **Two-phase flow (`TwoPhase`)**: with the default settings, the result does not depend on the pressure
+  reference (the constant added to the initial `pressure`) (issue #76, notebooks/27). If the result changes
+  with the reference, check that you did not pass `pressure_coupling = :force` or `bulk_relaxation = nothing`
+  (the form up to PR #75). In single precision, a reference much larger than the pressure changes loses digits
+  when nearly equal pressures are subtracted (keep the reference of the same order as the changes). The Laplace
+  pressure jump is a few % too small at interface width 4. For layered shear flow use
+  `interpolation = :harmonic`. Details are in latticeboltzmann-simulation-setup/references/two-phase.md.
 
-## 遅い
+## Slow
 
-- **CPU のスレッド数**: KernelAbstractions の CPU バックエンドは Julia のスレッドで並列化する。
-  `julia -t auto` で起動し、`Threads.nthreads()` を確かめる。
-- **寸法**: 方向ごとの読み書きの流れがキャッシュの同じセットに重なる寸法(2の冪、96³ など)は遅い。
-  CPU では配列に自動で余白を付けて避けている(Apple M2 に合わせた定数。ほかの CPU では未測定。
-  benchmark/README.md)。
-- **動く壁**: CPU では分岐が入ってベクトル化されず、静止壁より遅い。
-- **`EsotericPull` と Float64**: CPU の Float64 では `TwoGrid` より遅い(benchmark/README.md)。
-- **GPU で Float64**: GPU は Float32 で使う(Metal は Float64 を扱えない)。
-- **ホストへの写し**: `velocity`、`density`、`wall_force`、`eddy_viscosity`、`write_vti` は毎回
-  ホストに写す。毎ステップ呼ばず、`step!(sim, n)` でまとめて進める。
-- **WALE**: 速度のカーネルが1つ増え、モデルなしの 0.3〜0.7 倍の速さ(benchmark/README.md)。
-- MLUPS の記録(Apple M2、同じマシンで他の計算が走っていた状態): CPU の D2Q9 1000² Float32 で約 300、
-  Metal で約 1200(benchmark/README.md)。比較するなら `benchmark/mlups.jl` で同じ条件を測る。
+- **Number of CPU threads**: the KernelAbstractions CPU backend runs in parallel on Julia threads.
+  Start with `julia -t auto` and check `Threads.nthreads()`.
+- **Dims**: dims where the read and write streams of the directions fall on the same cache sets (powers of 2,
+  96³ and so on) are slow. On the CPU the arrays get automatic padding to avoid this (constants tuned for the
+  Apple M2; not measured on other CPUs; benchmark/README.md).
+- **Moving walls**: on the CPU they add a branch that prevents vectorization, slower than stationary walls.
+- **`EsotericPull` and Float64**: slower than `TwoGrid` on the CPU in Float64 (benchmark/README.md).
+- **Float64 on the GPU**: use Float32 on the GPU (Metal cannot handle Float64).
+- **Copies to the host**: `velocity`, `density`, `wall_force`, `eddy_viscosity` and `write_vti` copy to the
+  host every time. Do not call them every step; advance in batches with `step!(sim, n)`.
+- **WALE**: adds one velocity kernel; 0.3 to 0.7 times the speed without a model (benchmark/README.md).
+- MLUPS records (Apple M2, with other computations running on the same machine): about 300 for D2Q9 1000²
+  Float32 on the CPU, about 1200 on Metal (benchmark/README.md). To compare, measure the same conditions with
+  `benchmark/mlups.jl`.
 
-## メモリが足りない(随伴)
+## Out of memory (adjoint)
 
-`adjoint_gradient` は既定(`checkpoints = :all`)で順方向の状態を全部持つので、メモリが
-`(nsteps + 1) × 格子点数 × Q × 8` バイト(倍精度)要る(2D 256² × 1000 ステップで 4.7 GB、3D 128³ × 100 ステップで
-32 GB)。足りないとスワップで極端に遅くなるか、`OutOfMemoryError` で止まる。
+By default (`checkpoints = :all`) `adjoint_gradient` keeps every forward state, so it needs
+`(nsteps + 1) × number of nodes × Q × 8` bytes (double precision) of memory (4.7 GB for 2D 256² × 1000 steps,
+32 GB for 3D 128³ × 100 steps). If that is not available, it becomes extremely slow from swapping or stops with
+an `OutOfMemoryError`.
 
-- `checkpoints = :auto` を渡す。状態はおよそ `2√nsteps` 個になる。順方向をほぼ2回やるが、随伴の大半は逆向きなので
-  時間はほとんど増えない(notebooks/26 の計測では全保存より速かった)。結果は全保存とビット単位で同じ。
-- それでも足りなければ `checkpoints = BinomialCheckpoints(s)`。状態は `s + 2` 個以下で、展開の長さによらない。
-  `s` を小さくするほど順方向の計算し直しが増える。
-- 戻り値の `checkpointing.stored_states` と `checkpointing.stored_bytes` で、実際に持った量を確かめられる。
-- `steady_adjoint` は履歴を持たないので、定常の問題ならそちらを使う。
+- Pass `checkpoints = :auto`. About `2√nsteps` states are kept. The forward pass runs almost twice, but most
+  of the adjoint is the backward pass, so the time hardly grows (in the measurements of notebooks/26 it was
+  faster than storing every step). The result is bit for bit the same as storing every step.
+- If that is still not enough, use `checkpoints = BinomialCheckpoints(s)`. At most `s + 2` states are kept,
+  regardless of the length of the rollout. A smaller `s` means more recomputation of the forward pass.
+- `checkpointing.stored_states` and `checkpointing.stored_bytes` in the return value show how much was actually kept.
+- `steady_adjoint` keeps no history, so use it for steady problems.
 
-## GPU のエラー
+## GPU errors
 
-- **コンパイルエラー(Float64)**: Metal は Float64 を扱えない。`T = Float32`(既定)にする。
-  自前の関数(`solid`、`velocity` など)はホストで評価されるので問題ないが、自前のカーネルや
-  衝突演算子を書くなら浮動小数のリテラルを `T(…)` で作る(notebooks/01)。
-- **CUDA で遅い**: `ntuple` の do ブロックが別関数として残り D3Q19 が CPU の約 1/10 になる問題への
-  対策は #70 で入ったが、それ以後の CUDA での速度の記録はリポジトリに無い。CUDA で遅ければ
-  `benchmark/mlups.jl` で MLUPS を測り、GitHub の issue #23 にある記録(古いコミットでの値)と比べる。
-- 結果の配列(`velocity` など)はホストの `Array` で返る。`sim.u` などのフィールドはデバイスの配列。
+- **Compile error (Float64)**: Metal cannot handle Float64. Use `T = Float32` (the default). Your own functions
+  (`solid`, `velocity` and so on) are evaluated on the host and are fine, but if you write your own kernels or
+  collision operators, make floating-point literals with `T(…)` (notebooks/01).
+- **Slow on CUDA**: a fix for the problem where the do block of `ntuple` was left as a separate function and
+  D3Q19 ran at about 1/10 of the CPU went in with #70, but there is no record in the repository of CUDA speed
+  since then. If CUDA is slow, measure MLUPS with `benchmark/mlups.jl` and compare with the records in GitHub
+  issue #23 (values from old commits).
+- The result arrays (`velocity` and so on) are returned as host `Array`s. Fields such as `sim.u` are device arrays.
 
 ## ArgumentError
 
-メッセージに理由が書いてある(日本語)。多いもの:
+The message gives the reason. Common ones:
 
-- 開境界と `force` の併用(per-node force included)、`set_force!` with an array on a `Simulation` built with a uniform force、開境界の法線が決まらない(軸方向の隣の流体節点がちょうど1つでない)。
-- 補間 bounce-back(`shape` の既定)と動く壁・`EsotericPull` の併用、`CentralMoment` / `Cumulant` と `D3Q19()`。
-- 随伴の対象外(動く壁、`sponge`、`WALE`、GPU、`EsotericPull`)。開境界・補間 bounce-back・`Smagorinsky` は扱えるが、
-  外力との併用と、速度境界にしかつながらない流体領域の `steady_adjoint` は不可。
-- `brinkman` の範囲(`0 ≤ α < 2`、開境界の節点で 0)、`brinkman` と `WALE` の併用(`Smagorinsky` とは併用できる)。
-- `TwoPhase` に開境界・`shape`・動く壁・`EsotericPull`・`sponge` を渡した(どれも未対応)。
-- `DistributedSimulation` の対象外(`WALE`、メッシュと CAD の形状、MPI での GPU)。開境界の配置の誤りは
-  単一領域と同じメッセージになるが、節点の添字はそのランクの窓の添字(halo を含む)。
+- Open boundaries combined with `force` (per-node force included), `set_force!` with an array on a `Simulation` built with a uniform force, an open-boundary normal that cannot be determined (not exactly one fluid neighbour along the axes).
+- Interpolated bounce-back (the default for `shape`) combined with moving walls or `EsotericPull`; `CentralMoment` / `Cumulant` with `D3Q19()`.
+- Outside the scope of the adjoint (moving walls, `sponge`, `WALE`, GPU, `EsotericPull`). Open boundaries,
+  interpolated bounce-back and `Smagorinsky` are supported. Not allowed: open boundaries with a body force,
+  and `steady_adjoint` for a fluid region connected only to velocity boundaries.
+- The range of `brinkman` (`0 ≤ α < 2`, 0 at open-boundary nodes); `brinkman` combined with `WALE` (it can be combined with `Smagorinsky`).
+- Open boundaries, `shape`, moving walls, `EsotericPull` or `sponge` passed to `TwoPhase` (none are supported).
+- Outside the scope of `DistributedSimulation` (`WALE`, mesh and CAD shapes, the GPU with MPI). A mistake in
+  the placement of open boundaries gives the same message as for a single domain, but the node indices are
+  those of the rank's window (including the halo).
 
-併用の制約の全体は `latticeboltzmann-simulation-setup` の表。
+The full set of combination constraints is the table in `latticeboltzmann-simulation-setup`.
 
-## 環境
+## Environment
 
-- **`EnzymeVJP を使うには Enzyme を読み込んでください`**: `using Enzyme` を先に。読み込んでも
-  `Base.get_extension(LatticeBoltzmann, :LatticeBoltzmannEnzymeExt) === nothing` なら、環境の
-  Manifest が古い。利用者に `] resolve`(または `] instantiate`)を頼む。
-- **`通信の相手がありません`(`DistributedSimulation`)**: MPI の拡張が有効になっていない。`using MPI` を
-  先に。読み込んでも `Base.get_extension(LatticeBoltzmann, :LatticeBoltzmannMPIExt) === nothing` なら、
-  Manifest の LatticeBoltzmann の項が MPI の拡張を知らない(MPI の拡張が入る前に作った Manifest)。
-  利用者に `] resolve` を頼む。拡張は Enzyme と MPI の2つ。
-- **シェルから `mpiexec` を起動すると共有ライブラリ(dylib)が見つからない**: MPI.jl が同梱する
-  `mpiexec` は、ライブラリの検索パスを環境変数で渡す前提になっている。パスを直接書いて起動せず、
-  Julia の中で `MPI.mpiexec()` が返すコマンド(環境変数つき)で起動する(例は
-  latticeboltzmann-simulation-setup/references/distributed.md)。1ランク1スレッド(`-t 1`)にする。
-- **LatticeBoltzmann 自体を開発していて、ソースの編集が反映されない(Revise)**: 編集直後は反映が遅れることがある。
-  テストの前に `Revise.revise()` を呼ぶ。ファイルを新しく `include` に足したときや構造体の定義を
-  変えたときは Julia を再起動する。
+- **The error asking you to load Enzyme for `EnzymeVJP` (`using Enzyme`)**: run `using Enzyme` first. If
+  `Base.get_extension(LatticeBoltzmann, :LatticeBoltzmannEnzymeExt) === nothing` even after loading it, the
+  environment's Manifest is out of date. Ask the user to run `] resolve` (or `] instantiate`).
+- **`no communicator: load MPI.jl (using MPI) or pass comm = LocalExchange()` (`DistributedSimulation`)**:
+  the MPI extension is not active. Run `using MPI` first. If
+  `Base.get_extension(LatticeBoltzmann, :LatticeBoltzmannMPIExt) === nothing` even after loading it, the
+  LatticeBoltzmann entry of the Manifest does not know the MPI extension (a Manifest made before the MPI
+  extension was added). Ask the user to run `] resolve`. There are two extensions: Enzyme and MPI.
+- **Starting `mpiexec` from the shell cannot find a shared library (dylib)**: the `mpiexec` bundled with MPI.jl
+  expects the library search path to be passed in an environment variable. Do not start it by writing the
+  path directly; start it with the command (with environment variables) that `MPI.mpiexec()` returns inside
+  Julia (example in latticeboltzmann-simulation-setup/references/distributed.md). Use one thread per rank (`-t 1`).
+- **Developing LatticeBoltzmann itself and source edits are not picked up (Revise)**: right after an edit the
+  change can be picked up late. Call `Revise.revise()` before the tests. Restart Julia after adding a new file
+  to an `include` or changing a struct definition.

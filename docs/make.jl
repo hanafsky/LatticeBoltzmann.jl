@@ -12,11 +12,18 @@ makedocs(;
         prettyurls = get(ENV, "CI", "false") == "true",
         canonical = "https://hanafsky.com/LatticeBoltzmann.jl",
         edit_link = "main",
-        assets = String[],
+        # assets/logo.svg and assets/logo-dark.svg are picked up by Documenter itself
+        assets = ["assets/favicon.ico"],
     ),
     pages = [
         "Home" => "index.md",
         "Getting started" => "getting_started.md",
+        "Tutorials" => [
+            "From build123d to a flow simulation" => "tutorials/cad_to_flow.md",
+            "Cylinder in a channel" => "tutorials/cylinder_benchmark.md",
+            "Three dimensions and GPUs" => "tutorials/three_d_gpu.md",
+            "Complex geometries: troubleshooting" => "tutorials/complex_geometry.md",
+        ],
         "Manual" => [
             "Lattices and collision operators" => "manual/lattices_collision.md",
             "Boundaries and geometry" => "manual/boundaries_geometry.md",

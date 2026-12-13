@@ -1,23 +1,23 @@
-# # 流路の中の円柱: 開境界、補間 bounce-back、抗力
+# # Cylinder in a channel: open boundaries, interpolated bounce-back, drag
 #
-# Schäfer-Turek 2D-1(Re = 20、定常)を粗い格子(円柱の直径 10 格子)で計算する。
-# 流路 2.2 × 0.41、円柱の直径 0.1、中心 (0.2, 0.2)。流入は放物線、流出は密度固定。
-# 抗力係数 `C_D = 2 F_x / (ρ Ū² D)` の参照値は 5.5795。同じ設定の記録
-# (notebooks/07_cylinder_drag.md)では、この格子で 5.68 前後(残りの差は格子と圧縮性の誤差)。
+# Compute Schäfer-Turek 2D-1 (Re = 20, steady) on a coarse lattice (cylinder diameter 10 lattice units).
+# Channel 2.2 × 0.41, cylinder diameter 0.1, center (0.2, 0.2). Parabolic inflow, fixed-density outflow.
+# The reference value of the drag coefficient `C_D = 2 F_x / (ρ Ū² D)` is 5.5795. The record of the same setup
+# (notebooks/07_cylinder_drag.md) gives about 5.68 on this lattice (the remaining difference is lattice and compressibility error).
 #
-# 数秒で終わる。最後に参照値との差を確かめる。
+# Runs in a few seconds. At the end, the difference from the reference value is checked.
 
 using LatticeBoltzmann
 
-N = 10                         # 円柱の直径(格子単位)
-H = 41                         # 流路の幅(壁の間、4.1 D)
+N = 10                         # cylinder diameter (lattice units)
+H = 41                         # channel width (between the walls, 4.1 D)
 nx, ny = 22N + 1, H + 2
-umax = 0.06                    # 流入の最大流速(格子単位)。Mach 数の目安 |u| ≲ 0.1
-ū = 2umax / 3                  # 平均流速
+umax = 0.06                    # maximum inflow velocity (lattice units). Mach number guideline |u| ≲ 0.1
+ū = 2umax / 3                  # mean velocity
 ν = ū * N / 20                 # Re = Ū D / ν = 20
 
-# 節点 (i, j) の中心が物理座標 (i - 1, j - 1.5) になるように原点をずらす。
-# 流入の節点が x = 0、壁(固体節点との中間)が y = 0 と y = H に来る。
+# Shift the origin so that the center of node (i, j) is at physical coordinates (i - 1, j - 1.5).
+# The inflow nodes are at x = 0, and the walls (halfway to the solid nodes) are at y = 0 and y = H.
 
 grid = Grid((nx, ny); origin = (-0.5, -1.0))
 wall(i, j) = j == 1 || j == ny
@@ -27,27 +27,27 @@ sim = Simulation(D2Q9(), (nx, ny);
                  collision = TRT(ν = ν),
                  T = Float64,
                  grid,
-                 shape = Sphere((2.0N, 2.0N), N / 2),   # 円柱。shape があると補間 bounce-back
-                 solid = wall,                           # 上下の壁(halfway)
-                 velocity = profile,                     # 初期場
+                 shape = Sphere((2.0N, 2.0N), N / 2),   # cylinder. With shape, interpolated bounce-back
+                 solid = wall,                           # top and bottom walls (halfway)
+                 velocity = profile,                     # initial field
                  velocity_bc = (i, j) -> i == 1 && !wall(i, j) ? profile(i, j) : nothing,
                  density_bc = (i, j) -> i == nx && !wall(i, j) ? 1.0 : nothing)
 
-# 力を測る物体は、円柱のまわりの箱と固体節点の積で選ぶ(上下の壁を含めない)。
+# Select the body for the force as the intersection of a box around the cylinder and the solid nodes (excluding the top and bottom walls).
 
 body = issolid(sim) .& [abs(i - 1 - 2N) <= N && abs(j - 1.5 - 2N) <= N for i in 1:nx, j in 1:ny]
 
 cd = Float64[]
 for _ in 1:20
     step!(sim, 1_000)
-    Fx, Fy = wall_force(sim, body)      # 格子単位の力(1ステップあたりの運動量)
+    Fx, Fy = wall_force(sim, body)      # force in lattice units (momentum per step)
     push!(cd, 2Fx / (ū^2 * N))
 end
 
-# 検査: 定常に近づいていて、参照値と 5% 以内。
+# Checks: close to steady, and within 5% of the reference value.
 
 change = abs(cd[end] - cd[end-1])
 rel = abs(cd[end] - 5.5795) / 5.5795
-change < 0.02 || error("抗力係数が定常になっていません: 変化 $change")
-rel < 0.05 || error("抗力係数が参照値から外れています: C_D = $(cd[end])")
+change < 0.02 || error("the drag coefficient has not reached steady state: change $change")
+rel < 0.05 || error("the drag coefficient is off the reference value: C_D = $(cd[end])")
 (; cd = cd[end], rel)

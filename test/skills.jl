@@ -6,7 +6,7 @@
 # - SKILL.md と references/ のコードブロックが構文として正しく、呼んでいる関数と、
 #   LatticeBoltzmann の関数に渡すキーワード引数が実在する
 # - バッククォートで囲んだ識別子が実在する
-# - 併用の制約の表にある「不可」が実際に ArgumentError になる
+# - every "No" in the combination-constraints table really raises an ArgumentError
 using LatticeBoltzmann, Test
 using LatticeBoltzmann: _install_skills, _bundled_skills, bundled_skills
 
@@ -270,9 +270,9 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
         flow(; kw...) = Simulation(D2Q9(), (16, 8); collision = TRT(ν = 0.1), kw...)
         adjoint_sim(; collision = TRT(ν = 0.1), kw...) = Simulation(D2Q9(), (16, 8); collision, T = Float64, kw...)
 
-        ## 表の「不可」の行ごとの検査。キーは行に含まれる文字列。表に行を足すと、どのキーにも
-        ## 当たらない行として落ちるので、ここにも検査を足す。メッセージも照合して、組み立ての
-        ## 誤りで出た別の ArgumentError で通らないようにする
+        ## One check per "No" row of the table. The key is a substring of the row. A new row matches no
+        ## key and fails, so add a check here too. The messages are matched as well, so that a different
+        ## ArgumentError from a mistake in the setup does not pass
         prohibited = Pair{String,Function}[
             "+ `force`" => function ()
                 @test_throws r"cannot be combined with a body force" flow(; open..., force = (1e-5, 0))
@@ -294,30 +294,30 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                 @test_throws r"set_force!" adjoint_gradient(sim, KineticEnergy(), 1)
                 @test isfinite(adjoint_gradient(step!(sim), KineticEnergy(), 1).value)
             end,
-            "開境界に接する壁が動く" => function ()
+            "moving wall that touches an open boundary" => function ()
                 @test_throws r"touches a moving wall" flow(; open..., wall_velocity = (i, j) -> (0.01, 0.0))
                 @test_throws r"touches a moving wall" set_wall_velocity!(flow(; open...), (i, j) -> (0.01, 0.0))
             end,
-            "の両方" => function ()
+            "Both `velocity_bc` and `density_bc`" => function ()
                 @test_throws r"both velocity_bc and density_bc" flow(; solid = wall, velocity_bc = inflow,
                                                 density_bc = (i, j) -> i == 1 ? 1.0 : nothing)
             end,
-            "補間 bounce-back + 動く壁" => function ()
+            "Interpolated bounce-back + moving walls" => function ()
                 @test_throws r"cannot be combined with moving walls" flow(; shape = circle, solid = wall, wall_velocity = moving_wall)
                 @test_throws r"cannot be moved" set_wall_velocity!(flow(; shape = circle), (i, j) -> (0.01, 0.0))
                 ## interpolated = false なら halfway の壁で、制約はかからない
                 @test flow(; shape = circle, interpolated = false, solid = wall,
                            wall_velocity = moving_wall) isa Simulation
             end,
-            "補間 bounce-back + `EsotericPull()`" => function ()
+            "Interpolated bounce-back + `EsotericPull()`" => function ()
                 @test_throws r"interpolated bounce-back \(shape\) is only available with streaming = TwoGrid\(\)" flow(; shape = circle, streaming = EsotericPull())
                 @test flow(; shape = circle, interpolated = false, streaming = EsotericPull()) isa Simulation
             end,
-            "`shape` なしで" => function ()
+            "without `shape`" => function ()
                 @test_throws r"requires shape" flow(; interpolated = true)
                 @test_throws r"grid must be given together with shape" flow(; grid = Grid((16, 8)))
             end,
-            "2次元の格子で" => function ()
+            "on a 2D lattice" => function ()
                 @test_throws r"only be used with a 3D lattice" flow(; shape = TriangleMesh([tri]))
             end,
             "+ `D3Q19()`" => function ()
@@ -326,11 +326,11 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                     @test Simulation(D3Q27(), (4, 4, 4); collision = op) isa Simulation
                 end
             end,
-            "で `Simulation`" => function ()
+            "`Simulation` on `D2Q5()`" => function ()
                 @test_throws r"cannot be used for the flow" Simulation(D2Q5(), (8, 8); collision = BGK(ν = 0.1))
                 @test_throws r"cannot be used for the flow" Simulation(D3Q7(), (4, 4, 4); collision = BGK(ν = 0.1))
             end,
-            "乱流モデルを重ねる" => function ()
+            "Nesting turbulence models" => function ()
                 @test_throws r"cannot be nested" Smagorinsky(WALE(TRT(ν = 0.1)))
                 @test_throws r"cannot be nested" WALE(Smagorinsky(TRT(ν = 0.1)))
             end,
@@ -339,14 +339,14 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                 @test_throws r"wall_force is only available with streaming = TwoGrid\(\)" wall_force(flow(; solid = wall, streaming = EsotericPull()), body)
                 @test_throws r"walls are stationary" wall_force(flow(; solid = wall, wall_velocity = moving_wall), body)
             end,
-            "随伴 + `EsotericPull`" => function ()
+            "Adjoint + `EsotericPull`" => function ()
                 obj = KineticEnergy()
                 for (pattern, kw) in ((r"TwoGrid", (; streaming = EsotericPull(), solid = wall)),
                                       (r"動く壁", (; solid = wall, wall_velocity = moving_wall)),
                                       (r"スポンジ層", (; solid = wall, sponge = sponge_layer(16, 4, 3))))
                     @test_throws pattern adjoint_gradient(adjoint_sim(; kw...), obj, 1)
                 end
-                ## 補間bounce-back(shape)は扱える(表の「可」の行)
+                ## interpolated bounce-back (shape) is supported (a "Yes" row of the table)
                 @test isfinite(adjoint_gradient(adjoint_sim(; shape = circle), obj, 2).value)
                 @test_throws r"WALE" adjoint_gradient(adjoint_sim(; collision = WALE(TRT(ν = 0.1)), solid = wall), obj, 1)
                 ## GPU の行は CI では確かめられない
@@ -354,34 +354,34 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
             "`brinkman` + `WALE`" => function ()
                 @test_throws r"brinkman cannot be combined with WALE" Simulation(D2Q9(), (16, 8);
                     collision = WALE(TRT(ν = 0.1)), solid = wall, brinkman = 0.1)
-                ## the "可" row next to it
+                ## the "Yes" row next to it
                 @test Simulation(D2Q9(), (16, 8); collision = Smagorinsky(TRT(ν = 0.1)), solid = wall,
                                  brinkman = 0.1) isa Simulation
             end,
-            "`0 ≤ α < 2` の外" => function ()
+            "outside `0 ≤ α < 2`" => function ()
                 @test_throws r"0 ≤ α < 2" flow(; solid = wall, brinkman = 2.0)
                 @test_throws r"0 ≤ α < 2" flow(; solid = wall, brinkman = -0.1)
                 @test_throws r"must be 0 at the open-boundary node" flow(; open..., brinkman = 0.1)
                 @test flow(; open..., brinkman = (i, j) -> i in (1, 16) ? 0 : 0.1) isa Simulation
             end,
-            "`set_inverse_permeability!` を" => function ()
+            "`set_inverse_permeability!` on" => function ()
                 @test_throws r"built with brinkman" set_inverse_permeability!(flow(; solid = wall), 0.1)
                 sim = flow(; solid = wall, brinkman = 0)
                 @test inverse_permeability(set_inverse_permeability!(sim, 0.1))[4, 4] ≈ 0.1
             end,
-            "随伴 + 開境界 + 外力" => function ()
+            "Adjoint + open boundaries + body force" => function ()
                 sim = adjoint_sim(; open...)
                 @test_throws r"force は併用できません" adjoint_gradient(sim, KineticEnergy(), 1; force = (1e-5, 0.0))
-                ## 外力なしなら開境界の随伴は動く(表の「可」の行)
+                ## without a body force the adjoint with open boundaries works (a "Yes" row of the table)
                 @test isfinite(adjoint_gradient(sim, KineticEnergy(), 2).value)
             end,
-            "速度境界にしかつながらない" => function ()
+            "connected only to velocity boundaries" => function ()
                 outflow_velocity(i, j) = i == 16 && !wall(i, j) ? (0.01, 0.0) : nothing
                 sim = adjoint_sim(; solid = wall,
                                   velocity_bc = (i, j) -> something(inflow(i, j), outflow_velocity(i, j), Some(nothing)))
                 @test_throws r"速度を与える境界.*にしかつながらない" steady_adjoint(sim, KineticEnergy())
             end,
-            "`TwoPhase` + 開境界" => function ()
+            "`TwoPhase` + open boundaries" => function ()
                 two(; lattice = D2Q9(), kw...) = TwoPhase(lattice, (16, 8); density = (10, 1), viscosity = (0.1, 0.1),
                                                           surface_tension = 1e-3, width = 4, mobility = 0.02, kw...)
                 @test_throws r"open boundaries" two(; velocity_bc = inflow)
@@ -394,7 +394,7 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                 @test_throws r"D2Q9, D3Q19, D3Q27" two(; lattice = D2Q5())
                 @test_throws r"D2Q9, D3Q19, D3Q27" TwoPhase(D3Q7(), (4, 4, 4); density = (10, 1), viscosity = (0.1, 0.1),
                                                            surface_tension = 1e-3, width = 4, mobility = 0.02)
-                ## 表の「可」の行: 固体節点の壁、重力、一様な体積力
+                ## the "Yes" row of the table: solid-node walls, gravity, a uniform body force
                 tp = two(; solid = wall, gravity = (0, -1e-6), force = (1e-6, 0), T = Float64,
                          phase = (i, j) -> wall(i, j) ? 0.0 : interface_profile(4.5 - j, 4))
                 @test all(isfinite, velocity(step!(tp, 5)))
@@ -407,7 +407,7 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                 @test_throws r"SDF shape" DistributedSimulation(D3Q19(), (4, 4, 4); comm = LocalExchange(),
                                                                   collision = TRT(ν = 0.1), shape = TriangleMesh([tri]))
                 ## MPI で CPU 以外のバックエンドの行は CI では確かめられない
-                ## 表の「可」の行: EsotericPull・動く壁・sponge・force・Smagorinsky・開境界・brinkman・SDF の shape
+                ## the "Yes" row of the table: EsotericPull, moving walls, sponge, force, Smagorinsky, open boundaries, brinkman, SDF shape
                 for kw in ((; streaming = EsotericPull(), solid = wall, force = (1e-6, 0)),
                            (; solid = wall, wall_velocity = moving_wall, collision = Smagorinsky(TRT(ν = 0.1))),
                            (; solid = wall, sponge = sponge_layer(16, 4, 3)),
@@ -425,7 +425,7 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                 body = (i, j) -> !wall(i, j)
                 @test isequal(wall_force(step!(dist(; kw...), 3), body), wall_force(step!(flow(; kw...), 3), body))
             end,
-            "複数時刻の `VelocityMisfit" => function ()
+            "Multi-time `VelocityMisfit" => function ()
                 sim = adjoint_sim(; solid = wall)
                 obj = VelocityMisfit([zeros(16, 8, 2), zeros(16, 8, 2)], [1, 2])
                 @test_throws r"time" adjoint_gradient(sim, obj, 2; time = :mean)
@@ -449,7 +449,7 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                 @test_throws r"AnalyticVJP は BGK と TRT" adjoint_gradient(sim, KineticEnergy(), 1; vjp = AnalyticVJP())
             end,
         ]
-        rows = filter(l -> occursin(r"^\|.*\| 不可", l),
+        rows = filter(l -> occursin(r"^\|.*\| No\b", l),
                       readlines(joinpath(SKILLS_DIR, "latticeboltzmann-simulation-setup", "SKILL.md")))
         used = Set{String}()
         for row in rows

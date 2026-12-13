@@ -14,7 +14,8 @@ metadata:
 
 ## 手順
 
-1. **格子**を決める(下の表)。
+1. **格子**を決める(下の表)。Starting from physical sizes and properties? Pick `ν`, `τ`
+   and the lattice velocity with `UnitConverter` (`latticeboltzmann-quickstart`, "From physical units").
 2. **衝突演算子**を決める。迷ったら `TRT`。`τ` が 1/2 に近い計算は
    [references/collision.md](references/collision.md) を読んでから選ぶ。
 3. **境界**を決める。壁・動く壁・曲がった壁・CAD 形状・開境界・スポンジ層・力の評価は

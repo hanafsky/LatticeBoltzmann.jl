@@ -267,18 +267,19 @@ gives for the pre-collision cumulants `x` of a node with density `1/ρinv`.
 
 # The same steps as `relax(::Cumulant, ...)` (cumulant.jl), with the third- and fourth-order rates from the network.
 # The second-order part (shear rate, bulk rate and the Galilean correction) is that of the fixed `Cumulant`.
-@inline function relax(op::LearnedCumulant{T}, m::NTuple{Q,T}, δρ::T, u::SVector{D,T}, lat::AbstractLattice{D,Q},
-                       F::SVector{D,T}) where {D,Q,T}
+# (D2Q9 only, as `check_collision` enforces: the features read the D2Q9 cumulants.)
+@inline function relax(op::LearnedCumulant{T}, m::NTuple{9,T}, δρ::T, u::SVector{2,T}, lat::AbstractLattice{2,9},
+                       F::SVector{2,T}) where {T}
     base = _cumulant(op)
     ρinv = 1 / (1 + δρ)
     x = to_relaxed(base, m, u, ρinv)
     ω3, ω4 = closure_rates(op, x, ρinv)
-    normal = SVector{D,T}(ntuple(a -> @inbounds(x[1+2*tensor_stride(a)]), Val(D)))
+    normal = SVector{2,T}(ntuple(a -> @inbounds(x[1+2*tensor_stride(a)]), Val(2)))
     relaxed = relax_normal(base, normal, u)
-    xo = ntuple(Val(Q)) do p
+    xo = ntuple(Val(9)) do p
         @inline
-        o = moment_order(p, Val(D))
-        a = squared_axis(p, Val(D))
+        o = moment_order(p, Val(2))
+        a = squared_axis(p, Val(2))
         o < 2 ? zero(T) : o == 3 ? (1 - ω3) * @inbounds(x[p]) : o > 3 ? (1 - ω4) * @inbounds(x[p]) :
         a == 0 ? (1 - op.ω) * @inbounds(x[p]) : @inbounds(relaxed[a])
     end

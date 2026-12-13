@@ -468,7 +468,7 @@ end
 
 # Zero the components of `v` at a non-fluid node. Written with `ntuple` rather than `map`, which is not type
 # stable for tuples longer than 32 (the weights of a `LearnedCumulant` in `relaxation_rates`).
-@inline _masked(fluid::Bool, v::NTuple{N,T}) where {N,T} = ntuple(k -> ifelse(fluid, @inbounds(v[k]), zero(T)), Val(N))
+@inline _masked(fluid::Bool, v::Tuple) = ntuple(k -> ifelse(fluid, @inbounds(v[k]), zero(@inbounds(v[k]))), Val(length(v)))
 
 @inline accumulate_brinkman!(gα, ::AbstractCollision, I, v) = nothing
 @inline accumulate_brinkman!(gα, ::Brinkman, I, v) = (@inbounds gα[I] += v; nothing)

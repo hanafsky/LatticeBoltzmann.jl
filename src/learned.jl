@@ -83,11 +83,20 @@ the bias. This is the order of the weights in [`relaxation_rates`](@ref) of a [`
 the order expected by [`with_network_parameters`](@ref). (`vec(weight)` followed by `bias` for each layer of a
 Lux parameter `NamedTuple` gives the same order.)
 """
-@inline network_parameters(m::StaticMLP) = Tuple(_parameter_vector(m.layers...))
-# Concatenated as static vectors: splatting long tuples (`(t1..., t2...)` with more than 32 elements) is not type
-# stable and allocates, which matters in the adjoint (one call per node and step)
-@inline _parameter_vector(l::StaticDense) = vcat(vec(l.W), l.b)
-@inline _parameter_vector(l::StaticDense, rest::StaticDense...) = vcat(vec(l.W), l.b, _parameter_vector(rest...))
+@inline network_parameters(m::StaticMLP) = _flat_parameters((), m.layers)
+
+# The tuple `(head..., W₁..., b₁..., W₂..., b₂..., ...)` written out element by element. Splatting long tuples
+# (`(t1..., t2...)` with more than 32 elements), and on Julia 1.10 also `vcat` of long static vectors, is not
+# type stable and allocates, which matters in the adjoint (one call per node and step).
+@generated function _flat_parameters(head::Tuple, layers::Tuple{Vararg{StaticDense}})
+    args = Any[:(head[$k]) for k in 1:fieldcount(head)]
+    for (n, L) in enumerate(layers.parameters)
+        O, I = L.parameters[1], L.parameters[2]
+        append!(args, (:(layers[$n].W[$j]) for j in 1:O*I))
+        append!(args, (:(layers[$n].b[$j]) for j in 1:O))
+    end
+    return :(@inbounds tuple($(args...)))
+end
 
 """
     with_network_parameters(m::StaticMLP, θ)
@@ -292,7 +301,7 @@ initial_higher(op::LearnedCumulant, lat::AbstractLattice{D,Q}, ρ::T, Π::NTuple
 
 # The adjoint: shear rate, bulk rate, then the weights of the network
 @inline relaxation_rates(op::LearnedCumulant) = _closure_rates(op, op.model)
-@inline _closure_rates(op::LearnedCumulant, m::StaticMLP) = Tuple(vcat(SVector(op.ω, op.ωb), _parameter_vector(m.layers...)))
+@inline _closure_rates(op::LearnedCumulant, m::StaticMLP) = _flat_parameters((op.ω, op.ωb), m.layers)
 @inline _closure_rates(op::LearnedCumulant, m) = (op.ω, op.ωb)
 viscosity_gradient(op::LearnedCumulant, g) = -3 * op.ω^2 * g[1]
 

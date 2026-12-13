@@ -15,12 +15,12 @@
 # 同じく単精度で桁落ちしない。)密度が分布に入らないので、密度比が大きくても分布の大きさが相によって
 # 変わらない。代わりに、密度の勾配から出る項を力として足す:
 #
-#     F = F_s + F_b + F_p + F_μ
+#     F = F_s + F_b + F_μ  (+ F_p only with pressure_coupling = :force)
 #     F_s = μ_φ ∇φ                                   表面張力(化学ポテンシャルの形)
 #     μ_φ = 4β φ(φ - 1)(φ - 1/2) - κ ∇²φ,  β = 12σ/W,  κ = 3σW/2
 #     F_b = ρ g + F_ext                              重力と一様な体積力
-#     F_p = -p* c_s² ∇ρ                              圧力を ρ で割ったことの補正
 #     F_μ = ν [∇u + ∇uᵀ]·∇ρ                          粘性項を ρ で割ったことの補正
+#     F_p = -p* c_s² ∇ρ                              correction for dividing p by ρ (paper form)
 #
 # 力は `F_q = w_q c_q·F / (ρ c_s²)` の形で入れ(台形則)、速度は `u = Σ c_q g_q + F/(2ρ)`。
 # `F_μ` のひずみ速度は差分ではなく分布の非平衡の2次モーメントから求める(局所的):
@@ -36,15 +36,17 @@
 #
 # 論文と違うところ:
 #
-# - `F_μ` の `∇ρ/ρ` は、既定では `ln ρ` の差分で求める(`density_gradient`)。`F_p` は論文と同じ形
-# - 節点の密度が変わったとき(界面が動いたとき)、圧力 `p = p* ρ c_s²` が変わらないように `p*` を
-#   密度の比で直す。直さないと、界面が通った節点の圧力が密度の比だけ変わり、圧力の基準(定数の足し方)
-#   への依存が大きくなる
+# - The pressure correction is not applied as a force `F_p`; instead the pressure part of each population
+#   arriving from a neighbour is replaced (default `pressure_coupling = :invariant`, see "Pressure
+#   coupling" below). With the paper's `F_p`, `p*` varies like `1/ρ` across the interface, so at large
+#   density ratios the result depended on the pressure gauge (the added constant) (issue #76,
+#   scripts/27_two_phase_pressure_gauge.jl). The replacing form is gauge independent (to roundoff).
+# - When the densities differ, the trace of the non-equilibrium stress (the part proportional to `∇·u`)
+#   is relaxed with a separate rate `ωb = 1` (`bulk_relaxation = :auto`). This bulk viscosity damps
+#   acoustic modes and is needed for the stability of the replacing form. Side effect: low viscosity and
+#   fast flow diverge more easily (especially `:trt`).
+# - `∇ρ/ρ` in `F_μ` is by default the difference of `ln ρ` (`density_gradient`)
 # - 衝突の既定は regularized、粘性の補間の既定は粘性係数 `μ` の線形補間
-#
-# 圧力の基準について: `p*` は界面で `1/ρ` に比例して変わるので、密度比が大きいと `∇p*` と `F_p` の
-# 打ち消しが差分では厳密にならず、軽い相の圧力(計算の中の値)がゼロから離れているぶんだけ界面に
-# 見かけの圧力差ができる(`TwoPhase` の docstring、scripts/18_two_phase_flow.jl の9節)。
 #
 # 単相の `Simulation` とは別の型で、単相のカーネル(kernels.jl)には手を入れていない。streaming と
 # 壁は kernels.jl の `pull` / `store!`(二格子、halfway bounce-back)をそのまま使う。
@@ -100,28 +102,79 @@ end
 
 # ---- 衝突の種類 ----
 
+# Each type holds in `ωb` the relaxation rate of the isotropic part (trace) of the non-equilibrium stress;
+# `nothing` means the shear rate `ω`. The trace is proportional to `∇·u`, nearly zero in incompressible
+# flow, so a separate rate leaves the flow unchanged (at leading order) and only changes the damping of
+# sound (bulk viscosity). `ωb = 1` removes the non-equilibrium trace in one step. When `ω` is close to 2
+# (low viscosity), `ωb ≠ ω` makes fast flows diverge more easily (pronounced for `:trt`; section 5 of
+# scripts/27_two_phase_pressure_gauge.jl).
+#
 # 単一緩和時間
-struct TwoPhaseBGK end
-# 二緩和時間。対称成分の緩和率は粘性から、反対称成分は magic parameter `Λ` から節点ごとに決める
-struct TwoPhaseTRT{T}
-    Λ::T
+struct TwoPhaseBGK{B}
+    ωb::B
 end
+TwoPhaseBGK() = TwoPhaseBGK(nothing)
+# 二緩和時間。対称成分の緩和率は粘性から、反対称成分は magic parameter `Λ` から節点ごとに決める
+struct TwoPhaseTRT{T,B}
+    Λ::T
+    ωb::B
+end
+TwoPhaseTRT{T}(Λ) where {T} = TwoPhaseTRT{T,Nothing}(T(Λ), nothing)
 # 非平衡部分を2次のモーメント(応力)に射影してから緩和する(regularized)
-struct TwoPhaseRegularized end
+struct TwoPhaseRegularized{B}
+    ωb::B
+end
+TwoPhaseRegularized() = TwoPhaseRegularized(nothing)
+
+# ---- Pressure coupling ----
+#
+# `p*` is divided by each node's own density, so the question is how to treat the pressure part of a
+# population arriving from a neighbour with a different density (issue #76,
+# scripts/27_two_phase_pressure_gauge.jl). The pressure part of the population arriving at node `I` from
+# sender `J` in direction `q` is `w_q p*_J` (`p*_J = p_J/(ρ_J c_s²)`). The first three types replace it by
+#
+#     w_q [p_I/(ρ_I c_s²) + κ (p_J - p_I)/c_s²]
+#
+# (`p_I`, `p_J`: pressure of the previous step; `ρ_I`, `ρ_J`: densities at the new time). A uniform
+# pressure `p₀` then only adds `w_q p₀/(ρ_I c_s²)` in each direction (the pressure part of the equilibrium),
+# which streaming and collision leave unchanged (gauge independent). The first moment becomes a difference
+# of `∇p` weighted by `-κ`, and no pressure-correction force `F_p` is needed. The choice of `κ` sets the
+# stability:
+#
+# - `InvariantPressure` (default): `κ = 2/(ρ_I + ρ_J)` (divide by the link-midpoint density); bounded
+# - `SenderPressure`: `κ = 1/ρ_J` (divide by the sender's density); diverges when the interface moves.
+#   For comparison
+# - `TransportedPressure`: `κ = 1/ρ_I` (stream `p` itself); interface acoustic modes grow (at density
+#   ratio 1000 even with bulk viscosity). For comparison
+#
+# The other two are the paper's form (up to PR #75) and depend on the gauge:
+#
+# - `PressureForce`: use the arriving populations as they are and add `F_p = -p* c_s² ∇ρ` as a force
+#   (`∇ρ/ρ` is the density difference divided by the density); rescale `p*` by the density ratio when the
+#   node density changes. For comparison
+# - `ReciprocalPressureForce`: `PressureForce` with `∇ρ/ρ` taken as the difference of `-ρ ∇(1/ρ)`.
+#   For comparison
+struct InvariantPressure end
+struct SenderPressure end
+struct TransportedPressure end
+struct PressureForce end
+struct ReciprocalPressureForce end
 
 """
     TwoPhaseParameters
 
 二相の流体カーネルに渡す定数の組(isbits)。`ρ0` と `ρ1` は `φ = 0` と `φ = 1` の相の密度、
 `viscosity` は粘性の補間、`collision` は衝突の種類、`density_gradient` は粘性の補正に使う密度勾配の
-求め方、`β4 = 4β`、`κ` は自由エネルギーの係数、`gravity` は重力加速度、`force` は一様な体積力。
+求め方、`coupling` は圧力の扱い (pressure coupling, e.g. `InvariantPressure`)、`β4 = 4β`、`κ` は自由エネルギーの
+係数、`gravity` は重力加速度、`force` は一様な体積力。
 """
-struct TwoPhaseParameters{D,T,V,C,G}
+struct TwoPhaseParameters{D,T,V,C,G,K}
     ρ0::T
     ρ1::T
     viscosity::V
     collision::C
     density_gradient::G
+    coupling::K
     β4::T
     κ::T
     gravity::SVector{D,T}
@@ -149,7 +202,7 @@ end
 - `velocity`: 初期速度。長さ `D` のタプル(一様)か、添字を受けて長さ `D` のタプルを返す関数。
   既定は静止
 - `pressure = 0`: 初期の圧力 `p`。数か、配列か、添字を受ける関数。重力があるときは静水圧を入れると、
-  動き出しの音波が出ない。基準(定数の足し方)の選び方は下の「圧力の基準」
+  動き出しの音波が出ない。Adding a constant does not change the result (see "Pressure gauge" below)
 - `gravity`: 重力加速度(長さ `D`)。体積力 `ρ g` になる
 - `force`: 一様な体積力(長さ `D`、密度によらない力の密度)。圧力勾配で駆動する流れに使う
 - `interpolation = :dynamic`: 界面の中での粘性の決め方。`:dynamic`(粘性係数 `μ` を `φ` で線形に
@@ -159,6 +212,16 @@ end
 - `Λ = 3/16`: `:trt` の magic parameter
 - `density_gradient = :log`: 粘性の補正に使う `∇ρ/ρ` の求め方。`:log`(`ln ρ` の差分)か
   `:linear`(密度の差分を密度で割る。論文の形)
+- `pressure_coupling = :invariant`: how the pressure part of populations arriving from a neighbour with a
+  different density is treated (see "Pressure gauge" below). Besides `:invariant` (default), the options
+  are for comparison: `:force` is the paper's form (the default up to PR #75; depends on the pressure
+  gauge), `:force_reciprocal`, `:sender`, `:transport`.
+- `bulk_relaxation = :auto`: relaxation rate of the trace of the non-equilibrium stress (the part
+  proportional to `∇·u`). A number in (0, 2), `nothing` (same rate as shear; the behaviour up to PR #75),
+  or `:auto` (1 when the coupling replaces the pressure part and the two densities differ, otherwise
+  `nothing`). The value 1 is a bulk viscosity that damps sound and is needed for the stability of
+  `:invariant` (with `nothing`, interface acoustic modes grow). It does not change incompressible results
+  at leading order, but makes low-viscosity fast flows diverge more easily (see 「設定の指針」 below).
 - `solid`: 固体節点。`Bool` の配列か、添字を受けて `Bool` を返す関数
 - `T = Float32`: 計算の精度
 - `backend = CPU()`: KernelAbstractionsのバックエンド
@@ -170,35 +233,60 @@ end
 `EsotericPull`、スポンジ層には対応していない(渡すと `ArgumentError`)。
 
 # 設定の指針
-数値は `scripts/18_two_phase_flow.jl` で確かめた範囲(D2Q9 が中心)。
+数値は `scripts/18_two_phase_flow.jl` で確かめた範囲(D2Q9 が中心)。Values for the current default are from
+`scripts/27_two_phase_pressure_gauge.jl`.
 
 - **界面幅** `W = 4`〜`5`。Laplace 則の圧力差は、密度比 1 で `-16/(15 W²)`(`W = 4` で -7%)だけ
-  小さく出る(`∇φ` の差分の誤差)。`W = 3` は密度比 1000 の上昇気泡で発散した
-- **移動度** `M = 0.02`〜`0.1`。小さすぎると界面の形が保てず(密度比 1000 の上昇気泡で `M = 0.002` は
-  発散)、大きすぎると界面が流れに付いていかない
-- **速度** `|u| ≲ 0.1`。重力のある流れは代表速度 `√(g L)` を 0.005〜0.04 にする
+  小さく出る(`∇φ` の差分の誤差)。`W = 3` in the density-ratio-1000 rising bubble diverged with the
+  PR #75 form and runs with the current default.
+- **移動度** `M = 0.02`〜`0.1`。小さすぎると界面の形が保てない (`M = 0.002` in the density-ratio-1000
+  rising bubble diverged with the PR #75 form and runs with the current default)。大きすぎると界面が流れに付いていかない
+- **速度** `|u| ≲ 0.1`。重力のある流れは代表速度 `√(g L)` を 0.005〜0.04 にする。With bulk viscosity
+  (`bulk_relaxation = 1`, the default when the densities differ) the limit drops at low viscosity: in a
+  Poiseuille flow between walls (uniform viscosity, started from the parabolic profile) `:regularized`
+  ran up to a peak velocity of 0.15 at kinematic viscosity 0.002, 0.1 at 0.001 and 0.05 at 0.0003
+  (0.2 in all cases with `nothing`).
 - **表面張力** `σ` は 1e-4〜1e-2 を確かめた。spurious current は毛管数 `μ |u| / σ` の形で
   2e-4(密度比 1)〜8e-4(密度比 1000)。`W` を大きくすると減る
-- **粘性** 動粘性係数は両相とも 0.002 程度まで(密度比 1000 の上昇気泡で、液体の `ν = 0.0016` は
-  安定、`0.0005` は発散)
+- **粘性** 動粘性係数は両相とも 0.002 程度まで。In the density-ratio-1000 rising bubble (a slow flow),
+  liquid `ν = 0.0005` (`Re = 300`) and `0.00016` (`Re = 1000`) diverged with the PR #75 form and run with
+  the current default.
 - **粘性の補間** 既定の `:dynamic` は動く界面で頑健。界面に沿うせん断が主な定常の流れ(層状の流れ)
   では `:harmonic` が1桁正確(鋭い界面の解に近い)。ただし `:harmonic` は界面の中の動粘性係数が
   両相より小さくなる(密度比 `r` で約 `4/r` 倍)ので、動く界面では速度の誤差が大きい
-- **衝突** 既定の `:regularized` が最も頑健。`:bgk` は密度比 1000 の動く界面で発散しやすい
+- **衝突** 既定の `:regularized` が最も頑健。Combined with bulk viscosity, `:trt` diverges easily in fast
+  flows (Poiseuille flow between walls: diverges even at peak velocity 0.02 for kinematic viscosity 0.002
+  or below; runs up to 0.05 at 0.01 and 0.2 at 0.03). Keep the velocity small when using `:trt` with
+  different densities. `:bgk` diverged in the density-ratio-1000 rising bubble with the PR #75 form and
+  runs with the current default.
 - **密度比** 1〜1000 を確かめた(10000 も上昇気泡が走った)。単精度でも走る(上昇気泡で倍精度との
   差は `φ` で 1e-3 程度)
 
-# 圧力の基準
-[`pressure`](@ref) の値は定数を足しても物理的には同じだが、計算の結果は少し変わる: 分布が持つのは
-`p* = p/(ρ c_s²)` で、密度比が大きいと界面での `p*` の勾配と補正の力の打ち消しが差分では厳密に
-ならない。静止した平らな界面では、重い相の圧力が軽い相の圧力の定数倍に落ち着く(密度比 10、`W = 4`
-で 0.92 倍、密度比 1000 で約 1/4 倍)。この誤差は格子を細かくしても減らない(`W` を大きくすると
-減る)。
+# Pressure gauge
+Adding a constant `p₀` to the initial pressure leaves the velocity and `φ` unchanged to roundoff and
+shifts the pressure by `p₀` (default `pressure_coupling = :invariant`, `bulk_relaxation = :auto`). The
+populations carry `p* = p/(ρ c_s²)`, so the pressure part `w_q p*_J` of a population arriving from a
+neighbour does not by itself re-divide the neighbour's pressure by the local density. The pressure part
+of each arriving population is therefore replaced by
+`w_q [p_I/(ρ_I c_s²) + 2 (p_J - p_I)/((ρ_I + ρ_J) c_s²)]` (`p_I`, `p_J`: pressure of the previous step;
+`ρ`: density at the new time). A uniform `p₀` only adds `w_q p₀/(ρ_I c_s²)`, i.e. it changes the pressure
+part of the equilibrium by the same amount and does not affect the velocity. Pressure differences are
+divided by the mean density of the two sides of the link. On its own this lets acoustic modes across the
+interface grow, so when the densities differ the trace of the stress is relaxed with rate 1
+(`bulk_relaxation = :auto`).
 
-**軽い相の圧力が、界面の近くでゼロに近くなるように基準を選ぶ**。たとえば液体の中の気泡なら、初期の
-静水圧を「気泡の高さでゼロ」にする。密度比 1000 の上昇気泡(Hysing らのケース2)では、基準を
-領域の幅ぶんの静水圧 `ρ₁ g L` だけ動かすと、`t = 3` の重心の高さが約 3% 変わった。密度比 10 では
-0.1% 程度。
+With the form up to PR #75 (the paper's form, `pressure_coupling = :force, bulk_relaxation = nothing`),
+the heavy-phase pressure of a static flat interface settled to a constant multiple of the light-phase
+pressure (about 1/4 at density ratio 1000, `W = 4`), and the centroid height at `t = 3` of the
+density-ratio-1000 rising bubble changed by about 10% (160 cells across) with the gauge. With the current
+default the change is below 1e-5 (scripts/27_two_phase_pressure_gauge.jl).
+
+In single precision (`T = Float32`) keep the gauge of the same order as the pressure variations in the
+flow. The populations exclude the pressure part, but the pressure `P = p/c_s²` itself is part of the
+state, so when `|p₀|` is much larger than the variations the subtraction `P_J - P_I` loses digits (if
+`|p₀|` is 1e4 times the variation, 4 of the 7 significant digits are lost). In single precision the
+heavy-phase pressure carries roundoff of about 1% of the maximum pressure (compared with double
+precision).
 
 # 結果の取り出し
 - [`scalar`](@ref)`(tp)`: `φ`
@@ -229,27 +317,37 @@ mutable struct TwoPhase{D,Q,T<:AbstractFloat,L<:AbstractLattice{D,Q},P<:PhaseFie
     const parameters::PR
     const surface_tension::T
     const backend::B
-    ## 衝突後の分布。形は (格子寸法..., Q)
+    ## 衝突後の分布。形は (格子寸法..., Q). For couplings that replace the pressure part (the default
+    ## `:invariant` etc.) this is the post-collision population minus its pressure part `w_q p*`
+    ## (`stores_pressure_free`)
     g::AF
     gtmp::AF
-    ## 密度で割った圧力 `p* = p / (ρ c_s²)`。ステップのたびに書き直す
-    const p::AR
-    ## 流体を最後に進めたときの密度。次のステップで、密度の変化に合わせて `p*` を直すのに使う
+    ## Pressure divided by `c_s²`, `P = p/c_s² = p* ρ`; rewritten every step
+    p::AR
+    ## Array receiving the next step's `P` (neighbours are read, so writes go to a separate array)
+    ptmp::AR
+    ## Density at the last fluid update (used only by `:force` and `:force_reciprocal` to rescale `p*`
+    ## when the node density changes)
     const ρ::AR
     nsteps::Int
 end
 
-function _twophase_collision(::Type{T}, kind::Symbol, Λ) where {T}
+function _twophase_collision(::Type{T}, kind::Symbol, Λ, ωb) where {T}
     Λ isa Real && isfinite(Λ) && Λ > 0 ||
         throw(ArgumentError("magic parameter Λ は正の有限の数にしてください: $(Λ)"))
+    ωb === nothing || (ωb isa Real && 0 < ωb < 2) ||
+        throw(ArgumentError("bulk_relaxation must be :auto, a number in (0, 2), or nothing: $(repr(ωb))"))
+    b = ωb === nothing ? nothing : T(ωb)
+    b === nothing || 0 < b < 2 ||
+        throw(ArgumentError("bulk_relaxation = $(ωb) is not in (0, 2) in precision $T"))
     if kind === :bgk
-        return TwoPhaseBGK()
+        return TwoPhaseBGK(b)
     elseif kind === :trt
         isfinite(T(Λ)) && T(Λ) > 0 ||
             throw(ArgumentError("magic parameter Λ = $(Λ) が精度 $T で表せません"))
-        return TwoPhaseTRT{T}(T(Λ))
+        return TwoPhaseTRT{T,typeof(b)}(T(Λ), b)
     elseif kind === :regularized
-        return TwoPhaseRegularized()
+        return TwoPhaseRegularized(b)
     else
         throw(ArgumentError("collision は :bgk、:trt、:regularized のどれかにしてください: $(repr(kind))"))
     end
@@ -262,7 +360,7 @@ function TwoPhase(lattice::AbstractLattice{D,Q}, dims; density, viscosity, surfa
                   mobility, phase = 0, velocity = nothing, pressure = 0,
                   gravity = ntuple(_ -> 0, Val(D)), force = ntuple(_ -> 0, Val(D)),
                   interpolation::Symbol = :dynamic, collision::Symbol = :regularized, Λ = 3 / 16,
-                  density_gradient::Symbol = :log,
+                  density_gradient::Symbol = :log, pressure_coupling::Symbol = :invariant, bulk_relaxation = :auto,
                   solid = nothing, T::Type{<:AbstractFloat} = Float32, backend = CPU(),
                   phase_lattice::AbstractLattice = _default_phase_lattice(Val(D)),
                   stencil = _default_phase_lattice(Val(D)),
@@ -297,12 +395,22 @@ function TwoPhase(lattice::AbstractLattice{D,Q}, dims; density, viscosity, surfa
                        initial = phase)
     σ, W = Float64(surface_tension), Float64(width)
     visc = _viscosity_interpolation(T, interpolation, ρ1, ρ0, ν1, ν0)
-    op = _twophase_collision(T, collision, Λ)
     dg = density_gradient === :log ? LogDensityGradient() :
          density_gradient === :linear ? LinearDensityGradient() :
          throw(ArgumentError("density_gradient は :log か :linear にしてください: $(repr(density_gradient))"))
-    prm = TwoPhaseParameters{D,T,typeof(visc),typeof(op),typeof(dg)}(
-        T(ρ0), T(ρ1), visc, op, dg, T(4 * 12σ / W), T(3σ * W / 2),
+    pc = pressure_coupling === :invariant ? InvariantPressure() :
+         pressure_coupling === :sender ? SenderPressure() :
+         pressure_coupling === :transport ? TransportedPressure() :
+         pressure_coupling === :force ? PressureForce() :
+         pressure_coupling === :force_reciprocal ? ReciprocalPressureForce() :
+         throw(ArgumentError("pressure_coupling must be one of :invariant, :sender, :transport, :force, " *
+                             ":force_reciprocal: $(repr(pressure_coupling))"))
+    ## Bulk viscosity stabilizes the couplings that replace the pressure part (with equal densities
+    ## `κ = 1/ρ` coincides with the paper's form, so it is not needed)
+    ωb = bulk_relaxation === :auto ? (stores_pressure_free(pc) && ρ1 != ρ0 ? 1 : nothing) : bulk_relaxation
+    op = _twophase_collision(T, collision, Λ, ωb)
+    prm = TwoPhaseParameters{D,T,typeof(visc),typeof(op),typeof(dg),typeof(pc)}(
+        T(ρ0), T(ρ1), visc, op, dg, pc, T(4 * 12σ / W), T(3σ * W / 2),
         SVector{D,T}(gravity), SVector{D,T}(force))
     all(isfinite, (prm.ρ0, prm.ρ1, prm.β4, prm.κ)) && all(isfinite, prm.gravity) &&
         all(isfinite, prm.force) && prm.ρ0 > 0 && prm.ρ1 > 0 ||
@@ -326,7 +434,7 @@ function TwoPhase(lattice::AbstractLattice{D,Q}, dims; density, viscosity, surfa
 end
 
 # 初期の分布(時刻0の衝突後の分布)。与えられた圧力と速度の平衡分布で始める。衝突後の1次の
-# モーメントは `u + F/(2ρ)` なので、その分を足す(`F` は表面張力、重力、圧力の補正。粘性の補正は
+# モーメントは `u + F/(2ρ)` なので、その分を足す(`F` は表面張力、重力、and the pressure correction for `:force`。粘性の補正は
 # 平衡分布ではゼロ)。
 function _twophase_distribution(lattice::AbstractLattice{D,Q}, stencil, flags::Array{UInt8,D},
                                 φ::Array{T,D}, u::Array{T}, pressure,
@@ -340,13 +448,14 @@ function _twophase_distribution(lattice::AbstractLattice{D,Q}, stencil, flags::A
         flags[I] == SOLID && continue
         ∇φ, Δφ, _, Gp = twophase_derivatives(φ, flags, stencil, I, Val(true), prm)
         ρ = twophase_density(prm, φ[I])
-        p[I] = T(3 * _at(pressure, I) / ρ)
-        isfinite(p[I]) || throw(ArgumentError("初期の圧力が精度 $T で有限ではありません: 節点 $(Tuple(I))"))
-        a = (twophase_chemical_potential(prm, φ[I], Δφ) / ρ) * ∇φ + prm.gravity + prm.force / ρ -
-            (p[I] / 3) * Gp
-        geq = pressure_equilibrium(p[I], node_velocity(u, I, T), lattice)
+        p[I] = T(3 * _at(pressure, I))
+        ps = p[I] / ρ
+        isfinite(ps) || throw(ArgumentError("初期の圧力が精度 $T で有限ではありません: 節点 $(Tuple(I))"))
+        a = (twophase_chemical_potential(prm, φ[I], Δφ) / ρ) * ∇φ + prm.gravity + prm.force / ρ - (ps / 3) * Gp
+        geq = pressure_equilibrium(ps, node_velocity(u, I, T), lattice)
+        free = stores_pressure_free(prm.coupling)
         for q in 1:Q
-            g[I, q] = geq[q] + w[q] * 3 * sdot(c[q], a) / 2
+            g[I, q] = geq[q] + w[q] * 3 * sdot(c[q], a) / 2 - ifelse(free, w[q] * ps, zero(T))
         end
     end
     return g, p
@@ -360,11 +469,12 @@ function _twophase(lattice::L, field::P, prm::PR, σ::T, backend::B, gh::Array{T
     gtmp = KA.allocate(backend, T, size(gh))
     copyto!(g, gh)
     copyto!(gtmp, gh)
-    p = KA.allocate(backend, T, size(ph))
+    ρh = map(φ -> twophase_density(prm, φ), Array(field.φ))
+    p, ptmp, ρ = ntuple(_ -> KA.allocate(backend, T, size(ph)), 3)
     copyto!(p, ph)
-    ρ = KA.allocate(backend, T, size(ph))
-    copyto!(ρ, map(φ -> twophase_density(prm, φ), Array(field.φ)))
-    return TwoPhase{D,Q,T,L,P,PR,B,typeof(g),typeof(p)}(lattice, field, prm, σ, backend, g, gtmp, p, ρ, 0)
+    copyto!(ptmp, ph)
+    copyto!(ρ, ρh)
+    return TwoPhase{D,Q,T,L,P,PR,B,typeof(g),typeof(p)}(lattice, field, prm, σ, backend, g, gtmp, p, ptmp, ρ, 0)
 end
 
 Base.size(tp::TwoPhase) = size(tp.phase)
@@ -420,16 +530,18 @@ end
 """
     twophase_derivatives(φ, flags, stencil, I, walls, prm)
 
-節点 `I` での `∇φ`、`∇²φ` と、密度の勾配を密度で割ったもの2通り(粘性の補正用、圧力の補正用)の組。
+節点 `I` での `∇φ`、`∇²φ` と、密度の勾配を密度で割ったもの2通り(粘性の補正用、圧力の補正用)、
+and the neighbour densities used in the differences (per `stencil` direction; mirrored at walls for solid
+directions).
 格子 `stencil` の重みを使う等方的な差分:
 
     ∇φ  ≈ (1/c_s²) Σ w_q c_q (φ(x + c_q) - φ(x))
     ∇²φ ≈ (2/c_s²) Σ w_q (φ(x + c_q) - φ(x))
 
-粘性の補正用の `∇ρ/ρ` は `prm.density_gradient` に従う(既定は `ln ρ` の差分)。圧力の補正用は、
-密度の差分を密度で割る形 `(1/c_s²) Σ w_q c_q (ρ(x + c_q) - ρ(x)) / ρ(x)` に固定する(`ln ρ` の差分や
-`-ρ ∇(1/ρ)` の差分に替えると、圧力の基準を動かしたときの上昇気泡の結果が大きく変わった。
-`scripts/18_two_phase_flow.jl` の9節)。どちらも密度は `φ` のはみ出しを切り詰めた値を使う。
+粘性の補正用の `∇ρ/ρ` は `prm.density_gradient` に従う(既定は `ln ρ` の差分)。The one for the pressure
+correction follows `prm.coupling`: zero for the default `:invariant` (and `:sender`, `:transport`), which
+use no pressure-correction force; for `:force`, the density difference divided by the density,
+`(1/c_s²) Σ w_q c_q (ρ(x + c_q) - ρ(x)) / ρ(x)` (paper form). どちらも密度は `φ` のはみ出しを切り詰めた値を使う。
 
 領域の端は周期。隣が固体節点の方向は、[`phase_gradient`](@ref) と同じく壁の面で折り返した位置の値を
 使う(中立濡れ)。`walls = Val(false)` は固体節点の無い領域用で、固体かどうかを調べない。
@@ -447,8 +559,21 @@ end
     ∇φ = k * tuplesum(ntuple(q -> (w[q] * d[q]) * SVector{D,T}(c[q]), Val(Q)))
     Δφ = 2 * k * tuplesum(ntuple(q -> w[q] * d[q], Val(Q)))
     Gμ = log_density_gradient(prm.density_gradient, ρ, ρn, st)
-    Gp = log_density_gradient(LinearDensityGradient(), ρ, ρn, st)
-    return ∇φ, Δφ, Gμ, Gp
+    Gp = pressure_density_gradient(prm.coupling, ρ, ρn, st)
+    return ∇φ, Δφ, Gμ, Gp, ρn
+end
+
+# `Gp` (difference of `∇ρ/ρ`) for the pressure-correction force `F_p/ρ = -(p*/3) Gp`. Zero for the
+# couplings that replace the pressure part (`InvariantPressure`, `SenderPressure`, `TransportedPressure`).
+@inline pressure_density_gradient(::Union{InvariantPressure,SenderPressure,TransportedPressure}, ρ::T, ρn::NTuple{Q,T}, st::AbstractLattice{D,Q}) where {D,Q,T} =
+    zero(SVector{D,T})
+@inline pressure_density_gradient(::PressureForce, ρ::T, ρn::NTuple{Q,T}, st::AbstractLattice{D,Q}) where {D,Q,T} =
+    log_density_gradient(LinearDensityGradient(), ρ, ρn, st)
+@inline function pressure_density_gradient(::ReciprocalPressureForce, ρ::T, ρn::NTuple{Q,T},
+                                           st::AbstractLattice{D,Q}) where {D,Q,T}
+    c = velocities(st)
+    w = weights(st, T)
+    return inv_cs2(st, T) * tuplesum(ntuple(q -> (w[q] * (1 - ρ / ρn[q])) * SVector{D,T}(c[q]), Val(Q)))
 end
 
 @inline function log_density_gradient(::LinearDensityGradient, ρ::T, ρn::NTuple{Q,T},
@@ -530,7 +655,8 @@ end
 圧力の補正用 `Gp`)から、密度で割った圧力 `p*`、速度 `u`、せん断の緩和率 `ω`、力を密度で割ったもの
 (加速度)`a = F/ρ`、非平衡の応力 `Π^neq = Σ c_q c_q g_q - p* c_s² I - u u` を返す。
 
-速度は `u = Σ c_q g_q + a/2`。加速度のうち粘性の補正 `-(1 - ω/2) Π^neq·∇ρ/ρ` は `u` に
+速度は `u = Σ c_q g_q + a/2`。加速度のうち粘性の補正 `-(1 - ω/2) Π^neq·∇ρ/ρ` (for collisions that relax
+the trace with a separate rate `ωb`, the trace part uses the factor `1 - ωb/2`) は `u` に
 (`Π^neq` の中の `u u` を通じて)依存するので、粘性の補正を除いた加速度で求めた速度で評価する
 (反復1回。残る誤差は `|u| |Π^neq| |∇ρ/ρ|²` の大きさ)。返す `Π^neq` は最終の `u` で評価し直す。
 """
@@ -553,7 +679,11 @@ end
             tuplesum(ntuple(q -> (c[q][a] * c[q][b]) * gl[q], Val(Q))) - ifelse(a == b, p / 3, zero(T))
         end)
     end
-    aμ = -(1 - ω / 2) * SVector{D,T}(ntuple(a -> sdot(S[a] - u0[a] * u0, Gμ), Val(D)))
+    S0 = ntuple(a -> S[a] - u0[a] * u0, Val(D))
+    ## When the trace is relaxed with a separate rate `ωb`, its factor is `1 - ωb/2`
+    tb = bulk_stress(prm.collision, S0, ω)
+    ## `(1 - ω/2) S0_dev + (1 - ωb/2) (tr S0/D) I = (1 - ω/2) S0 + tb/2`
+    aμ = -SVector{D,T}(ntuple(a -> sdot((1 - ω / 2) * S0[a] + tb[a] / 2, Gμ), Val(D)))
     acc = a0 + aμ
     u = j + acc / 2
     Π = ntuple(a -> S[a] - u[a] * u, Val(D))
@@ -567,16 +697,30 @@ end
 `Π` は非平衡の応力(`:regularized` だけが使う)。平衡分布は [`pressure_equilibrium`](@ref)、力は
 `F_q = w_q c_q·a / c_s²` を台形則で入れる(緩和の前に半分、後に半分)。`p*` を変えず、
 1次のモーメントを `a` だけ増やす。
+
+When the collision operator has `ωb` (not `nothing`), only the trace part `(tr Π/D) I` of `Π` is relaxed
+with `ωb` (bulk viscosity). The zeroth and first moments are unchanged.
 """
 function twophase_collide end
 
-@inline function twophase_collide(::TwoPhaseBGK, gl::NTuple{Q,T}, p::T, u::SVector{D,T}, ω::T,
+@inline function twophase_collide(op::TwoPhaseBGK, gl::NTuple{Q,T}, p::T, u::SVector{D,T}, ω::T,
                                   acc::SVector{D,T}, Π, lat::AbstractLattice{D,Q}) where {D,Q,T}
     c = velocities(lat)
     w = weights(lat, T)
     geq = pressure_equilibrium(p, u, lat)
     a = 3 * acc
-    return ntuple(q -> gl[q] - ω * (gl[q] - geq[q]) + (1 - ω / 2) * w[q] * sdot(c[q], a), Val(Q))
+    Πb = bulk_stress(op, Π, ω)
+    return ntuple(q -> gl[q] - ω * (gl[q] - geq[q]) + (1 - ω / 2) * w[q] * sdot(c[q], a) +
+                       stress_projection(Πb, lat, q), Val(Q))
+end
+
+# Stress added so that the trace is relaxed with `ωb`: `(ω - ωb) (tr Π / D) I` (turns the trace relaxed
+# with the shear rate `ω` into one relaxed with `ωb`). Zero for `ωb = nothing`.
+@inline bulk_stress(::Union{TwoPhaseBGK{Nothing},TwoPhaseTRT{<:Any,Nothing},TwoPhaseRegularized{Nothing}},
+                    Π::NTuple{D,SVector{D,T}}, ω::T) where {D,T} = ntuple(_ -> zero(SVector{D,T}), Val(D))
+@inline function bulk_stress(op, Π::NTuple{D,SVector{D,T}}, ω::T) where {D,T}
+    s = (ω - op.ωb) * tuplesum(ntuple(a -> Π[a][a], Val(D))) / D
+    return ntuple(a -> s * SVector{D,T}(ntuple(b -> ifelse(a == b, one(T), zero(T)), Val(D))), Val(D))
 end
 
 # 反対称成分の緩和率。Λ = (1/ω - 1/2)(1/ωm - 1/2)
@@ -590,54 +734,153 @@ end
     ωm = trt_antisymmetric_rate(op, ω)
     a = 3 * acc
     uu = sdot(u, u)
+    Πb = bulk_stress(op, Π, ω)
     return ntuple(Val(Q)) do q
         @inline
         qb = opposite(q)
         cu = sdot(c[q], u)
         ns = (gl[q] + gl[qb]) / 2 - w[q] * (p + T(9) / 2 * cu * cu - T(3) / 2 * uu)
         na = (gl[q] - gl[qb]) / 2 - w[q] * (3 * cu)
-        gl[q] - ω * ns - ωm * na + (1 - ωm / 2) * w[q] * sdot(c[q], a)
+        gl[q] - ω * ns - ωm * na + (1 - ωm / 2) * w[q] * sdot(c[q], a) + stress_projection(Πb, lat, q)
     end
 end
 
-@inline function twophase_collide(::TwoPhaseRegularized, gl::NTuple{Q,T}, p::T, u::SVector{D,T},
+@inline function twophase_collide(op::TwoPhaseRegularized, gl::NTuple{Q,T}, p::T, u::SVector{D,T},
                                   ω::T, acc::SVector{D,T}, Π, lat::AbstractLattice{D,Q}) where {D,Q,T}
     c = velocities(lat)
     w = weights(lat, T)
     geq = pressure_equilibrium(p, u, lat)
     a = (T(3) / 2) * acc
     ## 衝突前の分布は `g^eq - F_q/2 + g^neq`。`g^neq` を応力への射影で置き換えて緩和する
-    return ntuple(q -> geq[q] + w[q] * sdot(c[q], a) + (1 - ω) * stress_projection(Π, lat, q), Val(Q))
+    ## With a separate trace rate `ωb`:
+    ## `(1 - ω) Π_dev + (1 - ωb) (tr Π / D) I = (1 - ω) Π + (ω - ωb) (tr Π / D) I`
+    Πb = bulk_stress(op, Π, ω)
+    Πr = ntuple(a -> (1 - ω) * Π[a] + Πb[a], Val(D))
+    return ntuple(q -> geq[q] + w[q] * sdot(c[q], a) + stress_projection(Πr, lat, q), Val(Q))
 end
 
-# 節点 `I` の1ステップ(pullと衝突)。`φ` には新しい時刻の値、`ρlast` には前に流体を進めたときの
-# 密度が入っていること。新しい時刻の速度、`p*`、密度も書く(`ρlast` は自分の節点だけを読み書きする
-# ので、並列に実行しても競合しない)。全節点で無条件に計算し、固体節点の分布と速度にはゼロを書く。
-@inline function twophase_stream_collide!(gnew, pnew, ρlast, u, g, φ::AbstractArray{T}, flags,
+"""
+    twophase_pull(coupling, g, p, ρ, ρn, φ, flags, ρnew, lattice, stencil, I, prm)
+
+Gather the populations entering node `I` (halfway bounce-back as in [`pull`](@ref)). `p` holds the
+previous step's `P = p/c_s² = p* ρ`, `φ` the values at the new time, `ρnew` the new density of `I`, and
+`ρn` the new neighbour densities used by [`twophase_derivatives`](@ref).
+
+For the couplings that replace the pressure part (`InvariantPressure`, `SenderPressure`,
+`TransportedPressure`), `g` holds the populations without their pressure part. With `J` the sender of
+direction `q` (`I` itself if upstream is solid) and `ρ_J'` the new density of `J`, the pressure part
+
+    w_q [P_I/ρnew + κ (P_J - P_I)]
+
+is added, with `κ = 2/(ρnew + ρ_J')` for `InvariantPressure`, `1/ρ_J'` for `SenderPressure` and `1/ρnew`
+for `TransportedPressure` (then `w_q P_J/ρnew`). `ρ` is not used.
+
+Adding a uniform constant to `P` only adds `w_q P₀/ρnew` in each direction, which is exactly the pressure
+part of the equilibrium (zero first moment and zero non-equilibrium second moment). Directions with a
+solid upstream (`J = I`) and the change of the node density (`ρnew ≠ ρ_I`) are covered by the same
+expression (`P_I/ρnew`).
+
+For `PressureForce` and `ReciprocalPressureForce`, `g` includes the pressure part and only the change of
+the density of `I` is corrected (`ρ` is the previous density of `I`; the pressure part scaled by the same
+ratio `ρ_I / ρnew` is added in every direction).
+"""
+@inline function twophase_pull(pc::Union{InvariantPressure,SenderPressure,TransportedPressure}, g, p, ρ, ρn,
+                               φ, flags, ρnew::T, lat::AbstractLattice{D,Q}, st::AbstractLattice,
+                               I::CartesianIndex{D}, prm::TwoPhaseParameters{D,T}) where {T,D,Q}
+    c = velocities(lat)
+    w = weights(lat, T)
+    sz = size(flags)
+    PI = @inbounds p[I]
+    base = PI / ρnew
+    return ntuple(Val(Q)) do q
+        @inline
+        J = upstream(I, c[q], sz)
+        fluid = @inbounds flags[J] != SOLID
+        K = ifelse(fluid, J, I)
+        hq = @inbounds ifelse(fluid, g[J, q], g[I, opposite(q)])
+        PK = @inbounds p[K]
+        ρK = ifelse(fluid, upstream_density(ρn, φ, K, q, lat, st, prm), ρnew)
+        hq + w[q] * (base + pressure_weight(pc, ρK, ρnew) * (PK - PI))
+    end
+end
+
+# New density of the upstream node `K`. When the stencil equals the fluid lattice, reuse the neighbour
+# density from `twophase_derivatives` (the upstream of direction `q` is stencil direction `opposite(q)`)
+# instead of reading `φ` again.
+@inline upstream_density(ρn, φ, K, q, ::L, ::L, prm) where {L<:AbstractLattice} = @inbounds ρn[opposite(q)]
+@inline upstream_density(ρn, φ, K, q, lat, st, prm) = twophase_density(prm, @inbounds(φ[K]))
+
+# `κ` (an inverse density) multiplying the pressure difference `P_K - P_I`. Gauge independence does not
+# depend on the value of `κ`, so `newton_inv` is used instead of an exact division (slow on GPUs: the whole
+# step became about 40% slower on Metal D3Q19). The GPU fast division (`div_fast`) differs from the CPU in
+# the last bit, which grew into a 0.5% difference in the single-precision pressure (section 6 of
+# scripts/27_two_phase_pressure_gauge.jl). `newton_inv` uses only integer operations and `fma`, so CPU and
+# GPU give the same value.
+@inline pressure_weight(::InvariantPressure, ρK::T, ρnew::T) where {T} = 2 * newton_inv(ρnew + ρK)
+@inline pressure_weight(::SenderPressure, ρK::T, ρnew::T) where {T} = newton_inv(ρK)
+@inline pressure_weight(::TransportedPressure, ρK::T, ρnew::T) where {T} = newton_inv(ρnew)
+
+# Reciprocal of a positive `x`: a bit-trick initial guess (relative error below 5%) followed by Newton
+# steps `y ← y + y(1 - xy)`, three in single and four in double precision (error at most 1 ulp, checked
+# for 0.5 to 4000).
+@inline _newton_step(x, y) = fma(y, fma(-x, y, one(x)), y)
+@inline function newton_inv(x::Float32)
+    y = reinterpret(Float32, 0x7ef311c7 - reinterpret(UInt32, x))
+    return _newton_step(x, _newton_step(x, _newton_step(x, y)))
+end
+@inline function newton_inv(x::Float64)
+    y = reinterpret(Float64, 0x7fde623822835eea - reinterpret(UInt64, x))
+    return _newton_step(x, _newton_step(x, _newton_step(x, _newton_step(x, y))))
+end
+@inline newton_inv(x) = inv(x)
+
+@inline function twophase_pull(::Union{PressureForce,ReciprocalPressureForce}, g, p, ρ, ρn, φ, flags, ρnew::T,
+                               lat::AbstractLattice{D,Q}, st, I::CartesianIndex{D}, prm) where {T,D,Q}
+    w = weights(lat, T)
+    gs = pull(g, flags, lat, I)
+    δ = tuplesum(gs) * (@inbounds(ρ[I]) / ρnew - 1)
+    return ntuple(q -> gs[q] + w[q] * δ, Val(Q))
+end
+
+# Whether the populations are stored without their pressure part (couplings that replace it)
+stores_pressure_free(::Union{InvariantPressure,SenderPressure,TransportedPressure}) = true
+stores_pressure_free(::Union{PressureForce,ReciprocalPressureForce}) = false
+
+# Populations to store: subtract `w_q p*` for the pressure-free couplings
+@inline function stored_distribution(pc, go::NTuple{Q,T}, p::T, lat::AbstractLattice{D,Q}) where {D,Q,T}
+    stores_pressure_free(pc) || return go
+    w = weights(lat, T)
+    return ntuple(q -> go[q] - w[q] * p, Val(Q))
+end
+# Previous-step density (used only by `:force`); each node reads and writes only its own value
+@inline store_density!(::Union{PressureForce,ReciprocalPressureForce}, ρ, I, ρI) = (@inbounds ρ[I] = ρI; nothing)
+@inline store_density!(pc, ρ, I, ρI) = nothing
+
+# One step of node `I` (pull and collision). `φ` must hold the new values, `p` the previous `P = p* ρ`,
+# and `ρ` (for `:force`) the previous density. Writes the new velocity and `P` (`pnew`); for `:force` it
+# also overwrites `ρ` with the new density. Every node is computed unconditionally; solid nodes get zero
+# populations, velocity and `P`.
+@inline function twophase_stream_collide!(gnew, pnew, u, g, p, ρ, φ::AbstractArray{T}, flags,
                                           lat::AbstractLattice{D,Q}, st::AbstractLattice{D}, walls,
                                           prm::TwoPhaseParameters{D,T}, I::CartesianIndex{D}) where {D,Q,T}
-    gs = pull(g, flags, lat, I)
-    ∇φ, Δφ, Gμ, Gp = twophase_derivatives(φ, flags, st, I, walls, prm)
+    ∇φ, Δφ, Gμ, Gp, ρn = twophase_derivatives(φ, flags, st, I, walls, prm)
     φI = @inbounds φ[I]
-    ## 圧力 `p = p* ρ c_s²` が密度の変化で変わらないように、`p*` を密度の比で直す
-    ρnew = twophase_density(prm, φI)
-    w = weights(lat, T)
-    δ = tuplesum(gs) * (@inbounds(ρlast[I]) / ρnew - 1)
-    gl = ntuple(q -> gs[q] + w[q] * δ, Val(Q))
-    @inbounds ρlast[I] = ρnew
-    p, v, ω, acc, Π = twophase_moments(gl, φI, ∇φ, Δφ, Gμ, Gp, lat, prm)
-    go = twophase_collide(prm.collision, gl, p, v, ω, acc, Π, lat)
+    ρI = twophase_density(prm, φI)
+    gl = twophase_pull(prm.coupling, g, p, ρ, ρn, φ, flags, ρI, lat, st, I, prm)
+    pI, v, ω, acc, Π = twophase_moments(gl, φI, ∇φ, Δφ, Gμ, Gp, lat, prm)
+    go = stored_distribution(prm.coupling, twophase_collide(prm.collision, gl, pI, v, ω, acc, Π, lat), pI, lat)
     fluid = @inbounds(flags[I]) != SOLID
     store!(gnew, I, ntuple(q -> ifelse(fluid, go[q], zero(T)), Val(Q)))
     store_velocity!(u, I, ifelse(fluid, v, zero(v)))
-    @inbounds pnew[I] = ifelse(fluid, p, zero(T))
+    @inbounds pnew[I] = ifelse(fluid, pI * ρI, zero(T))
+    store_density!(prm.coupling, ρ, I, ρI)
     return nothing
 end
 
-@kernel inbounds = true function twophase_stream_collide_kernel!(gnew, pnew, ρlast, u, @Const(g), @Const(φ),
-                                                                 @Const(flags), lat, st, walls, prm)
+@kernel inbounds = true function twophase_stream_collide_kernel!(gnew, pnew, u, @Const(g), @Const(p), ρ,
+                                                                 @Const(φ), @Const(flags), lat, st, walls, prm)
     I = @index(Global, Cartesian)
-    twophase_stream_collide!(gnew, pnew, ρlast, u, g, φ, flags, lat, st, walls, prm, I)
+    twophase_stream_collide!(gnew, pnew, u, g, p, ρ, φ, flags, lat, st, walls, prm, I)
 end
 
 # ---- 時間発展 ----
@@ -663,9 +906,10 @@ function _twophase_step!(tp::TwoPhase, field::PhaseField, n::Int)
         ## 界面の streaming: `field.φ` に φⁿ⁺¹ を書く
         pullsum!(field.φ, field.g, field.flags, field.lattice; ndrange = nd)
         ## 流体: n → n+1。φⁿ⁺¹ を読み、`field.u` に uⁿ⁺¹ を書く
-        fluid!(tp.gtmp, tp.p, tp.ρ, field.u, tp.g, field.φ, field.flags, tp.lattice, field.stencil,
-               field.walls, tp.parameters; ndrange = nd)
+        fluid!(tp.gtmp, tp.ptmp, field.u, tp.g, tp.p, tp.ρ, field.φ, field.flags, tp.lattice,
+               field.stencil, field.walls, tp.parameters; ndrange = nd)
         tp.g, tp.gtmp = tp.gtmp, tp.g
+        tp.p, tp.ptmp = tp.ptmp, tp.p
         ## 界面の衝突: 同じ時刻の φⁿ⁺¹ と uⁿ⁺¹ で
         sharpen!(field.gtmp, field.g, field.φ, field.flags, field.u, field.lattice, field.stencil,
                  field.walls, field.ωs, field.ωa, field.sharpening; ndrange = nd)
@@ -704,7 +948,8 @@ density(tp::TwoPhase) = (prm = tp.parameters; map(φ -> twophase_density(prm, φ
 """
     pressure(tp::TwoPhase)
 
-現在の圧力場 `p = p* ρ c_s²` をホストの `Array` で返す。物理的に意味があるのは差だけだが、基準
-(初期値で決まる)は計算の精度に影響する([`TwoPhase`](@ref) の「圧力の基準」)。固体節点はゼロ。
+Return the current pressure field `p = P c_s² = p* ρ c_s²` as a host `Array`. Only differences are
+physical; the gauge is set by the initial value (with the default settings the result does not depend on
+it; see "Pressure gauge" in [`TwoPhase`](@ref)). Solid nodes are zero.
 """
-pressure(tp::TwoPhase) = Array(tp.p) .* density(tp) ./ 3
+pressure(tp::TwoPhase) = Array(tp.p) ./ 3

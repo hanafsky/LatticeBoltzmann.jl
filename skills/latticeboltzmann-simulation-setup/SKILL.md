@@ -1,6 +1,6 @@
 ---
 name: latticeboltzmann-simulation-setup
-description: LatticeBoltzmann.jl で計算を組むときの選択と制約。格子(D2Q9 / D3Q19 / D3Q27 / D2Q5 / D3Q7)、衝突演算子(BGK / TRT / Regularized / Cumulant など、Smagorinsky / WALE)、streaming、壁と形状(shape、STL、build123d の read_geometry)、開境界(velocity_bc / density_bc、sponge_layer)、wall_force、ScalarField、PhaseField、気液二相流(TwoPhase、表面張力、密度比、two-phase flow)、随伴(adjoint_gradient / steady_adjoint、粘性・Smagorinsky 定数の同定 VelocityMisfit)、per-node body force (force array, set_force!, buoyancy)、Brinkman 多孔度(brinkman)とトポロジー最適化(TopologyDesign / topology_optimize!)、形状最適化(FourierShape / ShapeDesign / wall_distance_gradient)、MPI での分割実行(DistributedSimulation、mpiexec、LocalExchange)、併用できない組み合わせ、coarse-graining of high-resolution reference data (coarse_grain, energy_spectrum, vorticity_correlation, read_fields)。Use when choosing lattice, collision operator, boundaries or coupled fields for a LatticeBoltzmann.jl Simulation, or splitting it across MPI ranks.
+description: LatticeBoltzmann.jl で計算を組むときの選択と制約。格子(D2Q9 / D3Q19 / D3Q27 / D2Q5 / D3Q7)、衝突演算子(BGK / TRT / Regularized / Cumulant など、Smagorinsky / WALE)、streaming、壁と形状(shape、STL、build123d の read_geometry)、開境界(velocity_bc / density_bc、sponge_layer)、wall_force、ScalarField(scalar boundary conditions wall_value / wall_flux / inflow / outflow, source term set_source!)、PhaseField、気液二相流(TwoPhase、表面張力、密度比、two-phase flow)、随伴(adjoint_gradient / steady_adjoint、粘性・Smagorinsky 定数の同定 VelocityMisfit)、per-node body force (force array, set_force!, buoyancy)、Brinkman 多孔度(brinkman)とトポロジー最適化(TopologyDesign / topology_optimize!)、形状最適化(FourierShape / ShapeDesign / wall_distance_gradient)、MPI での分割実行(DistributedSimulation、mpiexec、LocalExchange)、併用できない組み合わせ、coarse-graining of high-resolution reference data (coarse_grain, energy_spectrum, vorticity_correlation, read_fields)。Use when choosing lattice, collision operator, boundaries or coupled fields for a LatticeBoltzmann.jl Simulation, or splitting it across MPI ranks.
 metadata:
   compat: "LatticeBoltzmann 0.2"
 ---
@@ -88,7 +88,7 @@ metadata:
 | `wall_force` + `EsotericPull()` か動く壁 | 不可 |
 | `sponge` + 6つの演算子・乱流モデル | 可 |
 | `Smagorinsky` / `WALE` + `EsotericPull`・開境界・`shape`・`sponge`・`force` | 可 |
-| `ScalarField` / `PhaseField` + 開境界・`shape`・動く壁 | 可。ただしスカラー側は周期のまま、壁は halfway、壁の速度は無視(references/coupled-fields.md) |
+| `ScalarField` / `PhaseField` + 開境界・`shape`・動く壁 | 可。スカラー側の端は周期のまま(`ScalarField` は `inflow` / `outflow` で流入・流出を指定できる)、壁は halfway、壁の速度は無視(references/coupled-fields.md) |
 | `brinkman` + 乱流モデル | 不可 |
 | `brinkman` の値が `0 ≤ α < 2` の外、または開境界の節点で 0 でない | 不可 |
 | `set_inverse_permeability!` を `brinkman` なしで作った計算に | 不可 |

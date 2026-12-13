@@ -1,0 +1,282 @@
+# Benchmark protocol
+
+This document fixes the test cases, the measurement rules and the reporting format for comparing
+LatticeBoltzmann.jl with itself (across machines, backends and versions) and with other codes.
+It was written before the measurements (issue #111) so that the conditions are not chosen after
+seeing the results.
+
+The scripts that implement it are in this directory:
+
+| Script | Measures | Section |
+|---|---|---|
+| `mlups.jl` | speed (MLUPS), memory traffic, memory per node, copy bandwidth | [Speed](#1-speed-mlups), [Memory](#3-memory-per-node) |
+| `accuracy.jl` | Schäfer–Turek 2D-1 and the 3D Taylor–Green vortex at Re = 1600: error and run time | [Cost per accuracy](#2-cost-per-accuracy) |
+| `common.jl` | statistics, traffic model, environment record, JSON output | [Environment](#4-environment-record) |
+
+Every run writes a JSON file (by default to `benchmark/results/`, named after the kind and the
+UTC time) that holds the environment record, the settings and one entry per case.
+
+## 0. General rules
+
+These apply to every measurement in this document.
+
+1. **A quiet machine.** Nothing else heavy runs on the machine (CPU or GPU) during a measurement:
+   no other simulations, builds, test suites, agents or video calls. This is not a formality. In
+   the development of this package, measurements taken while other worker sessions were computing
+   on the same Mac moved by 10–20 % from run to run, in the worst case came out at about half the
+   speed of a quiet run, and produced impossible orderings such as a turbulence model running
+   faster than the same operator without it (see the remarks in `benchmark/README.md` and
+   `scripts/19_turbulence_models.jl`). The result file records
+   the load average at the start, at the end and before every round; a 1-minute load average above
+   about 1 before the run starts means something else is running. Laptops run on mains power, in
+   the default (not low-power) mode, with the lid open. Write anything unusual in the `note` field
+   (`LBM_BENCH_NOTE` environment variable or the `note` keyword).
+2. **What is timed.** Only the time stepping (`step!`). The construction of the simulation
+   (geometry, allocation, initial state), compilation, post-processing and output are not timed.
+   Diagnostics that the cost-per-accuracy cases need (forces, kinetic energy) are timed
+   separately and reported as `diagnostics_s`, not added to the step time.
+3. **Synchronization.** The clock stops after the device has finished. `step!` synchronizes the
+   backend before it returns; codes that launch work asynchronously (JAX, PyTorch, CUDA) must be
+   synchronized explicitly (`block_until_ready`, `torch.cuda.synchronize`, ...).
+4. **Warm-up.** Before the first timed sample, untimed steps run to compile the kernels and touch
+   all memory (`warmup = 10` steps for speed; one step for the accuracy cases, whose runs are long).
+5. **Repetition and statistics.** Speed cases are measured in `rounds` interleaved rounds (every
+   case once per round, in the same order) of `samples` samples each, by default 3 × 5 = 15
+   samples. Interleaving spreads slow drifts of the machine over all cases instead of penalizing
+   the cases measured last. Report the **median and the best** sample, and the quartiles. The
+   relative spread `(q3 − q1) / median` is in the result file; if it is above 10 %, find the cause
+   (usually other load) and measure again rather than publishing. Accuracy runs are long and are
+   run once; repeat a run whose time looks out of line.
+6. **Samples long enough.** A speed sample should take at least 0.1 s; increase the steps per
+   sample otherwise. The defaults give 0.1–0.5 s on the machines measured so far.
+7. **No tuning for the benchmark.** Use the package as a user would, with the defaults of a
+   release (or a recorded commit). Settings that differ from the defaults are recorded.
+8. **Record everything.** Every published number comes from a result file, with its environment
+   record. Numbers that are not in a result file are not published.
+
+## 1. Speed (MLUPS)
+
+MLUPS = million lattice-node updates per second = `nodes × steps / time / 10⁶`. All nodes count,
+including solid ones (this is how most LBM codes report it; codes that count fluid nodes only must
+be converted).
+
+### Cases
+
+| Item | Setting |
+|---|---|
+| Lattices | D2Q9 and D3Q19. D3Q27 is optional (needed for the operators that require it). |
+| Sizes | D2Q9: 1024² and 1000². D3Q19: 128³ and 120³. Power-of-two and other sizes are both measured, because cache-set conflicts can halve the CPU speed at power-of-two sizes (`scripts/13_cpu_performance.jl`). |
+| Collision | BGK (primary: every LBM code has it). TRT as the second case. Other operators only for internal comparisons. |
+| Precision | Float32 on every backend; Float64 on the CPU and CUDA (Metal has no Float64). Storage and arithmetic in the same precision. |
+| Streaming | Both `TwoGrid` (two arrays, pull) and `EsotericPull` (one array, in place). Other codes are compared with the pattern of the same kind (two arrays vs in place); see [Comparisons](#5-comparisons-with-other-codes). |
+| Boundaries | Primary: fully periodic box (no boundary work, the pure kernel). Secondary: `:walls`, solid first and last layers in every direction but `x` (channel or square duct, halfway bounce-back on static walls). |
+| Initial state | A small shear wave `u_x = 0.01 sin(2π y / n_y)` rather than a fluid at rest, so that the kernel does not run on exact zeros. ν = 0.05. |
+| Steps per sample | CPU: 50 (D2Q9) and 20 (D3Q19). GPUs: 5 times as many. |
+| Warm-up, statistics | 10 steps; 3 rounds × 5 samples; median, best, quartiles. |
+| CPU threads | `julia -t auto` (all logical cores) for the headline number; a sweep over 1, 2, 4, ... threads for scaling. The thread count is in the result file. |
+
+### Memory traffic and bandwidth
+
+The fused stream-and-collide kernel reads `Q` distributions and writes `Q` per node and step, and
+reads the one-byte node flag. For periodic and static-wall domains it neither reads nor writes
+density or velocity. The nominal traffic per node update is therefore
+
+    B = 2 Q s + 1 bytes      (s = 4 for Float32, 8 for Float64)
+
+for both streaming patterns: 73 B (D2Q9, Float32), 145 B (D2Q9, Float64), 153 B (D3Q19, Float32),
+305 B (D3Q19, Float64). This is a lower bound. It counts each array element once and ignores
+write-allocate traffic on CPUs (a write to a line that is not in the cache first reads it, which
+adds up to `Q s` per node for `TwoGrid`) and cache misses on the neighbour reads.
+
+The effective bandwidth is `B × MLUPS × 10⁶` bytes/s. It is compared with a ceiling measured on
+the same machine just before the cases: a plain copy between two 256 MiB arrays on the same
+backend, timed both with a KernelAbstractions kernel (same programming model as the solver) and
+with `copyto!`, counting the read and the write. The result file has both and uses the larger best
+value as the ceiling for `fraction_of_copy`. A fraction near 1 means the kernel is limited by
+memory bandwidth; a much lower fraction means it is limited by something else (arithmetic, latency,
+occupancy) and can still be improved.
+
+Other codes count the traffic differently (some include the flags, some count only the
+distributions, FluidX3D-style compressed storage moves fewer bytes per node). Compare bandwidths
+only after converting to the same definition, and always compare MLUPS directly as well.
+
+## 2. Cost per accuracy
+
+Speed alone rewards fast but inaccurate methods. These cases measure the run time needed to reach a
+given error against a reference value. For each run, record the error, the time in `step!`, the
+number of nodes and the number of steps, and plot **error against time to solution** (log–log, one
+line per code, backend and precision, points labelled with the resolution). A code is better at a
+given accuracy if its line lies to the left.
+
+### Reference values
+
+Only reference values whose source has been checked (`docs/references.md`, checked 2026-12-13)
+are used. The status words are those of `docs/references.md`.
+
+| Case | Values used | Source | Status |
+|---|---|---|---|
+| 2D-1 | C_D = 5.57953523384, C_L = 0.010618948146 | FEATFLOW benchmark page, listing the spectral results of Nabh (1998) | official data (the FEATFLOW page was checked; Nabh's report was not seen) |
+| 2D-1 | ranges C_D 5.57–5.59, C_L 0.0104–0.0110 | Schäfer & Turek (1996), Table 3 | original source |
+| TGV Re = 1600 | dissipation rate ε = −dE/dt (units U³/L) at t = 4, 6, 8, 9, 10, 12, 16: 0.0021, 0.0055, 0.0104, 0.0129, 0.0113, 0.0084, 0.0036; maximum 0.012858 at t = 8.97; E(10)/E(0) = 0.596 | HiOCFD reference data `spectral_Re1600_512.gdiag` (pseudo-spectral, 512³) | official data, checked on copies (the original host no longer serves the file; three third-party copies agree) |
+
+The repository contains only the values above, not the full reference curve (2000 rows). The
+tabulated ε values have four significant digits, so differences below about 5 × 10⁻⁵ are not
+resolved. A comparison with the full curve needs the reference file; its licence has not been
+checked, so it is not committed. Obtain it from one of the copies listed in `docs/references.md`
+if needed.
+
+### Schäfer–Turek 2D-1 (steady, Re = 20)
+
+- **Set-up** as in `docs/src/tutorials/cylinder_benchmark.md`: D2Q9, channel 2.2 × 0.41 with the
+  cylinder (diameter 0.1) at (0.2, 0.2), `N` nodes across the cylinder (`nx = 22N + 1`,
+  `ny = 4.1N + 2`), parabolic inflow (velocity nodes), fixed density at the outflow, halfway
+  bounce-back on the channel walls, interpolated bounce-back (linear Bouzidi) on the cylinder, TRT
+  with the default magic parameter, Float64 on the CPU and CUDA (Float32 on Metal, recorded). The
+  fluid starts with the inflow profile everywhere. C = 2F / (ρ Ū² D), forces by momentum exchange
+  (`wall_force`).
+- **Resolutions** N = 10, 20, 40, and 80 on GPUs.
+- **Inflow speed.** Two series. (A) Fixed Mach number: `umax = 0.06` at every N (τ grows with N).
+  The error then levels off at the compressibility error of `umax = 0.06`: C_D is 1.3 % high at
+  N = 40, and halving `umax` at N = 20 lowers it by about 1 % (`scripts/07_cylinder_drag.jl`). (B) Fixed τ: `umax = 0.6 / N` (τ = 0.56 at every N), for
+  which the error keeps decreasing but the number of steps grows as N³. Series A is the primary
+  one; B shows what converged accuracy costs.
+- **Stopping rule.** Run in chunks of one flow-through time (`nx / Ū` steps) and stop when C_D
+  changes by less than 10⁻⁴ (relative) over one chunk, after at least 3 and at most 40 chunks.
+  The forces are evaluated once per chunk (timed separately). Runs that hit the maximum are
+  marked `converged = false`.
+- **Error.** Relative error of C_D (primary) and of C_L. C_L is small (0.0106), so its relative
+  error is large and sensitive; it is reported but not used for the ranking.
+- **Known systematic differences.** The benchmark prescribes a do-nothing outflow; this code fixes
+  the density at the outflow, which is not exactly the same condition. Other codes have their own
+  outflow and inflow conditions; record them.
+
+### 3D Taylor–Green vortex (Re = 1600)
+
+- **Set-up** as in `scripts/15_cumulant_collision.jl` and `scripts/19_turbulence_models.jl`:
+  periodic cube of `N³` nodes, `L = N / 2π`, `u = U (sin x cos y cos z, −cos x sin y cos z, 0)` with
+  the matching pressure, `U = 0.05`, `ν = U L / 1600`. Time in units of `L / U`, run to `t = 20`.
+- **Lattice and operators.** D3Q27 with BGK (the operator every code has) and `Cumulant` (the most
+  robust operator of this package without a turbulence model). D3Q19 with BGK is allowed for
+  codes without D3Q27 and is reported as such. BGK diverges at N = 32 and 64 on D3Q27 and runs at
+  N = 128 (`scripts/19_turbulence_models.jl`). **A diverged run is a result**: it is kept in the
+  result file (`completed = false`, with the time reached) and shown in the tables, not dropped.
+  A run counts as diverged when the kinetic energy becomes non-finite or grows above its initial
+  value.
+- **Resolutions** N = 64 and 128 on the CPU (Float64); N = 64, 128, 192 and 256 on GPUs (Float32,
+  and Float64 on CUDA where it fits; `EsotericPull` if `TwoGrid` does not fit).
+- **Diagnostics.** The kinetic energy `E = ⟨|u|²⟩ / 2U²` every `Δt = 0.25`; ε by central
+  differences.
+- **Error.** The maximum absolute difference of ε from the reference at the seven tabulated times
+  (primary, units U³/L; also divided by the peak 0.012858), the relative error of the peak value,
+  the error of the peak time (resolved only to Δt = 0.25) and the error of E(10)/E(0). Absolute
+  rather than relative errors, because the tabulated values have four digits and ε(4) = 0.0021 has a
+  rounding floor of about 2 %.
+- **Not compared.** Energy spectra, enstrophy-based dissipation and vortex structures (no checked
+  reference for them in the repository).
+
+## 3. Memory per node
+
+- **Allocated bytes per node**: the device memory held by the simulation's arrays (distributions,
+  the second grid of `TwoGrid`, flags, density, velocity, wall distances) divided by the number of
+  nodes. For D3Q19 Float32 this is 169 B with `TwoGrid` and 93 B with `EsotericPull`, plus the
+  padding that the library adds on the CPU. `mlups.jl` records it for every case.
+- **Largest grid that fits**: device memory divided by the bytes per node (`max_nodes_estimate`
+  and the edge of the largest square or cube, `max_edge_estimate`). For Metal the device memory is
+  the recommended working-set size (memory is shared with the CPU).
+- **Confirmation** (part of #112, on a quiet machine only): build and step the largest cube of the
+  estimate, then 5 % larger, on the GPU, for D3Q19 Float32 with both streaming patterns, and record
+  the largest that runs. Do not search for the limit while other work uses the same GPU: running
+  out of memory can disturb it.
+- Other codes: report their own figure the same way (allocated device memory / nodes, from the
+  device's memory query before and after constructing the simulation), and the largest cube that
+  runs.
+
+## 4. Environment record
+
+Every result file contains an `environment` object. The scripts fill in everything except `note`:
+
+| Field | Content |
+|---|---|
+| `date_utc`, `git_commit`, `git_dirty` | when, and which code (a dirty tree is allowed only for development runs) |
+| `os`, `arch`, `machine`, `cpu`, `cpu_threads_logical`, `memory_bytes` | machine |
+| `julia`, `julia_threads_default`, `julia_threads_interactive` | Julia and its threads |
+| `ka_cpu_backend`, `ka_cpu_workers` | the KernelAbstractions CPU backend (POCL) and its worker count |
+| `packages` | versions of LatticeBoltzmann, KernelAbstractions, JSON |
+| `gpu.metal` | device name, working-set size, Metal.jl version |
+| `gpu.cuda` | device name, compute capability, memory, driver and runtime versions, CUDA.jl version |
+| `python` | for the Python codes (#113): Python version and the versions of the package, of JAX or PyTorch, and of CUDA as reported by them |
+| `loadavg_start`, `loadavg_end` | 1-, 5- and 15-minute load averages |
+| `note` | free text: power mode, other load, anything unusual |
+
+No host name, user name or local path is recorded. For other codes, the comparison scripts write
+the same fields, plus the code's name, version (release or commit), licence, build options
+(compiler and flags for C++) and how it was installed.
+
+## 5. Comparisons with other codes
+
+### Rules
+
+1. Same machine, same session, quiet machine, the same cases and sizes, the same precision.
+   Measure the codes alternately (A, B, A, B, ...) rather than one after the other, like the rounds
+   above.
+2. Each code is run in two configurations when they differ: **matched** (as close as possible to
+   the conditions of this protocol: lattice, operator, precision, boundaries) and **recommended**
+   (the code's own defaults or documented fastest settings). Both are reported.
+3. When a condition cannot be matched (an operator or boundary condition the code does not have, a
+   different streaming pattern, compressed storage, a different outflow condition), run the
+   closest configuration and write the difference next to the number. Do not leave such numbers
+   out, and do not adjust them.
+4. Use only the public interface and documented examples or benchmark scripts of the other code.
+   Its code is not copied into this repository. Its licence and version are recorded.
+5. Before installing or building another code, ask the user (issues #113–#115).
+
+### Codes
+
+Licences were checked on 2026-12-13 against the repository metadata and licence files (GitHub,
+GitLab). Statements marked *unverified* are from memory and must be checked in the code's
+documentation before the comparison and corrected here.
+
+| Code | Language, hardware | Licence | Notes on matching the conditions |
+|---|---|---|---|
+| XLB | Python; JAX, NVIDIA Warp and Neon backends (README) | Apache-2.0 | The README says the Warp backend gives the best single-GPU performance and that JAX GPU support is not available on macOS, so GPU comparisons run on the NVIDIA machine. KBC appears in its showcase; BGK and D2Q9/D3Q19/D3Q27 *unverified*. Compare the Warp backend (fastest) and the JAX backend (differentiable), both recorded. |
+| Lettuce | Python, PyTorch; optional native CUDA extension (README) | MIT | Has a `lettuce benchmark` command (README); what it times must be checked before using its numbers. Operators (BGK, TRT, KBC, regularized) and lattices *unverified*. Measure with and without the native extension. |
+| Palabos | C++, MPI; a GPU version *unverified* | AGPL-3.0 | CPU comparison with MPI at the same core count as our threads. Operators and boundary conditions *unverified*. Run only; no code is taken into this repository. |
+| OpenLB | C++, MPI, GPU (CUDA) *unverified* | GPL-2.0-or-later | As Palabos. |
+| WaterLily.jl | Julia; incompressible finite-volume solver with immersed boundaries (not LBM); KernelAbstractions GPUs *unverified* | MIT | MLUPS is not comparable. Compare cost per accuracy only, on the cylinder cases of #115 (C_D at Re = 20, Strouhal number at Re = 100). State the differences: incompressible vs weakly compressible, time step set by a CFL condition vs fixed by the lattice. |
+| FluidX3D | C++, OpenCL | "Free for non-commercial use" (repository description); not an OSI licence | Its code is not read, run or ported (repository policy). Only its published numbers are quoted, with the source (URL, date, version) and labelled as published values. It stores distributions in compressed 16-bit formats in some modes; record which mode a quoted number uses. |
+
+## 6. Publishing the results
+
+- Publish **all** measured cases, including those where LatticeBoltzmann.jl is slower or less
+  accurate. A comparison table that only shows wins is not published.
+- Keep **measured** values (by us, from a result file, on a named machine) and **published**
+  values (quoted from another code's paper or website) in separate tables or clearly marked
+  columns. Published values carry their source and are never mixed into our plots as if measured.
+- Give the median and the best for every speed number, the machine, the backend, the precision
+  and the streaming pattern, and the commit or version of each code.
+- Write down every condition that could not be matched (section 5) next to the affected numbers.
+- Commit the result files (`benchmark/results/`) that a published table or plot is made from, and
+  name them in the text.
+- Numbers measured on a busy machine are not published, even with a remark. Measure again.
+
+## 7. Running the scripts
+
+From the repository root, in an environment with LatticeBoltzmann, KernelAbstractions and JSON
+(and Metal or CUDA to measure a GPU), for example `julia --project=scripts -t auto`:
+
+```julia
+include("benchmark/mlups.jl")        # speed, bandwidth and memory for all default cases
+include("benchmark/accuracy.jl")     # 2D-1 (N = 10, 20, 40) and TGV (N = 64, 128) on the CPU
+```
+
+Set `MLUPS_NO_AUTORUN = true` or `ACCURACY_NO_AUTORUN = true` before `include` to load the
+functions without running them, then call `run_mlups`, `run_cylinder` and `run_tgv` with other
+settings, for example:
+
+```julia
+run_mlups(; rounds = 5, boundaries = (:periodic, :walls))
+run_cylinder(; Ns = (10, 20, 40, 80), umax = N -> 0.6 / N, T = Float32, backend = CUDABackend())
+run_tgv(; Ns = (64, 128, 192, 256), T = Float32, backend = MetalBackend())
+```
+
+Each call prints a table and writes a JSON file (pass `output = nothing` to write none, or a path).

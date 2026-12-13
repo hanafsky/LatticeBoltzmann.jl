@@ -323,7 +323,7 @@ end
 ζ = 4, λ = 4, κ = 0.05: ψ の誤差 4.59e-02  max|u_m| = 0.053(壁での値 0.091)
 ζ = 4, λ = 8, κ = 0.05: ψ の誤差 1.37e-02  max|u_m| = 0.035(壁での値 0.045)
 ┌ Warning: NernstPlanckPoisson: the effective velocity |u + u_m| of the ions reached 0.139 (lattice units) at step 0, above max_velocity = 0.1. The equilibrium of the ions is linear in the velocity: the error grows with |u|²/c_s² and the scheme becomes unstable towards |u| = c_s². Resolve the Debye layer with more nodes, lower the diffusivity in lattice units, or lower the applied field.
-└ @ LatticeBoltzmann ~/dev/julia/LatticeBoltzmann.jl/.claude/worktrees/agent-ad16d6ad310775898/src/electrokinetics.jl:303
+└ @ LatticeBoltzmann src/electrokinetics.jl
 ζ = 4, λ = 2, κ = 0.10: ψ の誤差 1.03e-01  max|u_m| = 0.132(壁での値 0.363)
 
 ````

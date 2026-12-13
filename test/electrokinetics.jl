@@ -185,14 +185,14 @@ end
         ρe = charge()
         field!(ρe)
         for n in 1:200
-            u = velocity(sim)
+            uⁿ = velocity(sim)
             for (f, m) in zip(ions, mob)
-                ueff .= u .+ m .* E
+                ueff .= uⁿ .+ m .* E
                 step!(f, ueff)
             end
             set_force!(sim, ρe .* E)
             step!(sim)
-            ρe = charge()
+            ρe .= charge()
             field!(ρe)
         end
         @test velocity(sim) == velocity(sys.flow)

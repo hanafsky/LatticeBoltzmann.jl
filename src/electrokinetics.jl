@@ -89,8 +89,10 @@ c₀, λ = 1e-3, 4.0
 ε = 2λ^2 * c₀                              # λ_D = √(ε V_T / (2 e c₀)) with V_T = e = 1
 sim = Simulation(D2Q9(), (nx, ny); T = Float64, collision = TRT(ν = 1/6), solid = wall,
                  force = zeros(nx, ny, 2))
-cation = ScalarField(sim; κ = 0.05, initial = c₀, reference = c₀)
-anion = ScalarField(sim; κ = 0.05, initial = c₀, reference = c₀)
+H = ny - 2
+ψ₀(j) = cosh((j - 1.5 - H / 2) / λ) / cosh(H / (2λ))  # Debye–Hückel estimate of ψ/ζ
+cation = ScalarField(sim; κ = 0.05, reference = c₀, initial = (i, j) -> c₀ * exp(-ψ₀(j)))
+anion = ScalarField(sim; κ = 0.05, reference = c₀, initial = (i, j) -> c₀ * exp(ψ₀(j)))
 poisson = PoissonSolver(sim; ε, wall_value = 1.0)        # ζ = 1 (in units of k_B T / e)
 sys = NernstPlanckPoisson(sim, (cation => 1, anion => -1), poisson; applied_field = (1e-3, 0.0))
 step!(sys, 1000)

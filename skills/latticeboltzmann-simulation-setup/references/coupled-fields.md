@@ -184,8 +184,10 @@ c₀, λ = 1e-4, 4.0
 ε = 2λ^2 * c₀                                    # Debye length λ_D = √(ε V_T / (2 e c₀)) nodes
 sim = Simulation(D2Q9(), (nx, ny); T = Float64, collision = TRT(ν = 1/6), solid = wall,
                  force = zeros(nx, ny, 2))      # per-node force required
-cation = ScalarField(sim; κ = 0.05, initial = c₀, reference = c₀)
-anion = ScalarField(sim; κ = 0.05, initial = c₀, reference = c₀)
+H = ny - 2
+ψ₀(j) = cosh((j - 1.5 - H / 2) / λ) / cosh(H / (2λ))  # Debye–Hückel estimate of ψ/ζ
+cation = ScalarField(sim; κ = 0.05, reference = c₀, initial = (i, j) -> c₀ * exp(-ψ₀(j)))
+anion = ScalarField(sim; κ = 0.05, reference = c₀, initial = (i, j) -> c₀ * exp(ψ₀(j)))
 poisson = PoissonSolver(sim; ε, wall_value = 1.0)   # ζ = 1 k_BT/e; wall_flux = surface charge
 sys = NernstPlanckPoisson(sim, (cation => 1, anion => -1), poisson; applied_field = (0.05, 0.0))
 step!(sys, 1000)
@@ -193,6 +195,10 @@ step!(sys, 1000)
 u, c = velocity(sim), scalar(cation)
 ```
 
+- Closed channel (impermeable ion walls): the totals fix the bulk potential. Uniform initial ions with
+  `wall_value = ζ` on all walls are already in equilibrium (ψ = ζ everywhere, no double layer, no
+  flow). Start from a Boltzmann distribution `c₀ exp(∓ψ₀)` as above, or use `wall_flux` (surface
+  charge) with neutralizing counter-ions, or an ion `wall_value` reservoir.
 - Without flow: `NernstPlanckPoisson((cation => 1, anion => -1), poisson)` (ions built with
   `ScalarField(D2Q5(), dims; …)`, solver with `PoissonSolver(cation; …)`).
 - Order of a step: couplings from time n (ρ_e, E, u), ions and flow advanced explicitly, then ψ solved

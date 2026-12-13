@@ -43,8 +43,10 @@ c₀, λ = 1e-4, 4.0                  # bulk concentration, Debye length (nodes)
 ε = 2λ^2 * c₀                      # λ_D = √(ε V_T / (2 e c₀)) with V_T = e = 1
 sim = Simulation(D2Q9(), (nx, ny); T = Float64, collision = TRT(ν = 1/6), solid = wall,
                  force = zeros(nx, ny, 2))            # a per-node force is required
-cation = ScalarField(sim; κ = 0.05, initial = c₀, reference = c₀)
-anion = ScalarField(sim; κ = 0.05, initial = c₀, reference = c₀)
+H = ny - 2
+ψ₀(j) = cosh((j - 1.5 - H / 2) / λ) / cosh(H / (2λ))  # Debye–Hückel estimate of ψ/ζ
+cation = ScalarField(sim; κ = 0.05, reference = c₀, initial = (i, j) -> c₀ * exp(-ψ₀(j)))
+anion = ScalarField(sim; κ = 0.05, reference = c₀, initial = (i, j) -> c₀ * exp(ψ₀(j)))
 poisson = PoissonSolver(sim; ε, wall_value = 1.0)     # ζ = 1 (in units of k_B T / e)
 sys = NernstPlanckPoisson(sim, (cation => 1, anion => -1), poisson;
                           applied_field = (0.05, 0.0))
@@ -55,6 +57,17 @@ E = electric_field(sys)   # -∇ψ + E₀, shape (dims..., 2)
 u = velocity(sim)
 c = scalar(cation)
 ```
+
+!!! note "Closed channels need a double layer to start from"
+    The ions cannot leave a channel with impermeable walls, so their totals are fixed by the
+    initial state, and so is the potential of the bulk (where ``c_+ = c_-``). A wall potential
+    ``\zeta`` given by `wall_value` acts only relative to that bulk potential. With uniform
+    initial concentrations and ``\psi = \zeta`` on every wall, ``\psi = \zeta`` everywhere is
+    already the equilibrium: there is no double layer and no flow. The example therefore starts
+    from the Boltzmann distribution ``c_\pm = c_0 e^{\mp\psi_0}`` of a Debye–Hückel estimate
+    ``\psi_0``, which puts the bulk near ``\psi = 0`` and ``c_0``. Alternatives are a surface
+    charge (`wall_flux` of the potential) with neutralizing counter-ions in the initial state,
+    or a reservoir (`wall_value` of the ions) that fixes the bulk.
 
 The ions are given as pairs `field => z`. The fields and the solver are built from `sim`, so they
 share its size, precision, backend and solid nodes. The constructor checks that they match. The
@@ -255,14 +268,14 @@ end
 ρe = charge()
 field!(ρe)
 for n in 1:1000
-    u = velocity(sim)                      # u^n
+    uⁿ = velocity(sim)
     for (f, m) in zip(ions, mob)
-        ueff .= u .+ m .* E
+        ueff .= uⁿ .+ m .* E
         step!(f, ueff)                     # Nernst–Planck n → n+1
     end
     set_force!(sim, ρe .* E)               # ρ_e^n E^n
     step!(sim)
-    ρe = charge()
+    ρe .= charge()
     field!(ρe)                             # ψ^{n+1}, E^{n+1}
 end
 ```

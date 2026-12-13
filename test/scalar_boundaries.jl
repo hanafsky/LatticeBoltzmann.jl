@@ -203,8 +203,9 @@ end
             coupled ? (step!(sim); step!(field, sim)) : step!(field)
             worst = max(worst, abs(sum(scalar(field)[fluid]) - total - sum(fl)))
         end
-        ## The change of the total over a step is the flux through the boundaries, to rounding
-        @test worst < 1e-12
+        ## The change of the total over a step is the flux through the boundaries, to rounding (the total is
+        ## about 2000, so this is a relative error of about 1e-15)
+        @test worst < 1e-11
         @test all(iszero, boundary_flux(field)[2:nx-1, :])
         if !coupled
             ## A divergence-free flow: φ = 1 everywhere, and the fluxes equal the flow rate

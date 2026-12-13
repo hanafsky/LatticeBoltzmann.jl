@@ -280,7 +280,7 @@ issolid(field::PhaseField) = Array(field.flags) .== SOLID
 @inline function mirror_node(I::CartesianIndex{D}, cq::SVector{D,Int}, flags, sz::NTuple{D,Int}) where {D}
     cm = SVector{D,Int}(ntuple(Val(D)) do a
         @inline
-        Ja = upstream(I, SVector{D,Int}(ntuple(d -> ifelse(d == a, -cq[a], 0), Val(D))), sz)
+        Ja = upstream(I, SVector{D,Int}(ntuple(@inline(d -> ifelse(d == a, -cq[a], 0)), Val(D))), sz)
         ifelse(@inbounds(flags[Ja]) != SOLID, cq[a], 0)
     end)
     return upstream(I, -cm, sz)
@@ -367,8 +367,8 @@ phase field の平衡分布 `w_q [φ (1 + e_q(u)) + c_q·(φ u + s) / c_s²]`。
     k = inv_cs2(lat, T)
     j = φ * u + s
     uu = sdot(u, u)
-    return ntuple(q -> w[q] * (φ * (1 + phase_quadratic(lat, q, sdot(c[q], u), uu, k)) +
-                               k * sdot(c[q], j)), Val(Q))
+    return ntuple(@inline(q -> w[q] * (φ * (1 + phase_quadratic(lat, q, sdot(c[q], u), uu, k)) +
+                                       k * sdot(c[q], j))), Val(Q))
 end
 
 """
@@ -416,7 +416,7 @@ end
     s = phase_sharpening_flux(φI, phase_gradient(φ, flags, st, I, walls), a)
     go = phase_collide(gl, φI, node_velocity(u, I, T), s, lat, ωs, ωa)
     fluid = @inbounds(flags[I]) != SOLID
-    store!(gnew, I, ntuple(q -> ifelse(fluid, go[q], zero(T)), Val(Q)))
+    store!(gnew, I, ntuple(@inline(q -> ifelse(fluid, go[q], zero(T))), Val(Q)))
     return nothing
 end
 

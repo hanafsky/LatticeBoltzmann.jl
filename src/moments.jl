@@ -70,7 +70,7 @@ end
         @inline
         SVector{D,T}(ntuple(Val(D)) do b
             @inline
-            raw = tuplesum(ntuple(q -> hermite2(c[q], a, b, T) * fl[q], Val(Q)))
+            raw = tuplesum(ntuple(@inline(q -> hermite2(c[q], a, b, T) * fl[q]), Val(Q)))
             raw - ρ * u[a] * u[b] + (u[a] * F[b] + F[a] * u[b]) / 2
         end)
     end
@@ -90,8 +90,8 @@ end
     ## 引数の型を `NTuple{D,SVector{D,T}}` と書くと、空のタプルで `T` が決まらない
     c = velocities(lat)[q]
     w = weights(lat, T)[q]
-    cΠc = sum(ntuple(a -> c[a] * sdot(c, Π[a]), Val(D)))
-    trΠ = sum(ntuple(a -> Π[a][a], Val(D)))
+    cΠc = tuplesum(ntuple(@inline(a -> c[a] * sdot(c, Π[a])), Val(D)))
+    trΠ = tuplesum(ntuple(@inline(a -> Π[a][a]), Val(D)))
     return w * T(9) / 2 * (cΠc - trΠ / 3)
 end
 
@@ -164,7 +164,7 @@ with_precision(::Type{T}, op::RecursiveRegularized) where {T} = RecursiveRegular
     nonequilibrium_stress(fl, δρ, u, lat, F)
 
 @inline relax(op::RegularizedFamily{T}, Π::NTuple{D,SVector{D,T}}, δρ::T, u::SVector{D,T},
-              lat::AbstractLattice{D}, F::SVector{D,T}) where {D,T} = map(row -> (1 - op.ω) * row, Π)
+              lat::AbstractLattice{D}, F::SVector{D,T}) where {D,T} = map(@inline(row -> (1 - op.ω) * row), Π)
 
 # BGKの衝突 `f* = f - ω (f - f^eq) + (1 - ω/2) S` は、`g = f - f^eq + S/2` を使うと
 # `f* = f^eq + (1 - ω) g + S/2` と書ける。`g` を応力への射影で置き換えたものがregularized。
@@ -191,7 +191,7 @@ end
 
 # 3次以上の項の、方向 `q` の値。`x` は `higher_coefficients` が返す係数の組。
 @inline higher_part(lat::AbstractLattice, x::Tuple{T,Vararg{T}}, q) where {T} =
-    weights(lat, T)[q] * sum(map(*, higher_basis(lat, velocities(lat)[q], T), x))
+    weights(lat, T)[q] * tuplesum(map(*, higher_basis(lat, velocities(lat)[q], T), x))
 
 """
     initial_higher(op, lattice, ρ, Π, u)
@@ -223,11 +223,11 @@ end
     n == 0 ? one(T) : n == 1 ? T(c) : T(3 * c * c - 1) / 3
 
 @inline hermite(c::SVector{D,Int}, ::Val{n}, ::Type{T}) where {D,n,T} =
-    prod(ntuple(d -> hermite1(c[d], n[d], T), Val(D)))
+    prod(ntuple(@inline(d -> hermite1(c[d], n[d], T)), Val(D)))
 
 # 直交する格子でのノルムの2乗の逆数 `3^|n| / Π_d n_d!`
 @inline inverse_norm(::Val{n}, ::Type{T}) where {n,T} =
-    prod(map(m -> m == 0 ? one(T) : m == 1 ? T(3) : T(9) / 2, n))
+    prod(map(@inline(m -> m == 0 ? one(T) : m == 1 ? T(3) : T(9) / 2), n))
 
 @inline upow(u::T, m::Int) where {T} = m <= 0 ? one(T) : m == 1 ? u : u * u
 
@@ -242,14 +242,14 @@ end
 """
 @inline function hermite_coefficient(ρ::T, Π::NTuple{D,SVector{D,T}}, u::SVector{D,T},
                                      ::Val{n}) where {D,T,n}
-    eq = ρ * prod(ntuple(d -> upow(u[d], n[d]), Val(D)))
-    neq = sum(ntuple(Val(D)) do a
+    eq = ρ * prod(ntuple(@inline(d -> upow(u[d], n[d])), Val(D)))
+    neq = tuplesum(ntuple(Val(D)) do a
         @inline
-        sum(ntuple(Val(D)) do b
+        tuplesum(ntuple(Val(D)) do b
             @inline
             ## 対 (a, b) は a ≤ b の側で1回だけ数える
             mult = a == b ? Int(n[a] == 2) : a < b ? n[a] * n[b] : 0
-            rest = prod(ntuple(d -> upow(u[d], n[d] - Int(d == a) - Int(d == b)), Val(D)))
+            rest = prod(ntuple(@inline(d -> upow(u[d], n[d] - Int(d == a) - Int(d == b))), Val(D)))
             mult == 0 ? zero(T) : mult * Π[a][b] * rest
         end)
     end)
@@ -265,11 +265,11 @@ higher_orders(::D3Q27) = (Val((2, 1, 0)), Val((1, 2, 0)), Val((2, 0, 1)), Val((1
                           Val((2, 1, 1)), Val((1, 2, 1)), Val((1, 1, 2)))
 
 @inline higher_basis(lat::Union{D2Q9,D3Q27}, c::SVector{D,Int}, ::Type{T}) where {D,T} =
-    map(n -> hermite(c, n, T), higher_orders(lat))
+    map(@inline(n -> hermite(c, n, T)), higher_orders(lat))
 
 @inline higher_coefficients(lat::Union{D2Q9,D3Q27}, ρ::T, Π::NTuple{D,SVector{D,T}},
                             u::SVector{D,T}) where {D,T} =
-    map(n -> inverse_norm(n, T) * hermite_coefficient(ρ, Π, u, n), higher_orders(lat))
+    map(@inline(n -> inverse_norm(n, T) * hermite_coefficient(ρ, Π, u, n)), higher_orders(lat))
 
 # D3Q19 では3次の xxy 型のうち、(xxy, yzz)、(xyy, xzz)、(xxz, yyz) の対がそれぞれ直交しない
 # (内積が -1/27、各々のノルムの2乗は 2/27)。和と差は互いに直交し、2次以下の多項式とも直交する。
@@ -278,16 +278,16 @@ higher_pairs(::D3Q19) = ((Val((2, 1, 0)), Val((0, 1, 2))), (Val((1, 2, 0)), Val(
                          (Val((2, 0, 1)), Val((0, 2, 1))))
 
 @inline function higher_basis(lat::D3Q19, c::SVector{3,Int}, ::Type{T}) where {T}
-    plus = map(p -> hermite(c, p[1], T) + hermite(c, p[2], T), higher_pairs(lat))
-    minus = map(p -> hermite(c, p[1], T) - hermite(c, p[2], T), higher_pairs(lat))
+    plus = map(@inline(p -> hermite(c, p[1], T) + hermite(c, p[2], T)), higher_pairs(lat))
+    minus = map(@inline(p -> hermite(c, p[1], T) - hermite(c, p[2], T)), higher_pairs(lat))
     return (plus..., minus...)
 end
 
 @inline function higher_coefficients(lat::D3Q19, ρ::T, Π::NTuple{3,SVector{3,T}},
                                      u::SVector{3,T}) where {T}
-    a = map(p -> (hermite_coefficient(ρ, Π, u, p[1]), hermite_coefficient(ρ, Π, u, p[2])),
+    a = map(@inline(p -> (hermite_coefficient(ρ, Π, u, p[1]), hermite_coefficient(ρ, Π, u, p[2]))),
             higher_pairs(lat))
-    plus = map(ab -> T(27) / 2 * (ab[1] + ab[2]), a)
-    minus = map(ab -> T(9) / 2 * (ab[1] - ab[2]), a)
+    plus = map(@inline(ab -> T(27) / 2 * (ab[1] + ab[2])), a)
+    minus = map(@inline(ab -> T(9) / 2 * (ab[1] - ab[2])), a)
     return (plus..., minus...)
 end

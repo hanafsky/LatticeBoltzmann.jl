@@ -91,7 +91,7 @@ end
             @inbounds f[I, ifelse(active, P ? q + 1 : q, 1)] = fo[q+1]
         else
             J = upstream(I, c[q], sz)
-            K = CartesianIndex(ntuple(d -> ifelse(active, J[d], I[d]), Val(D)))
+            K = CartesianIndex(ntuple(@inline(d -> ifelse(active, J[d], I[d])), Val(D)))
             @inbounds f[K, ifelse(active, P ? q - 1 : q, 1)] = fo[q-1]
         end
         nothing

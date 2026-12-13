@@ -585,12 +585,6 @@ end
 ````
 
 ````
-┌ Warning: Assignment to `r` in soft scope is ambiguous because a global variable by the same name exists: `r` will be treated as a new local. Disambiguate by using `local r` to suppress this warning or `global r` to assign to the existing global variable.
-└ @ ~/dev/julia/LatticeBoltzmann.jl/.claude/worktrees/agent-aa1504852de04e348/notebooks/43_steady_open_boundary.md:16
-┌ Warning: Assignment to `r` in soft scope is ambiguous because a global variable by the same name exists: `r` will be treated as a new local. Disambiguate by using `local r` to suppress this warning or `global r` to assign to the existing global variable.
-└ @ ~/dev/julia/LatticeBoltzmann.jl/.claude/worktrees/agent-aa1504852de04e348/notebooks/43_steady_open_boundary.md:52
-┌ Warning: Assignment to `r` in soft scope is ambiguous because a global variable by the same name exists: `r` will be treated as a new local. Disambiguate by using `local r` to suppress this warning or `global r` to assign to the existing global variable.
-└ @ ~/dev/julia/LatticeBoltzmann.jl/.claude/worktrees/agent-aa1504852de04e348/notebooks/43_steady_open_boundary.md:77
 # 1. 再現(181×51、TRT、放物型から)。相対変化
    steps    1ステップ    2ステップ
     6000    2.884e-04    8.938e-05

@@ -30,12 +30,13 @@ end
         end
     end
 
-    @testset "velocity: per-node F/2 before the Brinkman factor ($(nameof(typeof(s))))" for s in (TwoGrid(), EsotericPull())
+    @testset "velocity: per-node F/2 before the Brinkman factor ($(nameof(typeof(op))), $(nameof(typeof(s))))" for
+            s in (TwoGrid(), EsotericPull()), op in (Cumulant(ν = 0.01), Smagorinsky(BGK(ν = 0.01); C = 0.1))
         ## force and velocity with non-zero means, so that the change of the total momentum is visible
         g = kolmogorov_force(16; amplitude = 1e-5) .+ reshape([3e-6, -2e-6], 1, 1, 2)
         γ = 0.05
         u0(i, j) = (0.01 + 0.01 * cos(2π * (i - 0.5) / 16), -0.004 + 0.02 * sin(2π * (j - 0.5) / 16))
-        sim = Simulation(D2Q9(), (16, 16); collision = Cumulant(ν = 0.01), T = Float64, force = g, brinkman = γ,
+        sim = Simulation(D2Q9(), (16, 16); collision = op, T = Float64, force = g, brinkman = γ,
                          velocity = u0, streaming = s)
         u = velocity(sim)
         @test maximum(abs, u[:, :, 1] .- [u0(i, j)[1] for i in 1:16, j in 1:16]) < 1e-15
@@ -77,9 +78,21 @@ end
         @test velocity(c) == velocity(d)
         @test eddy_viscosity(c) == eddy_viscosity(d)
         ## friction lowers the eddy viscosity (it damps the flow)
-        e = Simulation(D2Q9(), (16, 16); collision = smag, brinkman = 0.2, kw...)
-        step!(e, 20)
-        @test sum(eddy_viscosity(e)) < sum(eddy_viscosity(c))
+        h = Simulation(D2Q9(), (16, 16); collision = smag, brinkman = 0.2, kw...)
+        step!(h, 20)
+        @test sum(eddy_viscosity(h)) < sum(eddy_viscosity(c))
+        ## The eddy viscosity reported by `eddy_viscosity(sim)` is the one the collision uses: one step of
+        ## Smagorinsky equals one step of the plain operator whose viscosity is scaled node by node (a sponge
+        ## factor 1 + ν_t/ν), both with the same friction
+        ν = 0.001
+        e = Simulation(D2Q9(), (16, 16); collision = Smagorinsky(BGK(; ν); C = 0.2), brinkman = 0.2, kw...)
+        step!(e, 7)
+        νt = eddy_viscosity(e)
+        p = Simulation(D2Q9(), (16, 16); collision = BGK(; ν), brinkman = 0.2, sponge = (i, j) -> 1 + νt[i, j] / ν, kw...)
+        set_distribution!(p, distribution(e))
+        step!(e); step!(p)
+        @test distribution(p) ≈ distribution(e) rtol = 1e-13
+        @test maximum(νt) > 0.1ν
         ## WALE reads the velocity array (before the Brinkman correction) and stays refused
         @test_throws r"WALE" Simulation(D2Q9(), (16, 16); collision = WALE(BGK(ν = 0.01)), brinkman = 0.02)
     end

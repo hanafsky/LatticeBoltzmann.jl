@@ -86,7 +86,8 @@ end
 # velocity and force as `collide` above.
 @inline function eddy_viscosity(b::BrinkmanNode{C,T}, fl::NTuple{Q,T}, δρ::T, u::SVector{D,T},
                                 lat::AbstractLattice{D,Q}, F::SVector{D,T}) where {C,D,Q,T}
-    v = u / (1 + b.α / 2)
+    s = 1 / (1 + b.α / 2)
+    v = s * u
     return eddy_viscosity(b.op, fl, δρ, v, lat, F - (b.α * (1 + δρ)) * v)
 end
 

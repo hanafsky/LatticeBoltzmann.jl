@@ -196,9 +196,10 @@ end
             c = gradient_check(x -> forward_objective(porous, KineticEnergy(), 20; brinkman = x), α, r.brinkman_field;
                                direction = d ./ sqrt(sum(abs2, d)), steps = [1e-4, 1e-5, 1e-6])
             @test minimum(c.relative_error) < 1e-6
-            ## combined by substitution, too
-            @test isfinite(forward_objective(rest, KineticEnergy(), 1; collision = Smagorinsky(BGK(ν = 0.01)),
-                                             brinkman = 0.1))
+            ## WALE stays refused, also when combined with brinkman by substitution
+            @test_throws r"WALE" forward_objective(porous, KineticEnergy(), 1; collision = WALE(TRT(ν = 0.02)))
+            @test_throws r"WALE" adjoint_gradient(rest, KineticEnergy(), 1; collision = WALE(BGK(ν = 0.01)),
+                                                  brinkman = 0.1)
             ## Smagorinsky は既定で Enzyme の VJP を使う。手書きの VJP は無い
             @test_throws ArgumentError adjoint_gradient(rest, FlowRate(1), 2;
                                                         collision = Smagorinsky(BGK(ν = 0.01)), vjp = AnalyticVJP())

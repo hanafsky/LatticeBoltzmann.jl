@@ -66,8 +66,9 @@ nothing #hide
 # 同じにする(音響スケーリング)。Mach 数が格子によらず同じになり、圧縮性の誤差が参照と粗い格子で揃う。
 # 粗い格子の1ステップは、細かい格子の `r = N_f / N_c` ステップに当たる。
 #
-# `U = 0.02` にした。定常状態の速度は二乗平均で 1.4〜1.5、最大で 3.5〜4.5(下の計算)なので、格子の
-# 速度の最大は 0.07〜0.09、Mach 数は最大で 0.16 程度、二乗平均で 0.05。`U` を小さくすると Mach 数の
+# `U = 0.02` にした。定常状態の速度は二乗平均で約 1.4、最大で約 3.6(下の計算、seed 1。助走の探索で見た
+# ほかの種でも最大は 4.5 以下)なので、格子の速度の最大は 0.07〜0.09、Mach 数は最大で 0.16 程度、
+# 二乗平均で 0.05。`U` を小さくすると Mach 数の
 # 誤差は減るが、ステップ数が `1/U` に比例して増える。
 #
 # 外力はセル中心の位置 `y_j = (j - 1/2) Δx` で評価する(`kolmogorov_force`)。ブロック平均の位置が粗い
@@ -82,6 +83,7 @@ Base.@kwdef struct Setup
 end
 
 const KOLMOGOROV = Setup()
+nothing #hide
 
 # 格子 N での格子単位のパラメータ
 function lattice_params(N, s::Setup = KOLMOGOROV)
@@ -148,6 +150,7 @@ end
 const OPERATORS = [("BGK", ν -> BGK(ν = ν)), ("TRT", ν -> TRT(ν = ν)), ("Regularized", ν -> Regularized(ν = ν)),
                    ("RecursiveRegularized", ν -> RecursiveRegularized(ν = ν)),
                    ("CentralMoment", ν -> CentralMoment(ν = ν)), ("Cumulant", ν -> Cumulant(ν = ν))]
+nothing #hide
 
 # nc 格子へ平均した速度を、物理時間 dt ごとに nout 回集める(最初の状態を含めて nout + 1 個)
 function trajectory(sim, nc, dt, nout; setup = KOLMOGOROV)
@@ -203,8 +206,13 @@ end
 #   0.997 以上。TRT は 256² で 0.78、512² で 0.99 まで下がる。粗い格子(64²)に平均した量で見ると、
 #   TRT 以外は 256² でもかなり収束している。
 # - 512² と 1024² の差(自己収束)は Regularized 系・CentralMoment・Cumulant が最も小さく(t = 1 で約 1.0e-3)、
-#   BGK はやや大きく(1.3e-3)、TRT は 5 倍大きい(5.5e-3)。TRT(Λ = 3/16)は τ が 1/2 に近いと反対称の緩和時間が大きくなり、
-#   64²・128² では発散した(6節)。
+#   BGK はやや大きく(1.3e-3)、TRT は 5 倍大きい(5.5e-3)。TRT(Λ = 3/16)は τ が 1/2 に近いと反対称の緩和時間が
+#   大きくなり、64² では発散した(6節)。
+# - 2048² との差は 512² から 1024² で減らない(t = 2 で Cumulant は 5.5e-3 → 6.5e-3、BGK は t = 1 でも増える)。
+#   TRT の 1024² がいちばん 2048² に近い。差は t = 1 から t = 2 で 2〜4 倍に伸びるので、一定の離散化の誤差
+#   ではなく、各計算の始まりの小さな違い(512² の助走の場をスペクトル補間して置いたときの音波の過渡など)が
+#   カオス的に伸びたものと考えられる(原因は確かめていない)。したがって解像度の選択は、2048² との差では
+#   なく、自己収束とスペクトルで判断した。
 # - **参照は Cumulant の 1024² にする**。自己収束が最も良い組で、Galilei 不変性の誤差が小さい。1024² と
 #   2048² の時間平均スペクトルの差は k ≤ 32 で 1 % 程度(時間平均が5時間単位と短いことによる揺らぎを含む)。
 #   粗い格子 64² へは `r = 16`、128² へは `r = 8`。
@@ -229,6 +237,7 @@ const LYAP_T = 0:0.5:30
 lyap_curves = Dict(key => (corr = [vorticity_correlation(ω64(lyapunov[key][k]), ω64(lyapunov[(512, 0.0)][k])) for k in eachindex(LYAP_T)],
                            δ = [relerr(lyapunov[key][k], lyapunov[(512, 0.0)][k]) for k in eachindex(LYAP_T)])
                    for key in [(512, 1e-2), (512, 1e-4), (512, 1e-6), (1024, 0.0)])
+nothing #hide
 
 # 差が 1e-3〜1e-1 の区間の、log(差) の時刻についての最小二乗の傾き
 function growth_rate(t, δ; lo = 1e-3, hi = 1e-1)
@@ -311,7 +320,9 @@ eq9(q, ρ, ux, uy) = (cu = C9[q][1] * ux + C9[q][2] * uy; W9[q] * ρ * (1 + 3cu 
 
 # 細かい格子(衝突後の分布 f)の非平衡応力を、粗い格子の衝突前の非平衡応力に直してブロック平均する。
 # 衝突後の2次のモーメントは Π^eq + (1 - ω) Π^neq + (1 - ω/2)(uF + Fu)(Guo の外力項)。格子単位の
-# ひずみ速度は粗い格子で r 倍、Π^neq ∝ τ S なので、粗い格子の値は (τ_c/τ_f) r ⟨Π^neq_f⟩
+# ひずみ速度は粗い格子で r 倍、Π^neq ∝ τ S なので、粗い格子の値は (τ_c/τ_f) r ⟨Π^neq_f⟩。
+# 衝突後の式は BGK の形で近似している。参照の Cumulant は対角和を ωb = 1 で緩和し、Galilei 補正の項も
+# あるが、対角和の非平衡部分は ∇⋅u ≈ 0 に比例し、u⋅F の項も 1e-4 程度なので、この比較には効かない。
 function fine_stress(f, ρ, u, Nf, nc)
     r = Nf ÷ nc
     ωf, ωc = 1 / (3lattice_params(Nf).ν + 0.5), 1 / (3lattice_params(nc).ν + 0.5)
@@ -426,7 +437,8 @@ end
 #   3 分の 1 になり、64 ステップ後も `eq+neq` が小さい(1.6e-2 と 2.2e-2)。
 # - `f平均` は `eq` とほぼ同じ。細かい格子の非平衡部分は粗い格子にとって小さすぎ(上の説明)、粗い格子の
 #   ひずみ速度に見合った応力を持たない。
-# - 密度を 1 にすると(`ρ=1`)密度の誤差が 30 倍になり、音波が残る。密度の揺らぎは捨てられない。
+# - 密度を 1 にすると(`ρ=1`)密度の誤差が 1 ステップ後に 35 倍、64 ステップ後も 3 倍で、音波が残る。
+#   密度の揺らぎは捨てられない。
 # - 細かい格子の応力を粗視化して非平衡部分を作ると(`eq+細かい応力`)さらに小さい(5.3e-3)が、データに
 #   応力を加える必要がある。データセットは `(ρ, u)` だけを持ち、粗い格子は `eq+neq` で始める。
 #
@@ -574,7 +586,8 @@ let bytes = sum(filesize(p * ".bin") for p in prefixes)
 end
 
 # テスト用のごく小さな例(`test/data/kolmogorov_tiny`): 試験用の1本目の最初の3つのスナップショットを、
-# さらに 16² へブロック平均したもの(9 KB)。読み書きと保存則のテストに使う。
+# さらに 16² へブロック平均したもの(9 KB)。読み書きと保存則のテストに使う。既にあれば作り直さない
+# (データを作り直したときは `test/data/kolmogorov_tiny.json` を消してから実行する)。
 let (data, meta) = read_fields(joinpath(DATA_DIR, "test", "seed011")), path = joinpath(pkgdir(LatticeBoltzmann), "test", "data", "kolmogorov_tiny")
     if !isfile(path * ".json")
         tiny = similar(data, 16, 16, 3, 3)
@@ -607,6 +620,7 @@ end
 const BASELINES = vcat([(name, make) for (name, make) in OPERATORS],
                        [("Smagorinsky(BGK) C=0.1", ν -> Smagorinsky(BGK(ν = ν); C = 0.1)),
                         ("Smagorinsky(BGK) C=0.05", ν -> Smagorinsky(BGK(ν = ν); C = 0.05))])
+nothing #hide
 
 # メタデータから計算の設定を復元する
 metadata_setup(meta) = startswith(meta["flow"], "double") ? SHEAR_SETUP :
@@ -684,6 +698,7 @@ nothing #hide
 snapshot_dt(meta) = meta["snapshot_dt_physical"]
 test_meta = read_fields(joinpath(DATA_DIR, "test", "seed011"))[2]
 const DT_SNAP = snapshot_dt(test_meta)
+nothing #hide
 
 # 相関が記録の終わりまで 0.95 を切らなければ、記録の長さで打ち切った下限として数える(`≥` を付ける)
 function t95(c)
@@ -718,6 +733,23 @@ for N in (64, 128, 256, 512)
     @printf("  N = %3d: t(相関 < 0.95) = %s、打ち切り %d/%d\n", N, fmt_t95(ts), count(last, ts), length(ts))
 end
 
+println("\n解像度を上げた Cumulant の、組ごとの値(seed 11、12)")
+for N in (128, 256, 512), k0 in STARTS
+    vals = [t95(baselines[("test", tn, "resolution $N", k0)]) for tn in ("seed011", "seed012")]
+    @printf("  N = %3d、開始 t = %.0f: %s\n", N, (k0 - 1) * DT_SNAP,
+            join([@sprintf("%.2f%s", v[1], v[2] ? "(打ち切り)" : "") for v in vals], "、"))
+end
+
+println("\n時間平均スペクトルの参照との比(試験用 seed 11、開始は時刻 0)")
+let Eref = baselines[("test", "seed011", "reference", 0)]
+    @printf("  %-24s %s\n", "演算子", join([@sprintf("k=%-5d", k) for k in (4, 8, 16, 24, 31)], " "))
+    for (name, _) in BASELINES
+        r = baselines[("test", "seed011", name, 1)]
+        r.finite || continue
+        @printf("  %-24s %s\n", name, join([@sprintf("%-7.2f", r.spec[k+1] / Eref[k+1]) for k in (4, 8, 16, 24, 31)], " "))
+    end
+end
+
 println("\n汎化の評価用(開始は時刻 0、1 本ずつ)")
 @printf("  %-24s %-12s %-12s %-12s\n", "演算子", "Re = 500", "Re = 2000", "せん断層")
 for (name, _) in BASELINES
@@ -736,12 +768,16 @@ end
 #   開始時刻による揺らぎ(2.5〜3.5)より小さい。軌道の精度では演算子の差はほとんど無い。
 # - 差が出るのはスペクトル。高い波数で、BGK はエネルギーが溜まり(k = 24 で参照の 6 倍、k = 31 で 12 倍)、
 #   Regularized 系・CentralMoment・Cumulant は逆に足りない(Cumulant は k = 24 で 0.1 倍、k = 31 で 0.02 倍)。
-#   Smagorinsky(C = 0.1)が最も参照に近い(log の差の二乗平均 0.11、ほかは 0.6〜0.9)。
-# - 参照と同じ Cumulant の解像度を上げると、128² で t ≈ 5.4、256² と 512² で t ≥ 6.0 になり、6 程度で頭打ち。
-#   粗い格子の初期状態(64² のスナップショットを補間したもの)に無い小さな渦の情報が、解像度を上げても
-#   戻らないため。**64² の閉じ方を学習で改善できる余地は、t ≈ 3.0 から 5〜6 まで**が目安。
+#   Smagorinsky(C = 0.1)が最も参照に近い(log の差の二乗平均 0.11。C = 0.05 は 0.33、Smagorinsky なしは
+#   0.6〜0.9)。波数ごとの比は下の出力。
+# - 参照と同じ Cumulant の解像度を上げると、128² で t ≈ 5.4、256² と 512² で t ≈ 6.0 になる。256² と 512² の
+#   平均の `≥` は、開始時刻 4 の1組が記録の終わり(残り 6.03)まで 0.95 を切らなかったためで、その組を除いた
+#   5 組の平均も 256² で 6.04、512² で 6.00 と変わらない(組ごとの値は下の出力)。256² から 512² で伸びない
+#   ので、6 程度で頭打ちと見る。粗い格子の初期状態(64² のスナップショットを補間したもの)に無い小さな渦の
+#   情報が、解像度を上げても戻らないため。ただし記録の長さ(開始時刻 4 では 6.03)に近いので、頭打ちの値は
+#   下限寄りの目安。**64² の閉じ方を学習で改善できる余地は、t ≈ 3.0 から少なくとも 5〜6 まで**。
 # - 汎化の評価用では、Re = 500 は長く(4.2〜5.1)、Re = 2000 は短い(2.2〜2.9。BGK は発散)。せん断層は
-#   2.8〜3.6(TRT は発散)。Regularized がどれでも最も長い。
+#   2.8〜3.6(TRT は発散)。Regularized がどれでも最も長い(Re = 2000 では Smagorinsky C = 0.1 と同じ 2.86)。
 #
 # ## 図
 #
@@ -830,7 +866,7 @@ let
         r.finite && push!(spec_series, (name, collect(ks), r.spec[ks .+ 1], COLORS[i]))
     end
     write_lines_svg(figure_path("36_spectrum.svg"), spec_series; xlabel = "波数 k", ylabel = "E(k)",
-                    logx = true, logy = true, ylim = (1e-8, 1e-3), yticks = 10.0 .^ (-8:-3), xticks = [1, 2, 4, 8, 16, 32])
+                    logx = true, logy = true, ylim = (1e-11, 1e-3), yticks = 10.0 .^ (-11:-3), xticks = [1, 2, 4, 8, 16, 32])
     nothing
 end
 

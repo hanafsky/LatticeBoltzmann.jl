@@ -90,7 +90,7 @@ metadata:
 | `Smagorinsky` / `WALE` + `EsotericPull`・開境界・`shape`・`sponge`・`force` | 可 |
 | `ScalarField` / `PhaseField` + 開境界・`shape`・動く壁 | 可。ただしスカラー側は周期のまま、壁は halfway、壁の速度は無視(references/coupled-fields.md) |
 | `brinkman` + `WALE` | 不可 |
-| `brinkman` + `Smagorinsky`(per-node `force` and the adjoint included) | 可 |
+| `brinkman` + `Smagorinsky`(with a per-node `force`; also in the adjoint, which takes only a uniform force) | 可 |
 | `brinkman` の値が `0 ≤ α < 2` の外、または開境界の節点で 0 でない | 不可 |
 | `set_inverse_permeability!` を `brinkman` なしで作った計算に | 不可 |
 | 随伴 + `EsotericPull`・動く壁・`sponge`・`WALE`・GPU | 不可 |

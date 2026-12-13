@@ -413,6 +413,8 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                            (; solid = wall, sponge = sponge_layer(16, 4, 3)),
                            (; open..., streaming = EsotericPull()),
                            (; open..., brinkman = (i, j) -> 6 <= i <= 9 && !wall(i, j) ? 0.2 : 0.0),
+                           (; solid = wall, force = (1e-6, 0), brinkman = 0.05,
+                              collision = Smagorinsky(TRT(ν = 0.1))),
                            (; open..., shape = circle))
                     dsim = step!(dist(; kw...), 3)
                     @test isequal(gather(velocity, dsim),

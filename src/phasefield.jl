@@ -1,102 +1,117 @@
-# conservative Allen-Cahn 方程式による phase field(界面の輸送)。
+# Phase field by the conservative Allen-Cahn equation (transport of an interface).
 #
-# 秩序変数 `φ`(0 と 1 が2つの相、その間が界面)を、与えられた速度場 `u` で運ぶ:
+# The order parameter `φ` (0 and 1 are the two phases, the interface lies in between) is carried by a given
+# velocity field `u`:
 #
 #     ∂φ/∂t + ∇·(φ u) = ∇·[ M (∇φ - (4/W) φ(1 - φ) n) ],   n = ∇φ / |∇φ|
 #
-# 右辺の第2項は界面を鋭くする流束で、拡散と釣り合って界面を幅 `W` の tanh 形
-# `φ = (1 + tanh(2d/W)) / 2`(`d` は界面からの符号つき距離)に保つ。曲率によらず釣り合うので、
-# Cahn-Hilliard 方程式と違って、流れのない界面は(円でも)動かない。
+# The second term on the right is the sharpening flux. Balanced against diffusion, it keeps the interface
+# in the tanh profile of width `W`, `φ = (1 + tanh(2d/W)) / 2` (`d` is the signed distance from the
+# interface). The balance holds regardless of curvature, so unlike the Cahn-Hilliard equation an
+# interface without flow does not move (even a circle).
 #
-# 定式化は Geier, Fakhari & Lee, Phys. Rev. E 91, 063309 (2015) と
-# Fakhari, Mitchell, Leonardi & Bolster, Phys. Rev. E 96, 053301 (2017) による:
-# 移流拡散の平衡分布の1次のモーメント(流束)に、鋭くする流束を足す。
+# The formulation follows Geier, Fakhari & Lee, Phys. Rev. E 91, 063309 (2015) and
+# Fakhari, Mitchell, Leonardi & Bolster, Phys. Rev. E 96, 053301 (2017):
+# the sharpening flux is added to the first moment (the flux) of the advection-diffusion equilibrium.
 #
 #     g_q^eq = w_q [ φ (1 + e_q(u)) + c_q·(φ u + M (4/W) φ(1 - φ) n) / c_s² ],   M = c_s² (τ - 1/2)
 #
-# `e_q(u) = (c_q·u)²/(2c_s⁴) - u²/(2c_s²)` は流体の平衡分布と同じ速度の2次の項。
+# `e_q(u) = (c_q·u)²/(2c_s⁴) - u²/(2c_s²)` is the second-order velocity term, the same as in the
+# equilibrium of the flow.
 #
-# 分布、streaming、固体節点でのhalfway bounce-backは `ScalarField`(scalar.jl)と同じ。違いは
-# 平衡分布の反対称成分に足す項と、そのために `∇φ` を隣の節点から求めること。
+# The distributions, the streaming and the halfway bounce-back at solid nodes are those of `ScalarField`
+# (scalar.jl). The differences are the term added to the antisymmetric part of the equilibrium and,
+# for it, computing `∇φ` from the neighbouring nodes.
 #
-# 1ステップは2つのカーネルからなる:
+# One step consists of two kernels:
 #
-# 1. 上流から集めた分布の和で、新しい時刻の `φ` を全節点に書く(`phase_pull_sum!`)
-# 2. もう一度集めて、`φ` の勾配から法線を求め、衝突して書く(`phase_stream_collide!`)
+# 1. Write the new `φ` at every node as the sum of the distributions gathered from upstream (`phase_pull_sum!`)
+# 2. Gather again, find the normal from the gradient of `φ`, collide and write (`phase_stream_collide!`)
 #
-# 法線は衝突と同じ時刻の `φ` から求める(論文の手順どおり)。1つ前の時刻の `φ` で済ませれば
-# カーネルは1つになるが、動く界面で形の誤差が増える(scripts/16_phase_field.jl で比較)。
+# The normal is computed from `φ` at the same time as the collision (as in the paper). Using `φ` of the
+# previous time would need only one kernel, but increases the shape error of moving interfaces
+# (compared in scripts/16_phase_field.jl).
 
 """
     PhaseField(lattice, dims; mobility, width, kwargs...)
     PhaseField(sim::Simulation; mobility, width, kwargs...)
 
-conservative Allen-Cahn 方程式に従う phase field `φ`。`φ = 0` と `φ = 1` が2つの相で、界面は
-幅 `width` の tanh 形に保たれる:
+A phase field `φ` obeying the conservative Allen-Cahn equation. `φ = 0` and `φ = 1` are the two phases,
+and the interface is kept in a tanh profile of width `width`:
 
     ∂φ/∂t + ∇·(φ u) = ∇·[ M (∇φ - (4/W) φ(1 - φ) n) ],   n = ∇φ / |∇φ|
 
-与えられた速度場で界面を運ぶだけで、流体への反作用(表面張力、密度差)は無い。
+It only carries the interface in a given velocity field; there is no feedback on the flow (surface
+tension, density difference).
 
-1つ目の形は、寸法 `dims` の領域と速度場を自分で持つ。2つ目の形は流体の計算 `sim` に合わせて
-作り(寸法、精度、バックエンド、固体節点)、速度は進めるたびに `sim` から受け取る
-(`step!(phase, sim)`)。
+The first form owns a domain of size `dims` and its velocity field. The second form is built to match
+the flow simulation `sim` (size, precision, backend, solid nodes) and takes the velocity from `sim` at
+every advance (`step!(phase, sim)`).
 
-# キーワード引数
-- `mobility`: 移動度 `M`(格子単位、必須)。`M = c_s² (τ - 1/2)`
-- `width`: 界面幅 `W`(格子単位、必須)。`φ` が 0.12 から 0.88 まで変わる距離が `W`
-- `initial = 0`: 初期値。数か、配列か、添字 `(i, j[, k])` を受ける関数。界面は
-  [`interface_profile`](@ref) で tanh 形にしておく(段差で始めても数千ステップで tanh 形になる)
-- `stencil`: 勾配 `∇φ ≈ (1/c_s²) Σ w_q c_q φ(x + c_q)` に使う格子。既定は2次元で `D2Q9()`、
-  3次元で `D3Q19()`(等方的な差分)。軸方向だけの `D2Q5()` / `D3Q7()`(中心差分)は、法線の向きの
-  誤差が方向によって違い、静止した円でも形の誤差が数倍になる
-- `lattice`(2つ目の形だけ): 分布の格子。既定は2次元で `D2Q9()`、3次元で `D3Q19()`。
-  `D2Q5()` / `D3Q7()` も使えて節点あたりの計算は軽いが、速度の2次の項を表しきれず、動く界面の
-  形の誤差が1〜2桁大きい
-- `Λ = nothing`: 衝突の種類。`nothing` はBGK、数を渡すとTRTでその数がmagic parameter
-  ([`ScalarField`](@ref) と同じ)。検証した範囲では BGK が一番良かった(下の指針)
+# Keyword arguments
+- `mobility`: mobility `M` (lattice units, required). `M = c_s² (τ - 1/2)`
+- `width`: interface width `W` (lattice units, required). `W` is the distance over which `φ` changes from 0.12 to 0.88
+- `initial = 0`: initial value. A number, an array, or a function of the node indices `(i, j[, k])`. Give
+  the interface the tanh profile with [`interface_profile`](@ref) (a step also becomes a tanh profile
+  within a few thousand steps)
+- `stencil`: lattice used for the gradient `∇φ ≈ (1/c_s²) Σ w_q c_q φ(x + c_q)`. The default is `D2Q9()`
+  in 2D and `D3Q19()` in 3D (isotropic differences). With the axis-only `D2Q5()` / `D3Q7()` (central
+  differences), the error in the direction of the normal depends on the direction, and the shape error
+  is several times larger even for a circle at rest
+- `lattice` (second form only): lattice of the distributions. The default is `D2Q9()` in 2D and `D3Q19()`
+  in 3D. `D2Q5()` / `D3Q7()` also work and are cheaper per node, but cannot fully represent the
+  second-order velocity term, and the shape error of moving interfaces is 1–2 orders of magnitude larger
+- `Λ = nothing`: collision type. `nothing` is BGK; a number gives TRT with that number as the magic
+  parameter (as in [`ScalarField`](@ref)). BGK was best in the validated range (see the guidelines below)
 
-1つ目の形だけ: `T = Float32`、`backend = CPU()`、`solid`、`velocity`([`ScalarField`](@ref) と同じ)。
+First form only: `T = Float32`, `backend = CPU()`, `solid`, `velocity` (as in [`ScalarField`](@ref)).
 
-領域の端は周期的につながる。固体節点との間はhalfway bounce-backで、壁を通る流束はゼロ。
-したがって `φ` の総和は丸め誤差の範囲で保存する。壁は中立濡れ(接触角90°): 勾配の差分が
-固体節点にかかる方向は、壁の面(節点の中間)で折り返した位置の値を使う(壁の面で、法線方向の
-勾配がゼロ)。速度場は壁で法線成分がゼロであること(壁に向かう速度があると、保存形の移流なので
-壁際に `φ` が積もって 1 を超える)。
+The edges of the domain are periodic. Solid nodes are bounded by halfway bounce-back, with zero flux
+through the wall, so the total of `φ` is conserved to rounding error. The walls have neutral wetting
+(contact angle 90°): in directions where the gradient stencil reaches a solid node, the value at the
+position mirrored at the wall face (halfway between nodes) is used (zero normal gradient at the wall
+face). The velocity field must have zero normal component at walls (with velocity towards a wall, the
+conservative advection piles `φ` up next to the wall beyond 1).
 
-流体の計算と組むときの流体側の境界の扱いは [`ScalarField`](@ref) と同じ: 開境界の節点はただの
-流体節点として扱い(`φ` の流入・流出の境界条件は無く、領域の端は周期的につながる)、補間
-bounce-back の壁距離は使わず、動く壁は動かない壁と同じに扱う。
+When combined with a flow simulation, the flow's boundaries are treated as in [`ScalarField`](@ref):
+open boundary nodes are treated as plain fluid nodes (there are no inflow/outflow conditions for `φ`,
+and the edges of the domain are periodic), the wall distances of interpolated bounce-back are not used,
+and moving walls are treated as stationary walls.
 
-`φ` は厳密には 0 と 1 の間に収まらない(下の指針の範囲で、はみ出しは 1e-3 以下)。界面から遠い所の
-`φ` は 1e-8 程度の大きさで揺らぐ(勾配が丸め誤差の大きさになり、法線の向きが定まらないため)。
+`φ` does not stay strictly between 0 and 1 (within the guidelines below, the overshoot is at most 1e-3).
+Far from the interface, `φ` fluctuates at about 1e-8 (the gradient is at the level of rounding error,
+so the direction of the normal is undefined).
 
-# `width` と `mobility` の選び方
+# Choosing `width` and `mobility`
 
-検証(scripts/16_phase_field.jl、notebooks/16_phase_field.md)からの指針。`U` は界面が動く速さ
-(格子単位)。
+Guidelines from the validation (scripts/16_phase_field.jl, notebooks/16_phase_field.md). `U` is the
+speed at which the interface moves (lattice units).
 
-- `width`: 4 を標準にする。5 にすると `φ` のはみ出しが 1e-5 以下に減るが、細い形が消えやすくなる。
-  3 は細い形が残りやすいが、はみ出しが 1e-3 程度に増える。2 は使えない(形の誤差が1桁大きく、
-  はみ出しが数%)。解像したい形の最小の幅(切り欠き、膜、滴の直径)は `2.5 W` 以上にする。
-  幅が `W` 程度の形は拡散して消え、その分の `φ` は近くの界面に移る(総量は保存する)
-- `mobility`: `0.005` から `0.02`。界面の Péclet 数 `Pe = U W / M` で 10 から 40(`U = 0.05`、
-  `W = 4` のとき)。大きい(`M ≥ 0.05`)と、角が丸まり、引き伸ばされた細い帯が早くちぎれ、
-  一様流で運ぶだけでも形の誤差がたまる(`M` を5倍にすると約10倍)。小さい(`M ≤ 0.002`)と、流れに
-  引き伸ばされる界面を鋭くする流束が追いつかず、界面幅が場所によって変わり、はみ出しが増える。
-  `M = 0.0005`(`τ = 0.5015`)は発散した
-- 衝突は BGK(既定)にする。TRT で `Λ` を固定すると、`M` が小さいとき対称成分の緩和時間
-  `1/2 + Λ c_s² / M` が大きくなり、動く界面で誤差とはみ出しが増えた
-- 速度は `|u| ≲ 0.1`。静止から急に動かすと、界面の位置が流れの方向に `τ |u|` だけ遅れる
+- `width`: use 4 as the standard. 5 reduces the overshoot of `φ` to at most 1e-5 but thin shapes vanish more
+  easily. 3 keeps thin shapes better but the overshoot grows to about 1e-3. 2 is not usable (shape
+  error one order of magnitude larger, overshoot of a few %). Make the smallest width to be resolved
+  (a notch, a film, a droplet diameter) at least `2.5 W`. Shapes about `W` wide diffuse away, and
+  their `φ` moves to nearby interfaces (the total is conserved)
+- `mobility`: `0.005` to `0.02`, i.e. an interface Péclet number `Pe = U W / M` of 10 to 40 (for
+  `U = 0.05`, `W = 4`). Large values (`M ≥ 0.05`) round off corners, break stretched thin bands early,
+  and accumulate shape error even under pure advection by a uniform flow (about 10 times for 5 times
+  `M`). Small values (`M ≤ 0.002`) let the sharpening flux fall behind interfaces stretched by the
+  flow, so the interface width varies from place to place and the overshoot grows. `M = 0.0005`
+  (`τ = 0.5015`) diverged
+- Use BGK collision (default). TRT with a fixed `Λ` makes the relaxation time of the symmetric part,
+  `1/2 + Λ c_s² / M`, large when `M` is small, which increased the error and the overshoot of moving
+  interfaces
+- Keep the velocity at `|u| ≲ 0.1`. When the flow starts suddenly from rest, the interface lags behind
+  by `τ |u|` in the direction of the flow
 
-# 例
+# Examples
 ```julia
 sim = Simulation(D2Q9(), (128, 128); collision = TRT(ν = 0.1))
 phase = PhaseField(sim; mobility = 0.01, width = 4,
                    initial = (i, j) -> interface_profile(20 - hypot(i - 64, j - 64), 4))
 for _ in 1:1000
-    step!(sim)           ## 流体を1ステップ
-    step!(phase, sim)    ## その速度場で界面を1ステップ
+    step!(sim)           ## one step of the flow
+    step!(phase, sim)    ## one step of the interface in that velocity field
 end
 φ = scalar(phase)
 ```
@@ -104,24 +119,24 @@ end
 mutable struct PhaseField{D,Q,T<:AbstractFloat,L<:AbstractLattice{D,Q},S<:AbstractLattice{D},B,WL,
                           AF<:AbstractArray{T},AG<:AbstractArray{UInt8,D},AR<:AbstractArray{T,D}}
     const lattice::L
-    ## 勾配の差分に使う格子
+    ## Lattice used for the gradient differences
     const stencil::S
-    ## 固体節点があるか(`Val(true)` か `Val(false)`)。無ければ、勾配の差分で固体かどうかを調べない
+    ## Whether there are solid nodes (`Val(true)` or `Val(false)`). If not, the gradient differences skip the solid test
     const walls::WL
-    ## 対称成分と反対称成分の緩和率。移動度は `ωa` が決める。BGKは `ωs == ωa`
+    ## Relaxation rates of the symmetric and antisymmetric parts. `ωa` sets the mobility. BGK has `ωs == ωa`
     const ωs::T
     const ωa::T
     const width::T
-    ## 鋭くする流束の係数 `4M / W`
+    ## Coefficient of the sharpening flux `4M / W`
     const sharpening::T
     const backend::B
-    ## 衝突後の分布。形は (格子寸法..., Q)
+    ## Post-collision distributions, of shape (dims..., Q)
     g::AF
     gtmp::AF
     const flags::AG
-    ## 現在の時刻の `φ`。ステップのたびに書き直す(勾配の計算に使う)
+    ## `φ` at the current time, rewritten every step (used for the gradient)
     const φ::AR
-    ## 自分で持つ速度場。`Simulation` から作った場合は長さ0
+    ## Own velocity field; length 0 when built from a `Simulation`
     const u::AF
     nsteps::Int
 end
@@ -129,26 +144,26 @@ end
 """
     interface_profile(d, width)
 
-界面から符号つき距離 `d` だけ離れた点での、平衡な界面の値 `(1 + tanh(2d / width)) / 2`。
-`d > 0` の側が `φ = 1`。[`PhaseField`](@ref) の初期値を作るのに使う。
+The value `(1 + tanh(2d / width)) / 2` of an equilibrium interface at signed distance `d` from it.
+The side `d > 0` is `φ = 1`. Used to build initial values for [`PhaseField`](@ref).
 """
 interface_profile(d::Real, width::Real) = (1 + tanh(2 * float(d) / width)) / 2
 
 _default_phase_lattice(::Val{2}) = D2Q9()
 _default_phase_lattice(::Val{3}) = D3Q19()
 
-# 緩和率、界面幅、鋭くする流束の係数を計算の精度 `T` で返す。
+# The relaxation rates, the interface width and the sharpening coefficient in the precision `T` of the simulation.
 function _phase_parameters(::Type{T}, lattice::AbstractLattice{D}, stencil, mobility, width, Λ) where {T,D}
     mobility isa Real && isfinite(mobility) && mobility > 0 ||
-        throw(ArgumentError("移動度 mobility は正の有限の数にしてください: $mobility"))
+        throw(ArgumentError("the mobility must be a positive finite number: $mobility"))
     width isa Real && isfinite(width) && width > 0 ||
-        throw(ArgumentError("界面幅 width は正の有限の数にしてください: $width"))
+        throw(ArgumentError("the interface width must be a positive finite number: $width"))
     stencil isa AbstractLattice{D} ||
-        throw(ArgumentError("stencil は $D 次元の格子にしてください: $stencil"))
+        throw(ArgumentError("stencil must be a $D-dimensional lattice: $stencil"))
     ωs, ωa = _scalar_relaxation(T, lattice, mobility, Λ)
     W, a = T(width), T(4 * float(mobility) / float(width))
     isfinite(W) && W > 0 && isfinite(a) && a > 0 || throw(ArgumentError(
-        "mobility = $(mobility)、width = $(width) の組が精度 $T で表せません"))
+        "mobility = $(mobility), width = $(width) cannot be represented in precision $T"))
     return ωs, ωa, W, a
 end
 
@@ -156,15 +171,15 @@ function PhaseField(lattice::AbstractLattice{D,Q}, dims; mobility, width, Λ = n
                     stencil = _default_phase_lattice(Val(D)),
                     T::Type{<:AbstractFloat} = Float32, backend = CPU(), solid = nothing,
                     velocity = nothing, initial = 0) where {D,Q}
-    length(dims) == D || throw(ArgumentError("dims の長さは格子の次元 $D と一致させてください"))
+    length(dims) == D || throw(ArgumentError("dims must have length $D (the lattice dimension)"))
     sz = ntuple(d -> Int(dims[d]), Val(D))
     solid isa AbstractArray && size(solid) != sz &&
-        throw(ArgumentError("solid の大きさ $(size(solid)) が dims $sz と一致しません"))
+        throw(ArgumentError("the size of solid $(size(solid)) does not match dims $sz"))
     velocity isa AbstractArray && !(velocity isa SVector) && size(velocity) != (sz..., D) &&
-        throw(ArgumentError("velocity の大きさ $(size(velocity)) が $((sz..., D)) と一致しません"))
+        throw(ArgumentError("the size of velocity $(size(velocity)) does not match $((sz..., D))"))
     velocity isa Union{Tuple,SVector} && length(velocity) != D &&
-        throw(ArgumentError("velocity の長さは格子の次元 $D と一致させてください"))
-    all(>(0), sz) || throw(ArgumentError("dims は正の整数にしてください: $sz"))
+        throw(ArgumentError("velocity must have length $D (the lattice dimension)"))
+    all(>(0), sz) || throw(ArgumentError("dims must be positive integers: $sz"))
     params = _phase_parameters(T, lattice, stencil, mobility, width, Λ)
 
     flags = fill(FLUID, sz)
@@ -174,7 +189,7 @@ function PhaseField(lattice::AbstractLattice{D,Q}, dims; mobility, width, Λ = n
             flags[I] = SOLID
         else
             v = SVector{D,T}(_scalar_velocity(velocity, I))
-            all(isfinite, v) || throw(ArgumentError("速度が有限ではありません: 節点 $(Tuple(I))"))
+            all(isfinite, v) || throw(ArgumentError("the velocity is not finite at node $(Tuple(I))"))
             u[I, :] .= v
         end
     end
@@ -186,7 +201,7 @@ function PhaseField(sim::Simulation{D,Q,T}; mobility, width, Λ = nothing,
                     lattice::AbstractLattice = _default_phase_lattice(Val(D)),
                     stencil = _default_phase_lattice(Val(D)), initial = 0) where {D,Q,T}
     spacedim(lattice) == D ||
-        throw(ArgumentError("lattice の次元 $(spacedim(lattice)) が Simulation の次元 $D と一致しません"))
+        throw(ArgumentError("the dimension $(spacedim(lattice)) of lattice does not match the dimension $D of the Simulation"))
     params = _phase_parameters(T, lattice, stencil, mobility, width, Λ)
     flags = Array(sim.flags)
     g, φ = _phase_distribution(T, lattice, stencil, flags, velocity(sim), initial, params[4])
@@ -194,14 +209,15 @@ function PhaseField(sim::Simulation{D,Q,T}; mobility, width, Λ = nothing,
     return _phasefield(lattice, stencil, params..., sim.backend, g, φ, flags, uempty, sim.flags)
 end
 
-# 初期の分布(時刻0の衝突後の分布)と `φ`。平衡分布で始める。平衡な界面では拡散の流束と
-# 鋭くする流束が打ち消し合うので、非平衡部分は(tanh 形の初期値なら)小さい。
+# Initial distributions (post-collision distributions at time 0) and `φ`. Starts from the equilibrium.
+# At an equilibrium interface the diffusive flux and the sharpening flux cancel, so the non-equilibrium
+# part is small (for a tanh initial profile).
 function _phase_distribution(::Type{T}, lattice::AbstractLattice{D,Q}, stencil, flags::Array{UInt8,D},
                              u::Array{T}, initial, sharpening::T) where {T,D,Q}
     initial isa AbstractArray && size(initial) != size(flags) &&
-        throw(ArgumentError("initial の大きさ $(size(initial)) が $(size(flags)) と一致しません"))
+        throw(ArgumentError("the size of initial $(size(initial)) does not match $(size(flags))"))
     φ = T[flags[I] == SOLID ? 0 : _at(initial, I) for I in CartesianIndices(flags)]
-    all(isfinite, φ) || throw(ArgumentError("初期値が精度 $T で有限ではありません"))
+    all(isfinite, φ) || throw(ArgumentError("the initial value is not finite in precision $T"))
     g = zeros(T, size(flags)..., Q)
     for I in CartesianIndices(flags)
         flags[I] == SOLID && continue
@@ -214,8 +230,8 @@ function _phase_distribution(::Type{T}, lattice::AbstractLattice{D,Q}, stencil, 
     return g, φ
 end
 
-# 関数バリア: ここから先は型が確定している。`shared_flags` があれば、固体のフラグは
-# 流体の計算のものをそのまま使う(バックエンド上の同じ配列)。
+# Function barrier: types are concrete from here on. With `shared_flags`, the solid flags of the flow
+# simulation are used as they are (the same array on the backend).
 function _phasefield(lattice::L, stencil::S, ωs::T, ωa::T, width::T, sharpening::T, backend::B,
                      gh::Array{T}, φh::Array{T,D}, flagsh::Array{UInt8,D}, uh::Array{T},
                      shared_flags) where {D,Q,T,L<:AbstractLattice{D,Q},S<:AbstractLattice{D},B}
@@ -252,7 +268,7 @@ end
 """
     mobility(phase)
 
-格子単位の移動度 `M = c_s² (τ - 1/2)`。
+The mobility `M = c_s² (τ - 1/2)` in lattice units.
 """
 mobility(field::PhaseField{D,Q,T}) where {D,Q,T} =
     (1 / field.ωa - T(1) / 2) / inv_cs2(field.lattice, T)
@@ -260,23 +276,24 @@ mobility(field::PhaseField{D,Q,T}) where {D,Q,T} =
 """
     interface_width(phase)
 
-格子単位の界面幅 `W`。
+The interface width `W` in lattice units.
 """
 interface_width(field::PhaseField) = field.width
 
 """
     issolid(phase::PhaseField)
 
-固体節点を示す `Bool` 配列をホストの `Array` で返す。
+The solid nodes as a `Bool` array on the host.
 """
 issolid(field::PhaseField) = Array(field.flags) .== SOLID
 
-# ---- 節点ごとの演算 ----
+# ---- per-node operations ----
 
-# 勾配の差分で、隣 `I + c` が固体節点のときに代わりに読む節点。壁の面(節点の中間)で折り返した
-# 位置にあたる: `c` の成分のうち、その軸方向の隣が固体であるものをゼロにする。平らな壁に面した
-# 斜めの方向では、壁に沿って1つずれた節点になる(`I` 自身ではない。そうしないと、壁に沿った `φ` の
-# 変化が壁の法線方向の勾配として現れる)。軸方向では `I` 自身になる。
+# The node read instead of the neighbour `I + c` in the gradient differences when that neighbour is
+# solid. It is the position mirrored at the wall face (halfway between nodes): the components of `c`
+# whose axial neighbour is solid are set to zero. For diagonal directions facing a flat wall this is the
+# node shifted by one along the wall (not `I` itself; otherwise the variation of `φ` along the wall would
+# show up as a gradient normal to the wall). For axial directions it is `I` itself.
 @inline function mirror_node(I::CartesianIndex{D}, cq::SVector{D,Int}, flags, sz::NTuple{D,Int}) where {D}
     cm = SVector{D,Int}(ntuple(Val(D)) do a
         @inline
@@ -289,14 +306,16 @@ end
 """
     phase_gradient(φ, flags, stencil, I, walls = Val(true))
 
-節点 `I` での `∇φ`。格子 `stencil` の重みを使う差分 `(1/c_s²) Σ w_q c_q (φ(x + c_q) - φ(x))`
-(`Σ w_q c_q = 0` なので `φ(x)` を引いても同じ。一様な場で厳密にゼロになる)。領域の端は周期。
+`∇φ` at node `I`, by the difference `(1/c_s²) Σ w_q c_q (φ(x + c_q) - φ(x))` with the weights of the
+lattice `stencil` (subtracting `φ(x)` changes nothing since `Σ w_q c_q = 0`, and makes it exactly zero
+in a uniform field). The edges of the domain are periodic.
 
-隣が固体節点の方向は、壁の面(節点の中間)で折り返した位置の値を使う(中立濡れ: 壁の法線方向の
-勾配がゼロ)。折り返した先も固体なら(角)`φ(x)` を使う。固体節点の `φ` は読まない。
+In directions where the neighbour is a solid node, the value at the position mirrored at the wall face
+(halfway between nodes) is used (neutral wetting: zero gradient normal to the wall). If the mirrored
+position is solid too (a corner), `φ(x)` is used. `φ` of solid nodes is never read.
 
-`walls = Val(false)` は固体節点の無い領域用で、固体かどうかを調べない(分岐が無く、CPUで節点の
-ループがベクトル化される)。
+`walls = Val(false)` is for domains without solid nodes and skips the solid test (no branches, so the
+node loop vectorizes on the CPU).
 """
 @inline function phase_gradient(φ::AbstractArray{T}, flags, st::AbstractLattice{D,Q},
                                 I::CartesianIndex{D}, ::Val{true} = Val(true)) where {T,D,Q}
@@ -307,8 +326,8 @@ end
     terms = ntuple(Val(Q)) do q
         @inline
         J = upstream(I, -c[q], sz)
-        ## 折り返しは壁に面した節点でしか要らないので、分岐にする(無条件に読むと、斜めの方向の
-        ## 多い格子で2倍以上遅くなる)
+        ## The mirror is only needed at nodes facing a wall, so use a branch (reading it unconditionally
+        ## takes at least twice as long on lattices with many diagonal directions)
         φn = @inbounds if flags[J] != SOLID
             φ[J]
         else
@@ -336,18 +355,21 @@ end
 """
     phase_sharpening_flux(φ, ∇φ, a)
 
-界面を鋭くする流束 `a φ(1 - φ) n`、`n = ∇φ / |∇φ|`、`a = 4M / W`。勾配がゼロの所ではゼロ。
+The sharpening flux `a φ(1 - φ) n`, `n = ∇φ / |∇φ|`, `a = 4M / W`. Zero where the gradient is zero.
 """
 @inline function phase_sharpening_flux(φ::T, ∇φ::SVector{D,T}, a::T) where {D,T}
-    ## 分母の小さな数は、勾配ゼロでの 0/0 を避けるためのもの(単精度でも2乗が表せる大きさ)
+    ## The small number in the denominator avoids 0/0 at zero gradient (large enough that its square is
+    ## representable in single precision)
     return (a * φ * (1 - φ) / sqrt(sdot(∇φ, ∇φ) + T(1e-24))) * ∇φ
 end
 
-# 平衡分布の対称成分の、速度の2次の項 `e_q`(対称成分は `w_q φ (1 + e_q)`)。平衡分布の2次の
-# モーメントを `φ (c_s² δ_ab + u_a u_b)` にして、流れの方向の拡散係数が `M (1 - u²/c_s²)` に
-# 減る誤差を消す。これが残ると、拡散と鋭くする流束の釣り合いが界面の向きによって崩れ、界面に
-# 沿った流束で形がゆがむ(誤差は `M u² t` に比例)。
-# 軸方向だけの格子(D2Q5、D3Q7)は `u_a u_b` の非対角成分を表せないので、対角成分だけ合わせる。
+# The second-order velocity term `e_q` of the symmetric part of the equilibrium (the symmetric part is
+# `w_q φ (1 + e_q)`). It makes the second moment of the equilibrium `φ (c_s² δ_ab + u_a u_b)`, removing the
+# error that reduces the diffusivity along the flow to `M (1 - u²/c_s²)`. If that error remained, the
+# balance between diffusion and the sharpening flux would depend on the orientation of the interface,
+# and fluxes along the interface would distort its shape (error proportional to `M u² t`).
+# Axis-only lattices (D2Q5, D3Q7) cannot represent the off-diagonal part of `u_a u_b`, so only the
+# diagonal part is matched.
 @inline phase_quadratic(::AbstractLattice, q::Int, cu::T, uu::T, k::T) where {T} =
     (k * k * cu * cu - k * uu) / 2
 @inline phase_quadratic(::Union{D2Q5,D3Q7}, q::Int, cu::T, uu::T, k::T) where {T} =
@@ -356,9 +378,9 @@ end
 """
     phase_equilibrium(φ, u, s, lattice)
 
-phase field の平衡分布 `w_q [φ (1 + e_q(u)) + c_q·(φ u + s) / c_s²]`。`s` は鋭くする流束、
-`e_q` は速度の2次の項(`(c_q·u)²/(2c_s⁴) - u²/(2c_s²)`。軸方向だけの格子 D2Q5 / D3Q7 では
-`(c_q·u)²/c_s²`、静止の方向は `-u²/c_s²`)。
+The phase-field equilibrium distribution `w_q [φ (1 + e_q(u)) + c_q·(φ u + s) / c_s²]`. `s` is the
+sharpening flux and `e_q` the second-order velocity term (`(c_q·u)²/(2c_s⁴) - u²/(2c_s²)`; on the
+axis-only lattices D2Q5 / D3Q7 it is `(c_q·u)²/c_s²`, and `-u²/c_s²` for the rest direction).
 """
 @inline function phase_equilibrium(φ::T, u::SVector{D,T}, s::SVector{D,T},
                                    lat::AbstractLattice{D,Q}) where {D,Q,T}
@@ -374,8 +396,9 @@ end
 """
     phase_collide(gl, φ, u, s, lattice, ωs, ωa)
 
-phase field の分布の衝突。`scalar_collide` と同じく対称成分と反対称成分を別々に緩和する。
-平衡分布の反対称成分 `w_q c_q·(φ u + s) / c_s²` に、鋭くする流束 `s` が入る。`φ` は変えない。
+Collision of the phase-field distributions. As in `scalar_collide`, the symmetric and antisymmetric
+parts are relaxed separately. The sharpening flux `s` enters the antisymmetric part of the equilibrium,
+`w_q c_q·(φ u + s) / c_s²`. `φ` is left unchanged.
 """
 @inline function phase_collide(gl::NTuple{Q,T}, φ::T, u::SVector{D,T}, s::SVector{D,T},
                                lat::AbstractLattice{D,Q}, ωs::T, ωa::T) where {D,Q,T}
@@ -391,14 +414,15 @@ phase field の分布の衝突。`scalar_collide` と同じく対称成分と反
         na = (gl[q] - gl[qb]) / 2 - w[q] * (k * sdot(c[q], j))
         gl[q] - ωs * ns - ωa * na
     end
-    ## 静止の分布は、残りの和から決め直す。厳密な算術では上の値と同じだが、浮動小数では重みの和が
-    ## ちょうど 1 にならず、`φ ≈ 1` の節点で毎ステップ同じ向きの丸め誤差が出て、単精度の長い計算で
-    ## 総量がずれていく。こうすると誤差は和の丸め1回分になり、向きがそろわない
+    ## Recompute the rest distribution from the sum of the others. In exact arithmetic this equals the value
+    ## above, but in floating point the weights do not sum to exactly 1, so nodes with `φ ≈ 1` get rounding
+    ## errors of the same sign every step and the total drifts in long single-precision runs. This way the
+    ## error is one rounding of the sum, with no systematic sign
     rest = Base.tail(out)
     return (φ - tuplesum(rest), rest...)
 end
 
-# 上流から集めた分布の和(新しい時刻の `φ`)を書く。固体節点にはゼロを書く。
+# Write the sum of the distributions gathered from upstream (`φ` at the new time). Solid nodes get zero.
 @inline function phase_pull_sum!(φ, g::AbstractArray{T}, flags, lat::AbstractLattice{D,Q},
                                  I::CartesianIndex{D}) where {D,Q,T}
     s = tuplesum(pull(g, flags, lat, I))
@@ -406,8 +430,8 @@ end
     return nothing
 end
 
-# 節点 `I` の1ステップ(pullと衝突)。`φ` には同じ時刻の値(`phase_pull_sum!` の結果)が
-# 入っていること。全節点で無条件に計算し、固体節点にはゼロを書く。
+# One step of node `I` (pull and collision). `φ` must hold the values at the same time (the result of
+# `phase_pull_sum!`). Every node is computed unconditionally; solid nodes get zero.
 @inline function phase_stream_collide!(gnew, g, φ, flags, u::AbstractArray{T},
                                        lat::AbstractLattice{D,Q}, st::AbstractLattice{D}, walls,
                                        ωs::T, ωa::T, a::T, I::CartesianIndex{D}) where {D,Q,T}
@@ -432,16 +456,16 @@ end
     phase_stream_collide!(gnew, g, φ, flags, u, lat, st, walls, ωs, ωa, a, I)
 end
 
-# ---- 時間発展 ----
+# ---- time stepping ----
 
 """
     step!(phase::PhaseField, n = 1)
 
-自分の持つ速度場(構築時の `velocity`)で `n` ステップ進める。
+`n` steps in the velocity field the phase field owns (`velocity` of the constructor).
 """
 function step!(field::PhaseField, n::Integer = 1)
     isempty(field.u) && throw(ArgumentError(
-        "Simulation から作った PhaseField は速度場を持ちません。step!(phase, sim) で進めてください"))
+        "a PhaseField built from a Simulation has no velocity field of its own; advance it with step!(phase, sim)"))
     _check_scalar_steps(n)
     _phase_step!(field, field.u, Int(n))
     return field
@@ -450,15 +474,15 @@ end
 """
     step!(phase::PhaseField, u::AbstractArray, n = 1)
 
-速度場 `u` で `n` ステップ進める。`u` は形 `(格子寸法..., D)` で、`phase` の分布と同じ型の配列
-(同じ精度、同じバックエンド)でなければならない。時間とともに変わる速度場は、1ステップごとに
-`u` を書き換えて呼ぶ。
+`n` steps in the velocity field `u`, which must be of shape `(dims..., D)` and of the same array type
+as the distributions of `phase` (same precision, same backend). For a velocity field that changes in
+time, overwrite `u` and call this once per step.
 """
 function step!(field::PhaseField{D,Q,T}, u::AbstractArray, n::Integer = 1) where {D,Q,T}
     u isa typeof(field.g) || throw(ArgumentError(
-        "速度場の型 $(typeof(u)) が PhaseField の配列の型 $(typeof(field.g)) と一致しません"))
+        "the type $(typeof(u)) of the velocity field does not match the array type $(typeof(field.g)) of the PhaseField"))
     size(u) == (size(field.flags)..., D) || throw(ArgumentError(
-        "速度場の大きさ $(size(u)) が $((size(field.flags)..., D)) と一致しません"))
+        "the size $(size(u)) of the velocity field does not match $((size(field.flags)..., D))"))
     _check_scalar_steps(n)
     _phase_step!(field, u, Int(n))
     return field
@@ -467,14 +491,14 @@ end
 """
     step!(phase::PhaseField, sim::Simulation, n = 1)
 
-流体の計算 `sim` の現在の速度場で `n` ステップ進める。`sim` は進めない。流体と交互に呼べば
-一方向の連成になる(`step!(sim); step!(phase, sim)`)。
+`n` steps in the current velocity field of the flow simulation `sim`. `sim` is not advanced. Called
+alternately with the flow, this is a one-way coupling (`step!(sim); step!(phase, sim)`).
 """
 function step!(field::PhaseField, sim::Simulation, n::Integer = 1)
     size(field) == size(sim) || throw(ArgumentError(
-        "PhaseField の大きさ $(size(field)) が Simulation の大きさ $(size(sim)) と一致しません"))
+        "the size $(size(field)) of the PhaseField does not match the size $(size(sim)) of the Simulation"))
     isempty(field.u) && field.flags !== sim.flags && throw(ArgumentError(
-        "この PhaseField は別の Simulation から作られています"))
+        "this PhaseField was built from another Simulation"))
     macroscopic!(sim)
     return step!(field, sim.u, n)
 end
@@ -497,7 +521,7 @@ end
 """
     macroscopic!(phase::PhaseField)
 
-`φ` を分布から計算して `phase.φ` に書き込む。
+Compute `φ` from the distributions and write it to `phase.φ`.
 """
 function macroscopic!(field::PhaseField{D,Q,T}) where {D,Q,T}
     scalar_macroscopic_kernel!(field.backend)(field.φ, field.g, zero(T), field.lattice;
@@ -509,6 +533,6 @@ end
 """
     scalar(phase::PhaseField)
 
-現在の `φ` をホストの `Array` で返す。固体節点には 0 が入る。
+The current `φ` as an `Array` on the host. Solid nodes hold 0.
 """
 scalar(field::PhaseField) = Array(macroscopic!(field).φ)

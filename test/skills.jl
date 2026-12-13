@@ -384,15 +384,15 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
             "`TwoPhase` + 開境界" => function ()
                 two(; lattice = D2Q9(), kw...) = TwoPhase(lattice, (16, 8); density = (10, 1), viscosity = (0.1, 0.1),
                                                           surface_tension = 1e-3, width = 4, mobility = 0.02, kw...)
-                @test_throws r"開境界" two(; velocity_bc = inflow)
-                @test_throws r"開境界" two(; density_bc = outflow)
-                @test_throws r"補間bounce-back" two(; shape = circle)
-                @test_throws r"補間bounce-back" two(; interpolated = true)
-                @test_throws r"動く壁" two(; solid = wall, wall_velocity = moving_wall)
-                @test_throws r"TwoGrid\(\) でだけ" two(; streaming = EsotericPull())
-                @test_throws r"スポンジ層" two(; sponge = sponge_layer(16, 4, 3))
-                @test_throws r"D2Q9、D3Q19、D3Q27" two(; lattice = D2Q5())
-                @test_throws r"D2Q9、D3Q19、D3Q27" TwoPhase(D3Q7(), (4, 4, 4); density = (10, 1), viscosity = (0.1, 0.1),
+                @test_throws r"open boundaries" two(; velocity_bc = inflow)
+                @test_throws r"open boundaries" two(; density_bc = outflow)
+                @test_throws r"interpolated bounce-back" two(; shape = circle)
+                @test_throws r"interpolated bounce-back" two(; interpolated = true)
+                @test_throws r"moving walls" two(; solid = wall, wall_velocity = moving_wall)
+                @test_throws r"TwoPhase is only available with streaming = TwoGrid\(\)" two(; streaming = EsotericPull())
+                @test_throws r"sponge layers" two(; sponge = sponge_layer(16, 4, 3))
+                @test_throws r"D2Q9, D3Q19, D3Q27" two(; lattice = D2Q5())
+                @test_throws r"D2Q9, D3Q19, D3Q27" TwoPhase(D3Q7(), (4, 4, 4); density = (10, 1), viscosity = (0.1, 0.1),
                                                            surface_tension = 1e-3, width = 4, mobility = 0.02)
                 ## 表の「可」の行: 固体節点の壁、重力、一様な体積力
                 tp = two(; solid = wall, gravity = (0, -1e-6), force = (1e-6, 0), T = Float64,
@@ -543,10 +543,10 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                 @test_throws ArgumentError _install_skills(src, joinpath(src, "latticeboltzmann-a"))
                 @test_throws ArgumentError _install_skills(src, tmp)
                 ## ソースが無ければ何もしない
-                @test (@test_logs (:warn, r"見つかりません") _install_skills(joinpath(tmp, "missing"), dest)) == String[]
+                @test (@test_logs (:warn, r"not found") _install_skills(joinpath(tmp, "missing"), dest)) == String[]
                 ## 飛ばしたスキルの記録が今のバージョンと違えば、そのことを警告する
                 write(joinpath(target, ".installed-from"), "LatticeBoltzmann 0.0.1\n")
-                @test (@test_logs (:warn, r"別のバージョン") match_mode = :any _install_skills(src, dest)) == String[]
+                @test (@test_logs (:warn, r"different version") match_mode = :any _install_skills(src, dest)) == String[]
                 ## 一時フォルダは残らない
                 @test sort(readdir(dest)) == ["latticeboltzmann-a"]
             finally

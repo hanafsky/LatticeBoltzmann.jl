@@ -1,20 +1,21 @@
-# ParaViewで開ける出力。VTKのXML形式のうち、一様な格子(ImageData、拡張子 .vti)と、
-# 時系列をまとめる索引(.pvd)を自前で書く。依存パッケージは使わない。
+# Output that ParaView can open. Of the VTK XML formats, the uniform grid (ImageData, extension .vti) and
+# the index that collects a time series (.pvd) are written by hand, without extra dependencies.
 
 """
     write_vti(path, sim; grid = Grid(size(sim)), T = Float32)
 
-現在の密度・速度・固体の印を、VTKのImageData(`.vti`)に書く。`path` の拡張子が `.vti` で
-なければ付ける。書いたファイルのパスを返す。
+Write the current density, velocity and solid mask to a VTK ImageData file (`.vti`). The extension
+`.vti` is appended to `path` if missing. Returns the path of the file written.
 
-節点はセルの中心にあるので、値はセルのデータとして書く。配列の名前は `density`、`velocity`
-(2Dでも3成分で、第3成分はゼロ)、`solid`(固体なら1)。固体節点の密度と速度はゼロにする。
-座標は `grid` の原点と格子幅で決まる。GPUの計算では、結果をホストに写してから書く。
+Nodes sit at cell centers, so the values are written as cell data. The arrays are named `density`,
+`velocity` (3 components even in 2D, the third being zero) and `solid` (1 for solid). Density and
+velocity are zero at solid nodes. The coordinates are set by the origin and spacing of `grid`. For a
+simulation on a GPU, the results are copied to the host before writing.
 """
 function write_vti(path::AbstractString, sim::Simulation{D}; grid::Grid{D} = Grid(size(sim)),
                    T::Type{<:Union{Float32,Float64}} = Float32) where {D}
     size(grid) == size(sim) ||
-        throw(ArgumentError("grid の節点数 $(size(grid)) が計算領域 $(size(sim)) と一致しません"))
+        throw(ArgumentError("the size of grid $(size(grid)) does not match the size of the simulation $(size(sim))"))
     endswith(path, ".vti") || (path *= ".vti")
     mkpath(dirname(abspath(path)))
     solid = issolid(sim)
@@ -46,7 +47,7 @@ function write_vti(path::AbstractString, sim::Simulation{D}; grid::Grid{D} = Gri
         println(io, "      </CellData>")
         println(io, "    </Piece>")
         println(io, "  </ImageData>")
-        ## 生のバイト列。各配列の前に、そのバイト数を UInt64 で置く
+        ## Raw bytes. Each array is preceded by its byte count as a UInt64
         print(io, """  <AppendedData encoding="raw">\n   _""")
         for (_, _, data) in arrays
             write(io, htol(UInt64(sizeof(data))))
@@ -65,13 +66,13 @@ _vtk_type(::Type{UInt8}) = "UInt8"
 """
     write_pvd(path, files, times)
 
-時系列の索引(`.pvd`)を書く。`files` は `write_vti` が書いたファイル、`times` はそれぞれの時刻。
-ParaViewでこの1つを開けば、全ステップを時間つきで読める。ファイルは `path` からの相対パスで
-記録する。
+Write the index of a time series (`.pvd`). `files` are files written by `write_vti` and `times` their
+times. Opening this one file in ParaView loads all steps with their times. The files are recorded as
+paths relative to `path`.
 """
 function write_pvd(path::AbstractString, files, times)
     length(files) == length(times) ||
-        throw(ArgumentError("files と times の長さが違います"))
+        throw(ArgumentError("files and times have different lengths"))
     endswith(path, ".pvd") || (path *= ".pvd")
     base = dirname(abspath(path))
     open(path, "w") do io

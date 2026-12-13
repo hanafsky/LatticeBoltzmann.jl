@@ -33,16 +33,6 @@ jobs:
           - core
           - physics
           - adjoint_mpi # includes the mpiexec tests (test/mpi.jl)
-        include:
-          - version: '1'
-            os: macos-latest # Apple Silicon
-            group: core
-          - version: '1'
-            os: macos-latest
-            group: physics
-          - version: '1'
-            os: macos-latest
-            group: adjoint_mpi
     steps:
       - uses: actions/checkout@v7
       - uses: julia-actions/setup-julia@v3
@@ -53,6 +43,24 @@ jobs:
       - uses: julia-actions/julia-runtest@v1
         env:
           LBM_TEST_GROUP: ${{ matrix.group }}
+        with:
+          coverage: false
+  test-macos:
+    # One unsplit job on Apple Silicon, only for pushes to main and manual runs: the hosted macOS
+    # arm64 runners are scarce, and split jobs were cancelled before they started ("not acquired
+    # by Runner ... capacity constraints", December 2026). Pull requests rely on the ubuntu jobs.
+    name: Julia 1 - macos-latest
+    if: github.event_name != 'pull_request'
+    runs-on: macos-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1'
+      - uses: julia-actions/cache@v3
+      - uses: julia-actions/julia-buildpkg@v1
+      - uses: julia-actions/julia-runtest@v1
         with:
           coverage: false
   qa:

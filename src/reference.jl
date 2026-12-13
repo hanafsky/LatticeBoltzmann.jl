@@ -21,8 +21,10 @@ cell_center(j, n, L = 2π) = (j - 1 // 2) * L / n
     kolmogorov_force(n; k = 4, amplitude, T = Float64)
 
 Kolmogorov-flow body force `g_x = amplitude ⋅ sin(k y_j)`, `g_y = 0` on an `n × n` periodic domain, as an
-`(n, n, 2)` array (`y_j` is the cell centre, with domain length `2π`). Can be passed directly as the
-`force` of `Simulation`. `amplitude` is in lattice units (force per unit density per step).
+`(n, n, 2)` array (`y_j` is the cell centre, with domain length `2π`). `amplitude` is in lattice units
+(force per unit density per step). The array has the layout of a per-node force (`(dims..., D)`); passing it
+as the `force` of `Simulation` needs per-node forces (issue #101). The current `Simulation` takes only a
+uniform force.
 """
 function kolmogorov_force(n::Integer; k::Integer = 4, amplitude::Real, T::Type{<:AbstractFloat} = Float64)
     g = zeros(T, n, n, 2)
@@ -44,6 +46,8 @@ dimensions (velocity components etc.) are kept. Every spatial size must be divis
 summation order is fixed, so results are reproducible.
 """
 function block_average(A::AbstractArray{T}, r::Integer; D::Integer = 2) where {T}
+    r = Int(r)
+    r >= 1 || throw(ArgumentError("the factor r must be positive: $r"))
     sz = size(A)
     ndims(A) >= D || throw(ArgumentError("the array has $(ndims(A)) dimensions, fewer than the spatial dimension $D"))
     all(d -> sz[d] % r == 0, 1:D) || throw(ArgumentError("the sizes $(sz[1:D]) are not divisible by $r"))
@@ -64,6 +68,7 @@ end
 Block-average the density `ρ` (shape `(n, n)`) and velocity `u` (`(n, n, 2)`) onto a grid `1/r` as fine.
 The velocity is the averaged momentum divided by the averaged density (`ū = ⟨ρu⟩ / ⟨ρ⟩`), so mass and
 momentum are conserved exactly (up to rounding), in total and block by block. Returns `(ρ̄, ū)`.
+The density must be positive (a block with zero total density has no defined velocity).
 """
 function coarse_grain(ρ::AbstractArray{<:Real,D}, u::AbstractArray{<:Real}, r::Integer) where {D}
     size(u) == (size(ρ)..., D) || throw(ArgumentError("the size $(size(u)) of u does not match (size(ρ)..., $D)"))
@@ -91,7 +96,8 @@ end
 Map a 2D periodic field `A` (`(N, N)`, or `(N, N, C)` with a component dimension) spectrally onto an
 `n × n` grid: the Fourier series truncated at `|κ_x|, |κ_y| < min(N, n)/2` is evaluated at the cell
 centres of the new grid. For `n < N` this is coarse-graining by spectral truncation, for `n > N` spectral
-interpolation (zero padding). Truncation keeps the mean (wavenumber 0), so the domain sum is conserved.
+interpolation (zero padding). Truncation keeps the mean (wavenumber 0), so the domain integral
+(the mean times the area) is conserved; the plain sum over nodes scales by `(n/N)^2`.
 Uses dense matrix products; intended for `N` up to about 2048.
 """
 function fourier_resample(A::AbstractArray{<:Real}, n::Integer)
@@ -231,6 +237,8 @@ continuous function sampled on different grids.
 """
 function random_velocity_field(n::Integer; seed::Integer, k0::Real = 4, kmax::Integer = round(Int, 4k0),
                                urms::Real = 1)
+    k0 > 0 && kmax >= 1 || throw(ArgumentError("k0 must be positive and kmax at least 1: k0 = $k0, kmax = $kmax"))
+    n > 2kmax || throw(ArgumentError("n = $n must be larger than 2 kmax = $(2kmax)"))
     rng = SplitMix64(UInt64(seed))
     modes = Tuple{Int,Int,Float64,Float64}[]
     for kx in 0:kmax, ky in -kmax:kmax
@@ -253,7 +261,6 @@ function random_velocity_field(n::Integer; seed::Integer, k0::Real = 4, kmax::In
         @. u[:, :, 1] -= a * ky * s
         @. u[:, :, 2] += a * kx * s
     end
-    n > 2kmax || throw(ArgumentError("n = $n must be larger than 2 kmax = $(2kmax)"))
     u .*= urms / sqrt(sum(abs2, u) / n^2)
     return u
 end
@@ -299,11 +306,19 @@ Throws if the file size does not match the shape.
 function read_fields(prefix::AbstractString)
     meta = JSON.parsefile(prefix * ".json")
     get(meta, "format", "") == FIELDS_FORMAT || throw(ArgumentError("the format is not $(FIELDS_FORMAT)"))
-    meta["dtype"] == "float32" && meta["byte_order"] == "little" && meta["order"] == "column-major" ||
-        throw(ArgumentError("unsupported layout: $(meta["dtype"]), $(meta["byte_order"]), $(meta["order"])"))
+    layout = (get(meta, "dtype", nothing), get(meta, "byte_order", nothing), get(meta, "order", nothing))
+    layout == ("float32", "little", "column-major") ||
+        throw(ArgumentError("unsupported layout (dtype, byte_order, order) = $layout"))
     shape = Tuple(Int.(meta["shape"]))
+    all(>=(0), shape) || throw(ArgumentError("negative dimension in the shape $shape"))
+    nbytes = try
+        foldl(Base.checked_mul, shape; init = 4)
+    catch e
+        e isa OverflowError || rethrow()
+        throw(ArgumentError("the shape $shape is too large"))
+    end
     bin = joinpath(dirname(prefix * ".json"), meta["data_file"])
-    filesize(bin) == 4 * prod(shape) ||
+    filesize(bin) == nbytes ||
         throw(ArgumentError("the size of $(bin), $(filesize(bin)) bytes, does not match the shape $shape"))
     data = Array{Float32}(undef, shape)
     open(io -> read!(io, data), bin)

@@ -752,6 +752,7 @@ set_distribution!(sim::Simulation, f::AbstractArray{<:Real}) = _set_distribution
 function _set_distribution!(::TwoGrid, sim::Simulation{D,Q,T}, f) where {D,Q,T}
     size(f) == (size(sim.flags)..., Q) || throw(ArgumentError(
         "the size $(size(f)) of f does not match (dims..., Q) = $((size(sim.flags)..., Q))"))
+    f = Array(f)                     # one transfer if f lives on a device
     w = weights(sim.lattice, T)
     flags = Array(sim.flags)
     h = zeros(T, size(sim.f))

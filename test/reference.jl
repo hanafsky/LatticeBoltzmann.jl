@@ -15,6 +15,9 @@ using LatticeBoltzmann, Test
         @test ρc[2, 3] * uc[2, 3, 1] * r^2 ≈ sum(ρ[5:8, 9:12] .* u[5:8, 9:12, 1])
         @test block_average(ones(6, 6, 2), 3) == ones(2, 2, 2)
         @test_throws ArgumentError block_average(ones(6, 6), 4)
+        @test_throws ArgumentError block_average(ones(6, 6), 0)
+        ## a narrow integer factor does not overflow r^D
+        @test block_average(ones(16, 16), Int8(16)) == ones(1, 1)
         ## three dimensions
         @test block_average(reshape(collect(1.0:64), 4, 4, 4), 2; D = 3)[1] == sum(reshape(collect(1.0:64), 4, 4, 4)[1:2, 1:2, 1:2]) / 8
     end
@@ -40,6 +43,13 @@ using LatticeBoltzmann, Test
         ## truncation keeps the mean
         a = [sin(0.37i^2 + j) for i in 1:16, j in 1:16]
         @test sum(fourier_resample(a, 8)) / 64 ≈ sum(a) / 256 atol = 1e-13
+        ## constants are kept; a mode above the new cutoff (and the Nyquist mode) is removed
+        @test fourier_resample(fill(2.5, 12, 12), 6) ≈ fill(2.5, 6, 6) atol = 1e-13
+        b = [cos(2π * 3 * (i - 0.5) / 16) + cos(π * (j - 0.5)) for i in 1:16, j in 1:16]
+        @test maximum(abs, fourier_resample(b, 6)) < 1e-12
+        ## odd target size
+        c = [sin(2π * (i - 0.5) / 16) for i in 1:16, j in 1:16]
+        @test fourier_resample(c, 5) ≈ [sin(2π * (i - 0.5) / 5) for i in 1:5, j in 1:5] atol = 1e-12
     end
 
     @testset "random initial field" begin
@@ -50,11 +60,14 @@ using LatticeBoltzmann, Test
         ## the SplitMix64 sequence is fixed (independent of the Julia version)
         @test u[1, 1, 1] ≈ random_velocity_field(48; seed = 11, urms = 2.0)[1, 1, 1]
         r = LatticeBoltzmann.SplitMix64(0x0)
-        @test LatticeBoltzmann._next!(r) == 0xe220a8397b1dcdaf
+        @test [LatticeBoltzmann._next!(r) for _ in 1:4] ==
+              [0xe220a8397b1dcdaf, 0x6e789e6aa1b965f4, 0x06c45d188009454f, 0xf88bb8a8724c81ec]
         k, E = energy_spectrum(u)
         @test sum(E) ≈ sum(abs2, u) / 2 / 48^2
         @test k[argmax(E)] in 3:5
         @test_throws ArgumentError random_velocity_field(16; seed = 1)
+        @test_throws ArgumentError random_velocity_field(16; seed = 1, kmax = 0)
+        @test_throws ArgumentError random_velocity_field(16; seed = 1, k0 = 0, kmax = 4)
     end
 
     @testset "metrics" begin
@@ -87,8 +100,23 @@ using LatticeBoltzmann, Test
         @test m["byte_order"] == "little" && m["dtype"] == "float32"
         ## the bytes are little-endian Float32
         @test reinterpret(Float32, read(bin))[1:3] == data[1:3]
+        ## byte order is fixed: 1.0f0 is stored as 00 00 80 3f on every host
+        b1, _ = write_fields(joinpath(dir, "one"), Float32[1.0])
+        @test read(b1) == UInt8[0x00, 0x00, 0x80, 0x3f]
         write(bin, zeros(UInt8, 8))
         @test_throws ArgumentError read_fields(joinpath(dir, "sub", "a"))
+        write(bin, zeros(UInt8, 4 * 24 + 4))
+        @test_throws ArgumentError read_fields(joinpath(dir, "sub", "a"))
+        ## malformed metadata: negative or overflowing dimensions, missing layout keys
+        json = joinpath(dir, "sub", "a.json")
+        good = read(json, String)
+        for bad in (replace(good, r"\"shape\": \[[^\]]*\]" => "\"shape\": [-2, -48]"),
+                    replace(good, r"\"shape\": \[[^\]]*\]" => "\"shape\": [4611686018427387904, 4]"),
+                    replace(good, r"\"dtype\": \"float32\",?" => ""))
+            @test bad != good
+            write(json, bad)
+            @test_throws ArgumentError read_fields(joinpath(dir, "sub", "a"))
+        end
     end
 
     @testset "bundled tiny example (test/data/kolmogorov_tiny)" begin
@@ -122,6 +150,19 @@ using LatticeBoltzmann, Test
         @test density(sim)[2, 3] ≈ 1.1
         @test distribution(sim)[:, 1:5, :] ≈ g[:, 1:5, :]
         @test_throws ArgumentError set_distribution!(sim, zeros(8, 6, 8))
+        ## a grid large enough for the CPU storage padding; values at solid nodes are ignored, and the
+        ## simulation continues from the new distribution exactly as from the original one
+        kw = (; collision = TRT(ν = 0.02), T = Float64, solid = (i, j) -> j == 64,
+              velocity = (i, j) -> (0.01 * sin(2π * j / 64), 0.01 * cos(2π * i / 64)))
+        a, b = Simulation(D2Q9(), (64, 64); kw...), Simulation(D2Q9(), (64, 64); kw...)
+        @test size(a.f, 1) > 64 || size(a.f, 2) > 64
+        step!(a, 3)
+        fa = distribution(a)
+        fa[:, 64, :] .= NaN
+        set_distribution!(b, fa)
+        @test distribution(b)[:, 1:63, :] ≈ fa[:, 1:63, :] rtol = 1e-14
+        step!(a, 2); step!(b, 2)
+        @test velocity(b)[:, 1:63, :] ≈ velocity(a)[:, 1:63, :] rtol = 1e-12
         e = Simulation(D2Q9(), (8, 6); collision = TRT(ν = 0.02), streaming = EsotericPull())
         @test_throws ArgumentError distribution(e)
         @test_throws ArgumentError set_distribution!(e, f)

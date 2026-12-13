@@ -29,7 +29,7 @@
   "forcing_amplitude_physical": 1.0,
   "forcing_wavenumber": 4,
   "format": "LatticeBoltzmann.jl fields v1",
-  "initial_distribution": "equilibrium + Chapman-Enskog non-equilibrium from central differences (Simulation(...; density = rho, velocity = u, nonequilibrium = true))",
+  "initial_distribution": "equilibrium + Chapman-Enskog non-equilibrium from central differences (Simulation(...; density = rho, velocity = (i, j) -> (u[i, j, 1], u[i, j, 2]), nonequilibrium = true))",
   "name": "seed011",
   "note": "first 3 snapshots of test/seed011, block-averaged from 64^2 to 16^2 (test fixture)",
   "nsnapshots": 3,

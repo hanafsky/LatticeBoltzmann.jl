@@ -511,11 +511,20 @@ end
 """
     steady_state!(sim; tol = 1e-10, maxsteps = 1_000_000, check = 100)
 
-定常状態まで進める。`check` ステップごとに、1ステップでの分布の変化(最大ノルム)が
-`tol × max|分布|` 以下になったかを調べる(分布は重みを引いた形なので、静止状態ではゼロ)。
-1ステップでの変化を見るので、2ステップ周期の成分を見落とさない。`streaming = TwoGrid()` の計算だけ。
+Advance `sim` to a steady state. Every `check` steps, test whether the change of the distributions over one
+step (maximum norm) is at most `tol × max|f|` (the distributions are stored with the weights subtracted, so
+they are zero at rest). Only for `streaming = TwoGrid()`.
 
-戻り値は `(; steps, residual, converged)`(進めたステップ数、最後の相対変化、収束したか)。
+Before the step that is measured, the distributions are replaced by the average of the last two steps. This
+removes the period-2 component (eigenvalue close to -1) that a density boundary (`density_bc`) leaves near the
+outlet: its amplitude is set by the initial transient and decays by only about 1e-8 per step, so without the
+average the one-step change stalls far above `tol` (issue #79). The average does not move a steady state. The
+change is measured over the step after the average, so a converged state is a fixed point of one step to
+within `tol`: a period-2 oscillation is never mistaken for convergence. Since the average damps period-2
+components, a steady state that is unstable to such a component in plain time stepping may still be reached.
+
+Returns `(; steps, residual, converged)`: the number of steps taken, the last relative change, and whether it
+converged.
 """
 function steady_state!(sim::Simulation; tol::Real = 1e-10, maxsteps::Integer = 1_000_000,
                        check::Integer = 100)
@@ -525,9 +534,16 @@ function steady_state!(sim::Simulation; tol::Real = 1e-10, maxsteps::Integer = 1
     steps, residual, converged = 0, Inf, false
     while steps < maxsteps && !converged
         n = min(check, maxsteps - steps)
-        step!(sim, n)
+        if n >= 2
+            step!(sim, n - 1)
+            ## With the two-grid pull, the previous step's distributions are still in the scratch array.
+            ## Averaging two consecutive steps removes the period-2 component (issue #79).
+            sim.f .= (sim.f .+ sim.ftmp) ./ 2
+            step!(sim, 1)
+        else
+            step!(sim, n)
+        end
         steps += n
-        ## 二格子pullでは、1ステップ前の分布が書き込み先の配列に残っている
         change, scale = Float64(_maxdiff(sim.f, sim.ftmp)), Float64(_maxabs(sim.f))
         isfinite(change) || throw(ErrorException("計算が発散しました($(sim.nsteps) ステップ)"))
         residual = change / max(scale, floatmin(Float64))

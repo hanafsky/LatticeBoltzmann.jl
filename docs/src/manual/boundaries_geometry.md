@@ -11,6 +11,14 @@ triangle mesh (STL, or a CAD export from [build123d](https://github.com/gumyr/bu
 Open boundaries prescribe a velocity (inlet) or a density (outlet), and a sponge layer
 damps waves near an outlet. A porous medium is modelled by a Brinkman drag term.
 
+A density outlet keeps a period-2 oscillation bound to the outlet: the distributions
+alternate in sign from column to column and from step to step, the amplitude is set by the
+start-up transient and decays by only about 1e-8 per step. The one-step change of a steady
+run therefore never drops to round-off, and a large amplitude (starting from rest) shifts
+the mean flow near the outlet. [`steady_state!`](@ref) removes it by averaging two
+consecutive steps; when stepping by hand, average two consecutive states, or start from
+the inflow profile to keep the amplitude small (issue #79, `scripts/42_steady_open_boundary.jl`).
+
 ## Grid
 
 ```@autodocs

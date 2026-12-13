@@ -76,6 +76,12 @@ compare the maximum vorticity or the total energy with another operator and a fi
 - **Compressibility error**: proportional to the square of the velocity. Check that each halving of the inflow
   velocity cuts the change in the result to about a quarter (notebooks/07).
 - **Initial transient**: check that the steady state is reached from the difference of two values taken some time apart.
+- **Steady run with a density outlet does not converge**: a period-2 oscillation bound to the outflow
+  (sign alternating per column and per step, eigenvalue about -1 + 1e-8) keeps the one-step change at
+  3e-4 (from the inflow profile) to 0.35 (from rest) of `max|f|`, for every collision operator and streaming
+  scheme. Use `steady_state!`, which averages two consecutive steps. When stepping by hand, compare
+  or average two consecutive steps, and prefer starting from the inflow profile: from rest, the oscillation
+  also shifts the time-averaged flow near the outlet (cylinder drag by 1e-4) (issue #79, notebooks/42).
 - **Force evaluation**: check that the `body` of `wall_force` does not include nodes near walls or open boundaries.
 - **Turbulence models**: Smagorinsky produces eddy viscosity even in laminar shear flow and moves it away from
   the parabola. Do not use it for laminar flow (use WALE if a model is needed).

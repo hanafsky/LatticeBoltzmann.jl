@@ -63,6 +63,8 @@ base_collision(b::Union{Brinkman,BrinkmanNode}) = base_collision(b.op)
 initial_higher(b::BrinkmanNode, lat::AbstractLattice{D,Q}, ρ::T, Π::NTuple{D,SVector{D,T}},
                u::SVector{D,T}) where {D,Q,T} = initial_higher(b.op, lat, ρ, Π, u)
 
+turbulence_model(b::Brinkman) = turbulence_model(b.op)
+
 has_sponge(::AbstractCollision) = false
 has_sponge(::LocalViscosity) = true
 has_sponge(b::Brinkman) = has_sponge(b.op)
@@ -78,6 +80,14 @@ has_sponge(b::Brinkman) = has_sponge(b.op)
     s = 1 / (1 + b.α / 2)
     v = s * u
     return collide(b.op, fl, δρ, v, lat, F - (b.α * (1 + δρ)) * v)
+end
+
+# Smagorinsky eddy viscosity of a porous node (`eddy_viscosity(sim)` calls it per node): the same corrected
+# velocity and force as `collide` above.
+@inline function eddy_viscosity(b::BrinkmanNode{C,T}, fl::NTuple{Q,T}, δρ::T, u::SVector{D,T},
+                                lat::AbstractLattice{D,Q}, F::SVector{D,T}) where {C,D,Q,T}
+    v = u / (1 + b.α / 2)
+    return eddy_viscosity(b.op, fl, δρ, v, lat, F - (b.α * (1 + δρ)) * v)
 end
 
 """

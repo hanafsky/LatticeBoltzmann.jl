@@ -53,7 +53,8 @@ struct EsotericPull <: AbstractStreaming end
   返す関数か、倍率の配列。[`sponge_layer`](@ref) で流出の手前の層を作れる
 - `brinkman`: Brinkman 多孔度モデルの逆透過率 `α`(`0 ≤ α < 2`)。数か、格子と同じ寸法の配列か、
   添字を受ける関数(`nothing` は 0)。節点ごとに抵抗力 `-α ρ u` が掛かる。開境界の節点では 0 にする。
-  あとから [`set_inverse_permeability!`](@ref) で入れ直せる
+  あとから [`set_inverse_permeability!`](@ref) で入れ直せる。A uniform number gives a linear friction
+  (as in forced Kolmogorov flow). Can be combined with `Smagorinsky` (also in the adjoint), not with `WALE`
 - `shape`: 形状。SDF(`Sphere`、`Box` などとその合成)、三角形メッシュ(`TriangleMesh`)、
   CADの形状(`read_geometry` の戻り値)。固体の節点は `solid_mask(shape, grid)` で決まり、
   `solid` と両方あれば和を取る。メッシュは3次元だけ
@@ -237,9 +238,11 @@ function build_simulation(lattice::AbstractLattice{D,Q}, dims, owned; collision:
         op = LocalViscosity(op, scale)
     end
     α = _brinkman_field(T, brinkman, flags)
-    ## 乱流モデルとの組み合わせは確かめていない(WALE は包むと速度の配列が渡らない)ので受け付けない
-    α === nothing || turbulence_model(op) === nothing || throw(ArgumentError(
-        "多孔度(brinkman)は乱流モデル(Smagorinsky、WALE)と併用できません"))
+    ## Smagorinsky computes its eddy viscosity inside the node collision, from the velocity and force that
+    ## `BrinkmanNode` has already corrected, so the two compose. WALE reads the velocity array of the
+    ## simulation, which holds the velocity before the Brinkman correction, so it is refused.
+    α === nothing || !(turbulence_model(op) isa WALE) || throw(ArgumentError(
+        "brinkman cannot be combined with WALE (Smagorinsky can)"))
     α === nothing || (op = Brinkman(op, α))
     _to_postcollision!(f, u, flags, lattice, op, Fh, nonequilibrium && velocity !== nothing)
     return _simulation(lattice, op, streaming, Fh, backend, f, flags, ρ, u, qw, moving_walls,

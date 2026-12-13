@@ -80,9 +80,9 @@ end
 case_applies(case, streaming) = !(get(case, :twogrid, false) && streaming isa EsotericPull)
 applicable_cases(lat, streaming) =
     [(k, case) for (k, case) in enumerate(distributed_cases(lat)) if case_applies(case, streaming)]
-# 衝突演算子がこの題材で使えるか(多孔度は乱流モデルと併用できない)
+# Whether the collision operator applies to this case (porosity cannot be combined with WALE)
 collision_applies(case, collision) =
-    !(haskey(case.kw, :brinkman) && LatticeBoltzmann.turbulence_model(collision) !== nothing)
+    !(haskey(case.kw, :brinkman) && LatticeBoltzmann.turbulence_model(collision) isa WALE)
 
 # 衝突演算子。central-moment と cumulant は D2Q9 と D3Q27 だけ
 distributed_collisions(lat) = lat isa D3Q19 ? (BGK(ν = 0.05), TRT(ν = 0.05), Smagorinsky(TRT(ν = 0.05))) :

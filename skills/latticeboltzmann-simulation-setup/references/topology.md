@@ -14,7 +14,7 @@ references/shape-optimization.md。
 - あとから `set_inverse_permeability!(sim, α)` で入れ直せる(分布はそのまま)。そのためには
   構築時に `brinkman` を指定しておく(はじめが流体だけなら `brinkman = 0`)。現在の値は
   `inverse_permeability(sim)`。
-- 乱流モデル(`Smagorinsky`、`WALE`)とは併用できない(`ArgumentError`)。
+- `Smagorinsky` とは併用できる(随伴も)。`WALE` とは併用できない(`ArgumentError`)。
 - `α = 0` を指定した計算は、指定しない計算と同じ分布になる(notebooks/20)。
 - 精度(notebooks/20、34 節点の流路と Brinkman 方程式の解析解): 相対誤差は TRT で 2.4e-4(`α = 0.002`)から
   2.2e-2(`α = 1.9`)、BGK で 1.4e-3 から 7.5e-2。`α` が大きいほど境界層が格子幅より薄くなり誤差が増える。

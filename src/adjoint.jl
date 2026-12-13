@@ -1312,9 +1312,8 @@ function _parameters(sim::Simulation{D,Q,T}, collision, force, brinkman) where {
     α = brinkman !== nothing ? _brinkman_field(T, brinkman, sim.flags) :
         collision isa Brinkman && collision !== sim.collision ? _brinkman_field(T, Array(collision.α), sim.flags) :
         sim.collision isa Brinkman ? sim.collision.α : nothing
-    ## 構築時と同じく、多孔度と乱流モデルは併用しない(差し替えで組み合わせた場合も)
-    α !== nothing && op isa AbstractTurbulenceModel && throw(ArgumentError(
-        "多孔度(brinkman)と乱流モデル($(nameof(typeof(op))))は併用できません"))
+    ## Brinkman with Smagorinsky is allowed: the VJP of `BrinkmanNode` wraps the (Enzyme) VJP of the inner
+    ## Smagorinsky collision. WALE was refused above by `_check_adjoint_collision`.
     return (α === nothing ? op : Brinkman(op, α)), F
 end
 

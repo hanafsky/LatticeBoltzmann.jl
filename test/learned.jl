@@ -1,14 +1,26 @@
 # Learned closure: LearnedCumulant and StaticMLP (issue #55), and the adjoint with a per-node force and
 # VelocityMisfit with brinkman that its a-posteriori training uses.
 
-using LatticeBoltzmann, Test, Enzyme, Random
+using LatticeBoltzmann, Test, Enzyme
 using LatticeBoltzmann: node_collide, collision_vjp, moments, nonequilibrium_stress, to_moments, to_relaxed
 using LatticeBoltzmann: SVector, nparameters
 using StaticArrays: SMatrix
 
+# Random is not a test dependency: a small deterministic generator of normal deviates (LCG + Box-Muller)
+mutable struct TestRNG
+    state::UInt64
+end
+function uniform01(r::TestRNG)
+    r.state = r.state * 0x5851f42d4c957f2d + 0x14057b7ef767814f
+    return ((r.state >> 11) + 0.5) * 2.0^-53
+end
+normal(r::TestRNG) = sqrt(-2log(uniform01(r))) * cospi(2uniform01(r))
+randn_test(r::TestRNG) = normal(r)
+randn_test(r::TestRNG, dims::Integer...) = [normal(r) for _ in CartesianIndices(dims)]
+
 # A random network 4 → H → H → nout with weights of size `σ`
 function random_mlp(rng, T; H = 6, nout = 2, σ = 0.5)
-    layer(o, i) = StaticDense(SMatrix{o,i,T}(σ * randn(rng, o, i)), SVector{o,T}(σ * randn(rng, o)))
+    layer(o, i) = StaticDense(SMatrix{o,i,T}(σ * randn_test(rng, o, i)), SVector{o,T}(σ * randn_test(rng, o)))
     return StaticMLP(layer(H, 4), layer(H, H), layer(nout, H))
 end
 zero_like(m) = with_network_parameters(m, zeros(nparameters(m)))
@@ -18,9 +30,9 @@ const SCALE = (1e-3, 1e-4, 1e-5)
 # A non-equilibrium distribution (weights subtracted) of a moving fluid with stress and higher moments
 function random_node(rng, T)
     lat = D2Q9()
-    u = SVector{2,T}(0.05 * randn(rng), 0.05 * randn(rng))
-    δρ = T(0.01) * T(randn(rng))
-    return ntuple(q -> LatticeBoltzmann.equilibrium(δρ, u, lat, q) + T(2e-3) * T(randn(rng)), 9)
+    u = SVector{2,T}(0.05 * randn_test(rng), 0.05 * randn_test(rng))
+    δρ = T(0.01) * T(randn_test(rng))
+    return ntuple(q -> LatticeBoltzmann.equilibrium(δρ, u, lat, q) + T(2e-3) * T(randn_test(rng)), 9)
 end
 
 # Mirror and rotate a D2Q9 distribution: the direction q goes to the one with velocity R c_q
@@ -47,19 +59,19 @@ function node_rates(op, fl)
 end
 
 @testset "learned closure" begin
-    rng = Xoshiro(55)
+    rng = TestRNG(55)
 
     @testset "StaticMLP" begin
         ## The parameter layout of a Lux `Chain(Dense(4 => 3, tanh), Dense(3 => 2))`
-        W1, b1, W2, b2 = randn(rng, 3, 4), randn(rng, 3), randn(rng, 2, 3), randn(rng, 2)
+        W1, b1, W2, b2 = randn_test(rng, 3, 4), randn_test(rng, 3), randn_test(rng, 2, 3), randn_test(rng, 2)
         ps = (layer_1 = (weight = W1, bias = b1), layer_2 = (weight = W2, bias = b2))
         m = StaticMLP(ps; T = Float64)
-        x = randn(rng, 4)
+        x = randn_test(rng, 4)
         @test m(SVector{4}(x)) ≈ W2 * tanh.(W1 * x .+ b1) .+ b2
         @test isbits(m)
         @test collect(network_parameters(m)) == vcat(vec(W1), b1, vec(W2), b2)
         @test nparameters(m) == 23
-        θ = randn(rng, 23)
+        θ = randn_test(rng, 23)
         @test collect(network_parameters(with_network_parameters(m, θ))) == θ
         @test eltype(network_parameters(StaticMLP(ps))) == Float32
         @test_throws ArgumentError with_network_parameters(m, zeros(22))
@@ -106,7 +118,7 @@ end
         lat = D2Q9()
         for _ in 1:20
             fl = random_node(rng, T)
-            F = SVector{2,T}(1e-5 * randn(rng), 1e-5 * randn(rng))
+            F = SVector{2,T}(1e-5 * randn_test(rng), 1e-5 * randn_test(rng))
             ## `===` on isbits tuples compares the bits (it tells -0.0 from 0.0)
             @test node_collide(LatticeBoltzmann.with_precision(T, op), fl, lat, F) ===
                   node_collide(LatticeBoltzmann.with_precision(T, base), fl, lat, F)
@@ -135,7 +147,7 @@ end
             base = LatticeBoltzmann.with_precision(T, Cumulant(ν = 0.002))
             for _ in 1:20
                 fl = random_node(rng, T)
-                F = SVector{2,T}(1e-5 * randn(rng), 1e-5 * randn(rng))
+                F = SVector{2,T}(1e-5 * randn_test(rng), 1e-5 * randn_test(rng))
                 _, (ω3, ω4) = node_rates(op, fl)
                 @test op.lo <= ω3 <= op.hi && op.lo <= ω4 <= op.hi
                 @test all(isfinite, node_collide(op, fl, lat, F))
@@ -201,7 +213,7 @@ end
         m = random_mlp(rng, Float64; H = 3)
         fl = random_node(rng, Float64)
         F = SVector(1e-5, -2e-5)
-        λ = ntuple(_ -> randn(rng), 9)
+        λ = ntuple(_ -> randn_test(rng), 9)
         make(θ) = LearnedCumulant(ν = 0.002, model = with_network_parameters(m, θ), scale = SCALE)
         θ0 = collect(network_parameters(m))
         _, gω, _ = collision_vjp(EnzymeVJP(), make(θ0), fl, lat, F, λ)
@@ -217,7 +229,7 @@ end
         op = LearnedCumulant(ν = 0.002, model = random_mlp(rng, Float64; H = 8), scale = SCALE)
         fl = random_node(rng, Float64)
         F = SVector(1e-5, -2e-5)
-        λ = ntuple(_ -> randn(rng), 9)
+        λ = ntuple(_ -> randn_test(rng), 9)
         rates(op) = relaxation_rates(op)
         params(m) = network_parameters(m)
         vjp(op, fl, F, λ) = collision_vjp(EnzymeVJP(), op, fl, lat, F, λ)
@@ -254,7 +266,7 @@ end
         @test minimum(gradient_check(a -> forward_objective(sim, obj, 6; brinkman = a), α, r.brinkman_field;
                                      steps = 10.0 .^ (-4:-1:-8)).relative_error) < 1e-5
         ## the per-node force, with an objective that does not depend on the force explicitly
-        w = randn(rng, N, N, 9)
+        w = randn_test(rng, N, N, 9)
         lin = adjoint_gradient(sim, LinearObjective(w), 6; vjp = EnzymeVJP())
         Fx = Array(sim.force.F)
         ## the explicit dependence of the misfit on the force (u = (Σ c h - F/2)/ρ) is in `force` (a uniform

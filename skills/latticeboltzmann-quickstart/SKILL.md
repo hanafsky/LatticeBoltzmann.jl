@@ -2,7 +2,7 @@
 name: latticeboltzmann-quickstart
 description: LatticeBoltzmann.jl(格子ボルツマン法、LBM)で流れの計算を初めて書くときの入門。Simulation の組み立て、step!、velocity / density、write_vti、格子単位(ν と τ、Re、Mach 数)、CPU と GPU(Metal / CUDA)の切り替え。Use when writing a first lattice Boltzmann simulation with LatticeBoltzmann.jl.
 metadata:
-  compat: "LatticeBoltzmann 0.1"
+  compat: "LatticeBoltzmann 0.2"
 ---
 
 # LatticeBoltzmann.jl 入門

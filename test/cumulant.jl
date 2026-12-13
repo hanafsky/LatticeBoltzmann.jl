@@ -1,6 +1,6 @@
-# central-moment 衝突と cumulant 衝突。
-# test/runtests.jl の末尾から読み込まれる(`channel`、`profile`、`taylor_green`、`taylor_green_error`、
-# `abc_error` を使う)。
+# Central-moment and cumulant collisions.
+# Included at the end of test/runtests.jl (uses `channel`, `profile`, `taylor_green`, `taylor_green_error`,
+# `abc_error`).
 
 using LatticeBoltzmann, Test
 using LatticeBoltzmann: equilibrium, moments, collide, with_precision, SVector
@@ -11,25 +11,27 @@ using LatticeBoltzmann: sweeps, to_raw, from_raw, nonequilibrium_stress
 const CENTRAL = (CentralMoment, Cumulant)
 const TENSOR_LATTICES = (D2Q9(), D3Q27())
 
-# 実装とは別の方法で求めた参照値 ------------------------------------------------------------
+# Reference values computed independently of the implementation -----------------------------------
 
-# 位置 p(直積の並び)の多重添字
+# Multi-index of position p (in tensor-product order)
 multi_indices(D) = [tensor_digits(p, Val(D)) for p in 1:3^D]
 
-# 分布 `f`(重みを引いていない)の、点 `u` のまわりの central moment `Σ f Π (c - u)^n`
+# Central moment `Σ f Π (c - u)^n` of the distribution `f` (weights not subtracted) about the point `u`
 central_moment(f, lat, u, n) =
     sum(f[q] * prod((velocities(lat)[q] .- u) .^ n) for q in 1:nq(lat))
 
-# 同じく central Hermite モーメント(1次元の多項式は 1, ξ, ξ² - 1/3)
+# Likewise, the central Hermite moment (the 1D polynomials are 1, ξ, ξ² - 1/3)
 function central_hermite(f, lat, u, n)
     H(ξ, m) = m == 0 ? one(ξ) : m == 1 ? ξ : ξ^2 - 1 // 3
     return sum(f[q] * prod(H.(velocities(lat)[q] .- u, n)) for q in 1:nq(lat))
 end
 
-# cumulant の定義(モーメント母関数の対数の展開係数)から、漸化式
+# From the definition of the cumulants (expansion coefficients of the log of the moment generating
+# function), computed with the recurrence
 #   μ_n = Σ_{j ≤ n - e} binom(n - e, j) κ_{j + e} μ_{n - e - j}
-# で求める(`e` は `n` の成分が正の方向の単位ベクトル。M = exp(K) を微分した ∂M = ∂K M の係数)。
-# 密度で規格化した cumulant `κ_n` の辞書を返す。Geier et al. (2015) の `C_n` は `ρ κ_n`。
+# (`e` is the unit vector along a direction in which `n` has a positive component; these are the
+# coefficients of ∂M = ∂K M, the derivative of M = exp(K)).
+# Returns a dictionary of the density-normalized cumulants `κ_n`. The `C_n` of Geier et al. (2015) is `ρ κ_n`.
 function reference_cumulants(f, lat, u)
     D = spacedim(lat)
     ρ = sum(f)
@@ -50,8 +52,9 @@ function reference_cumulants(f, lat, u)
     return κ
 end
 
-@testset "central-moment と cumulant" begin
-    ## 平衡からずらした分布(重みを引いた形)と、そこでの密度の偏差・速度
+@testset "central moment and cumulant" begin
+    ## A distribution moved away from equilibrium (weights subtracted), with its density deviation and
+    ## velocity
     function sample(lat, T; F = zero(SVector{spacedim(lat),T}), amplitude = T(0.01))
         D, Q = spacedim(lat), nq(lat)
         feq = equilibrium(T(0.1), SVector{D,T}(ntuple(d -> T(0.02) * d, D)), lat)
@@ -60,7 +63,7 @@ end
     end
     full(lat, fl) = collect(fl) .+ collect(weights(lat, eltype(fl)))
 
-    @testset "指定" begin
+    @testset "constructor arguments" begin
         for Op in CENTRAL
             @test Op <: AbstractMomentCollision
             @test viscosity(Op(ν = 0.1)) ≈ 0.1
@@ -82,14 +85,14 @@ end
                 @test isconcretetype(typeof(sim))
                 @test sum(density(step!(sim, 3))) ≈ 6^D
             end
-            ## 速度集合が直積でない格子では、構築時にエラーにする
+            ## Lattices whose velocity set is not a tensor product are rejected at construction
             @test_throws ArgumentError Simulation(D3Q19(), (6, 6, 6); collision = Op(ν = 0.1))
             @test_throws ArgumentError Simulation(D3Q19(), (6, 6, 6); collision = Op(ν = 0.1),
                                                   streaming = EsotericPull())
         end
     end
 
-    @testset "直積の並び $(nameof(typeof(lat)))" for lat in TENSOR_LATTICES
+    @testset "tensor-product order $(nameof(typeof(lat)))" for lat in TENSOR_LATTICES
         D, Q = spacedim(lat), nq(lat)
         t, l = tensor_order(lat), lattice_order(lat)
         @test sort(collect(t)) == 1:Q
@@ -97,7 +100,7 @@ end
         @test all(Tuple(velocities(lat)[t[p]]) == tensor_digits(p, Val(D)) .- 1 for p in 1:Q)
     end
 
-    @testset "モーメントへの変換 $(nameof(typeof(lat)))" for lat in TENSOR_LATTICES
+    @testset "transform to moments $(nameof(typeof(lat)))" for lat in TENSOR_LATTICES
         D, Q = spacedim(lat), nq(lat)
         T = Float64
         op = with_precision(T, CentralMoment(τ = 0.8))
@@ -106,15 +109,16 @@ end
             fl, δρ, u = sample(lat, T; F)
             m = to_moments(op, fl, δρ, u, lat, F)
             @test m isa NTuple{Q,T}
-            ## 定義どおりの central Hermite モーメント(重みを足した分布から)。0次と1次はゼロにしてある
+            ## Central Hermite moments as defined (from the distribution with the weights added). Orders 0
+            ## and 1 are set to zero
             f = full(lat, fl)
             for p in 1:Q
                 ref = sum(index[p]) < 2 ? 0.0 : central_hermite(f, lat, u, index[p])
                 @test m[p] ≈ ref atol = 1e-15
             end
-            ## 1次の central moment は -F/2(流速に外力の半分が入っている)
+            ## The first-order central moment is -F/2 (the velocity includes half the body force)
             @test [central_moment(f, lat, u, ntuple(d -> Int(d == a), D)) for a in 1:D] ≈ -F / 2 atol = 1e-15
-            ## 逆変換。0次は δρ、1次は +F/2 になるので、運動量が F だけ増える
+            ## Inverse transform. Order 0 becomes δρ and order 1 +F/2, so the momentum grows by F
             h = from_moments(op, m, δρ, u, lat, F)
             c = velocities(lat)
             @test sum(h) ≈ sum(fl) rtol = 1e-13
@@ -122,7 +126,8 @@ end
             if iszero(F)
                 @test collect(h) ≈ collect(fl) atol = 1e-16
             end
-            ## ふつうの central moment との行き来。平衡からの差は κ_n - ρ Π (1, 0, 1/3)[n_d]
+            ## Round trip through the plain central moments. The deviation from equilibrium is
+            ## κ_n - ρ Π (1, 0, 1/3)[n_d]
             raw = sweeps(to_raw, m, u)
             @test collect(sweeps(from_raw, raw, u)) ≈ collect(m) atol = 1e-17
             if iszero(F)
@@ -133,14 +138,14 @@ end
                 end
             end
         end
-        ## 静止状態は厳密にゼロ
+        ## The state at rest gives exactly zero
         zero_h = ntuple(_ -> 0.0, Q)
         @test all(iszero, to_moments(op, zero_h, 0.0, zero(SVector{D,T}), lat, zero(SVector{D,T})))
     end
 
-    @testset "単精度での桁落ちがない $(nameof(typeof(lat)))" for lat in TENSOR_LATTICES
-        ## 平衡からのずれが小さくても、モーメントの誤差がずれの大きさに比例して小さくなる
-        ## (`1/9` 程度の量どうしの引き算があれば、誤差は 1e-8 程度で頭打ちになる)
+    @testset "no cancellation in single precision $(nameof(typeof(lat)))" for lat in TENSOR_LATTICES
+        ## Even for a small deviation from equilibrium, the error in the moments shrinks in proportion to
+        ## the deviation (subtracting quantities of order `1/9` would make the error level off near 1e-8)
         D, Q = spacedim(lat), nq(lat)
         for (amplitude, U) in ((1e-2, 0.05), (1e-5, 1e-3))
             u64 = SVector{D,Float64}(ntuple(d -> U * d / D, D))
@@ -164,12 +169,12 @@ end
         end
     end
 
-    @testset "cumulant の式 $(nameof(typeof(lat)))" for lat in TENSOR_LATTICES
+    @testset "cumulant formulas $(nameof(typeof(lat)))" for lat in TENSOR_LATTICES
         D, Q = spacedim(lat), nq(lat)
         index = multi_indices(D)
         op = with_precision(Float64, Cumulant(τ = 0.8))
         zeroF = zero(SVector{D,Float64})
-        ## 平衡から大きくずれた分布(積の項が効くように)
+        ## Distributions far from equilibrium (so that the product terms matter)
         for amplitude in (0.05, 0.5)
             fl, δρ, u = sample(lat, Float64; amplitude)
             ρ = 1 + δρ
@@ -179,19 +184,19 @@ end
             for p in 1:Q
                 n = index[p]
                 sum(n) < 2 && continue
-                ## 2次の対角成分だけ、平衡の値 ρ/3 が引かれている
+                ## Only the second-order diagonal components have the equilibrium value ρ/3 subtracted
                 ref = ρ * κ[n] - (sum(n) == 2 && maximum(n) == 2 ? ρ / 3 : 0)
                 @test c[p] ≈ ref atol = 1e-14
-                ## 3次までは central Hermite モーメントと同じ
+                ## Up to third order they equal the central Hermite moments
                 sum(n) <= 3 && @test c[p] == m[p]
             end
-            ## 4次以上は違う(積の項がある)
+            ## From fourth order on they differ (there are product terms)
             @test all(abs(c[p] - m[p]) > 1e-9 for p in 1:Q if sum(index[p]) >= 4)
             @test collect(from_cumulants(c, 1 / ρ)) ≈ collect(m) atol = 1e-16
         end
     end
 
-    @testset "保存則と緩和 $(nameof(typeof(lat))) $T $Op" for lat in TENSOR_LATTICES,
+    @testset "conservation and relaxation $(nameof(typeof(lat))) $T $Op" for lat in TENSOR_LATTICES,
         T in (Float32, Float64), Op in CENTRAL
 
         D, Q = spacedim(lat), nq(lat)
@@ -204,32 +209,34 @@ end
             fl, δρ, u = sample(lat, T; F)
             fo = collide(op, fl, δρ, u, lat, F)
             @test fo isa NTuple{Q,T}
-            ## 質量は保存し、運動量は外力の分だけ増える
+            ## Mass is conserved; momentum grows by the body force
             @test sum(fo) ≈ sum(fl) rtol = 100eps(T)
             @test sum(fo[q] * c[q] for q in 1:Q) ≈ sum(fl[q] * c[q] for q in 1:Q) + F rtol = 100eps(T)
-            ## 衝突は3つの段の合成
+            ## The collision is the composition of its three stages
             m = to_moments(op, fl, δρ, u, lat, F)
             mo = relax(op, m, δρ, u, lat, F)
             @test fo == from_moments(op, mo, δρ, u, lat, F)
             @test mo isa NTuple{Q,T}
-            ## 2次のモーメントは regularized 系の非平衡の応力と同じもの
+            ## The second-order moments are the same non-equilibrium stress as in the regularized operators
             Π = nonequilibrium_stress(fl, δρ, u, lat, F)
             for p in 1:Q
                 n = index[p]
                 sum(n) == 2 || continue
                 a, b = findfirst(>(0), n), findlast(>(0), n)
                 @test m[p] ≈ Π[a][b] atol = tol
-                ## 非対角成分は (1 - ω) 倍になる
+                ## Off-diagonal components are multiplied by (1 - ω)
                 a != b && @test mo[p] ≈ (1 - op.ω) * m[p] atol = tol
             end
-            ## 対角成分の和は (1 - ωb) 倍(cumulant は Galilei 不変性の補正の分だけずれる)
+            ## The sum of the diagonal components is multiplied by (1 - ωb) (for the cumulant operator, off
+            ## by the Galilean invariance correction)
             diag = [p for p in 1:Q if sum(index[p]) == 2 && maximum(index[p]) == 2]
             tr, tro = sum(m[p] for p in diag), sum(mo[p] for p in diag)
             if Op === CentralMoment
                 @test tro ≈ (1 - op.ωb) * tr atol = tol
                 @test mo[diag[1]] - mo[diag[2]] ≈ (1 - op.ω) * (m[diag[1]] - m[diag[2]]) atol = tol
             else
-                ## 補正は u_a² に比例する。(3/2)(u_a²)(ω × 偏差 + ωb × 平均) に 3(1 - ω/2) などを掛けた形
+                ## The correction is proportional to u_a²: (3/2)(u_a²)(ω × deviation + ωb × mean) times
+                ## factors such as 3(1 - ω/2)
                 x = [m[p] for p in diag]
                 g = [-3 / 2 * u[a]^2 * (op.ω * (x[a] - tr / D) + op.ωb * tr / D) for a in 1:D]
                 @test tro ≈ (1 - op.ωb) * tr - 3 * (1 - op.ωb / 2) * sum(g) atol = tol
@@ -239,30 +246,31 @@ end
         end
     end
 
-    @testset "衝突後の高次のモーメント $(nameof(typeof(lat)))" for lat in TENSOR_LATTICES
+    @testset "higher-order moments after collision $(nameof(typeof(lat)))" for lat in TENSOR_LATTICES
         D, Q = spacedim(lat), nq(lat)
         index = multi_indices(D)
         T = Float64
         zeroF = zero(SVector{D,T})
         fl, δρ, u = sample(lat, T; amplitude = 0.2)
         ρ = 1 + δρ
-        ## CentralMoment(ωh = 1): 3次以上の central moment が連続のMaxwell分布の値になる
+        ## CentralMoment(ωh = 1): central moments of order 3 and above take the continuous Maxwellian values
         fo = full(lat, collide(with_precision(T, CentralMoment(τ = 0.7)), fl, δρ, u, lat, zeroF))
         for n in index
             sum(n) >= 3 || continue
             @test central_moment(fo, lat, u, n) ≈ ρ * prod(m -> (1, 0, 1 // 3)[m+1], n) atol = 1e-14
         end
-        ## Cumulant(ωh = 1): 3次以上の cumulant がゼロになる。4次以上の central moment は平衡の値にならない
+        ## Cumulant(ωh = 1): cumulants of order 3 and above vanish. Central moments of order 4 and above do
+        ## not take their equilibrium values
         fo = full(lat, collide(with_precision(T, Cumulant(τ = 0.7)), fl, δρ, u, lat, zeroF))
         κ = reference_cumulants(fo, lat, u)
         @test all(abs(κ[n]) < 1e-14 for n in index if sum(n) >= 3)
-        ## (D2Q9 で ωb = 1 だと、κ_22 の ρ/9 からのずれは2次のモーメントの積と Galilei 不変性の補正の
-        ## 分だけになり、小さい)
+        ## (on D2Q9 with ωb = 1, the deviation of κ_22 from ρ/9 comes only from products of second-order
+        ## moments and the Galilean invariance correction, so it is small)
         n4 = ntuple(d -> d <= 2 ? 2 : 0, D)
         @test abs(central_moment(fo, lat, u, n4) - ρ / 9) > (D == 2 ? 5e-9 : 1e-5)
         fb = full(lat, collide(with_precision(T, Cumulant(τ = 0.7, ωb = 1.5)), fl, δρ, u, lat, zeroF))
         @test abs(central_moment(fb, lat, u, n4) - ρ / 9) > 1e-5
-        ## ωh ≠ 1: 緩和する量が (1 - ωh) 倍になる
+        ## ωh ≠ 1: the relaxed quantities are multiplied by (1 - ωh)
         for (Op, quantity) in ((CentralMoment, (f, n) -> central_moment(f, lat, u, n) -
                                                          ρ * prod(m -> (1, 0, 1 // 3)[m+1], n)),
                                (Cumulant, (f, n) -> ρ * reference_cumulants(f, lat, u)[n]))
@@ -274,23 +282,24 @@ end
                 @test abs(quantity(full(lat, fl), n)) > 1e-7
             end
         end
-        ## 緩和率がすべてゼロなら、衝突は何もしない(変換と逆変換が合っている)
+        ## With all relaxation rates zero the collision does nothing (the transform and its inverse agree)
         for Op in CENTRAL
             @test collect(collide(Op{T}(0, 0, 0), fl, δρ, u, lat, zeroF)) ≈ collect(fl) atol = 1e-16
         end
-        ## 2つの演算子は違う結果を出す
+        ## The two operators give different results
         d = collect(collide(with_precision(T, Cumulant(τ = 0.7)), fl, δρ, u, lat, zeroF)) .-
             collect(collide(with_precision(T, CentralMoment(τ = 0.7)), fl, δρ, u, lat, zeroF))
         @test maximum(abs, d) > (D == 2 ? 1e-6 : 1e-5)
     end
 
-    @testset "不動点 $(nameof(typeof(lat))) $Op" for lat in TENSOR_LATTICES, Op in CENTRAL
+    @testset "fixed points $(nameof(typeof(lat))) $Op" for lat in TENSOR_LATTICES, Op in CENTRAL
         D, Q = spacedim(lat), nq(lat)
         dims = ntuple(_ -> 6, D)
-        ## 静止状態
+        ## State at rest
         rest = Simulation(lat, dims; collision = Op(τ = 0.8), T = Float64)
         @test all(iszero, Array(step!(rest, 3).f))
-        ## 一様な斜めの流れ(外力なし)は衝突の不動点で、ステップを進めても分布が変わらない
+        ## A uniform oblique flow (no body force) is a fixed point of the collision: stepping leaves the
+        ## distributions unchanged
         U = ntuple(d -> 0.03 * d, D)
         for op in (Op(τ = 0.8), Op(τ = 0.6, ωb = 1.4, ωh = 0.7))
             sim = Simulation(lat, dims; collision = op, T = Float64, density = 1.05, velocity = (I...) -> U)
@@ -299,7 +308,7 @@ end
             @test collect(collide(sim.collision, fl, moments(fl, lat, sim.force)..., lat, sim.force)) ≈
                   collect(fl) atol = 1e-15
             @test Array(step!(sim, 3).f) ≈ f0 atol = 1e-15
-            ## 不動点は方向ごとの平衡分布の積で、2次の平衡分布ではない
+            ## The fixed point is the product of per-direction equilibria, not the second-order equilibrium
             w1(c, u) = c == 0 ? 2 / 3 - u^2 : (1 / 3 + u^2 + c * u) / 2
             product = [1.05 * prod(w1.(velocities(lat)[q], U)) - weights(lat, Float64)[q] for q in 1:Q]
             @test collect(fl) ≈ product atol = 1e-15
@@ -307,8 +316,8 @@ end
         end
     end
 
-    @testset "Poiseuille 2次収束 $Op" for Op in CENTRAL
-        ## 壁の位置は τ に依存してずれ、誤差は格子幅の2乗で減る
+    @testset "Poiseuille, second-order convergence $Op" for Op in CENTRAL
+        ## The wall location shifts with τ, and the error falls with the square of the grid spacing
         errs = map((10, 18, 34)) do n
             H, umax, op = n - 2, 0.05, Op(τ = 0.8)
             ν = viscosity(op)
@@ -330,14 +339,14 @@ end
         sim = channel(D3Q27(), n; collision = op, force = (g, 0, 0), T = Float64)
         step!(sim, 12_000)
         y = (2:n-1) .- 1.5
-        ## regularized 系は τ = 7/8 で放物線を丸め誤差まで再現する(test/regularized.jl)。こちらは誤差が
-        ## 小さくなるが、丸め誤差までは合わない
+        ## The regularized operators reproduce the parabola to rounding error at τ = 7/8
+        ## (test/regularized.jl). Here the error gets small, but not down to rounding error
         @test 1e-7 < maximum(abs, profile(sim) .- @. g / (2ν) * y * (H - y)) / umax < 1e-5
         @test sum(density(sim)[.!issolid(sim)]) ≈ count(!, issolid(sim))
     end
 
-    @testset "Taylor-Green減衰渦 $Op" for Op in CENTRAL
-        ## test/validation.jl と同じ拡散スケーリング(ν 固定、u0 ∝ 1/N、ステップ数 ∝ N²)
+    @testset "decaying Taylor-Green vortex $Op" for Op in CENTRAL
+        ## Same diffusive scaling as test/validation.jl (ν fixed, u0 ∝ 1/N, number of steps ∝ N²)
         op = Op(ν = 0.05)
         ν = viscosity(op)
         tg(N; kwargs...) = taylor_green_error(N; ν, u0 = 0.16 / N, nsteps = N^2 ÷ 4, collision = op, kwargs...)
@@ -351,7 +360,7 @@ end
         @test 3.4 < errs[1] / errs[2] < 4.6
         @test 3.8 < errs[2] / errs[3] < 4.3
 
-        ## 粘性が指定どおり: 運動エネルギーは exp(-4νk²t) で減衰する
+        ## The viscosity is as given: the kinetic energy decays as exp(-4νk²t)
         N, u0 = 64, 0.16 / 64
         k = 2π / N
         sim = Simulation(D2Q9(), (N, N); collision = op, T = Float64,
@@ -363,9 +372,10 @@ end
         @test νeff ≈ ν rtol = 5e-4
     end
 
-    @testset "Galilei 不変性 $(nameof(typeof(lat)))" for lat in TENSOR_LATTICES
-        ## 一様な流れ U を重ねた Taylor-Green 減衰渦。Navier-Stokes方程式では減衰率は U によらない。
-        ## 速度から平均を引いた変動のエネルギーの減衰から、実効的な粘性と指定した粘性の比を求める
+    @testset "Galilean invariance $(nameof(typeof(lat)))" for lat in TENSOR_LATTICES
+        ## A decaying Taylor-Green vortex on top of a uniform flow U. In the Navier-Stokes equations the
+        ## decay rate does not depend on U. The ratio of the effective to the given viscosity is found from
+        ## the decay of the energy of the fluctuation (velocity minus its mean)
         D = spacedim(lat)
         N, ν, u0 = 32, 0.01, 1e-3
         k = 2π / N
@@ -383,17 +393,18 @@ end
         @test ratio(CentralMoment(; ν), (0.0, 0.0)) ≈ 1 atol = 3e-4
         for U in ((0.1, 0.0), (0.1, 0.1))
             bgk, cm, cum = (ratio(Op(; ν), U) for Op in (BGK, CentralMoment, Cumulant))
-            ## BGK では粘性が 1% 以上下がる。Cumulant(Galilei 不変性の補正がある)では 0.2% 以内
+            ## With BGK the viscosity drops by 1% or more. With Cumulant (which has the Galilean invariance
+            ## correction) it stays within 0.2%
             @test 0.01 < 1 - bgk < 0.04
             @test abs(cum - 1) < 2e-3
             @test abs(cum - 1) < abs(bgk - 1) / 8
-            ## CentralMoment には補正が無く、この検証では BGK より良くならない
+            ## CentralMoment has no correction and does no better than BGK in this check
             @test 0.01 < 1 - cm < 0.05
             @test abs(cm - 1) > abs(bgk - 1)
         end
     end
 
-    @testset "ABC流れ 2次収束 $Op" for Op in CENTRAL
+    @testset "ABC flow, second-order convergence $Op" for Op in CENTRAL
         lat = D3Q27()
         op = Op(ν = 0.05)
         err(N; kwargs...) = abc_error(lat, N; ν = viscosity(op), u0 = 0.08 / N, nsteps = N^2 ÷ 4,
@@ -404,10 +415,11 @@ end
         @test err(16; streaming = EsotericPull()) ≈ e16 rtol = 1e-8
     end
 
-    @testset "EsotericPull は TwoGrid と一致 $(nameof(typeof(lat))) $Op U = $U" for lat in TENSOR_LATTICES,
+    @testset "EsotericPull matches TwoGrid $(nameof(typeof(lat))) $Op U = $U" for lat in TENSOR_LATTICES,
         Op in CENTRAL, U in (0.0, 0.05)
 
-        ## test/runtests.jl の BGK・TRT と同じ配置: 障害物のある流路、体積力、動く壁、一様でない初期場
+        ## Same setup as for BGK and TRT in test/runtests.jl: a channel with an obstacle, a body force, a
+        ## moving wall, non-uniform initial fields
         D, n = spacedim(lat), 12
         dims = (ntuple(d -> 6 + d, D - 1)..., n)
         solid = (I...) -> I[end] == 1 || I[end] == n || sum(abs2, I .- 5) < 5
@@ -425,7 +437,7 @@ end
         end
     end
 
-    @testset "構築直後の場は与えた初期場 $Op" for Op in CENTRAL
+    @testset "fields right after construction are the given initial fields $Op" for Op in CENTRAL
         N, k = 16, 2π / 16
         ρ0 = (i, j) -> 1 + 0.01 * cos(k * (i - 1))
         u0 = (i, j) -> (0.02 * sin(k * (j - 1)), 0.01 * cos(k * (i - 1)))
@@ -437,8 +449,9 @@ end
             @test u[:, :, 1] ≈ [u0(i, j)[1] for i in 1:N, j in 1:N] rtol = 1e-12
             @test u[:, :, 2] ≈ [u0(i, j)[2] for i in 1:N, j in 1:N] rtol = 1e-12
         end
-        ## 初期分布の応力は、与えた速度の勾配から決まる衝突後の応力になっている。発散のある速度場で、
-        ## 対角成分の差はせん断の緩和率、和は ωb で決まること(既定の ωb = 1 では和がゼロ)
+        ## The stress of the initial distributions is the post-collision stress set by the given velocity
+        ## gradient. With a divergent velocity field, the difference of the diagonal components is set by
+        ## the shear relaxation rate and their sum by ωb (zero for the default ωb = 1)
         v0 = (i, j) -> (0.02 * sin(k * (j - 1)) + 0.01 * sin(k * (i - 1)), 0.01 * cos(k * (i - 1)))
         zeroF = zero(SVector{2,Float64})
         for ωb in (1, 1.3)
@@ -448,7 +461,7 @@ end
                 fl = ntuple(q -> f[I, q], 9)
                 Π = nonequilibrium_stress(fl, moments(fl, D2Q9(), zeroF)..., D2Q9(), zeroF)
                 i, j = Tuple(I)
-                ## 中心差分。∂u_y/∂y はゼロ
+                ## Central differences. ∂u_y/∂y is zero
                 shear = (v0(i, j + 1)[1] - v0(i, j - 1)[1]) / 2 + (v0(i + 1, j)[2] - v0(i - 1, j)[2]) / 2
                 dudx = (v0(i + 1, j)[1] - v0(i - 1, j)[1]) / 2
                 ω = sim.collision.ω
@@ -460,9 +473,10 @@ end
         end
     end
 
-    @testset "開境界と補間bounce-back $Op" for Op in CENTRAL
-        ## 速度流入・密度流出の流路に円柱を置く。開境界と補間bounce-backのカーネルから呼べること。
-        ## 定常の抗力はTRTと数%以内で合う(壁の位置の扱いが違うので一致はしない)
+    @testset "open boundaries and interpolated bounce-back $Op" for Op in CENTRAL
+        ## A cylinder in a channel with a velocity inlet and a density outlet. Checks that the operator can be
+        ## called from the open-boundary and interpolated bounce-back kernels. The steady drag agrees with TRT
+        ## within a few % (not exactly, since the wall location is treated differently)
         nx, ny, umax = 48, 22, 0.03
         H = ny - 2
         wall(i, j) = j == 1 || j == ny
@@ -482,8 +496,8 @@ end
         @test Fx ≈ Fref rtol = 5e-2
     end
 
-    @testset "BGKが発散する低粘性の条件で走り切る: double shear layer" begin
-        ## scripts/15_cumulant_collision.jl の設定(Re = U N / ν = 30000、N = 64、τ ≈ 0.5003)
+    @testset "runs to the end at low viscosity where BGK diverges: double shear layer" begin
+        ## Setup from scripts/15_cumulant_collision.jl (Re = U N / ν = 30000, N = 64, τ ≈ 0.5003)
         N, U, κ, δ = 64, 0.04, 80, 0.05
         ν = U * N / 30_000
         function u0(i, j)
@@ -502,8 +516,8 @@ end
         end
     end
 
-    @testset "BGKが発散する低粘性の条件で走り切る: 3次元 Taylor-Green 渦" begin
-        ## Re = U L / ν = 1600(L = N / 2π)を N = 32 の粗い格子で、t = 15 L/U まで(τ ≈ 0.5005)
+    @testset "runs to the end at low viscosity where BGK diverges: 3D Taylor-Green vortex" begin
+        ## Re = U L / ν = 1600 (L = N / 2π) on a coarse N = 32 lattice, up to t = 15 L/U (τ ≈ 0.5005)
         N, U = 32, 0.05
         L = N / 2π
         ν = U * L / 1600
@@ -516,7 +530,8 @@ end
         for (Op, range) in ((CentralMoment, (0.12, 0.25)), (Cumulant, (0.18, 0.32)))
             u = final(Op(; ν))
             @test all(isfinite, u)
-            ## 運動エネルギーの大半が失われている(粗い格子なので数値的な散逸を含む。範囲は回帰の目安)
+            ## Most of the kinetic energy is gone (including numerical dissipation on the coarse lattice. The
+            ## range is a regression guide, not a bound)
             @test range[1] < sum(abs2, u) / e0 < range[2]
         end
     end
@@ -532,7 +547,8 @@ end
         y = (2:n-1) .- 1.5
         @test maximum(abs, profile(sim) .- @. g / (2ν) * y * (H - y)) / umax < 1e-4
 
-        ## 流速が小さくても丸め誤差が増えないこと: 同じ計算の倍精度との差で測る
+        ## Rounding error does not grow at low flow speed: measured as the difference from the same run in
+        ## double precision
         N, k = 32, 2π / 32
         dims = (N, N, ntuple(_ -> 4, D - 2)...)
         vel(u0) = (I...) -> ntuple(d -> d == 1 ? -u0 * cos(k * (I[1] - 1)) * sin(k * (I[2] - 1)) :

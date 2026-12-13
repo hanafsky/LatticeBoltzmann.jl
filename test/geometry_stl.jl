@@ -1,12 +1,12 @@
-# STLメッシュの読み書きとボクセル化のテスト。単独で `include` しても動く。
-# テスト用のメッシュはすべてここで生成する。
+# Tests for reading and writing STL meshes and for voxelization. Also works when `include`d on its own.
+# All test meshes are generated here.
 
 using LatticeBoltzmann
 using LatticeBoltzmann: SVector
 using Test
 
 # ---------------------------------------------------------------------------------------
-# テスト用メッシュ
+# Test meshes
 # ---------------------------------------------------------------------------------------
 
 stl_vec(x) = SVector{3,Float64}(x[1], x[2], x[3])
@@ -15,8 +15,8 @@ stl_cross(a, b) = SVector(a[2] * b[3] - a[3] * b[2], a[3] * b[1] - a[1] * b[3], 
 
 stl_triangles(mesh) = [map(i -> mesh.vertices[i], f) for f in mesh.faces]
 
-# 単位立方体のセルの集まりの表面。セル (i, j, k) は origin + (i, j, k) .* size から size だけ広がる。
-# 隣にセルのない面だけを、外向きの三角形2枚にして出す。
+# The surface of a set of unit cube cells. Cell (i, j, k) extends by size from origin + (i, j, k) .* size.
+# Only faces with no neighbouring cell are emitted, each as two outward-facing triangles.
 function stl_voxels(cells; origin = (0, 0, 0), size = (1, 1, 1))
     o, s = stl_vec(origin), stl_vec(size)
     occupied = Set(Tuple(c) for c in cells)
@@ -24,7 +24,7 @@ function stl_voxels(cells; origin = (0, 0, 0), size = (1, 1, 1))
     for c in occupied, d in 1:3, side in (0, 1)
         nb = ntuple(a -> c[a] + (a == d) * (2side - 1), 3)
         nb in occupied && continue
-        ## e1 × e2 = d になる順に面内の軸を選ぶ
+        ## Pick the in-plane axes in the order that makes e1 × e2 = d
         e1 = mod1(d + 1, 3)
         e2 = mod1(d + 2, 3)
         corner(p, q) = o + SVector{3,Float64}(ntuple(a -> c[a] + (a == d) * side + (a == e1) * p + (a == e2) * q, 3)) .* s
@@ -37,10 +37,10 @@ end
 
 stl_box(lo, hi) = stl_voxels([(0, 0, 0)]; origin = lo, size = stl_vec(hi) - stl_vec(lo))
 
-# L字形(セル3個)
+# L shape (3 cells)
 stl_lshape(; kwargs...) = stl_voxels([(0, 0, 0), (1, 0, 0), (0, 1, 0)]; kwargs...)
 
-# |x|/a + |y|/b + |z|/c ≤ 1 の八面体
+# The octahedron |x|/a + |y|/b + |z|/c ≤ 1
 function stl_octahedron(center, radii)
     c = stl_vec(center)
     a, b, r = radii
@@ -51,7 +51,7 @@ function stl_octahedron(center, radii)
                          (py, px, mz), (mx, py, mz), (my, mx, mz), (px, my, mz)])
 end
 
-# 正二十面体を nsub 回細分した球。面は 20 * 4^nsub 枚
+# A sphere made by subdividing a regular icosahedron nsub times. 20 * 4^nsub faces
 function stl_sphere(center, radius, nsub)
     φ = (1 + sqrt(5)) / 2
     v = [SVector(-1, φ, 0), SVector(1, φ, 0), SVector(-1, -φ, 0), SVector(1, -φ, 0),
@@ -65,7 +65,7 @@ function stl_sphere(center, radius, nsub)
     for _ in 1:nsub
         next = empty(tris)
         for (a, b, c) in tris
-            ## 中点は端点の順序によらず同じ値になるようにする
+            ## Make the midpoint the same value whatever the order of the end points
             mid(p, q) = (m = (p + q) / 2; m / stl_norm(m))
             ab, bc, ca = mid(a, b), mid(b, c), mid(c, a)
             push!(next, (a, ab, ca), (b, bc, ab), (c, ca, bc), (ab, bc, ca))
@@ -76,7 +76,7 @@ function stl_sphere(center, radius, nsub)
     return TriangleMesh([map(x -> c + radius * x, t) for t in tris])
 end
 
-# z軸まわりのトーラス。大半径 R、小半径 r
+# A torus around the z axis. Major radius R, minor radius r
 function stl_torus(center, R, r, nu, nv)
     c = stl_vec(center)
     vertices = SVector{3,Float64}[]
@@ -92,7 +92,7 @@ function stl_torus(center, R, r, nu, nv)
     return TriangleMesh(vertices, faces)
 end
 
-# 軸 axis のまわりに角度 θ だけ回す(Rodriguesの公式)
+# Rotate by the angle θ around `axis` (Rodrigues' formula)
 function stl_rotate(mesh, axis, θ; center = (0, 0, 0))
     k = stl_vec(axis) / stl_norm(stl_vec(axis))
     c = stl_vec(center)
@@ -103,7 +103,8 @@ end
 stl_flip(mesh) = TriangleMesh(mesh.vertices, [(a, c, b) for (a, b, c) in mesh.faces])
 
 # ---------------------------------------------------------------------------------------
-# 総当たりの内外判定(winding number)。各面が節点に張る立体角の和が ±4π なら内側。
+# Brute-force inside/outside test (winding number). A node is inside if the solid angles that the faces
+# subtend at it sum to ±4π.
 # ---------------------------------------------------------------------------------------
 
 function stl_winding(mesh, p)
@@ -121,10 +122,10 @@ end
 stl_brute_mask(mesh, grid) =
     [abs(stl_winding(mesh, LatticeBoltzmann.position(grid, I))) > 0.5 for I in CartesianIndices(size(grid))]
 
-# 3つの軸それぞれでボクセル化した結果
+# The voxelization along each of the three axes
 stl_masks(mesh, grid) = [solid_mask(mesh, grid; axis) for axis in 1:3]
 
-# ボクセル化した体積と、メッシュの体積に対する相対誤差
+# The relative error of the voxelized volume against the mesh volume
 function stl_voxel_volume_error(mesh, n; origin = (0, 0, 0), len = 1.0)
     grid = Grid((n, n, n); origin, spacing = len / n)
     return abs(count(solid_mask(mesh, grid)) * grid.spacing^3 - volume(mesh)) / volume(mesh)
@@ -132,20 +133,20 @@ end
 
 # ---------------------------------------------------------------------------------------
 
-@testset "STLメッシュ" begin
+@testset "STL meshes" begin
     cube = stl_box((0, 0, 0), (1, 2, 3))
     sphere = stl_sphere((0.1, -0.2, 0.3), 1.5, 3)
     torus = stl_torus((0, 0, 0), 2.0, 0.5, 48, 24)
     lshape = stl_lshape()
 
-    @testset "メッシュの組み立て" begin
+    @testset "mesh construction" begin
         @test length(cube.vertices) == 8
         @test length(cube.faces) == 12
         @test length(sphere.faces) == 20 * 4^3
-        ## 閉じた球面ではオイラー数 V - E + F = 2、E = 3F/2
+        ## On a closed sphere the Euler characteristic V - E + F = 2, and E = 3F/2
         @test length(sphere.vertices) - length(sphere.faces) ÷ 2 == 2
         @test length(lshape.vertices) == 16
-        ## -0.0 と 0.0 は同じ頂点
+        ## -0.0 and 0.0 are the same vertex
         m = TriangleMesh([(SVector(0.0, 0, 0), SVector(1.0, 0, 0), SVector(0.0, 1, 0)),
                           (SVector(-0.0, 0, 0), SVector(0.0, 1, 0), SVector(0.0, 0, 1))])
         @test length(m.vertices) == 4
@@ -154,14 +155,14 @@ end
         @test occursin("12 faces", sprint(show, cube))
     end
 
-    @testset "体積と範囲" begin
+    @testset "volume and bounding box" begin
         @test volume(cube) ≈ 6
         @test volume(stl_flip(cube)) ≈ -6
         @test volume(lshape) ≈ 3
         @test volume(stl_octahedron((1, 2, 3), (2, 3, 4))) ≈ 4 / 3 * 2 * 3 * 4
-        ## 平行移動しても変わらない
+        ## Invariant under translation
         @test volume(stl_box((1e6, 1e6, 1e6), (1e6 + 1, 1e6 + 2, 1e6 + 3))) ≈ 6
-        ## 細分すると解析値に近づく
+        ## Subdividing approaches the analytic value
         errs = [abs(volume(stl_sphere((0, 0, 0), 1.5, n)) - 4π / 3 * 1.5^3) for n in 2:5]
         @test issorted(errs; rev = true)
         @test errs[end] / (4π / 3 * 1.5^3) < 1e-3
@@ -174,33 +175,34 @@ end
         @test_throws ArgumentError bounding_box(TriangleMesh(SVector{3,Float64}[], NTuple{3,Int}[]))
     end
 
-    @testset "水密性" begin
+    @testset "Watertightness" begin
         for mesh in (cube, sphere, torus, lshape, stl_octahedron((0, 0, 0), (1, 1, 1)))
             @test iswatertight(mesh)
-            ## 全部の面を裏返しても閉じている
+            ## Still closed with every face flipped
             @test iswatertight(stl_flip(mesh))
-            ## 面を1枚取ると穴が開く
+            ## Removing one face opens a hole
             @test !iswatertight(TriangleMesh(mesh.vertices, mesh.faces[2:end]))
-            ## 面を1枚だけ裏返すと向きが揃わない
+            ## Flipping only one face makes the orientations inconsistent
             (a, b, c) = mesh.faces[1]
             @test !iswatertight(TriangleMesh(mesh.vertices, [(a, c, b); mesh.faces[2:end]]))
-            ## 同じ面が2枚ある
+            ## The same face twice
             @test !iswatertight(TriangleMesh(mesh.vertices, [mesh.faces; mesh.faces[1]]))
         end
-        ## 頂点をまとめていないメッシュは辺を共有しない
+        ## A mesh whose vertices are not merged shares no edges
         loose = TriangleMesh(reduce(vcat, [collect(t) for t in stl_triangles(cube)]),
                              [(3i - 2, 3i - 1, 3i) for i in 1:12])
         @test !iswatertight(loose)
         @test iswatertight(TriangleMesh(stl_triangles(loose)))
-        ## つぶれた面は無視する
+        ## Degenerate faces are ignored
         @test iswatertight(TriangleMesh(cube.vertices, [cube.faces; (1, 1, 2)]))
         @test !iswatertight(TriangleMesh(SVector{3,Float64}[], NTuple{3,Int}[]))
     end
 
-    @testset "STLの読み書き" begin
+    @testset "STL read and write" begin
         dir = mktempdir()
-        @testset "往復 $name" for (name, mesh) in (("立方体", cube), ("球", sphere), ("トーラス", torus), ("L字", lshape))
-            ## バイナリは Float32 になるので、Float32 に丸めたメッシュと比べる
+        @testset "round trip $name" for (name, mesh) in (("cube", cube), ("sphere", sphere), ("torus", torus),
+                                                         ("L shape", lshape))
+            ## Binary is Float32, so compare with the mesh rounded to Float32
             mesh32 = TriangleMesh{Float32}(mesh.vertices, mesh.faces)
             path = joinpath(dir, "binary.stl")
             @test write_stl(path, mesh) == path
@@ -213,7 +215,7 @@ end
             @test read_stl(path) isa TriangleMesh{Float64}
             @test volume(read_stl(path)) ≈ volume(mesh) rtol = 1e-5
 
-            ## ASCIIは元の精度のまま往復する
+            ## ASCII round-trips at the original precision
             path = joinpath(dir, "ascii.stl")
             write_stl(path, mesh; ascii = true)
             @test startswith(read(path, String), "solid ")
@@ -222,17 +224,18 @@ end
             @test iswatertight(back)
         end
 
-        @testset "形式の判別" begin
-            ## ヘッダーが solid で始まるバイナリ
+        @testset "format detection" begin
+            ## Binary whose header starts with solid
             path = joinpath(dir, "solid_header.stl")
             write_stl(path, cube; header = "solid cube made by some CAD")
             @test startswith(String(read(path)[1:5]), "solid")
             @test stl_triangles(read_stl(path)) == stl_triangles(cube)
-            ## 三角形のないバイナリ
+            ## Binary with no triangles
             path = joinpath(dir, "empty_binary.stl")
             write_stl(path, TriangleMesh(SVector{3,Float64}[], NTuple{3,Int}[]))
             @test isempty(read_stl(path).faces)
-            ## 書式の崩れたASCII: 大文字、CRLF、タブ、指数表記、名前に facet を含む solid 行、複数の solid
+            ## Messy ASCII: upper case, CRLF, tabs, exponent notation, a solid line whose name contains facet,
+            ## several solids
             path = joinpath(dir, "messy.stl")
             write(path, "\r\n  SOLID my facet vertex model\r\n" *
                         "FACET NORMAL 0 0 1\r\n\tOUTER LOOP\r\n" *
@@ -245,7 +248,7 @@ end
             @test m.vertices == [SVector(0, 0, 0), SVector(1, 0, 0), SVector(0, 1, 0)]
         end
 
-        @testset "壊れたファイル" begin
+        @testset "broken files" begin
             good = joinpath(dir, "good.stl")
             write_stl(good, cube)
             bytes = read(good)
@@ -258,19 +261,19 @@ end
             end
 
             @test_throws ArgumentError read_stl(joinpath(dir, "nonexistent.stl"))
-            ## 空のファイル、短すぎるファイル
+            ## Empty file, file too short
             write(bad, UInt8[])
             @test_throws ArgumentError read_stl(bad)
             write(bad, bytes[1:50])
             @test_throws ArgumentError read_stl(bad)
-            ## 途中で切れたバイナリ。大きさが合わないことを伝える
+            ## Truncated binary. The error says that the size does not match
             write(bad, bytes[1:end-7])
             @test occursin(r"implies \d+ bytes but the file has \d+ bytes", message(() -> read_stl(bad)))
-            ## solid で始まるヘッダーの、途中で切れたバイナリ
+            ## Truncated binary whose header starts with solid
             write_stl(good, cube; header = "solid cube")
             write(bad, read(good)[1:end-7])
             @test occursin(r"implies \d+ bytes but the file has \d+ bytes", message(() -> read_stl(bad)))
-            ## 座標が NaN のバイナリ
+            ## Binary with a NaN coordinate
             nanbytes = copy(bytes)
             nanbytes[84+12+1:84+12+4] .= reinterpret(UInt8, [htol(NaN32)])
             write(bad, nanbytes)
@@ -279,29 +282,29 @@ end
             ascii = joinpath(dir, "good_ascii.stl")
             write_stl(ascii, cube; ascii = true)
             lines = readlines(ascii)
-            ## 途中で切れたASCII
+            ## Truncated ASCII
             write(bad, join(lines[1:10], "\n"))
             @test_throws ArgumentError read_stl(bad)
             write(bad, join(lines[1:end-1], "\n"))
             @test occursin("endsolid", message(() -> read_stl(bad)))
-            ## 頂点が2つしかない facet。行番号を伝える
+            ## A facet with only two vertices. The error gives the line number
             write(bad, join(lines[[1:4; 6:end]], "\n"))
             @test occursin("line 7: facet has 2 vertices", message(() -> read_stl(bad)))
-            ## 数値でない座標
+            ## Non-numeric coordinate
             write(bad, replace(join(lines, "\n"), "vertex 0.0" => "vertex abc"; count = 1))
             @test occursin("abc", message(() -> read_stl(bad)))
-            ## facet のないASCII
+            ## ASCII with no facets
             write(bad, "solid empty\nendsolid empty\n")
             @test_throws ArgumentError read_stl(bad)
-            ## STLではないテキスト
+            ## Text that is not STL
             write(bad, "hello world\n")
             @test_throws ArgumentError read_stl(bad)
         end
     end
 end
 
-@testset "ボクセル化" begin
-    @testset "引数の検査" begin
+@testset "Voxelization" begin
+    @testset "argument checks" begin
         cube = stl_box((2, 2, 2), (6, 6, 6))
         grid = Grid((8, 8, 8))
         mask = solid_mask(cube, grid)
@@ -311,20 +314,21 @@ end
         open = TriangleMesh(cube.vertices, cube.faces[2:end])
         @test_throws ArgumentError solid_mask(open, grid)
         @test solid_mask(open, grid; allow_open = true) isa Array{Bool,3}
-        ## 穴のない軸から見れば、開いたメッシュでも同じ結果になる
+        ## Seen along an axis that misses the hole, an open mesh gives the same result
         @test any(solid_mask(open, grid; allow_open = true, axis) == mask for axis in 1:3)
     end
 
-    # 節点の座標が半整数になる格子。メッシュの座標を整数や半整数に置くと、列が辺や頂点を通り、
-    # 節点が面に乗る。判定は節点を (ε, ε², ε³) だけずらしたものと一致しなければならない。
-    @testset "縮退した配置" begin
+    # A grid whose node coordinates are half-integers. With mesh coordinates on integers or half-integers, node
+    # columns pass through edges and vertices, and nodes lie on faces. The result must match that for nodes
+    # shifted by (ε, ε², ε³).
+    @testset "degenerate configurations" begin
         grid = Grid((10, 11, 12))
         pos(I) = LatticeBoltzmann.position(grid, I)
         nodes = CartesianIndices(size(grid))
         ε = (2.0^-10, 2.0^-20, 2.0^-30)
 
-        @testset "面が格子の面に乗る立方体" begin
-            ## 面の対角線の辺が節点の列と重なる
+        @testset "cube with faces on grid cell faces" begin
+            ## The diagonal edges of the faces overlap node columns
             lo, hi = (2, 3, 1), (6, 7, 5)
             expected = [all(lo .< Tuple(pos(I)) .< hi) for I in nodes]
             @test count(expected) == 4^3
@@ -333,19 +337,20 @@ end
             end
         end
 
-        @testset "角が節点に乗る立方体" begin
-            ## 面も辺も頂点も節点を通る。各軸で lo ≤ x < hi の節点が内側
+        @testset "cube with corners on nodes" begin
+            ## Faces, edges and vertices all pass through nodes. Nodes with lo ≤ x < hi on every axis are
+            ## inside
             lo, hi = (1.5, 2.5, 0.5), (5.5, 5.5, 4.5)
             expected = [all(lo .<= Tuple(pos(I)) .< hi) for I in nodes]
             @test count(expected) == 4 * 3 * 4
             for mask in stl_masks(stl_box(lo, hi), grid)
                 @test mask == expected
             end
-            ## 裏返しても同じ
+            ## Same when flipped
             @test solid_mask(stl_flip(stl_box(lo, hi)), grid) == expected
         end
 
-        @testset "L字 origin = $origin" for origin in ((2, 2, 2), (1.5, 2.5, 3.5), (0.5, 0.5, 0.5))
+        @testset "L shape origin = $origin" for origin in ((2, 2, 2), (1.5, 2.5, 3.5), (0.5, 0.5, 0.5))
             mesh = stl_lshape(; origin, size = (2, 3, 2))
             cell(x) = Tuple(floor.(Int, (x .- stl_vec(origin)) ./ SVector(2, 3, 2)))
             expected = [cell(pos(I)) in ((0, 0, 0), (1, 0, 0), (0, 1, 0)) for I in nodes]
@@ -355,7 +360,8 @@ end
             end
         end
 
-        @testset "頂点が節点に乗る八面体 radii = $radii" for radii in ((3, 3, 3), (2, 3, 4), (4, 2, 3), (1, 5, 2))
+        @testset "octahedron with vertices on nodes radii = $radii" for radii in ((3, 3, 3), (2, 3, 4), (4, 2, 3),
+                                                                                  (1, 5, 2))
             center = (4.5, 5.5, 5.5)
             a, b, c = radii
             function inside(I)
@@ -363,7 +369,7 @@ end
                 return b * c * abs(x[1]) + a * c * abs(x[2]) + a * b * abs(x[3]) < a * b * c
             end
             expected = [inside(I) for I in nodes]
-            ## 表面に乗る節点が実際にある
+            ## Some nodes really lie on the surface
             onsurface = count(nodes) do I
                 x = Tuple(pos(I)) .- center
                 b * c * abs(x[1]) + a * c * abs(x[2]) + a * b * abs(x[3]) == a * b * c
@@ -374,7 +380,7 @@ end
             end
         end
 
-        @testset "Float32 の格子とメッシュ" begin
+        @testset "Float32 grid and mesh" begin
             grid32 = Grid((10, 11, 12); origin = (0.0f0, 0.0f0, 0.0f0), spacing = 1.0f0)
             lo, hi = (1.5, 2.5, 0.5), (5.5, 5.5, 4.5)
             box = stl_box(lo, hi)
@@ -386,27 +392,27 @@ end
         end
     end
 
-    @testset "格子からはみ出すメッシュ" begin
+    @testset "mesh extending beyond the grid" begin
         grid = Grid((6, 7, 8); origin = (1.0, -2.0, 0.5), spacing = 0.5)
         nodes = CartesianIndices(size(grid))
-        ## 格子全体を覆う
+        ## Covers the whole grid
         @test all(all, stl_masks(stl_box((-10, -10, -10), (10, 10, 10)), grid))
-        ## 格子の外にある
+        ## Outside the grid
         @test !any(any, stl_masks(stl_box((10, 10, 10), (11, 11, 11)), grid))
         @test !any(any, stl_masks(stl_box((-11, -11, -11), (-10, -10, -10)), grid))
-        ## 一部だけ重なる
+        ## Partial overlap
         lo, hi = (-5.0, -1.2, 1.3), (2.6, 9.0, 2.9)
         expected = [all(lo .<= Tuple(LatticeBoltzmann.position(grid, I)) .< hi) for I in nodes]
         @test 0 < count(expected) < length(expected)
         @test all(==(expected), stl_masks(stl_box(lo, hi), grid))
     end
 
-    @testset "総当たりとの一致 $name" for (name, mesh) in (
-            ("球", stl_sphere((0.03, -0.02, 0.05), 0.8, 2)),
-            ("トーラス", stl_rotate(stl_torus((0.01, 0.02, -0.03), 0.6, 0.25, 24, 12), (1, 2, 3), 0.7)),
-            ("回したL字", stl_rotate(stl_lshape(; origin = (-0.5, -0.6, -0.3), size = (0.5, 0.6, 0.7)), (3, -1, 2), 1.1)),
-            ("回した立方体", stl_rotate(stl_box((-0.5, -0.4, -0.6), (0.6, 0.5, 0.3)), (1, 1, 1), 0.4)),
-            ("細長い八面体", stl_rotate(stl_octahedron((0.1, 0, 0), (0.9, 0.15, 0.1)), (1, -2, 1), 2.0)))
+    @testset "matches brute force $name" for (name, mesh) in (
+            ("sphere", stl_sphere((0.03, -0.02, 0.05), 0.8, 2)),
+            ("torus", stl_rotate(stl_torus((0.01, 0.02, -0.03), 0.6, 0.25, 24, 12), (1, 2, 3), 0.7)),
+            ("rotated L shape", stl_rotate(stl_lshape(; origin = (-0.5, -0.6, -0.3), size = (0.5, 0.6, 0.7)), (3, -1, 2), 1.1)),
+            ("rotated cube", stl_rotate(stl_box((-0.5, -0.4, -0.6), (0.6, 0.5, 0.3)), (1, 1, 1), 0.4)),
+            ("elongated octahedron", stl_rotate(stl_octahedron((0.1, 0, 0), (0.9, 0.15, 0.1)), (1, -2, 1), 2.0)))
         grid = Grid((22, 20, 24); origin = (-1.0, -1.0, -1.0), spacing = 0.09)
         expected = stl_brute_mask(mesh, grid)
         @test 0 < count(expected) < length(expected)
@@ -417,8 +423,8 @@ end
         @test solid_mask(stl_flip(mesh), grid) == expected
     end
 
-    @testset "軸によらない" begin
-        ## 鉛直な面が軸に沿わない向きで並ぶ形(z軸まわりに回した直方体とL字)
+    @testset "independent of axis" begin
+        ## Shapes whose vertical faces are not aligned with the axes (a cuboid and an L shape rotated around z)
         grid = Grid((40, 40, 40); origin = (-2.0, -2.0, -2.0), spacing = 0.1)
         for θ in (0.3, π / 6, π / 4, 1.0), mesh in (stl_box((-1, -0.7, -0.5), (0.9, 0.8, 0.6)),
                                                    stl_lshape(; origin = (-1, -1, -0.4), size = (0.7, 0.8, 0.9)))
@@ -428,20 +434,20 @@ end
         end
     end
 
-    @testset "体積の格子幅収束" begin
+    @testset "volume convergence with grid spacing" begin
         sphere = stl_sphere((0.507, 0.493, 0.511), 0.4, 5)
         torus = stl_rotate(stl_torus((0.5, 0.5, 0.5), 0.3, 0.12, 128, 64), (1, 2, 3), 0.7; center = (0.5, 0.5, 0.5))
         lshape = stl_rotate(stl_lshape(; origin = (0.3, 0.3, 0.4), size = (0.2, 0.2, 0.2)), (1, 1, 0), 0.5; center = (0.5, 0.5, 0.5))
         for mesh in (sphere, torus, lshape)
             errs = [stl_voxel_volume_error(mesh, n) for n in (16, 32, 64, 128)]
-            ## 誤差は表面積 × 格子幅 より十分小さく、格子を細かくすると減る
+            ## The error is well below surface area × grid spacing and decreases as the grid is refined
             @test all(errs .< 2 .* (1 / 16, 1 / 32, 1 / 64, 1 / 128))
             @test errs[end] < errs[1] / 4
             @test errs[end] < 2e-3
         end
     end
 
-    @testset "大きなメッシュと格子" begin
+    @testset "large mesh and grid" begin
         mesh = stl_sphere((0.501, 0.497, 0.503), 0.4, 6)
         @test length(mesh.faces) == 81920
         grid = Grid((200, 200, 200); spacing = 1 / 200)

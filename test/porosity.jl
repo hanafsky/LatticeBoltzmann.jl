@@ -1,9 +1,9 @@
-# Brinkman 多孔度モデル(issue #49)と、その随伴。開境界の随伴もここで調べる。
+# The Brinkman porosity model (issue #49) and its adjoint. The adjoint with open boundaries is tested here too.
 using LatticeBoltzmann, Test
 using LatticeBoltzmann: SVector, node_collide, node_vjp, equilibrium, open_node_collide,
                         open_collision_vjp, open_flag, VELOCITY_BC, DENSITY_BC, with_precision
 
-# Enzyme は弱い依存(test/adjoint.jl と同じ扱い)。
+# Enzyme is a weak dependency (handled as in test/adjoint.jl).
 const POROSITY_HAS_ENZYME = try
     @eval using Enzyme
     true
@@ -11,17 +11,18 @@ catch
     false
 end
 
-# 再現できる擬似乱数([-1, 1] の一様)。
+# Reproducible pseudo-random numbers (uniform in [-1, 1]).
 prand(seed, dims...) =
     reshape([2 * mod(sin(seed + 12.9898 * k) * 43758.5453, 1) - 1 for k in 1:prod(dims)], dims)
 
 bumped(x, k, s) = Base.setindex(x, x[k] + s, k)
 
-# Λ を固定して粘性を変えた演算子。
+# An operator with a different viscosity and the same Λ.
 porous_with_viscosity(op::TRT, ν) = TRT(; ν, Λ = (1 / op.ωp - 0.5) * (1 / op.ωm - 0.5))
 porous_with_viscosity(::BGK, ν) = BGK(; ν)
 
-# 上下が壁、流れ方向は周期の流路に四角い障害物を置き、逆透過率を場所ごとに変える。
+# A channel with walls at the top and bottom, periodic in the flow direction, with a square obstacle; the
+# inverse permeability varies from node to node.
 function porous_channel(; nx = 16, ny = 12, collision, force = (3e-4, -1e-4), kwargs...)
     block = (i, j) -> 6 <= i <= 8 && 5 <= j <= 7
     solid = (i, j) -> j == 1 || j == ny || block(i, j)
@@ -30,7 +31,8 @@ function porous_channel(; nx = 16, ny = 12, collision, force = (3e-4, -1e-4), kw
     return sim, block, α
 end
 
-# 速度を与える流入(左)と密度を与える流出(右、または下)のある箱。左端の列は壁にして周期を断つ。
+# A box with a velocity inflow (left) and a density outflow (right or bottom). The leftmost column is a wall,
+# which breaks the periodicity.
 function open_box(; nx = 14, ny = 11, collision, U = 0.03, outlet = :right, brinkman = nothing, T = Float64)
     inlet(i, j) = i == 2 && 4 <= j <= ny - 1
     out(i, j) = outlet === :right ? (i == nx && 2 <= j <= ny - 3) : (j == 2 && 8 <= i <= nx - 1)
@@ -41,23 +43,25 @@ function open_box(; nx = 14, ny = 11, collision, U = 0.03, outlet = :right, brin
                       density_bc = (i, j) -> out(i, j) ? 1.0 : nothing)
 end
 
-# 箱の内側の逆透過率。差分で負にならないよう下限を付け、開境界の節点とその隣では 0 にする。
+# Inverse permeability inside the box. Bounded below so that finite differences do not make it negative, and 0
+# at open-boundary nodes and their neighbours.
 open_box_region() = [3 < i < 13 && j > 2 for i in 1:14, j in 1:11]
 open_box_permeability(a) =
     [3 < i < 13 && j > 2 ? 0.05 + a * (0.5 + 0.5 * sin(0.9 * i + 0.4 * j))^2 : 0.0 for i in 1:14, j in 1:11]
 
 relative(c) = minimum(c.relative_error)
 
-# 多孔質の節点での速度の求め方を定義していない目的関数。
+# An objective that does not define how to get the velocity at porous nodes.
 struct UnknownObjective <: LatticeBoltzmann.AbstractObjective
     region::Nothing
 end
 
-@testset "多孔度" begin
-    @testset "α = 0 は元の計算とビット単位で一致 $(nameof(typeof(streaming))) $name" for
+@testset "porosity" begin
+    @testset "α = 0 matches the plain simulation bit for bit $(nameof(typeof(streaming))) $name" for
         streaming in (TwoGrid(), EsotericPull()),
-        (name, kwargs) in (("静止壁", (; force = (1e-5, 2e-6))),
-                           ("動く壁", (; force = (1e-5, 0.0), wall_velocity = (i, j) -> j == 10 ? (0.02, 0.0) : nothing)))
+        (name, kwargs) in (("stationary wall", (; force = (1e-5, 2e-6))),
+                           ("moving wall", (; force = (1e-5, 0.0),
+                                            wall_velocity = (i, j) -> j == 10 ? (0.02, 0.0) : nothing)))
 
         base = (; collision = TRT(ν = 0.07), T = Float64, streaming, solid = (i, j) -> j == 1 || j == 10,
                 velocity = (i, j) -> (0.02 * sin(2π * j / 10), 0.01 * cos(2π * i / 12)), kwargs...)
@@ -71,7 +75,7 @@ end
         @test velocity(porous) == velocity(plain) && density(porous) == density(plain)
     end
 
-    @testset "α = 0 は元の計算とビット単位で一致(開境界、3次元)" begin
+    @testset "α = 0 matches the plain simulation bit for bit (open boundaries, 3D)" begin
         plain, porous = open_box(collision = TRT(ν = 0.1)), open_box(collision = TRT(ν = 0.1), brinkman = 0)
         step!(plain, 40)
         step!(porous, 40)
@@ -81,11 +85,11 @@ end
         @test step!(b3, 20).f == step!(p3, 20).f
     end
 
-    @testset "一様な多孔質(Darcy 則) $(nameof(typeof(lat))) $T $(nameof(typeof(streaming)))" for
+    @testset "uniform porous medium (Darcy's law) $(nameof(typeof(lat))) $T $(nameof(typeof(streaming)))" for
         (lat, T) in ((D2Q9(), Float64), (D3Q19(), Float64), (D2Q9(), Float32)),
         streaming in (TwoGrid(), EsotericPull())
 
-        ## 壁の無い周期領域では、定常状態で抵抗力と外力がつり合う: u = g / α(ρ = 1)
+        ## In a periodic domain without walls, drag balances the body force at steady state: u = g / α (ρ = 1)
         D = spacedim(lat)
         g = ntuple(d -> d == 1 ? 2e-5 : d == 2 ? -1e-5 : 0.0, D)
         for α in (0.05, 0.8, 1.9)
@@ -100,8 +104,8 @@ end
         end
     end
 
-    @testset "初期速度" begin
-        ## 構築直後の velocity(sim) は、多孔質の節点でも与えた速度を返す
+    @testset "initial velocity" begin
+        ## Right after construction, velocity(sim) returns the given velocity, also at porous nodes
         v0 = (i, j) -> (0.02 + 0.001 * j, -0.01)
         sim = Simulation(D2Q9(), (8, 8); collision = BGK(ν = 0.1), T = Float64, velocity = v0,
                          nonequilibrium = false, force = (1e-5, 0.0), brinkman = (i, j) -> 0.2 * i)
@@ -109,9 +113,11 @@ end
         @test all(I -> u[I, 1] ≈ v0(Tuple(I)...)[1] && u[I, 2] ≈ v0(Tuple(I)...)[2], CartesianIndices((8, 8)))
     end
 
-    @testset "流路の Brinkman 流れ(解析解) $(nameof(typeof(op)))" for op in (TRT(ν = 0.1), BGK(ν = 0.1))
-        ## ν u″ - α u + g = 0、壁(j = 1.5 と ny - 0.5)で u = 0:
-        ## u = (g/α) (1 - cosh(k y) / cosh(k h))、k = √(α/ν)、y は流路の中心から測る
+    @testset "Brinkman flow in a channel (analytical solution) $(nameof(typeof(op)))" for
+        op in (TRT(ν = 0.1), BGK(ν = 0.1))
+
+        ## ν u″ - α u + g = 0, u = 0 at the walls (j = 1.5 and ny - 0.5):
+        ## u = (g/α) (1 - cosh(k y) / cosh(k h)), k = √(α/ν), y measured from the center of the channel
         ny, g, ν = 34, 1e-6, 0.1
         h = (ny - 2) / 2
         for α in (0.002, 0.02)
@@ -121,13 +127,13 @@ end
             u = velocity(sim)[2, 2:ny-1, 1]
             k = sqrt(α / ν)
             exact = [g / α * (1 - cosh(k * (j - (ny + 1) / 2)) / cosh(k * h)) for j in 2:ny-1]
-            ## BGK では壁の位置が粘性によってずれるので、誤差が大きい
+            ## With BGK the wall position shifts with the viscosity, so the error is larger
             @test maximum(abs, u .- exact) / maximum(exact) < (op isa TRT ? 2e-3 : 2e-2)
-            ## 多孔質でなければ Poiseuille 流れで、流量はずっと大きい
+            ## Without the porous medium this is Poiseuille flow, with a much larger flow rate
             free = g * h^2 / 2ν
             @test maximum(u) < (α == 0.02 ? 0.5 : 0.95) * free
         end
-        ## α が大きいほど流れは止まる(固体の近似)
+        ## The larger α, the more the flow stops (approximating a solid)
         flow(α) = (s = Simulation(D2Q9(), (4, ny); collision = op, T = Float64, force = (g, 0.0),
                                   solid = (i, j) -> j == 1 || j == ny, brinkman = α);
                    steady_state!(s; tol = 1e-12); sum(velocity(s)[2, :, 1]))
@@ -137,7 +143,7 @@ end
         @test Q[end] ≈ (ny - 2) * g / 1.9 rtol = 0.05
     end
 
-    @testset "逆透過率の出し入れと検査" begin
+    @testset "getting, setting and checking the inverse permeability" begin
         solid = (i, j) -> j == 1
         sim = Simulation(D2Q9(), (6, 6); collision = TRT(ν = 0.1), solid, brinkman = (i, j) -> i == 3 ? 0.5 : nothing)
         α = inverse_permeability(sim)
@@ -156,10 +162,10 @@ end
         @test_throws ArgumentError set_inverse_permeability!(plain, 0.1)
         @test_throws ArgumentError Simulation(D2Q9(), (6, 6); collision = TRT(ν = 0.1), brinkman = NaN)
         @test_throws ArgumentError Simulation(D2Q9(), (6, 6); collision = TRT(ν = 0.1), brinkman = zeros(3, 3))
-        ## 開境界の節点では α = 0
+        ## α = 0 at open-boundary nodes
         @test_throws ArgumentError open_box(collision = TRT(ν = 0.1), brinkman = 0.1)
         @test open_box(collision = TRT(ν = 0.1), brinkman = (i, j) -> 3 < i < 14 ? 0.1 : 0.0) isa Simulation
-        ## スポンジ層と併用できる
+        ## Can be combined with a sponge layer
         both = Simulation(D2Q9(), (8, 8); collision = TRT(ν = 0.1), T = Float64, solid, force = (1e-5, 0.0),
                           sponge = (i, j) -> i > 5 ? 3.0 : 1.0, brinkman = 0.3)
         @test occursin("sponge", sprint(show, both)) && occursin("brinkman", sprint(show, both))
@@ -167,7 +173,7 @@ end
         @test all(isfinite, velocity(both)) && maximum(velocity(both)[:, :, 1]) < 1e-5 / 0.3 * 1.1
     end
 
-    # 節点1つの状態。
+    # The state of a single node.
     function local_state(lat, seed)
         D, Q = spacedim(lat), nq(lat)
         u = SVector{D}(0.05 .* prand(seed, D))
@@ -177,7 +183,7 @@ end
         return fl, G, λ
     end
 
-    # λ·h′ の中心差分による (∂/∂hl, ∂/∂ω, ∂/∂G, ∂/∂α)。
+    # (∂/∂hl, ∂/∂ω, ∂/∂G, ∂/∂α) of λ·h′ by central differences.
     function fd_node(op, α, fl::NTuple{Q}, lat, G::SVector{D}, λ; h = 1e-6) where {Q,D}
         value(op, α, fl, G) = sum(λ .* node_collide(BrinkmanNode(op, α), fl, lat, G))
         dfl = ntuple(k -> (value(op, α, bumped(fl, k, h), G) - value(op, α, bumped(fl, k, -h), G)) / 2h, Q)
@@ -192,17 +198,17 @@ end
 
     near(a, b; rtol) = maximum(abs.(collect(a) .- collect(b))) <= rtol * max(maximum(abs.(collect(b))), 1e-3)
 
-    @testset "多孔質の節点のVJP(手書き) $(nameof(typeof(lat))) $(nameof(typeof(op)))" for
+    @testset "VJP of a porous node (hand-written) $(nameof(typeof(lat))) $(nameof(typeof(op)))" for
         lat in (D2Q9(), D3Q19(), D3Q27()), op in (BGK(τ = 0.8), TRT(τ = 0.8, Λ = 0.1))
 
         for seed in 1:3, α in (0.0, 0.3, 1.6)
             fl, G, λ = local_state(lat, seed)
             node = BrinkmanNode(op, α)
-            ## 衝突は、力を G - α ρ u にした中の演算子の衝突に等しい
+            ## The collision equals the collision of the inner operator with the force G - α ρ u
             δρ = sum(fl)
             ρu = (sum(fl .* velocities(lat)) + G / 2) / (1 + α / 2)
             @test collect(node_collide(node, fl, lat, G)) ≈ collect(node_collide(op, fl, lat, G - α * ρu)) rtol = 1e-13
-            ## 運動量は G - α ρ u だけ増える
+            ## The momentum grows by G - α ρ u
             after = sum(node_collide(node, fl, lat, G) .* velocities(lat))
             @test after ≈ sum(fl .* velocities(lat)) + G - α * ρu rtol = 1e-12
             λin, gω, gG, gα = node_vjp(AnalyticVJP(), node, fl, lat, G, λ)
@@ -211,9 +217,9 @@ end
             @test near(gω, dω; rtol = 1e-8)
             @test near(gG, dG; rtol = 1e-8)
             @test isapprox(gα, dα; rtol = 1e-8, atol = 1e-11)
-            ## collision_vjp は α の感度を除いた3つ
+            ## collision_vjp gives the first three, without the α sensitivity
             @test collision_vjp(AnalyticVJP(), node, fl, lat, G, λ) == (λin, gω, gG)
-            ## α = 0 では、包まない演算子のVJPと一致する(α の感度だけが増える)
+            ## At α = 0 it matches the VJP of the unwrapped operator (only the α sensitivity is added)
             if α == 0
                 plain = collision_vjp(AnalyticVJP(), op, fl, lat, G, λ)
                 @test near(λin, plain[1]; rtol = 1e-14) && near(gG, plain[3]; rtol = 1e-14)
@@ -226,7 +232,7 @@ end
         @test r32[4] isa Float32 && r32[1] isa NTuple{nq(lat),Float32}
     end
 
-    # 開境界の節点: λ·h′ の中心差分による (∂/∂hl, ∂/∂ω)。
+    # Open-boundary node: (∂/∂hl, ∂/∂ω) of λ·h′ by central differences.
     function fd_open(op, fl::NTuple{Q}, t, ub, δρb, lat, λ; h = 1e-6) where {Q}
         F = zero(ub)
         value(op, fl) = sum(λ .* open_node_collide(op, fl, t, ub, δρb, lat, F))
@@ -240,7 +246,7 @@ end
     open_cases(lat) = [(open_flag(kind, normal), kind) for kind in (VELOCITY_BC, DENSITY_BC),
                        normal in 2:(2 * spacedim(lat) + 1)]
 
-    @testset "開境界の節点のVJP(手書き) $(nameof(typeof(lat))) $(nameof(typeof(op)))" for
+    @testset "VJP of an open-boundary node (hand-written) $(nameof(typeof(lat))) $(nameof(typeof(op)))" for
         lat in (D2Q9(), D3Q19()), op in (BGK(τ = 0.8), TRT(τ = 0.7, Λ = 0.1))
 
         D = spacedim(lat)
@@ -252,34 +258,35 @@ end
             dfl, dω = fd_open(op, fl, t, ub, δρb, lat, λ)
             @test near(λin, dfl; rtol = 1e-8)
             @test near(gω, dω; rtol = 1e-8)
-            ## 外から来る方向の分布には依存しない
+            ## Does not depend on the distributions of the incoming directions
             @test count(iszero, λin) >= 1 && any(!iszero, λin)
         end
     end
 
-    # 非定常の勾配(逆透過率の場、外力、粘性、初期状態)を中心差分と比べる。
+    # Unsteady gradients (inverse permeability field, body force, viscosity, initial state) against central
+    # differences.
     function check_porous(sim, α, obj, nsteps; time, vjp = LatticeBoltzmann.default_vjp(sim.collision))
         op, F = sim.collision.op, sim.force
         r = adjoint_gradient(sim, obj, nsteps; time, vjp)
         @test r.value ≈ forward_objective(sim, obj, nsteps; time) rtol = 1e-13
         errors = Float64[]
-        ## 逆透過率(流体節点だけを動かす)
+        ## Inverse permeability (only fluid nodes are perturbed)
         d = prand(21, size(α)...) .* (Array(sim.flags) .== 0x00) .* (α .> 0)
         d ./= sqrt(sum(abs2, d))
         c = gradient_check(x -> forward_objective(sim, obj, nsteps; time, brinkman = x), α, r.brinkman_field;
                            direction = d, steps = 10.0 .^ (-2:-1:-6))
         push!(errors, relative(c))
-        ## 初期状態
+        ## Initial state
         f0 = LatticeBoltzmann._state(sim)
         d = prand(11, size(f0)...)
         c = gradient_check(x -> forward_objective(sim, obj, nsteps; time, initial = x), f0, r.initial;
                            direction = d ./ sqrt(sum(abs2, d)), steps = 10.0 .^ (-2:-1:-6))
         push!(errors, relative(c))
-        ## 粘性
+        ## Viscosity
         c = gradient_check(x -> forward_objective(sim, obj, nsteps; time, collision = porous_with_viscosity(op, x)),
                            viscosity(op), r.viscosity; steps = 10.0 .^ (-3:-1:-7))
         push!(errors, relative(c))
-        ## 外力(開境界があれば外力は使えない)
+        ## Body force (cannot be used with open boundaries)
         if !sim.open_boundaries
             c = gradient_check(x -> forward_objective(sim, obj, nsteps; time, force = x), collect(F),
                                collect(r.force); direction = [0.8, -0.6], steps = 10.0 .^ (-3:-1:-7))
@@ -296,13 +303,15 @@ end
         return sim, block, α
     end
 
-    @testset "非定常の勾配(多孔度) $(nameof(typeof(op))) $name" for op in (BGK(ν = 0.05), TRT(ν = 0.05)),
-        (name, time) in (("運動エネルギー", :final), ("流量", :mean), ("散逸", :mean), ("抗力", :final))
+    @testset "unsteady gradient (porosity) $(nameof(typeof(op))) $name" for
+        op in (BGK(ν = 0.05), TRT(ν = 0.05)),
+        (name, time) in (("kinetic energy", :final), ("flow rate", :mean), ("dissipation", :mean),
+                         ("drag", :final))
 
         sim, block, α = unsteady_porous(op)
-        obj = name == "運動エネルギー" ? KineticEnergy(region = (i, j) -> i > 8) :
-              name == "流量" ? FlowRate(1) :
-              name == "散逸" ? BrinkmanDissipation() : wall_force_objective(sim, block, 1)
+        obj = name == "kinetic energy" ? KineticEnergy(region = (i, j) -> i > 8) :
+              name == "flow rate" ? FlowRate(1) :
+              name == "dissipation" ? BrinkmanDissipation() : wall_force_objective(sim, block, 1)
         f_before = copy(sim.f)
         r, errors = check_porous(sim, α, obj, 40; time)
         @test all(<(1e-6), errors)
@@ -311,7 +320,7 @@ end
         @test any(!iszero, r.brinkman_field)
     end
 
-    @testset "目的関数(多孔度)" begin
+    @testset "objectives (porosity)" begin
         sim, block, α = unsteady_porous(TRT(ν = 0.05))
         step!(sim, 20)
         ρ, u, fluid = density(sim), velocity(sim), .!issolid(sim)
@@ -321,26 +330,26 @@ end
         @test objective_value(sim, BrinkmanDissipation()) ≈ sum((α.*e)[fluid]) rtol = 1e-12
         mask = [i <= 6 for i in 1:16, j in 1:12]
         @test objective_value(sim, BrinkmanDissipation(region = mask)) ≈ sum((α.*e)[fluid.&mask]) rtol = 1e-12
-        ## 多孔度の無い計算では散逸はゼロで、感度の配列は空
+        ## Without porosity the dissipation is zero and the sensitivity array is empty
         plain = Simulation(D2Q9(), (8, 8); collision = TRT(ν = 0.1), T = Float64, force = (1e-5, 0.0),
                            solid = (i, j) -> j == 1)
         step!(plain, 10)
         @test objective_value(plain, BrinkmanDissipation()) == 0
         @test isempty(adjoint_gradient(plain, FlowRate(1), 3).brinkman_field)
-        ## 平均圧力
+        ## Mean pressure
         p = pressure_objective(sim, (i, j) -> i == 3)
         @test objective_value(sim, p) ≈ sum(ρ[3, j] - 1 for j in 2:11) / 30 rtol = 1e-10
         @test_throws ArgumentError pressure_objective(sim, (i, j) -> j == 1)
         @test_throws ArgumentError pressure_objective(sim, trues(3, 3))
-        ## 多孔質の節点での速度の求め方を知らない目的関数は断る
+        ## An objective that does not know how to get the velocity at porous nodes is rejected
         @test_throws ArgumentError objective_value(sim, UnknownObjective(nothing))
         @test_throws ArgumentError adjoint_gradient(sim, UnknownObjective(nothing), 2)
-        ## 逆透過率を差し替えられる(sim は変わらない)
+        ## The inverse permeability can be replaced (sim is unchanged)
         @test forward_objective(sim, FlowRate(1), 5; brinkman = 0) > forward_objective(sim, FlowRate(1), 5)
         @test_throws ArgumentError forward_objective(sim, FlowRate(1), 5; brinkman = 2.5)
     end
 
-    @testset "非定常の勾配(開境界) $(nameof(typeof(op))) $outlet" for
+    @testset "unsteady gradient (open boundaries) $(nameof(typeof(op))) $outlet" for
         op in (BGK(ν = 0.1), TRT(ν = 0.1)), outlet in (:right, :bottom)
 
         α = open_box_permeability(0.3)
@@ -350,15 +359,15 @@ end
                             (BrinkmanDissipation(), :final))
             r, errors = check_porous(sim, α, obj, 40; time)
             @test all(<(1e-6), errors)
-            ## 固体節点には随伴が伝わらない
+            ## The adjoint does not reach solid nodes
             @test all(iszero, r.initial[issolid(sim), :])
-            ## 開境界の節点の分布にも依存する
+            ## It also depends on the distributions at open-boundary nodes
             open = (Array(sim.flags) .!= 0x00) .& .!issolid(sim)
             @test any(!iszero, r.initial[open, :])
         end
-        ## 開境界と外力は併用できない
+        ## Open boundaries cannot be combined with a body force
         @test_throws ArgumentError forward_objective(sim, KineticEnergy(), 2; force = (1e-5, 0.0))
-        ## 多孔度の無い開境界の計算
+        ## An open-boundary simulation without porosity
         plain = open_box(; collision = op, outlet)
         step!(plain, 25)
         obj = pressure_objective(plain, (i, j) -> i == 3)
@@ -373,9 +382,11 @@ end
         @test relative(c) < 1e-6
     end
 
-    @testset "定常随伴(多孔度、外力駆動) $(nameof(typeof(op)))" for op in (BGK(ν = 0.1), TRT(ν = 0.1))
+    @testset "steady adjoint (porosity, force-driven) $(nameof(typeof(op)))" for
+        op in (BGK(ν = 0.1), TRT(ν = 0.1))
+
         function steady(α; collision = op, force = (5e-4, 0.0))
-            ## 外側の `sim` と同じ名前にすると、クロージャが外側の変数を書き換えてしまう
+            ## Giving it the same name as the outer `sim` would make the closure overwrite the outer variable
             s = porous_channel(; collision, force)[1]
             set_inverse_permeability!(s, α)
             @test steady_state!(s; tol = 1e-14, check = 50).converged
@@ -395,7 +406,7 @@ end
             c = gradient_check(x -> objective_value(steady(α; collision = porous_with_viscosity(op, x)), obj), 0.1,
                                r.viscosity; steps = [1e-5, 1e-6])
             @test relative(c) < 1e-6
-            ## 前回の随伴変数から始めると、すぐに収束する
+            ## Starting from the previous adjoint variables converges right away
             again = steady_adjoint(sim, obj; tol = 1e-12, initial = r.adjoint)
             @test again.converged && again.iterations <= 20
             @test again.brinkman_field ≈ r.brinkman_field rtol = 1e-8
@@ -403,7 +414,7 @@ end
         @test_throws ArgumentError steady_adjoint(sim, FlowRate(1); initial = zeros(3, 3, 9))
     end
 
-    @testset "定常随伴(開境界の圧力損失) $(nameof(typeof(op))) $outlet" for
+    @testset "steady adjoint (pressure drop with open boundaries) $(nameof(typeof(op))) $outlet" for
         op in (BGK(ν = 0.1), TRT(ν = 0.1)), outlet in (:right, :bottom)
 
         α = open_box_permeability(0.2)
@@ -426,11 +437,11 @@ end
         c = gradient_check(x -> objective_value(steady(α; collision = porous_with_viscosity(op, x)), obj), 0.1,
                            r.viscosity; steps = [1e-5, 1e-6])
         @test relative(c) < 1e-6
-        ## 抵抗を増やすと圧力損失は増える
+        ## More resistance increases the pressure drop
         @test sum(r.brinkman_field) > 0
-        ## 開境界につながる流体では、質量のモードを引かない
+        ## Fluid connected to an open boundary does not have the mass mode subtracted
         @test all(iszero, LatticeBoltzmann._closed_components(sim.flags, sim.lattice)[1])
-        ## 差し替えた Brinkman の逆透過率も、構築時と同じ検査を通る
+        ## A replaced Brinkman inverse permeability passes the same checks as at construction
         @test_throws ArgumentError AdjointWorkspace(sim; collision = Brinkman(op, zeros(2, 2)))
         @test_throws ArgumentError forward_objective(sim, obj, 2; collision = Brinkman(op, fill(0.1, size(α))))
         @test_throws ArgumentError forward_objective(sim, obj, 2; collision = Brinkman(op, fill(2.5, size(α)) .* fluid))
@@ -441,16 +452,16 @@ end
         @test_throws ArgumentError Simulation(D2Q9(), (8, 8); collision = WALE(TRT(ν = 0.01)), brinkman = 0.1)
     end
 
-    @testset "定常随伴: 速度を与える境界だけの領域は扱えない" begin
+    @testset "steady adjoint: a domain with only velocity boundaries is not supported" begin
         wall(i, j) = j == 1 || j == 8
         closed = Simulation(D2Q9(), (8, 8); collision = BGK(ν = 0.1), T = Float64, solid = wall,
                             velocity_bc = (i, j) -> (i == 1 || i == 8) && !wall(i, j) ? (0.0, 0.0) : nothing)
         @test_throws ArgumentError steady_adjoint(closed, pressure_objective(closed, (i, j) -> i == 4))
-        ## 非定常の随伴は扱える
+        ## The unsteady adjoint handles it
         @test adjoint_gradient(closed, pressure_objective(closed, (i, j) -> i == 4), 3).value isa Float64
     end
 
-    @testset "Float32 と対応していない計算" begin
+    @testset "Float32 and unsupported simulations" begin
         sim, block, α = porous_channel(; collision = TRT(ν = 0.05))
         sim32 = Simulation(D2Q9(), (16, 12); collision = TRT(ν = 0.05), T = Float32, force = (3e-4, -1e-4),
                            solid = issolid(sim), brinkman = α)
@@ -458,11 +469,11 @@ end
         @test eltype(r32.brinkman_field) == Float32
         @test r32.value ≈ r.value rtol = 1e-4
         @test r32.brinkman_field ≈ r.brinkman_field rtol = 1e-3
-        ## スポンジ層は随伴に対応していない(多孔度と重ねても)
+        ## The adjoint does not support sponge layers (also when combined with porosity)
         sponge = Simulation(D2Q9(), (8, 8); collision = TRT(ν = 0.1), T = Float64, solid = (i, j) -> j == 1,
                             sponge = (i, j) -> i > 5 ? 2.0 : 1.0, brinkman = 0.1)
         @test_throws ArgumentError adjoint_gradient(sponge, FlowRate(1), 2)
-        ## 手書きのVJPは BGK と TRT だけ(包んだ中身で決まる)
+        ## The hand-written VJP is only for BGK and TRT (decided by the wrapped operator)
         reg = Simulation(D2Q9(), (8, 8); collision = Regularized(ν = 0.1), T = Float64, solid = (i, j) -> j == 1,
                          brinkman = 0.1)
         @test_throws ArgumentError adjoint_gradient(reg, FlowRate(1), 2; vjp = AnalyticVJP())
@@ -472,20 +483,21 @@ end
     end
 
     if POROSITY_HAS_ENZYME
-        @testset "多孔質の節点のVJP(Enzyme) $(nameof(typeof(lat))) $(nameof(typeof(op)))" for
+        @testset "VJP of a porous node (Enzyme) $(nameof(typeof(lat))) $(nameof(typeof(op)))" for
             lat in (D2Q9(), D3Q19()), op in (BGK(τ = 0.8), TRT(τ = 0.8, Λ = 0.1), Regularized(τ = 0.8))
 
             contracted(node, fl, G, λ, lat) = sum(map(*, λ, node_collide(node, fl, lat, G)))
             for seed in 1:2, α in (0.3, 1.6)
                 fl, G, λ = local_state(lat, seed)
                 node = BrinkmanNode(op, α)
-                ## 多孔質の節点の衝突そのものを Enzyme で微分する(連鎖律を手で書いた版とは独立)
+                ## Differentiate the collision of the porous node itself with Enzyme (independent of the version
+                ## that applies the chain rule by hand)
                 dnode, dfl, dG = Enzyme.autodiff(Enzyme.Reverse, contracted, Enzyme.Active, Enzyme.Active(node),
                                                  Enzyme.Active(fl), Enzyme.Active(G), Enzyme.Const(λ),
                                                  Enzyme.Const(lat))[1]
                 fd = fd_node(op, α, fl, lat, G, λ)
                 @test near(dfl, fd[1]; rtol = 1e-8) && isapprox(dnode.α, fd[4]; rtol = 1e-8, atol = 1e-11)
-                ## 中の演算子のVJPに連鎖律を足した版
+                ## The VJP of the inner operator plus the chain rule
                 for vjp in (op isa Regularized ? (EnzymeVJP(),) : (AnalyticVJP(), EnzymeVJP()))
                     λin, gω, gG, gα = node_vjp(vjp, node, fl, lat, G, λ)
                     @test near(λin, dfl; rtol = 1e-12)
@@ -496,7 +508,7 @@ end
             end
         end
 
-        @testset "開境界の節点のVJP(Enzyme) $(nameof(typeof(lat))) $(nameof(typeof(op)))" for
+        @testset "VJP of an open-boundary node (Enzyme) $(nameof(typeof(lat))) $(nameof(typeof(op)))" for
             lat in (D2Q9(), D3Q19()), op in (BGK(τ = 0.8), TRT(τ = 0.7, Λ = 0.1), Regularized(τ = 0.8),
                                               RecursiveRegularized(τ = 0.8))
 
@@ -515,7 +527,7 @@ end
             end
         end
 
-        @testset "Enzyme の随伴sweep(多孔度と開境界) $(nameof(typeof(op)))" for
+        @testset "Enzyme adjoint sweep (porosity and open boundaries) $(nameof(typeof(op)))" for
             op in (TRT(ν = 0.1), Regularized(ν = 0.1), Cumulant(ν = 0.1, ωb = 1.2, ωh = 0.9))
 
             α = open_box_permeability(0.3)
@@ -541,6 +553,6 @@ end
     elseif get(ENV, "CI", "false") == "true"
         @test POROSITY_HAS_ENZYME
     else
-        @info "Enzyme を読み込めないので、多孔度と開境界の EnzymeVJP のテストを飛ばします"
+        @info "Enzyme cannot be loaded; skipping the EnzymeVJP tests for porosity and open boundaries"
     end
 end

@@ -38,9 +38,11 @@ export DensityFilter, filter_density, filter_density_transpose
 export TopologyDesign, filtered_density, physical_density, design_gradient
 export volume_fraction, volume_gradient
 export MMA, mma_update!, steady_state!, topology_optimize!
+export UnitConverter, to_lattice, to_physical, scalar_parameters
 
 include("lattices.jl")
 include("collision.jl")
+include("units.jl")
 include("moments.jl")
 include("cumulant.jl")
 include("sponge.jl")

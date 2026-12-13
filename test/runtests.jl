@@ -352,6 +352,7 @@ include("checkpointing.jl")
 include("porosity.jl")
 include("topology.jl")
 include("shape.jl")
+include("units.jl")
 include("skills.jl")
 
 # MPI は弱い依存。読み込めれば領域分割と halo 交換(パッケージ拡張 LatticeBoltzmannMPIExt)を調べる。

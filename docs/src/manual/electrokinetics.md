@@ -331,6 +331,7 @@ advecting velocity.
 - H. Yoshida, T. Kinjo and H. Washizu, "Analysis of electro-osmotic flow in a microchannel with
   undulated surfaces", Comput. Fluids 124, 237 (2016), arXiv:1605.07022. The bibliographic data
   were checked against arXiv. The scheme for the Nernst–Planck equation was not checked.
-- X. Yang, B. Shi, Z. Chai et al., "A coupled lattice Boltzmann method to solve Nernst–Planck
-  model for simulating electro-osmotic flows", J. Sci. Comput. 61, 222–238 (2014). From a
-  search result, not checked.
+- X. Yang, B. Shi, Z. Chai and Z. Guo, "A coupled lattice Boltzmann method to solve
+  Nernst–Planck model for simulating electro-osmotic flows", J. Sci. Comput. 61, 222–238
+  (2014). The bibliographic data were checked against Crossref. The content was not checked
+  against the paper.

@@ -106,8 +106,10 @@ values (first order).
 
 With `shape` (and `grid`) in the first form, or with a `Simulation` built with `shape`, the
 distance ``\delta`` from each fluid node to the surface along the axes replaces ``1/2`` for
-`wall_value` (the symmetric discretization of Gibou, Fedkiw, Cheng and Kang, J. Comput. Phys.
-176, 2002; from memory, not checked against the paper). On a disk and a sphere the error of
+`wall_value` (the symmetric discretization of F. Gibou, R. P. Fedkiw, L.-T. Cheng and M. Kang,
+"A second-order-accurate symmetric discretization of the Poisson equation on irregular
+domains", J. Comput. Phys. 176, 205–227 (2002); the bibliographic data were checked against
+Crossref, the formula was not checked against the paper). On a disk and a sphere the error of
 ``\psi`` falls by 4 per refinement with the wall distances and by 2 with staircase walls
 (`scripts/37_poisson.jl` in the repository). `wall_flux` is applied on the faces of the
 staircase in both cases: every face counts with unit area, so the total charge of a curved

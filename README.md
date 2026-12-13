@@ -14,7 +14,7 @@ three dimensions, on the CPU and on GPUs.
 > [!NOTE]
 > Version 0.2 is a complete rewrite. The legacy implementation is kept at tag
 > [`v0.1.0`](https://github.com/hanafsky/LatticeBoltzmann.jl/tree/v0.1.0). The API may still change
-> between 0.x releases, and many docstrings are still in Japanese (they are being translated).
+> between 0.x releases.
 
 ## Features
 

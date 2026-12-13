@@ -11,7 +11,7 @@ kernels run in two and three dimensions, on the CPU and on GPUs.
 !!! warning "Work in progress"
     The package is being rewritten and this documentation is a skeleton. Many docstrings
     are still in Japanese; they are being translated to English. The implementation
-    before the rewrite is kept in the git history.
+    before the rewrite is kept at the git tag `v0.1.0`.
 
 ## Features
 

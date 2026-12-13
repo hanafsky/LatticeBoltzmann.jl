@@ -1,118 +1,289 @@
-# スカラー場(温度、濃度、phase field)の移流拡散。
+# Advection-diffusion of a scalar (temperature, concentration, phase field).
 #
-# 流体の分布とは別の分布 `g_q` を持ち、与えられた速度場 `u` で
+# The scalar has its own distributions `g_q`, separate from those of the flow, and solves
 #
-#     ∂φ/∂t + ∇·(φ u) = κ ∇²φ
+#     ∂φ/∂t + ∇·(φ u) = κ ∇²φ + S
 #
-# を解く。平衡分布は速度について線形:
+# in a given velocity field `u`. The equilibrium is linear in the velocity:
 #
 #     g_q^eq = w_q φ (1 + c_q·u / c_s²)
 #
-# 流体の `Simulation` とは独立した型で、流体のカーネルには手を入れていない。配列の形、
-# streaming(二格子pull)、固体節点でのhalfway bounce-backは流体と同じで、kernels.jl の
-# `pull`、`store!` をそのまま使う。
+# It is a type of its own, independent of `Simulation`; the kernels of the flow are untouched. The array
+# layout, the streaming (two-array pull) and the halfway bounce-back at solid nodes are those of the flow,
+# and `pull` and `store!` of kernels.jl are reused as they are.
 #
-# 分布は基準値を引いた形 `g_q - w_q φ₀` で持つ(流体の `h_q = f_q - w_q` と同じ考え方)。
-# 基準値 `φ₀`(`reference`)のまわりの小さな変動を、単精度でも桁落ちなく扱える。
+# The distributions are stored minus `w_q φ₀` (the same idea as `h_q = f_q - w_q` of the flow), so that
+# small variations around the reference `φ₀` (`reference`) do not lose digits in single precision.
+#
+# Boundary conditions (fixed value, given flux, inflow and outflow) are held per node in arrays the field
+# owns (`ScalarBoundaries`); they never touch the solid flags, which a field built from a `Simulation`
+# shares with it. The source term (`UniformSource`, `NodeSource`) enters the collision in the second-order
+# form derived below `scalar_source_term`. Without boundary conditions and source the field is advanced by
+# the same kernel as before they existed.
+
+# ---- boundary conditions (issue #102) ----
+
+# The boundary conditions are kept per node in two arrays the field owns: a kind (`UInt8`) that takes the
+# place of the solid flags in the kernel, and a value (precision `T`). Solid nodes carry the condition of
+# the wall between them and their fluid neighbours, open nodes (inflow, outflow) their own. Each link entering
+# a fluid node `I` along direction `q` takes the condition of its upstream solid node, or of `I` itself if
+# `I` is open and the link comes from outside, so walls of different kinds may meet at corners.
+#
+# The distributions of solid nodes are never used otherwise, so a solid node `J` keeps there what its walls
+# add to the links leaving it: `g[J, q] = 2 w_q (φ_w - φ₀)` or `2 w_q j / c_s²`, rewritten from its own
+# value at every step. A fluid node then reads, per link, the same two numbers as the halfway bounce-back
+# of a plain field (the kind and the distribution of the upstream node). A second read from the upstream
+# node per link stopped the vectorization of the node loop on the CPU backend (3-4 times slower;
+# scripts/35_scalar_bc_benchmark.jl).
+#
+# - `BC_NONE`: a plain fluid node
+# - `BC_WALL` (solid): halfway bounce-back plus `2 w_q j / c_s²`, which lets the flux `j` into the fluid
+#   (the value; zero for an impermeable wall)
+# - `BC_VALUE` (solid): anti-bounce-back, `g_q = -g*_q̄ + 2 w_q φ_w`, which fixes `φ = φ_w` on the wall
+#   halfway between the solid node and the fluid node. The value holds `φ_w - φ₀`
+# - `BC_INFLOW` (open): anti-bounce-back with the inflow value for the links from outside. The value holds
+#   `φ_in - φ₀`
+# - `BC_OUTFLOW` (open): the links from outside copy the node's own distribution of the same direction,
+#   `g_q = g*_q(I)` (zero gradient)
+# Open nodes keep their inward normal, an axis `a` and a sign, in the upper bits of the kind (bits 3-4: `a`,
+# bit 5: set for the negative direction). A link `q` comes from outside if `c_q[a]` has the sign of the
+# normal; testing that with selects over the compile-time velocities keeps the kernel free of branches and of
+# indexing by a value read from memory.
+const BC_NONE = 0x00
+const BC_WALL = 0x01
+const BC_VALUE = 0x02
+const BC_INFLOW = 0x03
+const BC_OUTFLOW = 0x04
+@inline bc_code(t::UInt8) = t & 0x07
+@inline bc_issolid(t::UInt8) = (t == BC_WALL) | (t == BC_VALUE)
+@inline bc_axis(t::UInt8) = Int((t >> 3) & 0x03)
+@inline bc_sign(t::UInt8) = ifelse(t & 0x20 != 0, -1, 1)
+# The kind of an open node with inward normal `n` (an axial lattice velocity)
+@inline function bc_open(code::UInt8, n::SVector{D,Int}) where {D}
+    a = findfirst(!iszero, n)
+    return code | UInt8(a << 3) | ifelse(n[a] < 0, 0x20, 0x00)
+end
+# The component of `c` along the normal of an open node of kind `t` (zero for other nodes, whose axis is 0)
+@inline function bc_inward(c::SVector{D,Int}, t::UInt8) where {D}
+    a = bc_axis(t)
+    return bc_sign(t) * sum(ntuple(d -> ifelse(d == a, c[d], 0), Val(D)))
+end
+# What a solid node of kind `t` and value `v` adds to each link leaving it (zero for other nodes)
+@inline function bc_wall_terms(t::UInt8, v::T, lat::AbstractLattice{D,Q}) where {T,D,Q}
+    w = weights(lat, T)
+    a = ifelse(t == BC_VALUE, 2 * v, ifelse(t == BC_WALL, 2 * inv_cs2(lat, T) * v, zero(T)))
+    return ntuple(q -> w[q] * a, Val(Q))
+end
+
+"""
+    ScalarBoundaries(kind, value)
+
+Boundary conditions of a [`ScalarField`](@ref) on the device: per node, the kind of condition
+(`BC_NONE` for fluid nodes, `BC_WALL`, `BC_VALUE` for solid nodes, `BC_INFLOW`, `BC_OUTFLOW` with the
+inward normal for open nodes) and its value, both of the shape of the lattice. Built from the `wall_value`, `wall_flux`,
+`inflow` and `outflow` keywords of `ScalarField`; not meant to be built by hand.
+"""
+struct ScalarBoundaries{AK<:AbstractArray{UInt8},AV<:AbstractArray}
+    kind::AK
+    value::AV
+end
+
+Adapt.adapt_structure(to, b::ScalarBoundaries) = ScalarBoundaries(Adapt.adapt(to, b.kind), Adapt.adapt(to, b.value))
+
+# The boundary conditions as given, per node, on the host (NaN: none). Kept to rebuild the boundary arrays when
+# one kind is changed with `set_wall_value!`, `set_wall_flux!` or `set_inflow!`.
+struct ScalarBoundarySpec{D}
+    wall_value::Array{Float64,D}   # solid nodes
+    wall_flux::Array{Float64,D}    # solid nodes
+    inflow::Array{Float64,D}       # open (non-solid) nodes
+    outflow::Array{Bool,D}         # open (non-solid) nodes
+    normal::Array{Int,D}           # inward normal (index of a lattice velocity) of the open nodes, 0 elsewhere
+end
+
+# ---- source term (issue #103) ----
+
+"""
+    UniformSource(S)
+
+A source term that is the same on every node.
+"""
+struct UniformSource{T<:AbstractFloat}
+    S::T
+end
+
+"""
+    NodeSource(S)
+
+A source term per node: `S` is an array of the shape of the lattice.
+"""
+struct NodeSource{T<:AbstractFloat,A<:AbstractArray{T}}
+    S::A
+end
+
+Adapt.adapt_structure(to, s::NodeSource) = NodeSource(Adapt.adapt(to, s.S))
+
+@inline source_at(s::UniformSource, I) = s.S
+@inline source_at(s::NodeSource, I) = @inbounds s.S[I]
 
 """
     ScalarField(lattice, dims; κ, kwargs...)
     ScalarField(sim::Simulation; κ, kwargs...)
 
-速度場に運ばれて拡散するスカラー場 `φ`(温度、濃度など)。移流拡散方程式
-`∂φ/∂t + ∇·(φ u) = κ ∇²φ` を、流体とは別の分布で解く。
+A scalar `φ` (temperature, concentration, ...) carried by a velocity field and diffusing. Solves the
+advection-diffusion equation `∂φ/∂t + ∇·(φ u) = κ ∇²φ + S` on distributions of its own, separate from
+those of the flow.
 
-1つ目の形は、寸法 `dims` の領域と速度場を自分で持つ。2つ目の形は流体の計算 `sim` に
-合わせて作る: 寸法、精度、バックエンドを `sim` に合わせ、固体節点は `sim` のものを共有し、
-速度は進めるたびに `sim` から受け取る(`step!(field, sim)`)。
+The first form owns a domain of size `dims` and its velocity field. The second form is built for the flow
+`sim`: size, precision and backend follow `sim`, the solid nodes are those of `sim` (shared), and the
+velocity is taken from `sim` at every step (`step!(field, sim)`).
 
-# キーワード引数
-- `κ`: 格子単位の拡散係数(必須)
-- `Λ = nothing`: 衝突の種類。`nothing` は単一緩和時間(BGK)。数を渡すと二緩和時間(TRT)で、
-  その数がmagic parameterになる。拡散係数は反対称成分の緩和時間 `τ = κ / c_s² + 1/2` で決まり、
-  TRTでは対称成分の緩和時間が `Λ = (τ_s - 1/2)(τ - 1/2)` から決まる。どちらも2次精度。
-  純拡散と壁のある流れ(Taylor分散)ではTRT(`Λ = 1/6` から `1/4`)の誤差が小さく、壁のない
-  一様流中の移流拡散ではBGKの誤差が小さかった(scripts/12_advection_diffusion.jl)
-- `initial = 0`: 初期値。数か、配列か、添字 `(i, j[, k])` を受ける関数
-- `reference = 0`: 基準値 `φ₀`。分布を `φ₀` からの偏差で持つ。`φ` が `φ₀` のまわりで
-  小さく変動する計算(単精度)で桁落ちを防ぐ。結果は丸め誤差を除いて `φ₀` によらない
-- `nonequilibrium = true`: 初期値の勾配(中心差分)から、拡散の流束にあたる分布の非平衡部分も
-  与えるか。`false` では平衡分布だけで始める
-- `lattice`(2つ目の形だけ): 既定は2次元で `D2Q5()`、3次元で `D3Q7()`
+# Keyword arguments
+- `κ`: diffusivity in lattice units (required)
+- `Λ = nothing`: collision. `nothing` is a single relaxation time (BGK). A number selects two relaxation
+  times (TRT) with that magic parameter. The diffusivity is set by the relaxation time of the
+  antisymmetric part, `τ = κ / c_s² + 1/2`; with TRT the symmetric one follows from
+  `Λ = (τ_s - 1/2)(τ - 1/2)`. Both are second order. For pure diffusion and flows with walls (Taylor
+  dispersion) TRT (`Λ = 1/6` to `1/4`) had smaller errors; for advection-diffusion in a uniform flow
+  without walls BGK did (scripts/12_advection_diffusion.jl)
+- `initial = 0`: initial value. A number, an array, or a function of the indices `(i, j[, k])`
+- `reference = 0`: reference value `φ₀`. The distributions are stored as deviations from `φ₀`, which keeps
+  digits when `φ` varies little around `φ₀` (single precision). The result does not depend on `φ₀` beyond
+  rounding
+- `nonequilibrium = true`: whether to start with the nonequilibrium part that carries the diffusive flux
+  of the initial gradient (central differences). `false` starts from the equilibrium
+- `wall_value`: fixed value (Dirichlet) on walls. A function of the indices, evaluated on solid nodes, that
+  returns the value of the wall or `nothing` (a zero-flux wall); or an array of the shape of the lattice
+  (`nothing` or `NaN` for none), or a number for every solid node. See "Boundary conditions" below
+- `wall_flux`: given flux (Neumann) through walls, given in the same ways as `wall_value`: the flux into
+  the fluid (per unit wall area and time step) or `nothing`
+- `inflow`: fixed value where the domain is cut open. Given in the same ways, evaluated on non-solid
+  nodes: the value carried in or `nothing`
+- `outflow`: zero gradient where the domain is cut open. A function of the indices of non-solid nodes that
+  returns `true` on outflow nodes (`false` or `nothing` elsewhere), or an array of `Bool`
+- `source`: source term `S` (amount per node and time step). A number (uniform), an array of the shape of
+  the lattice, or a function of the indices returning a number. Change it between steps with
+  [`set_source!`](@ref)
+- `lattice` (second form only): `D2Q5()` in two dimensions and `D3Q7()` in three by default
 
-1つ目の形だけ:
-- `T = Float32`: 計算の精度
-- `backend = CPU()`: KernelAbstractionsのバックエンド
-- `solid`: 固体節点。`Bool` の配列か、添字を受けて `Bool` を返す関数
-- `velocity`: 速度場。長さ `D` のタプル(一様)、添字を受けて長さ `D` のタプルを返す関数、
-  形 `(dims..., D)` の配列のいずれか。既定は静止
+First form only:
+- `T = Float32`: precision
+- `backend = CPU()`: KernelAbstractions backend
+- `solid`: solid nodes. A `Bool` array or a function of the indices returning a `Bool`
+- `velocity`: velocity field. A tuple of length `D` (uniform), a function of the indices returning a
+  tuple of length `D`, or an array of shape `(dims..., D)`. At rest by default
 
-領域の端は周期的につながる。固体節点との間はhalfway bounce-backで、壁(固体節点と
-流体節点の中間)を通る流束がゼロになる。したがって流体節点での `φ` の総和は保存する。
+# Boundary conditions
+The edges of the domain are periodic. Walls lie halfway between a solid node and a fluid node. By default
+a wall is impermeable (halfway bounce-back, zero flux), so the sum of `φ` over the fluid nodes is
+conserved.
 
-流体の計算と組むときの、流体側の境界の扱い:
-- 開境界(`velocity_bc`、`density_bc`)の節点は、ただの流体節点として扱う。スカラーの流入・流出の
-  境界条件はまだ無く、領域の端は周期的につながったままになる
-- 補間bounce-back(`shape`)の壁距離は使わない。スカラーの壁は節点の中間にあり、流体の壁の
-  位置と最大で半格子ずれる
-- 動く壁は、動かない壁と同じに扱う(壁の速度による補正は無い)。壁に沿って動く壁なら流束ゼロの
-  ままで正しい
+- `wall_value`: anti-bounce-back, `g_q = -g*_q̄ + 2 w_q φ_w`, fixes `φ = φ_w` on the wall, halfway between
+  the solid node and the fluid node (second order; the linear profile between two walls is reproduced to
+  rounding). Each link takes the value of its own solid node, so walls of different temperatures may meet
+  at corners.
+- `wall_flux`: bounce-back plus `2 w_q j / c_s²` on every link through the wall. On a flat wall along the
+  lattice axes the flux into the fluid is exactly `j` per unit area, for any lattice; at corners and on
+  staircase walls the links are counted as they come, without a geometric correction.
+- `inflow` and `outflow` cut the domain open, typically where the flow has its open boundaries
+  (`velocity_bc`, `density_bc`). Such nodes must lie on a plane with fluid on one side only: each needs
+  exactly one axial neighbour that is a plain fluid node (its direction is the inward normal), and the
+  node outside must not be a plain fluid node. On an inflow node the distributions entering from outside
+  are given by anti-bounce-back with the inflow value, which fixes `φ` on the plane half a spacing
+  outside the inflow nodes. On an outflow node they are copied from the same direction of the node itself
+  (zero gradient).
+  Give both ends of a cut, or the check above fails.
 
-格子は `D2Q5()`、`D3Q7()` のほか、流体用の `D2Q9()` なども使える。
+Give at least one of these keywords (a function returning `nothing` everywhere is enough) to change the
+boundary conditions later with [`set_wall_value!`](@ref), [`set_wall_flux!`](@ref) and
+[`set_inflow!`](@ref). [`boundary_flux`](@ref) returns the flux through the boundaries.
 
-平衡分布が速度について線形なので、流れの方向の拡散係数が `κ (1 - u²/c_s²)` になる
-(`u = 0.1` で約3%小さい)。速度は格子単位で小さく保つ。
+Without these keywords, open boundaries of the flow are plain fluid nodes for the scalar and the edges
+stay periodic, as in earlier versions. Interpolated walls of the flow (`shape`) are halfway walls for the
+scalar (the wall position may differ by up to half a spacing). Moving walls are treated as walls at rest;
+a wall moving along itself keeps the zero flux exact.
 
-# 例
+# Source term
+With `source = S` the collision adds `w_q S [(1 - ω_s/2) + (1 - ω_a/2) c_q·u / c_s²]` and uses
+`φ = Σ g + S/2` in the equilibrium, the analogue of Guo's forcing for the flow; second order (see
+`scalar_source_term`). [`scalar`](@ref) returns `φ = Σ g* - S/2` of the post-collision distributions, so
+it is the value at the current time also when `S` changes. A source that depends on `φ` (a reaction)
+can be refreshed every step from `scalar(field)` with [`set_source!`](@ref); reactions between several
+fields can also be split from the transport with [`set_scalar!`](@ref).
+
+Lattices: `D2Q5()`, `D3Q7()`, and the lattices of the flow such as `D2Q9()`.
+
+With the equilibrium linear in the velocity, the diffusivity along the flow is `κ (1 - u²/c_s²)`
+(about 3% smaller at `u = 0.1`). Keep the lattice velocity small.
+
+# Example
 ```julia
 sim = Simulation(D2Q9(), (64, 32); collision = TRT(ν = 0.1), force = (1e-5, 0),
                  solid = (i, j) -> j == 1 || j == 32)
 field = ScalarField(sim; κ = 0.05, initial = (i, j) -> i < 8 ? 1 : 0)
 for _ in 1:1000
-    step!(sim)           ## 流体を1ステップ
-    step!(field, sim)    ## その速度場でスカラーを1ステップ
+    step!(sim)           ## one step of the flow
+    step!(field, sim)    ## one step of the scalar in that velocity field
 end
 φ = scalar(field)
 ```
+
+Heated bottom wall, cooled top wall and a uniform heat source:
+```julia
+field = ScalarField(D2Q5(), (64, 34); κ = 0.1, T = Float64, solid = (i, j) -> j == 1 || j == 34,
+                    wall_value = (i, j) -> j == 1 ? 1.0 : 0.0, source = 1e-4)
+```
 """
 mutable struct ScalarField{D,Q,T<:AbstractFloat,L<:AbstractLattice{D,Q},B,
-                           AF<:AbstractArray{T},AG<:AbstractArray{UInt8,D},AR<:AbstractArray{T,D}}
+                           AF<:AbstractArray{T},AG<:AbstractArray{UInt8,D},AR<:AbstractArray{T,D},
+                           BC<:Union{Nothing,ScalarBoundaries},
+                           SR<:Union{Nothing,UniformSource{T},NodeSource{T}}}
     const lattice::L
-    ## 方向反転に対して対称な成分と反対称な成分の緩和率。拡散係数は `ωa` が決める。
-    ## BGKは `ωs == ωa`
+    ## Relaxation rates of the parts symmetric and antisymmetric under reversal of the direction.
+    ## `ωa` sets the diffusivity. BGK has `ωs == ωa`
     const ωs::T
     const ωa::T
     const reference::T
     const backend::B
-    ## 衝突後の分布から `w_q φ₀` を引いたもの。形は (格子寸法..., Q)
+    ## Post-collision distributions minus `w_q φ₀`, of shape (dims..., Q)
     g::AF
     gtmp::AF
     const flags::AG
     const φ::AR
-    ## 自分で持つ速度場。`Simulation` から作った場合は長さ0(速度は毎回 `sim` から受け取る)
+    ## The velocity field the field owns. Empty for a field built from a `Simulation` (the velocity is
+    ## taken from `sim` at every step)
     const u::AF
+    ## Per-link boundary conditions on the device (`nothing`: none) and as given, on the host
+    const boundary::BC
+    const boundary_spec::Union{Nothing,ScalarBoundarySpec{D}}
+    ## Source of the next step (`nothing`: none). `last_source` is the source of the last completed step
+    ## while `set_source!` has set one no step has used yet (`source_pending`); `macroscopic!` needs it to
+    ## subtract the half-step shift of that step. For a `NodeSource` the two buffers are swapped.
+    source::SR
+    last_source::SR
+    source_pending::Bool
     nsteps::Int
 end
 
-# 緩和率の組 (ωs, ωa) を計算の精度 `T` で返す。丸めた後も緩和率が (0, 2) に入っていることを確かめる
-# (単精度で `κ` が極端に小さいと ωa が 2 に丸まり、拡散係数がゼロになる)。
+# Relaxation rates (ωs, ωa) in the precision `T`. Checks that they are in (0, 2) after rounding (in single
+# precision a very small `κ` rounds ωa to 2, which makes the diffusivity zero).
 function _scalar_relaxation(::Type{T}, lattice::AbstractLattice, κ, Λ) where {T}
     κ isa Real && isfinite(κ) && κ > 0 ||
-        throw(ArgumentError("拡散係数 κ は正の有限の数にしてください: $κ"))
+        throw(ArgumentError("the diffusivity κ must be a positive finite number: $κ"))
     Λ === nothing || (Λ isa Real && isfinite(Λ) && Λ > 0) ||
-        throw(ArgumentError("magic parameter Λ は正の有限の数か nothing にしてください: $Λ"))
+        throw(ArgumentError("the magic parameter Λ must be a positive finite number or nothing: $Λ"))
     τa = float(κ) * inv_cs2(lattice, Float64) + 0.5
     ωa = T(1 / τa)
     ωs = Λ === nothing ? ωa : T(1 / (float(Λ) / (τa - 0.5) + 0.5))
     0 < ωa < 2 && 0 < ωs < 2 || throw(ArgumentError(
-        "κ = $κ" * (Λ === nothing ? "" : "、Λ = $Λ") * " の緩和率が精度 $T で表せません"))
+        "the relaxation rates of κ = $κ" * (Λ === nothing ? "" : ", Λ = $Λ") *
+        " cannot be represented in precision $T"))
     return ωs, ωa
 end
 
 _default_scalar_lattice(::Val{2}) = D2Q5()
 _default_scalar_lattice(::Val{3}) = D3Q7()
 
-# 速度の指定(タプル、関数、配列)から節点 `I` の速度を取り出す。
+# The velocity of node `I` from the given velocity (tuple, function or array).
 _scalar_velocity(::Nothing, I::CartesianIndex{D}) where {D} = ntuple(_ -> 0, Val(D))
 _scalar_velocity(v::Union{Tuple,SVector}, I::CartesianIndex) = v
 _scalar_velocity(v::AbstractArray, I::CartesianIndex{D}) where {D} = ntuple(d -> v[I, d], Val(D))
@@ -120,16 +291,18 @@ _scalar_velocity(v, I::CartesianIndex) = v(Tuple(I)...)
 
 function ScalarField(lattice::AbstractLattice{D,Q}, dims; κ, Λ = nothing,
                      T::Type{<:AbstractFloat} = Float32, backend = CPU(), solid = nothing,
-                     velocity = nothing, initial = 0, reference = 0, nonequilibrium::Bool = true) where {D,Q}
-    length(dims) == D || throw(ArgumentError("dims の長さは格子の次元 $D と一致させてください"))
+                     velocity = nothing, initial = 0, reference = 0, nonequilibrium::Bool = true,
+                     wall_value = nothing, wall_flux = nothing, inflow = nothing, outflow = nothing,
+                     source = nothing) where {D,Q}
+    length(dims) == D || throw(ArgumentError("dims must have length $D (the lattice dimension)"))
     sz = ntuple(d -> Int(dims[d]), Val(D))
     solid isa AbstractArray && size(solid) != sz &&
-        throw(ArgumentError("solid の大きさ $(size(solid)) が dims $sz と一致しません"))
+        throw(ArgumentError("the size of solid $(size(solid)) does not match dims $sz"))
     velocity isa AbstractArray && !(velocity isa SVector) && size(velocity) != (sz..., D) &&
-        throw(ArgumentError("velocity の大きさ $(size(velocity)) が $((sz..., D)) と一致しません"))
+        throw(ArgumentError("the size of velocity $(size(velocity)) does not match $((sz..., D))"))
     velocity isa Union{Tuple,SVector} && length(velocity) != D &&
-        throw(ArgumentError("velocity の長さは格子の次元 $D と一致させてください"))
-    all(>(0), sz) || throw(ArgumentError("dims は正の整数にしてください: $sz"))
+        throw(ArgumentError("velocity must have length $D (the lattice dimension)"))
+    all(>(0), sz) || throw(ArgumentError("dims must be positive integers: $sz"))
     ωs, ωa = _scalar_relaxation(T, lattice, κ, Λ)
 
     flags = fill(FLUID, sz)
@@ -139,45 +312,227 @@ function ScalarField(lattice::AbstractLattice{D,Q}, dims; κ, Λ = nothing,
             flags[I] = SOLID
         else
             v = SVector{D,T}(_scalar_velocity(velocity, I))
-            all(isfinite, v) || throw(ArgumentError("速度が有限ではありません: 節点 $(Tuple(I))"))
+            all(isfinite, v) || throw(ArgumentError("the velocity is not finite at node $(Tuple(I))"))
             u[I, :] .= v
         end
     end
-    g = _scalar_distribution(T, lattice, flags, u, initial, reference, ωa, nonequilibrium)
-    return _scalarfield(lattice, ωs, ωa, T(reference), backend, g, flags, u, nothing)
+    spec = _boundary_spec(lattice, flags, wall_value, wall_flux, inflow, outflow)
+    src = _host_source(T, source, flags)
+    g = _scalar_distribution(T, lattice, flags, u, initial, reference, ωa, nonequilibrium, src)
+    return _scalarfield(lattice, ωs, ωa, T(reference), backend, g, flags, u, nothing, spec, src)
 end
 
 function ScalarField(sim::Simulation{D,Q,T}; κ, Λ = nothing,
                      lattice::AbstractLattice = _default_scalar_lattice(Val(D)),
-                     initial = 0, reference = 0, nonequilibrium::Bool = true) where {D,Q,T}
-    spacedim(lattice) == D ||
-        throw(ArgumentError("lattice の次元 $(spacedim(lattice)) が Simulation の次元 $D と一致しません"))
+                     initial = 0, reference = 0, nonequilibrium::Bool = true,
+                     wall_value = nothing, wall_flux = nothing, inflow = nothing, outflow = nothing,
+                     source = nothing) where {D,Q,T}
+    spacedim(lattice) == D || throw(ArgumentError(
+        "the dimension $(spacedim(lattice)) of lattice does not match the dimension $D of the Simulation"))
     ωs, ωa = _scalar_relaxation(T, lattice, κ, Λ)
     flags = Array(sim.flags)
-    g = _scalar_distribution(T, lattice, flags, velocity(sim), initial, reference, ωa, nonequilibrium)
+    spec = _boundary_spec(lattice, flags, wall_value, wall_flux, inflow, outflow)
+    src = _host_source(T, source, flags)
+    g = _scalar_distribution(T, lattice, flags, velocity(sim), initial, reference, ωa, nonequilibrium, src)
     uempty = Array{T}(undef, ntuple(_ -> 0, Val(D + 1)))
-    return _scalarfield(lattice, ωs, ωa, T(reference), sim.backend, g, flags, uempty, sim.flags)
+    return _scalarfield(lattice, ωs, ωa, T(reference), sim.backend, g, flags, uempty, sim.flags, spec, src)
 end
 
-# 初期の分布(時刻0の衝突後の分布)。
+# ---- building the boundary conditions on the host ----
+
+# A value given for a node: `nothing` or a finite real number (NaN stands for none in the spec arrays)
+function _boundary_number(name, v, I)
+    v === nothing && return NaN
+    v isa Real && isfinite(v) || throw(ArgumentError(
+        "$name must return a finite number or nothing: got $v at node $(Tuple(I))"))
+    return Float64(v)
+end
+
+# The value of a boundary keyword at node `I`: a function of the indices, an array of the shape of the
+# lattice (where `nothing` and `NaN` stand for none) or a number (the same everywhere)
+_boundary_at(name, x::Number, I) = _boundary_number(name, x, I)
+function _boundary_at(name, x::AbstractArray, I)
+    v = x[I]
+    return v isa AbstractFloat && isnan(v) ? NaN : _boundary_number(name, v, I)
+end
+_boundary_at(name, x, I) = _boundary_number(name, x(Tuple(I)...), I)
+
+function _outflow_at(x, I)
+    o = x isa AbstractArray ? x[I] : x(Tuple(I)...)
+    o === nothing && return false
+    o isa Bool || throw(ArgumentError("outflow must give true, false or nothing: got $o at node $(Tuple(I))"))
+    return o
+end
+
+function _check_boundary_size(name, x, sz)
+    x isa AbstractArray && size(x) != sz && throw(ArgumentError(
+        "the array $name must have the size $sz of the lattice, got $(size(x))"))
+    return nothing
+end
+
+# A keyword that gives no node of its kind a condition, but would give some to nodes of the other kind (for
+# example `wall_value` with the solid nodes forgotten), is most likely a mistake
+function _warn_misplaced(name, x, flags, want_solid::Bool, used::Bool)
+    (x === nothing || used) && return nothing
+    other = filter(I -> (flags[I] == SOLID) != want_solid, CartesianIndices(flags))
+    hit = any(other) do I
+        v = try
+            name == "outflow" ? _outflow_at(x, I) : !isnan(_boundary_at(name, x, I))
+        catch
+            false
+        end
+        v === true
+    end
+    hit && @warn "$name gives no $(want_solid ? "solid" : "non-solid") node a condition but would give some to " *
+                 "$(want_solid ? "fluid" : "solid") nodes, where it does not apply (are the solid nodes as intended?)"
+    return nothing
+end
+
+# Evaluate the boundary keywords on the nodes they apply to and find the inward normals of the open nodes.
+# `nothing` when no keyword is given (the field then has no boundary conditions at all).
+function _boundary_spec(lattice::AbstractLattice{D,Q}, flags::Array{UInt8,D}, wall_value, wall_flux,
+                        inflow, outflow) where {D,Q}
+    all(isnothing, (wall_value, wall_flux, inflow, outflow)) && return nothing
+    sz = size(flags)
+    for (name, x) in (("wall_value", wall_value), ("wall_flux", wall_flux), ("inflow", inflow), ("outflow", outflow))
+        _check_boundary_size(name, x, sz)
+    end
+    wv, wf, fin = fill(NaN, sz), fill(NaN, sz), fill(NaN, sz)
+    fout = fill(false, sz)
+    for I in CartesianIndices(flags)
+        if flags[I] == SOLID
+            wall_value === nothing || (wv[I] = _boundary_at("wall_value", wall_value, I))
+            wall_flux === nothing || (wf[I] = _boundary_at("wall_flux", wall_flux, I))
+            isnan(wv[I]) || isnan(wf[I]) || throw(ArgumentError(
+                "both wall_value and wall_flux are given for the solid node $(Tuple(I))"))
+        else
+            inflow === nothing || (fin[I] = _boundary_at("inflow", inflow, I))
+            outflow === nothing || (fout[I] = _outflow_at(outflow, I))
+            isnan(fin[I]) || !fout[I] || throw(ArgumentError(
+                "both inflow and outflow are given for the node $(Tuple(I))"))
+        end
+    end
+    _warn_misplaced("wall_value", wall_value, flags, true, any(!isnan, wv))
+    _warn_misplaced("wall_flux", wall_flux, flags, true, any(!isnan, wf))
+    _warn_misplaced("inflow", inflow, flags, false, any(!isnan, fin))
+    _warn_misplaced("outflow", outflow, flags, false, any(fout))
+    return ScalarBoundarySpec{D}(wv, wf, fin, fout, _open_normals(lattice, flags, fin, fout))
+end
+
+# Inward normals of the inflow and outflow nodes, with the same rules as the open boundaries of the flow
+# (`_set_normals!`, `_check_open_neighbors`): exactly one axial neighbour is a plain fluid node, and no plain
+# fluid node lies outside along any link from outside (it would read the boundary node across the periodic
+# edge).
+function _open_normals(lattice::AbstractLattice{D,Q}, flags::Array{UInt8,D}, fin, fout) where {D,Q}
+    c = velocities(lattice)
+    sz = size(flags)
+    isopen(I) = !isnan(fin[I]) || fout[I]
+    plain(I) = flags[I] != SOLID && !isopen(I)
+    normal = zeros(Int, sz)
+    for I in CartesianIndices(flags)
+        isopen(I) || continue
+        ## the neighbour I + c[q] is upstream(I, -c[q]); the edges wrap around
+        inward = [q for q in 2:Q if sum(abs, c[q]) == 1 && plain(upstream(I, -c[q], sz))]
+        length(inward) == 1 || throw(ArgumentError(
+            "cannot find the inward normal of the inflow/outflow node $(Tuple(I)): it has " *
+            "$(length(inward)) axial neighbours that are plain fluid nodes (exactly one is needed)"))
+        n = inward[1]
+        for q in 2:Q
+            sum(c[q] .* c[n]) > 0 || continue   # a link from outside
+            outside = upstream(I, c[q], sz)
+            plain(outside) && throw(ArgumentError(
+                "the node $(Tuple(outside)) outside the inflow/outflow node $(Tuple(I)) is a plain fluid node; " *
+                "cut the domain on both ends (give inflow or outflow there too) or put a wall there"))
+        end
+        normal[I] = n
+    end
+    return normal
+end
+
+# The node arrays (kind, value) from the spec, in the precision `T`. Values are deviations from `φ₀` taken
+# in Float64 before rounding (fluxes are not).
+function _boundary_nodes(::Type{T}, lattice::AbstractLattice{D}, flags::Array{UInt8,D},
+                         spec::ScalarBoundarySpec{D}, reference) where {T,D}
+    c = velocities(lattice)
+    sz = size(flags)
+    φ₀ = Float64(reference)
+    kind = fill(BC_NONE, sz)
+    value = zeros(T, sz)
+    for I in CartesianIndices(flags)
+        if flags[I] == SOLID
+            kind[I] = isnan(spec.wall_value[I]) ? BC_WALL : BC_VALUE
+            value[I] = isnan(spec.wall_value[I]) ? (isnan(spec.wall_flux[I]) ? zero(T) : T(spec.wall_flux[I])) :
+                       T(spec.wall_value[I] - φ₀)
+        elseif !isnan(spec.inflow[I])
+            kind[I], value[I] = bc_open(BC_INFLOW, c[spec.normal[I]]), T(spec.inflow[I] - φ₀)
+        elseif spec.outflow[I]
+            kind[I] = bc_open(BC_OUTFLOW, c[spec.normal[I]])
+        end
+    end
+    all(isfinite, value) || throw(ArgumentError("the boundary values are not finite in precision $T"))
+    return kind, value
+end
+
+# ---- building the source on the host ----
+
+# `nothing`, a `UniformSource` or a `NodeSource` holding an `Array{T}` (values on solid nodes are zero)
+_host_source(::Type{T}, ::Nothing, flags::Array{UInt8,D}) where {T,D} = nothing
+function _host_source(::Type{T}, source, flags::Array{UInt8,D}) where {T,D}
+    if source isa Number
+        source isa Real && isfinite(T(source)) || throw(ArgumentError(
+            "a uniform source must be a real number, finite in precision $T: got $source"))
+        return UniformSource{T}(T(source))
+    end
+    S = zeros(T, size(flags))
+    if source isa AbstractArray
+        size(source) == size(flags) || throw(ArgumentError(
+            "the source array must have the size $(size(flags)) of the lattice, got $(size(source))"))
+        src = Array(source)
+        for I in CartesianIndices(flags)
+            flags[I] == SOLID || (S[I] = T(src[I]))
+        end
+    else
+        for I in CartesianIndices(flags)
+            flags[I] == SOLID && continue
+            v = source(Tuple(I)...)
+            v isa Real || throw(ArgumentError(
+                "the source function must return a real number: got $v at node $(Tuple(I))"))
+            S[I] = T(v)
+        end
+    end
+    all(isfinite, S) || throw(ArgumentError("the source must be finite in precision $T"))
+    return NodeSource(S)
+end
+
+_host_source_at(::Nothing, I) = 0.0
+_host_source_at(s::UniformSource, I) = Float64(s.S)
+_host_source_at(s::NodeSource, I) = Float64(s.S[I])
+
+# Initial distributions (post-collision distributions of time 0).
 #
-# 平衡分布は衝突で変わらない。`nonequilibrium` なら、Chapman-Enskog展開の1次の非平衡部分
-# `g¹_q = -τ w_q c_q·∇φ`(拡散の流束を担う)を衝突させたもの `(1 - ω) g¹_q = -(τ - 1) w_q c_q·∇φ`
-# を足す。平衡分布だけで始めると、拡散の流束が立ち上がるまでの数ステップ分、広がりが
-# `2τ(1 - τ) c_s²` だけずれる。勾配は中心差分で、領域の端は周期で折り返す。差分が固体節点に
-# かかる方向はゼロとする。偏差 `φ - φ₀` は浮動小数で引いてから計算の精度に丸める。
+# The equilibrium does not change in a collision. With `nonequilibrium`, the first-order nonequilibrium
+# part of the Chapman-Enskog expansion `g¹_q = -τ w_q c_q·∇φ` (it carries the diffusive flux) after a
+# collision, `(1 - ω) g¹_q = -(τ - 1) w_q c_q·∇φ`, is added. Starting from the equilibrium alone shifts the
+# spreading by `2τ(1 - τ) c_s²` during the few steps the diffusive flux takes to build up. The gradient is a
+# central difference, wrapping around the edges; directions whose difference touches a solid node use zero.
+# The deviation `φ - φ₀` is taken in floating point before rounding to the precision of the computation.
+#
+# With a source `S`, `w_q S/2` is added, so that the post-collision sum is `φ + S/2` as after a step and
+# `scalar(field)` returns `initial` right after construction.
 function _scalar_distribution(::Type{T}, lattice::AbstractLattice{D,Q}, flags::Array{UInt8,D},
-                              u::Array{T}, initial, reference, ωa, nonequilibrium::Bool) where {T,D,Q}
+                              u::Array{T}, initial, reference, ωa, nonequilibrium::Bool,
+                              src = nothing) where {T,D,Q}
     reference isa Real && isfinite(T(reference)) ||
-        throw(ArgumentError("reference は精度 $T で有限の数にしてください: $reference"))
+        throw(ArgumentError("reference must be a number, finite in precision $T: $reference"))
     initial isa AbstractArray && size(initial) != size(flags) &&
-        throw(ArgumentError("initial の大きさ $(size(initial)) が $(size(flags)) と一致しません"))
+        throw(ArgumentError("the size of initial $(size(initial)) does not match $(size(flags))"))
     sz = size(flags)
     c, w = velocities(lattice), weights(lattice, Float64)
-    ## 固体節点の値は使わない。浮動小数に直してから引く(符号なし整数の引き算があふれないように)
+    ## Values on solid nodes are not used. Convert to floating point before subtracting (so that the
+    ## subtraction of unsigned integers cannot overflow)
     φ = [flags[I] == SOLID ? 0.0 : Float64(float(_at(initial, I)) - float(reference))
          for I in CartesianIndices(flags)]
-    all(x -> isfinite(T(x)), φ) || throw(ArgumentError("初期値が精度 $T で有限ではありません"))
+    all(x -> isfinite(T(x)), φ) || throw(ArgumentError("the initial value is not finite in precision $T"))
     g = zeros(T, sz..., Q)
     for I in CartesianIndices(flags)
         flags[I] == SOLID && continue
@@ -188,50 +543,67 @@ function _scalar_distribution(::Type{T}, lattice::AbstractLattice{D,Q}, flags::A
             Ip, Im = upstream(I, -e, sz), upstream(I, e, sz)
             nonequilibrium && flags[Ip] != SOLID && flags[Im] != SOLID ? (φ[Ip] - φ[Im]) / 2 : 0.0
         end)
+        S = _host_source_at(src, I)
         for q in 1:Q
             g[I, q] = geq[q] - T((1 / ωa - 1) * w[q] * sdot(c[q], ∇φ))
+            src === nothing || (g[I, q] += T(w[q] * S / 2))
         end
     end
     return g
 end
 
-# 関数バリア: ここから先は型が確定している。`shared_flags` があれば、固体のフラグは
-# 流体の計算のものをそのまま使う(バックエンド上の同じ配列)。
+# Function barrier: types are concrete from here on. With `shared_flags`, the solid flags are those of the
+# flow (the same array on the backend).
 function _scalarfield(lattice::L, ωs::T, ωa::T, reference::T, backend::B, gh::Array{T},
-                      flagsh::Array{UInt8,D}, uh::Array{T},
-                      shared_flags) where {D,Q,T,L<:AbstractLattice{D,Q},B}
-    g = KA.allocate(backend, T, size(gh))
-    gtmp = KA.allocate(backend, T, size(gh))
-    copyto!(g, gh)
-    copyto!(gtmp, gh)
-    flags = if shared_flags === nothing
-        fl = KA.allocate(backend, UInt8, size(flagsh))
-        copyto!(fl, flagsh)
-        fl
-    else
-        shared_flags
-    end
+                      flagsh::Array{UInt8,D}, uh::Array{T}, shared_flags,
+                      spec::Union{Nothing,ScalarBoundarySpec{D}} = nothing,
+                      srch = nothing) where {D,Q,T,L<:AbstractLattice{D,Q},B}
+    g = _to_device(backend, gh)
+    gtmp = _to_device(backend, gh)
+    flags = shared_flags === nothing ? _to_device(backend, flagsh) : shared_flags
     φ = KA.allocate(backend, T, size(flagsh))
     fill!(φ, reference)
     u = KA.allocate(backend, T, size(uh))
     isempty(uh) || copyto!(u, uh)
-    return ScalarField{D,Q,T,L,B,typeof(g),typeof(flags),typeof(φ)}(
-        lattice, ωs, ωa, reference, backend, g, gtmp, flags, φ, u, 0)
+    boundary = if spec === nothing
+        nothing
+    else
+        kind, value = _boundary_nodes(T, lattice, flagsh, spec, reference)
+        bc = ScalarBoundaries(_to_device(backend, kind), _to_device(backend, value))
+        _write_wall_terms!(g, bc, lattice, backend)
+        _write_wall_terms!(gtmp, bc, lattice, backend)
+        bc
+    end
+    source, last_source = _source_to_device(backend, srch), _source_to_device(backend, srch)
+    return ScalarField{D,Q,T,L,B,typeof(g),typeof(flags),typeof(φ),typeof(boundary),typeof(source)}(
+        lattice, ωs, ωa, reference, backend, g, gtmp, flags, φ, u, boundary, spec, source, last_source,
+        false, 0)
 end
+
+function _to_device(backend, A::Array)
+    B = KA.allocate(backend, eltype(A), size(A))
+    copyto!(B, A)
+    return B
+end
+
+_source_to_device(backend, ::Nothing) = nothing
+_source_to_device(backend, s::UniformSource) = s
+_source_to_device(backend, s::NodeSource) = NodeSource(_to_device(backend, s.S))
 
 Base.size(field::ScalarField) = size(field.flags)
 Base.eltype(::ScalarField{D,Q,T}) where {D,Q,T} = T
 
 function Base.show(io::IO, field::ScalarField{D,Q,T}) where {D,Q,T}
     print(io, "ScalarField(", nameof(typeof(field.lattice)), ", ", join(size(field), "×"), ", ", T,
-          ", κ = ", diffusivity(field), ", ", field.ωs == field.ωa ? "BGK" : "TRT", ", ",
-          nameof(typeof(field.backend)), ", ", field.nsteps, " steps)")
+          ", κ = ", diffusivity(field), ", ", field.ωs == field.ωa ? "BGK" : "TRT",
+          field.boundary === nothing ? "" : " + boundaries", field.source === nothing ? "" : " + source",
+          ", ", nameof(typeof(field.backend)), ", ", field.nsteps, " steps)")
 end
 
 """
     diffusivity(field)
 
-格子単位の拡散係数 `κ = c_s² (τ - 1/2)`。
+The diffusivity in lattice units, `κ = c_s² (τ - 1/2)`.
 """
 diffusivity(field::ScalarField{D,Q,T}) where {D,Q,T} =
     (1 / field.ωa - T(1) / 2) / inv_cs2(field.lattice, T)
@@ -239,23 +611,24 @@ diffusivity(field::ScalarField{D,Q,T}) where {D,Q,T} =
 """
     issolid(field::ScalarField)
 
-固体節点を示す `Bool` 配列をホストの `Array` で返す。
+The solid nodes as a `Bool` array on the host.
 """
 issolid(field::ScalarField) = Array(field.flags) .== SOLID
 
-# D2Q5 と D3Q7 は流体には使えない(せん断応力を表せず、D3Q7 は音速も違う)。黙って誤った
-# 計算が進まないよう、流体の計算の組み立てを断る。
+# D2Q5 and D3Q7 cannot be used for the flow (they cannot represent the shear stress, and D3Q7 has another
+# speed of sound). Refuse to build a flow with them rather than silently compute something wrong.
 Simulation(lattice::Union{D2Q5,D3Q7}, dims; kwargs...) = build_simulation(lattice, dims, nothing; kwargs...)
 build_simulation(lattice::Union{D2Q5,D3Q7}, dims, owned; kwargs...) = throw(ArgumentError(
-    "$(nameof(typeof(lattice))) はスカラーの移流拡散(ScalarField)用の格子で、流体の計算には使えません"))
+    "$(nameof(typeof(lattice))) is a lattice for the advection-diffusion of a scalar (ScalarField) " *
+    "and cannot be used for the flow"))
 
-# ---- 節点ごとの演算 ----
+# ---- operations on a node ----
 
 """
     scalar_equilibrium(δφ, φ, u, lattice)
 
-スカラーの平衡分布 `w_q φ (1 + c_q·u / c_s²)` から `w_q φ₀` を引いたもの。
-`δφ = φ - φ₀` と `φ` の両方を渡す(引き算をここでやり直さない)。
+The equilibrium of the scalar, `w_q φ (1 + c_q·u / c_s²)`, minus `w_q φ₀`. Takes both `δφ = φ - φ₀` and
+`φ` (the subtraction is not redone here).
 """
 @inline function scalar_equilibrium(δφ::T, φ::T, u::SVector{D,T},
                                     lat::AbstractLattice{D,Q}) where {D,Q,T}
@@ -268,9 +641,10 @@ end
 """
     scalar_collide(gl, δφ, φ, u, lattice, ωs, ωa)
 
-スカラーの分布の衝突。分布を方向反転に対して対称な成分と反対称な成分に分け、それぞれ
-`ωs`、`ωa` で平衡へ緩和する(TRT。`ωs == ωa` でBGK)。平衡分布の対称成分は `w_q φ`、
-反対称成分は `w_q φ c_q·u / c_s²`。`φ` は変えない。
+Collision of the scalar distributions. The distributions are split into the parts symmetric and
+antisymmetric under reversal of the direction, relaxed to the equilibrium with `ωs` and `ωa` (TRT;
+`ωs == ωa` is BGK). The symmetric part of the equilibrium is `w_q φ`, the antisymmetric part
+`w_q φ c_q·u / c_s²`. Leaves `φ` unchanged.
 """
 @inline function scalar_collide(gl::NTuple{Q,T}, δφ::T, φ::T, u::SVector{D,T},
                                 lat::AbstractLattice{D,Q}, ωs::T, ωa::T) where {D,Q,T}
@@ -286,23 +660,129 @@ end
     end
 end
 
-# 節点 `I` の1ステップ(pullと衝突)。流体の `StaticWalls` と同じく全節点で無条件に計算し、
-# 固体節点にはゼロを書く(固体節点の分布はどこからも読まれない)。固体でない節点は、流体の
-# 開境界の節点も含めて、すべて同じ扱い。
+"""
+    scalar_source_term(S, u, lattice, ωs, ωa)
+
+The source term added to the post-collision distributions, `w_q S [(1 - ωs/2) + (1 - ωa/2) c_q·u / c_s²]`,
+for a source `S` (amount per node and time step). It goes with `φ = Σ g + S/2` in the equilibrium of the
+collision and `φ = Σ g* - S/2` for the post-collision distributions, like Guo's forcing of the flow.
+
+Derivation (Chapman-Enskog expansion, done here; the literature form is not checked against a paper):
+with `R_q` added after the collision and `φ = Σ g + S/2`, the zeroth moment at first order gives
+`∂_t φ + ∇·(φ u) = S` when `Σ R_q = (1 - ωs/2) S`, and the `∂_t S` terms cancel at second order. At second
+order the flux picks up `(1/ωa - 1/2) ∂_t(φ u) - Σ c_q R_q / ωa`; the first moment
+`Σ c_q R_q = (1 - ωa/2) u S` cancels the part `(κ/c_s²) u S` of `∂_t(φ u)` that the source brings in.
+What remains is the error of the linear equilibrium that exists without a source (the diffusivity along
+the flow is `κ (1 - u²/c_s²)`). `w_q S` is symmetric and relaxes with `ωs`; `w_q S c_q·u / c_s²` is
+antisymmetric and relaxes with `ωa`.
+"""
+@inline function scalar_source_term(S::T, u::SVector{D,T}, lat::AbstractLattice{D,Q},
+                                    ωs::T, ωa::T) where {D,Q,T}
+    c = velocities(lat)
+    w = weights(lat, T)
+    k = inv_cs2(lat, T)
+    as, aa = 1 - ωs / 2, (1 - ωa / 2) * k
+    return ntuple(q -> w[q] * S * (as + aa * sdot(c[q], u)), Val(Q))
+end
+
+"""
+    scalar_pull(g, flags, boundary, lattice, I)
+
+The distributions entering node `I`. Without boundary conditions (`nothing`) this is [`pull`](@ref)
+(halfway bounce-back at solid nodes). With [`ScalarBoundaries`](@ref) a link from outside an open node
+follows the condition of that node, and a link from a solid node the condition of the solid node. All
+reads are unconditional and the choice is made with `ifelse` (no branch).
+"""
+@inline scalar_pull(g, flags, ::Nothing, lat, I) = pull(g, flags, lat, I)
+
+@inline function scalar_pull(g::AbstractArray{T}, flags, bc::ScalarBoundaries, lat::AbstractLattice{D,Q},
+                             I::CartesianIndex{D}) where {T,D,Q}
+    c = velocities(lat)
+    w = weights(lat, T)
+    sz = size(flags)
+    tI = @inbounds bc.kind[I]
+    vI = @inbounds bc.value[I]
+    return ntuple(Val(Q)) do q
+        @inline
+        J = upstream(I, c[q], sz)
+        @inbounds begin
+            tJ = bc.kind[J]
+            gJ = g[J, q]   # for a solid node: what its wall adds to this link (`bc_wall_terms`)
+            back = g[I, opposite(q)]
+            wall = ifelse(tJ == BC_VALUE, gJ - back, ifelse(tJ == BC_WALL, back + gJ, gJ))
+            open = ifelse(bc_code(tI) == BC_INFLOW, 2 * w[q] * vI - back, g[I, q])
+            ifelse(bc_inward(c[q], tI) > 0, open, wall)
+        end
+    end
+end
+
+# One step of node `I` (pull and collision). As `StaticWalls` of the flow, computed on every node without
+# a condition; solid nodes get zeros (their distributions are never read). Non-solid nodes, including the
+# open-boundary nodes of the flow, are all treated alike.
 @inline function scalar_stream_collide!(gnew, g, flags, u::AbstractArray{T}, lat::AbstractLattice{D,Q},
                                         ωs::T, ωa::T, φ₀::T, I::CartesianIndex{D}) where {D,Q,T}
-    gl = pull(g, flags, lat, I)
-    δφ = tuplesum(gl)
-    go = scalar_collide(gl, δφ, φ₀ + δφ, node_velocity(u, I, T), lat, ωs, ωa)
-    fluid = @inbounds(flags[I]) != SOLID
-    store!(gnew, I, ntuple(q -> ifelse(fluid, go[q], zero(T)), Val(Q)))
+    scalar_stream_collide!(gnew, g, flags, u, lat, ωs, ωa, φ₀, nothing, nothing, I)
+end
+
+@inline function scalar_stream_collide!(gnew, g, flags, u::AbstractArray{T}, lat::AbstractLattice{D,Q},
+                                        ωs::T, ωa::T, φ₀::T, bc, src, I::CartesianIndex{D}) where {D,Q,T}
+    gl = scalar_pull(g, flags, bc, lat, I)
+    go = _scalar_collide_source(gl, tuplesum(gl), node_velocity(u, I, T), lat, ωs, ωa, φ₀, src, I)
+    store!(gnew, I, _scalar_store(go, flags, bc, lat, I))
     return nothing
 end
 
-# `φ` を書き出す。衝突は `φ` を変えないので、衝突後の分布の和がその時刻の `φ - φ₀` になる。
-# 固体節点の分布はゼロなので、固体節点には `φ₀` が入る。
+# What node `I` stores: the post-collision distributions on fluid nodes; zeros on solid nodes without
+# boundary conditions, and the wall terms on solid nodes with them
+@inline function _scalar_store(go::Tuple, flags, ::Nothing, ::AbstractLattice{D,Q}, I) where {D,Q}
+    fluid = @inbounds(flags[I]) != SOLID
+    return ntuple(q -> ifelse(fluid, go[q], zero(go[q])), Val(Q))
+end
+
+@inline function _scalar_store(go::Tuple, flags, bc::ScalarBoundaries, lat::AbstractLattice{D,Q}, I) where {D,Q}
+    t = @inbounds bc.kind[I]
+    wt = bc_wall_terms(t, @inbounds(bc.value[I]), lat)
+    solid = bc_issolid(t)
+    return ntuple(q -> ifelse(solid, wt[q], go[q]), Val(Q))
+end
+
+# Write the wall terms of the solid nodes into `g` (at construction and when the values change)
+_write_wall_terms!(g, ::Nothing, lat, backend) = g
+function _write_wall_terms!(g, bc::ScalarBoundaries, lat, backend)
+    scalar_wall_terms_kernel!(backend)(g, bc.kind, bc.value, lat; ndrange = size(bc.kind))
+    KA.synchronize(backend)
+    return g
+end
+
+@kernel inbounds = true function scalar_wall_terms_kernel!(g, @Const(kind), @Const(value), lat)
+    I = @index(Global, Cartesian)
+    t = kind[I]
+    bc_issolid(t) && store!(g, I, bc_wall_terms(t, value[I], lat))
+end
+
+@inline _scalar_collide_source(gl::NTuple{Q,T}, Σ::T, v, lat, ωs, ωa, φ₀, ::Nothing, I) where {Q,T} =
+    scalar_collide(gl, Σ, φ₀ + Σ, v, lat, ωs, ωa)
+
+@inline function _scalar_collide_source(gl::NTuple{Q,T}, Σ::T, v, lat, ωs, ωa, φ₀, src, I) where {Q,T}
+    S = source_at(src, I)
+    δφ = Σ + S / 2
+    go = scalar_collide(gl, δφ, φ₀ + δφ, v, lat, ωs, ωa)
+    R = scalar_source_term(S, v, lat, ωs, ωa)
+    return ntuple(q -> go[q] + R[q], Val(Q))
+end
+
+# Write `φ`. The collision leaves `φ` unchanged, so the post-collision sum is `φ - φ₀` of that time.
+# Solid nodes have zero distributions and get `φ₀`.
 @inline function scalar_macroscopic!(φ, g, φ₀, ::AbstractLattice{D,Q}, I::CartesianIndex{D}) where {D,Q}
     @inbounds φ[I] = φ₀ + tuplesum(ntuple(q -> @inbounds(g[I, q]), Val(Q)))
+    return nothing
+end
+
+# With a source the post-collision sum is `φ - φ₀ + S/2` (`S` of the step that produced it)
+@inline function scalar_macroscopic!(φ, g, flags, φ₀::T, src, ::AbstractLattice{D,Q},
+                                     I::CartesianIndex{D}) where {D,Q,T}
+    δφ = tuplesum(ntuple(q -> @inbounds(g[I, q]), Val(Q))) - source_at(src, I) / 2
+    @inbounds φ[I] = ifelse(flags[I] != SOLID, φ₀ + δφ, φ₀)
     return nothing
 end
 
@@ -312,24 +792,41 @@ end
     scalar_stream_collide!(gnew, g, flags, u, lat, ωs, ωa, φ₀, I)
 end
 
+# `@Const` on the boundary arrays and the source matters: without it the reads through the structs may alias
+# the writes to `gnew` for the compiler, and the node loop of the CPU backend was not vectorized (3-4 times
+# slower; scripts/35_scalar_bc_benchmark.jl). KernelAbstractions constifies the arrays inside the structs
+# through their `Adapt.adapt_structure`.
+@kernel inbounds = true function scalar_stream_collide_bc_kernel!(gnew, @Const(g), @Const(flags),
+                                                                  @Const(u), lat, ωs, ωa, φ₀, @Const(bc),
+                                                                  @Const(src))
+    I = @index(Global, Cartesian)
+    scalar_stream_collide!(gnew, g, flags, u, lat, ωs, ωa, φ₀, bc, src, I)
+end
+
 @kernel inbounds = true function scalar_macroscopic_kernel!(φ, @Const(g), φ₀, lat)
     I = @index(Global, Cartesian)
     scalar_macroscopic!(φ, g, φ₀, lat, I)
 end
 
-# ---- 時間発展 ----
+@kernel inbounds = true function scalar_macroscopic_source_kernel!(φ, @Const(g), @Const(flags), φ₀, @Const(src),
+                                                                   lat)
+    I = @index(Global, Cartesian)
+    scalar_macroscopic!(φ, g, flags, φ₀, src, lat, I)
+end
+
+# ---- time stepping ----
 
 _check_scalar_steps(n::Integer) =
-    n >= 0 || throw(ArgumentError("ステップ数は0以上にしてください: $n"))
+    n >= 0 || throw(ArgumentError("the number of steps must be nonnegative: $n"))
 
 """
     step!(field::ScalarField, n = 1)
 
-自分の持つ速度場(構築時の `velocity`)で `n` ステップ進める。
+`n` steps in the velocity field the field owns (`velocity` of the constructor).
 """
 function step!(field::ScalarField, n::Integer = 1)
     isempty(field.u) && throw(ArgumentError(
-        "Simulation から作った ScalarField は速度場を持ちません。step!(field, sim) で進めてください"))
+        "a ScalarField built from a Simulation has no velocity field of its own; advance it with step!(field, sim)"))
     _check_scalar_steps(n)
     _scalar_step!(field, field.u, Int(n))
     return field
@@ -338,15 +835,15 @@ end
 """
     step!(field::ScalarField, u::AbstractArray, n = 1)
 
-速度場 `u` で `n` ステップ進める。`u` は形 `(格子寸法..., D)` で、`field` の分布と同じ型の配列
-(同じ精度、同じバックエンド。CPUなら `Array`)でなければならない。
+`n` steps in the velocity field `u`, of shape `(dims..., D)` and of the same array type as the
+distributions of `field` (same precision and backend; `Array` on the CPU).
 """
 function step!(field::ScalarField{D,Q,T}, u::AbstractArray, n::Integer = 1) where {D,Q,T}
-    ## カーネルは境界検査なしで読むので、型(添字の始点、精度、バックエンド)と大きさをここで確かめる
+    ## The kernel reads without bounds checks: check the type (first index, precision, backend) and size here
     u isa typeof(field.g) || throw(ArgumentError(
-        "速度場の型 $(typeof(u)) が ScalarField の配列の型 $(typeof(field.g)) と一致しません"))
+        "the type $(typeof(u)) of the velocity field does not match the array type $(typeof(field.g)) of the ScalarField"))
     size(u) == (size(field.flags)..., D) || throw(ArgumentError(
-        "速度場の大きさ $(size(u)) が $((size(field.flags)..., D)) と一致しません"))
+        "the size $(size(u)) of the velocity field does not match $((size(field.flags)..., D))"))
     _check_scalar_steps(n)
     _scalar_step!(field, u, Int(n))
     return field
@@ -355,46 +852,68 @@ end
 """
     step!(field::ScalarField, sim::Simulation, n = 1)
 
-流体の計算 `sim` の現在の速度場で `n` ステップ進める。`sim` は進めない(速度場を
-`macroscopic!(sim)` で更新するだけ)。流体と交互に呼べば一方向の連成になる:
+`n` steps in the current velocity field of the flow `sim`. `sim` is not advanced (its velocity is only
+refreshed with `macroscopic!(sim)`). Called alternately with the flow, this is a one-way coupling:
 
 ```julia
-step!(sim)           ## 時刻 n → n+1
-step!(field, sim)    ## 時刻 n+1 の速度で、スカラーを n → n+1
+step!(sim)           ## time n → n+1
+step!(field, sim)    ## the scalar n → n+1 in the velocity of time n+1
 ```
 """
 function step!(field::ScalarField, sim::Simulation, n::Integer = 1)
     size(field) == size(sim) || throw(ArgumentError(
-        "ScalarField の大きさ $(size(field)) が Simulation の大きさ $(size(sim)) と一致しません"))
-    ## Simulation から作ったものは、その Simulation(固体のフラグを共有している)とだけ組む
+        "the size $(size(field)) of the ScalarField does not match the size $(size(sim)) of the Simulation"))
+    ## A field built from a Simulation (sharing its solid flags) goes only with that Simulation
     isempty(field.u) && field.flags !== sim.flags && throw(ArgumentError(
-        "この ScalarField は別の Simulation から作られています"))
+        "this ScalarField was built from another Simulation"))
     macroscopic!(sim)
     return step!(field, sim.u, n)
 end
 
 function _scalar_step!(field::ScalarField, u, n::Int)
-    kernel! = scalar_stream_collide_kernel!(field.backend)
     nd = size(field.flags)
-    for _ in 1:n
-        kernel!(field.gtmp, field.g, field.flags, u, field.lattice, field.ωs, field.ωa,
-                field.reference;
-                ndrange = nd)
-        field.g, field.gtmp = field.gtmp, field.g
+    if field.boundary === nothing && field.source === nothing
+        ## Without boundary conditions and source: the kernel as it was before they existed
+        kernel! = scalar_stream_collide_kernel!(field.backend)
+        for _ in 1:n
+            kernel!(field.gtmp, field.g, field.flags, u, field.lattice, field.ωs, field.ωa,
+                    field.reference;
+                    ndrange = nd)
+            field.g, field.gtmp = field.gtmp, field.g
+        end
+    else
+        kernel_bc! = scalar_stream_collide_bc_kernel!(field.backend)
+        for _ in 1:n
+            kernel_bc!(field.gtmp, field.g, field.flags, u, field.lattice, field.ωs, field.ωa,
+                       field.reference, field.boundary, field.source;
+                       ndrange = nd)
+            field.g, field.gtmp = field.gtmp, field.g
+            field.source_pending = false
+        end
     end
     KA.synchronize(field.backend)
     field.nsteps += n
     return nothing
 end
 
+# The source of the last completed step (what `macroscopic!` subtracts half of)
+@inline _macroscopic_source(field::ScalarField) = field.source_pending ? field.last_source : field.source
+
 """
     macroscopic!(field::ScalarField)
 
-スカラー場を計算して `field.φ` に書き込む。
+Compute the scalar and write it to `field.φ`.
 """
-function macroscopic!(field::ScalarField)
-    scalar_macroscopic_kernel!(field.backend)(field.φ, field.g, field.reference, field.lattice;
-                                              ndrange = size(field.flags))
+function macroscopic!(field::ScalarField{D,Q,T}) where {D,Q,T}
+    if field.source === nothing && field.boundary === nothing
+        scalar_macroscopic_kernel!(field.backend)(field.φ, field.g, field.reference, field.lattice;
+                                                  ndrange = size(field.flags))
+    else
+        ## Solid nodes hold the wall terms when there are boundary conditions: test the flags
+        src = field.source === nothing ? UniformSource{T}(zero(T)) : _macroscopic_source(field)
+        scalar_macroscopic_source_kernel!(field.backend)(field.φ, field.g, field.flags, field.reference, src,
+                                                         field.lattice; ndrange = size(field.flags))
+    end
     KA.synchronize(field.backend)
     return field
 end
@@ -402,6 +921,289 @@ end
 """
     scalar(field)
 
-現在のスカラー場 `φ` をホストの `Array` で返す。固体節点には基準値 `reference` が入る。
+The current scalar `φ` as an `Array` on the host. Solid nodes hold the reference value `reference`.
 """
 scalar(field::ScalarField) = Array(macroscopic!(field).φ)
+
+# ---- changing the source ----
+
+"""
+    set_source!(field::ScalarField, source)
+
+Replace the source term used from the next step on. Call it between steps.
+
+- A field built with a uniform source (a number) takes a number.
+- A field built with a source per node (an array or a function of the indices) takes an array of the
+  shape of the lattice, a function of the indices, or a number (the same source on every node). An array
+  of the same type as the field's own arrays (on a GPU the device array type, e.g. `similar(field.φ)`) is
+  copied on the device without a transfer through the host and without checking its values (values on
+  solid nodes are ignored). Any other array or a function is evaluated on the host, checked to be finite
+  and copied to the backend.
+
+The kind of source (none, uniform, per node) is fixed when the field is built. `scalar(field)` keeps
+returning the value of the current time after `set_source!`: the half-step shift uses the source of the
+step that produced the current state until the next `step!`.
+
+A first-order reaction `S = -λ φ`, refreshed every step (the source lags by one step, which keeps the
+scheme second order in the diffusive scaling):
+```julia
+field = ScalarField(D2Q5(), (64, 1); κ = 0.1, T = Float64, source = zeros(64, 1), initial = …)
+for n in 1:nsteps
+    set_source!(field, -λ .* scalar(field))
+    step!(field)
+end
+```
+"""
+function set_source!(field::ScalarField{D,Q,T}, source) where {D,Q,T}
+    _commit_source!(field, _new_source(field, field.source, source))
+    return field
+end
+
+_new_source(field::ScalarField, ::Nothing, source) = throw(ArgumentError(
+    "this ScalarField was built without a source; pass `source` (a number, an array or a function) " *
+    "when building it"))
+
+function _new_source(field::ScalarField{D,Q,T}, ::UniformSource, source) where {D,Q,T}
+    source isa Number || throw(ArgumentError(
+        "this ScalarField was built with a uniform source, so set_source! takes a number. " *
+        "To use a source per node, pass `source` as an array or a function when building the ScalarField"))
+    return _host_source(T, source, Array{UInt8,D}(undef, ntuple(_ -> 0, Val(D))))
+end
+
+function _new_source(field::ScalarField{D,Q,T}, ns::NodeSource, source) where {D,Q,T}
+    if source isa typeof(ns.S)
+        size(source) == size(ns.S) || throw(ArgumentError(
+            "the source array must have the size $(size(ns.S)) of the lattice, got $(size(source))"))
+        return source
+    end
+    flags = Array(field.flags)
+    if source isa Number
+        source isa Real && isfinite(T(source)) || throw(ArgumentError(
+            "the source must be a real number, finite in precision $T: got $source"))
+        return fill(T(source), size(flags))
+    end
+    return _host_source(T, source, flags).S
+end
+
+function _commit_source!(field::ScalarField, new::UniformSource)
+    field.source_pending || (field.last_source = field.source)
+    field.source = new
+    field.source_pending = true
+    return nothing
+end
+
+function _commit_source!(field::ScalarField, new::AbstractArray)
+    if field.source_pending
+        copyto!(field.source.S, new)
+    else
+        ## Write into the buffer not in use, then swap, so that a failed copy leaves the last source intact
+        copyto!(field.last_source.S, new)
+        field.source, field.last_source = field.last_source, field.source
+        field.source_pending = true
+    end
+    return nothing
+end
+
+# ---- changing the scalar (operator splitting) ----
+
+"""
+    set_scalar!(field::ScalarField, φ)
+
+Set the scalar to `φ` on every non-solid node: `w_q (φ - φ_old)` is added to the distributions of each
+node, so the nonequilibrium part (the diffusive flux) is kept. `φ` is a number, an array of the shape of
+the lattice, or a function of the indices (called on non-solid nodes). An array of the field's own type
+(`similar(field.φ)`, also a plain `Array` of precision `T` on the CPU) is used as it is, on the device and
+without checking that it is finite; other inputs are checked and converted.
+
+Meant for operator splitting: advance the reactions between several fields on their own, then put the
+result back. For `A + B → C` with rate `k`:
+```julia
+for n in 1:nsteps
+    foreach(step!, (A, B, C))
+    a, b, c = scalar(A), scalar(B), scalar(C)
+    r = k .* a .* b                     ## explicit Euler over one time step
+    set_scalar!(A, a .- r); set_scalar!(B, b .- r); set_scalar!(C, c .+ r)
+end
+```
+The increment enters the symmetric part only (no advective flux for the step it is added), which is first
+order in the time step for the reaction; Strang splitting (half a reaction step before and after the
+transport) or a source with [`set_source!`](@ref) are more accurate.
+"""
+function set_scalar!(field::ScalarField{D,Q,T}, φ) where {D,Q,T}
+    sz = size(field.flags)
+    target = if φ isa typeof(field.φ)
+        size(φ) == sz || throw(ArgumentError("φ must have the size $sz of the lattice, got $(size(φ))"))
+        φ
+    else
+        h = if φ isa Number
+            fill(T(φ), sz)
+        elseif φ isa AbstractArray
+            size(φ) == sz || throw(ArgumentError("φ must have the size $sz of the lattice, got $(size(φ))"))
+            Array{T}(Array(φ))
+        else
+            flags = Array(field.flags)
+            T[flags[I] == SOLID ? field.reference : T(φ(Tuple(I)...)) for I in CartesianIndices(sz)]
+        end
+        all(isfinite, h) || throw(ArgumentError("φ must be finite in precision $T"))
+        _to_device(field.backend, h)
+    end
+    src = field.source === nothing ? UniformSource{T}(zero(T)) : _macroscopic_source(field)
+    scalar_set_kernel!(field.backend)(field.g, field.flags, target, field.reference, src, field.lattice;
+                                      ndrange = sz)
+    KA.synchronize(field.backend)
+    return field
+end
+
+@inline function scalar_set!(g, flags, φ, φ₀::T, src, lat::AbstractLattice{D,Q},
+                             I::CartesianIndex{D}) where {D,Q,T}
+    w = weights(lat, T)
+    gl = ntuple(q -> @inbounds(g[I, q]), Val(Q))
+    δ = (@inbounds(φ[I]) - φ₀) - (tuplesum(gl) - source_at(src, I) / 2)
+    @inbounds(flags[I]) != SOLID && store!(g, I, ntuple(q -> gl[q] + w[q] * δ, Val(Q)))
+    return nothing
+end
+
+@kernel inbounds = true function scalar_set_kernel!(g, @Const(flags), @Const(φ), φ₀, src, lat)
+    I = @index(Global, Cartesian)
+    scalar_set!(g, flags, φ, φ₀, src, lat, I)
+end
+
+# ---- changing the boundary conditions ----
+
+function _boundary_spec_of(field::ScalarField)
+    field.boundary_spec === nothing && throw(ArgumentError(
+        "this ScalarField was built without boundary conditions; pass at least one of wall_value, " *
+        "wall_flux, inflow, outflow when building it (a function returning nothing everywhere is enough)"))
+    return field.boundary_spec
+end
+
+# Rebuild the boundary arrays from `spec` (checked first; a failure leaves the field unchanged) and copy them
+function _commit_boundary!(field::ScalarField{D,Q,T}, flags::Array{UInt8,D},
+                           spec::ScalarBoundarySpec{D}) where {D,Q,T}
+    kind, value = _boundary_nodes(T, field.lattice, flags, spec, field.reference)
+    copyto!(field.boundary.kind, kind)
+    copyto!(field.boundary.value, value)
+    ## The next step reads the wall terms from the solid nodes of `g`
+    _write_wall_terms!(field.g, field.boundary, field.lattice, field.backend)
+    for (dst, src) in ((field.boundary_spec.wall_value, spec.wall_value),
+                       (field.boundary_spec.wall_flux, spec.wall_flux),
+                       (field.boundary_spec.inflow, spec.inflow))
+        copyto!(dst, src)
+    end
+    return field
+end
+
+"""
+    set_wall_value!(field::ScalarField, wall_value)
+
+Replace the fixed values of the walls. `wall_value` is given as in the constructor (a function of the
+indices, an array or a number) and is evaluated on every solid node: a number makes the node a wall of
+that value (also if it had a flux), `nothing` takes the fixed value away (the node keeps its flux if it has one, otherwise it becomes
+a zero-flux wall). The field must have been built with boundary conditions.
+
+```julia
+for n in 1:nsteps
+    set_wall_value!(field, (i, j) -> j == 1 ? 1 + 0.1 * sin(ω * n) : nothing)
+    step!(field)
+end
+```
+The boundary arrays are rebuilt on the host and copied, so on a GPU every call transfers them.
+"""
+function set_wall_value!(field::ScalarField, wall_value)
+    old = _boundary_spec_of(field)
+    flags = Array(field.flags)
+    _check_boundary_size("wall_value", wall_value, size(flags))
+    wv, wf = copy(old.wall_value), copy(old.wall_flux)
+    for I in CartesianIndices(flags)
+        flags[I] == SOLID || continue
+        v = _boundary_at("wall_value", wall_value, I)
+        wv[I] = v
+        isnan(v) || (wf[I] = NaN)
+    end
+    return _commit_boundary!(field, flags, ScalarBoundarySpec(wv, wf, old.inflow, old.outflow, old.normal))
+end
+
+"""
+    set_wall_flux!(field::ScalarField, wall_flux)
+
+Replace the fluxes through the walls. `wall_flux` is given as in the constructor (a function of the
+indices, an array or a number) and is evaluated on every solid node: a number makes the node a wall with that flux into the fluid
+(also if it had a fixed value), `nothing` takes the flux away (the node keeps its fixed value if it has
+one, otherwise it becomes a zero-flux wall). The field must have been built with boundary conditions.
+The boundary arrays are rebuilt on the host and copied, so on a GPU every call transfers them.
+"""
+function set_wall_flux!(field::ScalarField, wall_flux)
+    old = _boundary_spec_of(field)
+    flags = Array(field.flags)
+    _check_boundary_size("wall_flux", wall_flux, size(flags))
+    wv, wf = copy(old.wall_value), copy(old.wall_flux)
+    for I in CartesianIndices(flags)
+        flags[I] == SOLID || continue
+        v = _boundary_at("wall_flux", wall_flux, I)
+        wf[I] = v
+        isnan(v) || (wv[I] = NaN)
+    end
+    return _commit_boundary!(field, flags, ScalarBoundarySpec(wv, wf, old.inflow, old.outflow, old.normal))
+end
+
+"""
+    set_inflow!(field::ScalarField, inflow)
+
+Replace the values carried in at the inflow nodes. `inflow` is a function of the indices, an array or a
+number, evaluated on every inflow node of the field, and must give a number there. The set of inflow and outflow nodes is
+fixed when the field is built.
+"""
+function set_inflow!(field::ScalarField, inflow)
+    old = _boundary_spec_of(field)
+    flags = Array(field.flags)
+    _check_boundary_size("inflow", inflow, size(flags))
+    fin = copy(old.inflow)
+    for I in CartesianIndices(flags)
+        isnan(old.inflow[I]) && continue
+        v = _boundary_at("inflow", inflow, I)
+        isnan(v) && throw(ArgumentError(
+            "inflow must return a number on every inflow node: got nothing at node $(Tuple(I))"))
+        fin[I] = v
+    end
+    return _commit_boundary!(field, flags, ScalarBoundarySpec(old.wall_value, old.wall_flux, fin, old.outflow,
+                                                              old.normal))
+end
+
+"""
+    boundary_flux(field::ScalarField)
+
+The amount of the scalar entering each node through its boundary links during the next step, as an
+`Array` on the host of the shape of the lattice (zero away from the boundaries). It is computed from the
+current post-collision distributions: per link, the distribution that enters minus the one that leaves.
+Fixed-value walls and inflow nodes give `2 w_q φ_b - 2 g*_q̄`, flux walls `2 w_q j / c_s²`, outflow nodes
+`g*_q - g*_q̄`, and zero-flux walls nothing. Positive values flow into the fluid.
+
+Over the next step the sum of `φ` over the non-solid nodes changes by exactly `sum(boundary_flux(field))`
+plus the source, `(S_last + S_next) / 2` summed over the non-solid nodes (`S_last` the source of the last
+step, `S_next` the one for the next step; they differ after [`set_source!`](@ref)). Sum over a part of the boundary (e.g. the nodes next to one wall) for the flux through
+it; a node touching two kinds of boundary (a corner) counts both.
+"""
+function boundary_flux(field::ScalarField{D,Q,T}) where {D,Q,T}
+    sz = size(field.flags)
+    flux = zeros(T, sz)
+    field.boundary === nothing && return flux
+    g, kind, value = Array(field.g), Array(field.boundary.kind), Array(field.boundary.value)
+    flags, c, w = Array(field.flags), velocities(field.lattice), weights(field.lattice, T)
+    k = inv_cs2(field.lattice, T)
+    for I in CartesianIndices(sz)
+        flags[I] == SOLID && continue
+        tI = kind[I]
+        for q in 2:Q
+            J = upstream(I, c[q], sz)
+            back = g[I, opposite(q)]
+            if bc_inward(c[q], tI) > 0
+                flux[I] += bc_code(tI) == BC_INFLOW ? 2 * w[q] * value[I] - 2 * back : g[I, q] - back
+            elseif kind[J] == BC_VALUE
+                flux[I] += 2 * w[q] * value[J] - 2 * back
+            elseif kind[J] == BC_WALL
+                flux[I] += 2 * w[q] * k * value[J]
+            end
+        end
+    end
+    return flux
+end

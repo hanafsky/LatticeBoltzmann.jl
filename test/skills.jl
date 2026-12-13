@@ -327,8 +327,8 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                 end
             end,
             "で `Simulation`" => function ()
-                @test_throws r"流体の計算には使えません" Simulation(D2Q5(), (8, 8); collision = BGK(ν = 0.1))
-                @test_throws r"流体の計算には使えません" Simulation(D3Q7(), (4, 4, 4); collision = BGK(ν = 0.1))
+                @test_throws r"cannot be used for the flow" Simulation(D2Q5(), (8, 8); collision = BGK(ν = 0.1))
+                @test_throws r"cannot be used for the flow" Simulation(D3Q7(), (4, 4, 4); collision = BGK(ν = 0.1))
             end,
             "乱流モデルを重ねる" => function ()
                 @test_throws r"重ねられません" Smagorinsky(WALE(TRT(ν = 0.1)))

@@ -23,7 +23,8 @@ export write_fields, read_fields
 export Smagorinsky, WALE, eddy_viscosity
 export TwoGrid, EsotericPull
 export DistributedSimulation, LocalExchange, gather, local_field
-export ScalarField, scalar, diffusivity
+export ScalarField, scalar, diffusivity, set_source!, set_scalar!, boundary_flux
+export set_wall_value!, set_wall_flux!, set_inflow!
 export PhaseField, mobility, interface_width, interface_profile
 export TwoPhase, pressure, surface_tension
 export CPU

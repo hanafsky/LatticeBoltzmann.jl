@@ -1,15 +1,29 @@
 # ベンチマーク
 
-`mlups.jl` は1秒あたりの節点更新数(MLUPS、百万節点更新/秒)を測る。計測は BenchmarkTools の
-最良値で、`step!` がデバイスを同期してから戻るので GPU でも待ち時間を含む。
+**Measurement protocol: [PROTOCOL.md](PROTOCOL.md)** (cases, timing rules, statistics, memory traffic,
+environment record, comparisons with other codes and how results are published). New measurements
+follow it.
 
-リポジトリのルートで `julia --project=scripts -t auto` を起動して使う。環境には BenchmarkTools が
-要る。CPU は常に測り、Metal か CUDA が環境に入っていて使えるなら、それも測る。
+- `mlups.jl`: speed in MLUPS (million lattice updates per second), with the median and best of
+  interleaved samples, the effective memory bandwidth and its fraction of a plain copy, and the memory
+  per node.
+- `accuracy.jl`: cost per accuracy, error against verified references versus run time
+  (Schäfer–Turek 2D-1 and the 3D Taylor–Green vortex at Re = 1600).
+- `common.jl`: shared helpers (statistics, environment record, JSON output).
+
+Each run prints a table and writes a JSON file with the environment record to `benchmark/results/`.
+
+リポジトリのルートで `julia --project=scripts -t auto` を起動して使う。環境には JSON が要る。CPU は
+常に測り、Metal か CUDA が環境に入っていて使えるなら、それも測る。
 
 ```julia
 include("benchmark/mlups.jl")          # 既定のケースを全部測る
-measure_mlups(D3Q19(), (120, 120, 120); collision = TRT(ν = 0.05), streaming = EsotericPull())
+measure_mlups(D3Q19(), (120, 120, 120); collision = TRT(ν = 0.05), streaming = EsotericPull()).median
+include("benchmark/accuracy.jl")       # 2D-1 と Taylor-Green 渦
 ```
+
+下の「記録」の表は PROTOCOL.md より前の計測で、数回測った最良値。中央値は
+記録していない。
 
 ## 記録
 

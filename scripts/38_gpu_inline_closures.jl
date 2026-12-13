@@ -15,7 +15,6 @@
 #
 # 実行: `include("scripts/38_gpu_inline_closures.jl")`(scripts 環境、Metal が使えること)。
 
-using Revise
 using LatticeBoltzmann
 using Metal
 using KernelAbstractions
@@ -28,8 +27,7 @@ const GPUC = Metal.GPUCompiler
 #
 # `f()` の中で新しくコンパイルされたカーネルを集め、カーネルごとに Julia の IR の `invoke` と
 # LLVM IR の `call @julia_…` を数える。キャッシュ済みのカーネルは出てこないので、型の組が
-# まだコンパイルされていないものを渡す(src を書き換えると Revise がメソッドを作り直すので、
-# その後はまたコンパイルされる)。
+# まだコンパイルされていないものを渡す(新しいセッションで最初に呼ぶ)。
 
 callee_name(ex::Expr) = string(ex.args[1] isa Core.CodeInstance ? ex.args[1].def.def : ex.args[1])
 
@@ -211,27 +209,19 @@ metal_states(; nsteps = 200) = cpu_states(; nsteps, backend = MTL, types = (Floa
 
 # ## 4. Metal での速さ(変更前と変更後を交互に)
 #
-# src の変更前(`origin/main`)と変更後(`HEAD`)のファイルを交互に書き戻し、Revise で
-# 読み直してから測る。`benchmark/mlups.jl` の `measure_mlups` を使う(1 回ごとにコンパイルし直し、
-# 暖機の後で測る)。
+# 変更前のコードは、`git archive origin/main` を別のディレクトリに展開し、その `scripts` 環境
+# (`Manifest.toml` を写したもの。`LatticeBoltzmann` は `path = ".."`)で別の Julia セッションとして
+# 開いた。変更前と変更後の 2 つのセッションでこのスクリプトを `include` し、1 ラウンドずつ交互に
+# `speed_round()` を呼んで、サンプルを集める。`benchmark/mlups.jl` の `measure_mlups` を使う
+# (暖機の後で測る)。
+#
+# 1 つのセッションの中で src を変更前の内容に書き戻して Revise で読み直す方法は使えなかった:
+# 書き戻した変更前のコードでも無名関数が inline され(`invoke` が 0)、変更前の状態が再現しなかった。
+# 変更前の `invoke` の数は、新しいセッションで最初にコンパイルしたときのもの(CUDA の利用者の
+# 計測と同じ条件)。
 
-const ROOT = normpath(joinpath(@__DIR__, ".."))
 MLUPS_NO_AUTORUN = true
-include(joinpath(ROOT, "benchmark", "mlups.jl"))
-
-const CHANGED = ["src/collision.jl", "src/cumulant.jl", "src/esoteric.jl", "src/kernels.jl", "src/moments.jl",
-                 "src/phasefield.jl", "src/scalar.jl", "src/twophase.jl"]
-git_show(rev, file) = read(Cmd(`git show $rev:$file`; dir = ROOT), String)
-variant_sources(rev) = Dict(f => git_show(rev, f) for f in CHANGED)
-
-function set_variant!(sources)
-    for (f, s) in sources
-        path = joinpath(ROOT, f)
-        read(path, String) == s || write(path, s)
-    end
-    Revise.revise()
-    return nothing
-end
+include(joinpath(@__DIR__, "..", "benchmark", "mlups.jl"))
 
 speed_cases = [
     "D2Q9 Cumulant 1024²" => (D2Q9(), (1024, 1024), Cumulant(ν = 0.05)),
@@ -240,36 +230,57 @@ speed_cases = [
     "D3Q27 BGK 96³" => (D3Q27(), (96, 96, 96), BGK(ν = 0.05)),
 ]
 
-# `rounds` 回、変更前と変更後を ABBA の順で測る。サンプルの MLUPS を集めて返す。
-function ab_speed(before, after; rounds = 2, samples = 5, steps = 50)
-    rates = Dict((v, l) => Float64[] for v in (:before, :after) for (l, _) in speed_cases)
-    order = repeat([:before, :after, :after, :before], rounds)
-    for v in order
-        set_variant!(v === :before ? before : after)
-        for (label, (lat, dims, op)) in speed_cases
-            r = measure_mlups(lat, dims; collision = op, backend = MTL, steps, samples)
-            append!(rates[(v, label)], prod(dims) * steps ./ r.times ./ 1e6)
-        end
-    end
-    set_variant!(after)
-    return rates
-end
-
 med(x) = _quantile_sorted(sort(x), 0.5)
 
-function show_speed(rates)
-    for (label, _) in speed_cases
-        b, a = rates[(:before, label)], rates[(:after, label)]
-        @printf("  %-32s before median %7.1f best %7.1f | after median %7.1f best %7.1f\n", label,
-                med(b), maximum(b), med(a), maximum(a))
-    end
-end
-
-# 実際の計測では、Revise での切り替えの代わりに、変更前(`git archive origin/main` を展開した
-# 別のディレクトリ)と変更後の 2 つの Julia セッションを開き、1 ラウンドずつ交互に `speed_round()` を
-# 呼んだ(Revise で書き戻した変更前のコードでは、なぜか無名関数が inline され、変更前の状態が
-# 再現しなかった)。
+# 1 ラウンド: 各ケースを `samples` 回測った MLUPS。
 function speed_round(; samples = 5, steps = 50)
     return Dict(label => prod(dims) * steps ./ measure_mlups(lat, dims; collision = op, backend = MTL, steps, samples).times ./ 1e6
                 for (label, (lat, dims, op)) in speed_cases)
 end
+
+# 2 つのセッションのラウンドの組(`Vector{Dict}`)をまとめて表示する。
+function show_speed(before_rounds, after_rounds)
+    for (label, _) in speed_cases
+        b = reduce(vcat, [r[label] for r in before_rounds])
+        a = reduce(vcat, [r[label] for r in after_rounds])
+        @printf("%-32s before median %6.0f best %6.0f (n=%d) | after median %6.0f best %6.0f (n=%d)\n",
+                label, med(b), maximum(b), length(b), med(a), maximum(a), length(a))
+    end
+end
+
+# ## 5. 結果(2026-12-13、Apple M2、Julia 1.12.5、Metal 1.13.0)
+#
+# **Julia の IR に残った `invoke`(変更前 → 変更後)**
+#
+# | ケース | 変更前 | 変更後 | 呼ばれていた無名関数 |
+# |---|---|---|---|
+# | D2Q9 Cumulant | 9 | 0 | `#to_moments##2`(cumulant.jl の 2 つ目の `ntuple`) |
+# | D3Q27 Cumulant / CentralMoment | 27 | 0 | 同上 |
+# | D3Q27 Cumulant EsotericPull | 27 | 0 | 同上 |
+# | D3Q19 RecursiveRegularized(WALE つきも) | 3 | 0 | `#higher_coefficients##2`(D3Q19 の対の `map`) |
+# | D3Q27 RecursiveRegularized | 6 | 0 | `#higher_coefficients##0`(13 個の `map`) |
+# | D2Q9 補間 bounce-back + 開境界(TRT、Smagorinsky + スポンジ) | 2 | 0 | `#open_boundary##4`(`Π` の外側の `ntuple`) |
+# | D2Q9 Cumulant + 補間 bounce-back + 開境界 | 11 | 0 | 上の 2 つ |
+# | D3Q19 Regularized、3 次元の開境界 | 22 | 0 | `#open_boundary##4` と `#open_boundary##8`(`freg`) |
+# | BGK、TRT、動く壁、WALE(TRT)、スカラー、phase field、二相流 | 0 | 0 | |
+#
+# 変更前の数と関数名は、利用者が CUDA の PTX で見た `call.uni` の数(D3Q27 Cumulant 27、
+# D2Q9 Cumulant 9、D3Q19 RecursiveRegularized 3、開境界 2)と一致する。Metal では変更前も
+# LLVM IR に関数の呼び出しは残っていなかった(LLVM が inline していた)。CUDA では LLVM でも
+# inline されずに `call.uni` になっていた。
+#
+# **ビット一致**: `cpu_states()` の 17 ケース × (Float64、Float32) と `metal_states()` の
+# 17 ケース(Float32)が、変更前と完全に一致した。
+#
+# **Metal の MLUPS**(Float32、`TwoGrid`、周期領域。変更前 4 ラウンド 20 サンプル、変更後
+# 5 ラウンド 25 サンプル。他の計算が同じマシンで走っていた):
+#
+# | ケース | 変更前 中央値 / 最良 | 変更後 中央値 / 最良 |
+# |---|---|---|
+# | D2Q9 Cumulant 1024² | 1064 / 1211 | 1121 / 1203 |
+# | D3Q27 Cumulant 96³ | 296 / 309 | 292 / 309 |
+# | D3Q19 RecursiveRegularized 96³ | 524 / 567 | 529 / 570 |
+# | D3Q27 BGK 96³ | 366 / 395 | 357 / 396 |
+#
+# Metal では変わらない(変更前から LLVM が inline していたので期待どおり)。CUDA での効果は
+# 利用者の計測を待つ。

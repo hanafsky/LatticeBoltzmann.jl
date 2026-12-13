@@ -1,0 +1,235 @@
+# Kernels must not keep calls to other Julia functions (issues #91 and #129).
+#
+# A closure on the kernel path that Julia does not inline (an `ntuple(q -> …)` or `map(x -> …)` without
+# `@inline`) stays a call in the device code: `call.uni` in CUDA's PTX, once per node and direction. It made
+# the D3Q27 Cumulant kernel 1.8 times slower on CUDA (#129). Such a call is an `invoke` statement in the
+# optimized Julia IR of the kernel, and the number of non-throwing `invoke`s matched the number of
+# `call.uni` in the PTX in every case measured (CUDA.jl 6.6, scripts/38_gpu_inline_closures.jl).
+#
+# The IR is taken from GPUCompiler (`code_typed` of the `CompilerJob` of each kernel launched, collected
+# with `with_compile_hook`). Since KernelAbstractions 0.10, `CPU` is the POCL backend, which compiles
+# kernels with GPUCompiler too, so the same check runs without a GPU (test/qa/runtests.jl). On a GPU it is
+# run by test/gpu/runtests.jl with the backend's GPUCompiler. Calls on the exception paths (`throw_*`,
+# such as `throw_boundserror` or `throw_complex_domainerror`) are not counted.
+#
+# Every case also checks that the kernels it is meant to cover were seen, so that a hook that saw nothing
+# cannot pass. The hook reports cached kernels as well (GPUCompiler 2), so the order of the tests does not
+# matter.
+
+using LatticeBoltzmann
+using Test
+
+# The method called by an `invoke` statement (a `CodeInstance` on Julia 1.12, a `MethodInstance` before).
+function invoked_method(ex::Expr)
+    target = ex.args[1]
+    target isa Core.CodeInstance && (target = target.def)
+    target isa Core.MethodInstance && (target = target.def)
+    return target
+end
+callee_name(m::Method) = String(m.name)
+callee_name(x) = string(x)
+describe(m::Method) = string(m.name, " at ", m.file, ":", m.line)
+describe(x) = string(x)
+
+throws(m) = occursin("throw", callee_name(m))
+
+# The non-throwing calls left in the optimized Julia IR of a GPUCompiler job.
+function kernel_invokes(GPUCompiler, job)
+    ci = only(GPUCompiler.code_typed(job)).first
+    callees = [invoked_method(s) for s in ci.code if s isa Expr && s.head === :invoke]
+    return [describe(m) for m in callees if !throws(m)]
+end
+
+# For each kernel of this package that `f()` launches: its name (e.g. `gpu_stream_collide_kernel!`) and the
+# calls left in it. Kernels of other packages (GPUArrays' broadcast and `fill!` on a GPU) are not checked.
+function launched_kernels(f, GPUCompiler)
+    jobs = Any[]
+    GPUCompiler.with_compile_hook(job -> push!(jobs, job)) do
+        f()
+    end
+    ours = filter(job -> parentmodule(job.source.def) === LatticeBoltzmann, jobs)
+    return map(unique(job -> job.source, ours)) do job
+        (name = String(job.source.def.name), calls = kernel_invokes(GPUCompiler, job))
+    end
+end
+
+# The cases: a label, the kernels that must be launched (names without the `gpu_` prefix), and the
+# computation, in Float32 on `backend`. Short runs on small grids: only the kernel types matter.
+function kernel_call_cases(backend)
+    T = Float32
+    sc = ["stream_collide_kernel!", "macroscopic_kernel!"]
+    eso = ["esoteric_step_kernel!", "esoteric_macroscopic_kernel!"]
+    interp = ["stream_collide_interpolated_kernel!", "macroscopic_kernel!"]
+    run!(sim, n = 2) = (step!(sim, n); macroscopic!(sim); sim)
+
+    ## A channel driven by a force, with static walls or a moving top wall (the two forms of the pull)
+    function channel(lat, op, streaming; moving = false)
+        D = spacedim(lat)
+        dims = ntuple(d -> d == D ? 8 : 6, D)
+        lid(I...) = I[D] == 8 ? ntuple(d -> d == 1 ? 0.05f0 : 0.0f0, D) : nothing
+        return Simulation(lat, dims; T, backend, collision = op, streaming, force = ntuple(d -> d == 1 ? 1e-5 : 0, D),
+                          solid = (I...) -> I[D] == 1 || I[D] == 8, wall_velocity = moving ? lid : nothing)
+    end
+    ## An open channel (velocity inlet, density outlet) with a sphere: open boundaries and interpolated
+    ## bounce-back in one kernel
+    function open_channel(lat, op; kwargs...)
+        D = spacedim(lat)
+        nx, n = 24, 12
+        dims = ntuple(d -> d == 1 ? nx : d == D ? n : 6, D)
+        wall(I...) = I[D] == 1 || I[D] == n
+        y(I) = (I[D] - 1.5f0) / (n - 2)
+        inflow(I...) = ntuple(d -> d == 1 ? 0.12f0 * y(I) * (1 - y(I)) : 0.0f0, D)
+        return Simulation(lat, dims; T, backend, collision = op, solid = wall,
+                          shape = Sphere(ntuple(d -> d == 1 ? 8.3 : d == D ? n / 2 + 0.2 : 3.2, D), 2.4),
+                          velocity_bc = (I...) -> I[1] == 1 && !wall(I...) ? inflow(I...) : nothing,
+                          density_bc = (I...) -> I[1] == nx && !wall(I...) ? 1.0f0 : nothing, kwargs...)
+    end
+
+    bulk = vec([(lat, op) for lat in (D2Q9(), D3Q19(), D3Q27()),
+                              op in (BGK(τ = 0.8), TRT(τ = 0.8), Regularized(τ = 0.8), RecursiveRegularized(τ = 0.8))])
+    central = vec([(lat, op) for lat in (D2Q9(), D3Q27()),
+                                 op in (CentralMoment(τ = 0.8, ωb = 1.2, ωh = 0.9), Cumulant(τ = 0.8, ωb = 1.2, ωh = 0.9))])
+    name(x) = nameof(typeof(x))
+
+    cases = Any[]
+    for (lat, op) in [bulk; central], streaming in (TwoGrid(), EsotericPull()), moving in (false, true)
+        push!(cases, ("$(name(lat)) $(name(op)) $(name(streaming))$(moving ? " moving wall" : "")",
+                      streaming isa TwoGrid ? sc : eso, () -> run!(channel(lat, op, streaming; moving))))
+    end
+    for (lat, op) in ((D2Q9(), TRT(ν = 0.05)), (D2Q9(), RecursiveRegularized(ν = 0.05)), (D2Q9(), Cumulant(ν = 0.05)),
+                      (D3Q19(), Regularized(ν = 0.05)), (D3Q27(), Cumulant(ν = 0.05)), (D3Q27(), CentralMoment(ν = 0.05)))
+        push!(cases, ("$(name(lat)) $(name(op)) open + interpolated", interp, () -> run!(open_channel(lat, op))))
+    end
+    for (lat, op) in ((D2Q9(), BGK(ν = 0.004)), (D3Q19(), Regularized(ν = 0.004)), (D2Q9(), Cumulant(ν = 0.004)))
+        push!(cases, ("$(name(lat)) $(name(op)) sponge", interp,
+                      () -> run!(open_channel(lat, op; sponge = sponge_layer(24, 6, 5)))))
+    end
+    for Model in (Smagorinsky, WALE),
+        (lat, op) in ((D2Q9(), BGK(ν = 0.002)), (D2Q9(), Cumulant(ν = 0.002)), (D3Q19(), TRT(ν = 0.002)),
+                      (D3Q19(), RecursiveRegularized(ν = 0.002)), (D3Q27(), CentralMoment(ν = 0.002))),
+        streaming in (TwoGrid(), EsotericPull())
+
+        push!(cases, ("$(Model)($(name(op))) $(name(lat)) $(name(streaming))", streaming isa TwoGrid ? sc : eso,
+                      () -> run!(channel(lat, Model(op; C = 0.4), streaming))))
+    end
+    for Model in (Smagorinsky, WALE), op in (TRT(ν = 0.004), Cumulant(ν = 0.004))
+        push!(cases, ("$(Model)($(name(op))) D2Q9 open + interpolated + sponge", interp,
+                      () -> run!(open_channel(D2Q9(), Model(op; C = 0.3); sponge = sponge_layer(24, 6, 5)))))
+    end
+
+    ## Porous medium (Brinkman), on the kernel path of the porous and topology-optimization flows
+    for lat in (D2Q9(), D3Q19()), streaming in (TwoGrid(), EsotericPull())
+        D = spacedim(lat)
+        push!(cases, ("$(name(lat)) Brinkman(TRT) $(name(streaming))",
+                      [streaming isa TwoGrid ? sc : eso; "brinkman_velocity_kernel!"],
+                      () -> run!(Simulation(lat, ntuple(d -> d == D ? 8 : 6, D); T, backend, collision = TRT(ν = 0.1), streaming,
+                                            force = ntuple(d -> d == 1 ? 1e-5 : 0, D), solid = (I...) -> I[D] == 1 || I[D] == 8,
+                                            brinkman = (I...) -> 2 <= I[1] <= 4 ? 0.3f0 : 0.0f0))))
+    end
+
+    ## Learned closure (D2Q9 only), with a deterministic network 4 → 6 → 2
+    W(o, i) = [T(0.1) * sin(T(a + 3b)) for a in 1:o, b in 1:i]
+    mlp = StaticMLP((layer_1 = (weight = W(6, 4), bias = W(6, 1)[:]), layer_2 = (weight = W(2, 6), bias = W(2, 1)[:])); T)
+    learned = LearnedCumulant(ν = 0.01, model = mlp, scale = (1e-3, 1e-4, 1e-5))
+    for streaming in (TwoGrid(), EsotericPull())
+        push!(cases, ("D2Q9 LearnedCumulant $(name(streaming))", streaming isa TwoGrid ? sc : eso,
+                      () -> run!(channel(D2Q9(), learned, streaming))))
+    end
+    push!(cases, ("D2Q9 LearnedCumulant open + interpolated", interp, () -> run!(open_channel(D2Q9(), learned))))
+
+    ## Advection-diffusion: plain, with boundary conditions and a source, and coupled to a flow
+    for lat in (D2Q5(), D3Q7())
+        D = spacedim(lat)
+        dims = ntuple(d -> d == 1 ? 12 : 8, D)
+        push!(cases, ("ScalarField $(name(lat))", ["scalar_stream_collide_kernel!", "scalar_macroscopic_kernel!"],
+                      () -> run!(ScalarField(lat, dims; κ = 0.05, T, backend, velocity = (I...) -> ntuple(d -> d == 1 ? 0.01f0 : 0.0f0, D),
+                                             initial = (I...) -> I[1] < 6 ? 1 : 0))))
+        push!(cases, ("ScalarField $(name(lat)) boundaries and source",
+                      ["scalar_wall_terms_kernel!", "scalar_stream_collide_bc_kernel!", "scalar_macroscopic_source_kernel!"],
+                      () -> run!(ScalarField(lat, dims; κ = 0.05, Λ = 1 / 4, T, backend, reference = 0.5,
+                                             solid = (I...) -> I[D] == 1 || I[D] == 8,
+                                             velocity = (I...) -> ntuple(d -> d == 1 ? 0.01f0 : 0.0f0, D),
+                                             wall_value = (I...) -> I[D] == 1 ? 1.0 : nothing,
+                                             wall_flux = (I...) -> I[D] == 8 ? 1e-3 : nothing,
+                                             inflow = (I...) -> I[1] == 1 ? 0.2 : nothing, outflow = (I...) -> I[1] == 12,
+                                             source = 1.0f-4, initial = 0.5))))
+    end
+    for streaming in (TwoGrid(), EsotericPull())
+        push!(cases, ("ScalarField coupled to D2Q9 $(name(streaming))",
+                      ["scalar_stream_collide_kernel!", "scalar_macroscopic_kernel!"],
+                      () -> begin
+                          sim = channel(D2Q9(), TRT(ν = 0.1), streaming)
+                          field = ScalarField(sim; κ = 0.05, initial = (i, j) -> exp(-(i - 3.0f0)^2 / 4))
+                          step!(sim)
+                          step!(field, sim)
+                          macroscopic!(field)
+                      end))
+    end
+
+    ## Phase field, with and without solid nodes
+    for lat in (D2Q9(), D3Q19()), walls in (false, true)
+        D = spacedim(lat)
+        dims = ntuple(_ -> 12, D)
+        push!(cases, ("PhaseField $(name(lat)) solid = $walls", ["phase_stream_collide_kernel!", "phase_pull_sum_kernel!"],
+                      () -> step!(PhaseField(lat, dims; mobility = 0.02, width = 4, T, backend,
+                                             solid = walls ? (I...) -> I[D] == 1 : nothing,
+                                             velocity = (I...) -> ntuple(d -> d == 1 ? 0.01f0 : 0.0f0, D),
+                                             initial = (I...) -> interface_profile(4 - sqrt(sum(abs2, I .- 6.5f0)), 4)), 2)))
+    end
+
+    ## Two-phase flow
+    for (lat, collision, pressure_coupling) in ((D2Q9(), :trt, :invariant), (D2Q9(), :regularized, :force),
+                                                (D3Q19(), :trt, :invariant), (D3Q27(), :bgk, :invariant)),
+        walls in (false, true)
+
+        D = spacedim(lat)
+        dims = ntuple(_ -> 12, D)
+        push!(cases, ("TwoPhase $(name(lat)) $collision $pressure_coupling solid = $walls",
+                      ["twophase_stream_collide_kernel!", "phase_pull_sum_kernel!"],
+                      () -> step!(TwoPhase(lat, dims; density = (100, 1), viscosity = (0.05, 0.1), surface_tension = 1.0f-3,
+                                           width = 4, mobility = 0.02, T, backend, collision, pressure_coupling,
+                                           gravity = ntuple(d -> d == D ? -2.0f-6 : 0, D),
+                                           solid = walls ? (I...) -> I[D] == 1 || I[D] == 12 : nothing,
+                                           phase = (I...) -> interface_profile(4 - sqrt(sum(abs2, I .- 6.5f0)), 4)), 2)))
+    end
+    ## Poisson solver (conjugate gradients) and the Nernst–Planck–Poisson coupling
+    for D in (2, 3)
+        n = D == 2 ? 16 : 10
+        dims = ntuple(_ -> n, D)
+        push!(cases, ("PoissonSolver $(D)D", ["poisson_apply_kernel!", "poisson_rhs_kernel!", "poisson_finish_kernel!",
+                                             "poisson_field_kernel!"],
+                      () -> begin
+                          s = PoissonSolver(dims; T, backend, shape = Sphere(ntuple(d -> n / 2 + 0.3d, D), n / 6),
+                                            solid = (I...) -> I[D] == 1 || I[D] == n,
+                                            wall_value = (I...) -> I[D] == 1 ? 0.0 : I[D] == n ? nothing : 1.0,
+                                            wall_flux = (I...) -> I[D] == n ? 2e-3 : nothing)
+                          dev(A) = (B = similar(s.x, eltype(A), size(A)); copyto!(B, A); B)
+                          ψ, E = dev(zeros(T, dims)), dev(zeros(T, dims..., D))
+                          solve_poisson!(s, ψ, dev(fill(T(1e-3), dims)); tol = 1e-4)
+                          electric_field!(E, s, ψ)
+                      end))
+    end
+    push!(cases, ("NernstPlanckPoisson D2Q9", ["stream_collide_kernel!", "scalar_stream_collide_kernel!"],
+                  () -> begin
+                      sim = Simulation(D2Q9(), (12, 14); T, backend, collision = TRT(ν = 0.1),
+                                       solid = (i, j) -> j == 1 || j == 14, force = zeros(T, 12, 14, 2))
+                      cation = ScalarField(sim; κ = 0.05, reference = 1e-3, initial = 1e-3)
+                      anion = ScalarField(sim; κ = 0.05, reference = 1e-3, initial = 1e-3)
+                      poisson = PoissonSolver(sim; ε = 0.02, wall_value = (i, j) -> j == 1 ? 1.0 : 0.5)
+                      sys = NernstPlanckPoisson(sim, (cation => 1, anion => -1), poisson; applied_field = (0.05, 0.0))
+                      step!(sys, 2)
+                  end))
+    return cases
+end
+
+# The test: every kernel of every case was launched and has no calls left.
+function test_kernel_calls(GPUCompiler, backend)
+    @testset "$label" for (label, expected, f) in kernel_call_cases(backend)
+        kernels = launched_kernels(f, GPUCompiler)
+        names = [k.name for k in kernels]
+        @test setdiff("gpu_" .* expected, names) == String[]
+        for k in kernels
+            @test (k.name, k.calls) == (k.name, String[])
+        end
+    end
+end

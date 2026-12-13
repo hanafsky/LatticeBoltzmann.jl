@@ -171,7 +171,7 @@ end
 @inline function brinkman_velocity!(u, flags, α, ::Val{D}, I) where {D}
     if @inbounds(flags[I]) == FLUID
         s = brinkman_velocity_factor(@inbounds(α[I]))
-        ntuple(d -> (@inbounds u[I, d] *= s; nothing), Val(D))
+        ntuple(@inline(d -> (@inbounds u[I, d] *= s; nothing)), Val(D))
     end
     return nothing
 end

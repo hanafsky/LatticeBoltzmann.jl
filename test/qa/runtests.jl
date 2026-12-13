@@ -630,3 +630,11 @@ const NODE_UPDATE_CASES = [
         end
     end
 end
+
+# Kernels must not keep calls to other Julia functions (issue #91). Since KernelAbstractions 0.10 the CPU
+# backend compiles kernels with GPUCompiler, so the IR checked here is the same kind as on a GPU (see
+# kernel_calls.jl). GPUCompiler comes through KernelAbstractions, which is not a direct dependency here.
+include("kernel_calls.jl")
+@testset "Kernel calls (CPU)" begin
+    test_kernel_calls(LatticeBoltzmann.KernelAbstractions.GPUCompiler, CPU())
+end

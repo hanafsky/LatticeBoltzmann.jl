@@ -62,6 +62,10 @@ function compare(cpu, gpu)
     return maximum(abs, uc .- ug) / scale, maximum(abs, ρc .- ρg)
 end
 
+include(joinpath(@__DIR__, "..", "qa", "kernel_calls.jl"))
+gpucompiler(::Val{:Metal}) = Metal.GPUCompiler
+gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompiler : CUDA.GPUCompiler
+
 @testset "$BACKEND_NAME" begin
     @testset "結果の配列はホストに戻る" begin
         sim = Simulation(D2Q9(), (8, 8); collision = BGK(ν = 0.1), backend = GPU)
@@ -750,6 +754,14 @@ end
         end
         @test maximum(abs, (ref.N .- ref.N0) ./ ref.N0) < 1e-12
         @test rel(gpu.u, cpu.u) < 1e-3
+    end
+
+    ## Kernels must not keep calls to other Julia functions (issue #91): the same check as test/qa on the
+    ## CPU, here with the GPU compiler (its method overlays and inlining). Each backend package has its own
+    ## path to GPUCompiler: `Metal.GPUCompiler`; `CUDA.CUDACore.GPUCompiler` since CUDA.jl 6 (before it
+    ## `CUDA.GPUCompiler`).
+    @testset "Kernel calls" begin
+        test_kernel_calls(gpucompiler(Val(Symbol(BACKEND_NAME))), GPU)
     end
 
     @testset "Float64 を扱えないバックエンドではエラーになる" begin

@@ -436,8 +436,8 @@ end
         @test_throws ArgumentError forward_objective(sim, obj, 2; collision = Brinkman(op, fill(2.5, size(α)) .* fluid))
     end
 
-    @testset "乱流モデルとは併用できない" begin
-        @test_throws ArgumentError Simulation(D2Q9(), (8, 8); collision = Smagorinsky(TRT(ν = 0.01)), brinkman = 0.1)
+    @testset "turbulence models: Smagorinsky can be combined, WALE cannot" begin
+        @test Simulation(D2Q9(), (8, 8); collision = Smagorinsky(TRT(ν = 0.01)), brinkman = 0.1) isa Simulation
         @test_throws ArgumentError Simulation(D2Q9(), (8, 8); collision = WALE(TRT(ν = 0.01)), brinkman = 0.1)
     end
 

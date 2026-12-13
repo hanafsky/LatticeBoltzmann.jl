@@ -89,7 +89,8 @@ metadata:
 | `sponge` + 6つの演算子・乱流モデル | 可 |
 | `Smagorinsky` / `WALE` + `EsotericPull`・開境界・`shape`・`sponge`・`force` | 可 |
 | `ScalarField` / `PhaseField` + 開境界・`shape`・動く壁 | 可。スカラー側の端は周期のまま(`ScalarField` は `inflow` / `outflow` で流入・流出を指定できる)、壁は halfway、壁の速度は無視(references/coupled-fields.md) |
-| `brinkman` + 乱流モデル | 不可 |
+| `brinkman` + `WALE` | 不可 |
+| `brinkman` + `Smagorinsky`(with a per-node `force`; also in the adjoint, which takes only a uniform force) | 可 |
 | `brinkman` の値が `0 ≤ α < 2` の外、または開境界の節点で 0 でない | 不可 |
 | `set_inverse_permeability!` を `brinkman` なしで作った計算に | 不可 |
 | 随伴 + `EsotericPull`・動く壁・`sponge`・`WALE`・GPU | 不可 |

@@ -351,11 +351,12 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                 @test_throws r"WALE" adjoint_gradient(adjoint_sim(; collision = WALE(TRT(ν = 0.1)), solid = wall), obj, 1)
                 ## GPU の行は CI では確かめられない
             end,
-            "`brinkman` + 乱流モデル" => function ()
-                for model in (Smagorinsky(TRT(ν = 0.1)), WALE(TRT(ν = 0.1)))
-                    @test_throws r"乱流モデル.*併用できません" Simulation(D2Q9(), (16, 8); collision = model,
-                                                                           solid = wall, brinkman = 0.1)
-                end
+            "`brinkman` + `WALE`" => function ()
+                @test_throws r"brinkman cannot be combined with WALE" Simulation(D2Q9(), (16, 8);
+                    collision = WALE(TRT(ν = 0.1)), solid = wall, brinkman = 0.1)
+                ## the "可" row next to it
+                @test Simulation(D2Q9(), (16, 8); collision = Smagorinsky(TRT(ν = 0.1)), solid = wall,
+                                 brinkman = 0.1) isa Simulation
             end,
             "`0 ≤ α < 2` の外" => function ()
                 @test_throws r"0 ≤ α < 2" flow(; solid = wall, brinkman = 2.0)
@@ -412,6 +413,8 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                            (; solid = wall, sponge = sponge_layer(16, 4, 3)),
                            (; open..., streaming = EsotericPull()),
                            (; open..., brinkman = (i, j) -> 6 <= i <= 9 && !wall(i, j) ? 0.2 : 0.0),
+                           (; solid = wall, force = (1e-6, 0), brinkman = 0.05,
+                              collision = Smagorinsky(TRT(ν = 0.1))),
                            (; open..., shape = circle))
                     dsim = step!(dist(; kw...), 3)
                     @test isequal(gather(velocity, dsim),

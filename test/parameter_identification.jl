@@ -181,11 +181,25 @@ end
             r = adjoint_gradient(rest, VelocityMisfit(0.01 .* ident_pseudo(3, 8, 8, 2)), 5;
                                  collision = Smagorinsky(BGK(ν = 0.01); C = 0.1))
             @test all(isfinite, r.initial) && all(isfinite, r.relaxation)
-            ## 構築時と同じく、多孔度とは併用しない(差し替えで組み合わせても)
-            @test_throws r"乱流モデル" forward_objective(rest, KineticEnergy(), 1;
-                                                       collision = Smagorinsky(BGK(ν = 0.01)), brinkman = 0.1)
-            @test_throws r"乱流モデル" adjoint_gradient(rest, KineticEnergy(), 1;
-                                                      collision = Smagorinsky(BGK(ν = 0.01)), brinkman = 0.1)
+            ## With Brinkman porosity (#54): the gradients in C and in the inverse permeability match differences
+            make = x -> Smagorinsky(TRT(ν = 0.02); C = x)
+            α = [0.02 + 0.01 * sin(i + 2j) for i in 1:16, j in 1:8]
+            porous = Simulation(D2Q9(), (16, 8); collision = make(0.15), T = Float64, solid = wall,
+                                force = (2e-5, 0.0), brinkman = α)
+            @test occursin("brinkman", sprint(show, porous))
+            step!(porous, 50)
+            r = adjoint_gradient(porous, KineticEnergy(), 20)
+            c = gradient_check(x -> forward_objective(porous, KineticEnergy(), 20; collision = make(x)), 0.15,
+                               smagorinsky_gradient(porous.collision, r.relaxation); steps = [1e-4, 1e-5, 1e-6])
+            @test minimum(c.relative_error) < 1e-6
+            d = ident_pseudo(5, 16, 8) .* .!issolid(porous)
+            c = gradient_check(x -> forward_objective(porous, KineticEnergy(), 20; brinkman = x), α, r.brinkman_field;
+                               direction = d ./ sqrt(sum(abs2, d)), steps = [1e-4, 1e-5, 1e-6])
+            @test minimum(c.relative_error) < 1e-6
+            ## WALE stays refused, also when combined with brinkman by substitution
+            @test_throws r"WALE" forward_objective(porous, KineticEnergy(), 1; collision = WALE(TRT(ν = 0.02)))
+            @test_throws r"WALE" adjoint_gradient(rest, KineticEnergy(), 1; collision = WALE(BGK(ν = 0.01)),
+                                                  brinkman = 0.1)
             ## Smagorinsky は既定で Enzyme の VJP を使う。手書きの VJP は無い
             @test_throws ArgumentError adjoint_gradient(rest, FlowRate(1), 2;
                                                         collision = Smagorinsky(BGK(ν = 0.01)), vjp = AnalyticVJP())

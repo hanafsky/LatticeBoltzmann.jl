@@ -1,11 +1,11 @@
-# 同梱のエージェント向けスキル(skills/latticeboltzmann-*)と install_skills のテスト。
+# Tests of the bundled agent skills (skills/latticeboltzmann-*) and install_skills.
 #
-# スキルの記述が API からずれたら落ちるようにする:
-# - frontmatter の形式と compat
-# - scripts/*.jl の実行(各スキルの例が今の API で動き、結果の検査を通る)
-# - SKILL.md と references/ のコードブロックが構文として正しく、呼んでいる関数と、
-#   LatticeBoltzmann の関数に渡すキーワード引数が実在する
-# - バッククォートで囲んだ識別子が実在する
+# Fail when what the skills say drifts away from the API:
+# - the frontmatter format and compat
+# - running scripts/*.jl (each skill example works with the current API and passes its checks)
+# - code blocks in SKILL.md and references/ are valid syntax, and the functions they call, and the
+#   keyword arguments they pass to LatticeBoltzmann functions, exist
+# - identifiers in backquotes exist
 # - every "No" in the combination-constraints table really raises an ArgumentError
 using LatticeBoltzmann, Test
 using LatticeBoltzmann: _install_skills, _bundled_skills, bundled_skills
@@ -15,18 +15,18 @@ const SKILL_NAMES = bundled_skills()
 
 # ---- frontmatter ----
 
-# `---` で囲んだ先頭の部分を読む。値は1行に書く約束なので、`key: value` と、`metadata:` の下の
-# 字下げした `key: value` だけを扱う。
+# Read the leading part enclosed in `---`. Values are written on one line by convention, so only handle
+# `key: value` and the indented `key: value` under `metadata:`.
 function frontmatter(path)
     lines = readlines(path)
-    isempty(lines) || lines[1] == "---" || error("$path: 先頭が --- ではありません")
+    isempty(lines) || lines[1] == "---" || error("$path: does not start with ---")
     stop = findnext(==("---"), lines, 2)
-    stop === nothing && error("$path: frontmatter が閉じていません")
+    stop === nothing && error("$path: frontmatter is not closed")
     top, meta = Dict{String,String}(), Dict{String,String}()
     for line in lines[2:stop-1]
         isempty(strip(line)) && continue
         m = match(r"^(\s*)([A-Za-z0-9_-]+):\s*(.*)$", line)
-        m === nothing && error("$path: 読めない行: $line")
+        m === nothing && error("$path: unreadable line: $line")
         value = strip(m[3])
         value = length(value) >= 2 && value[1] == value[end] == '"' ? value[2:end-1] : value
         (isempty(m[1]) ? top : meta)[m[2]] = value
@@ -34,7 +34,7 @@ function frontmatter(path)
     return top, meta
 end
 
-# "LatticeBoltzmann 0.1" が今のバージョンと矛盾しないか(Pkg の compat と同じ考え方: 0.x は minor まで)
+# Whether "LatticeBoltzmann 0.1" agrees with the current version (as in Pkg compat: 0.x is matched up to minor)
 function compat_ok(spec, v::VersionNumber)
     m = match(r"^LatticeBoltzmann\s+(\d+)(?:\.(\d+))?(?:\.(\d+))?$", spec)
     m === nothing && return false
@@ -44,9 +44,9 @@ function compat_ok(spec, v::VersionNumber)
     return major > 0 || minor === nothing || v.minor == minor
 end
 
-# ---- コードブロックと識別子 ----
+# ---- code blocks and identifiers ----
 
-# Markdown から ```julia のコードブロックと、それ以外の部分のインラインコードを取り出す
+# Extract the ```julia code blocks from Markdown, and the inline code from the rest
 function julia_blocks(text)
     return [m[1] for m in eachmatch(r"```julia\n(.*?)```"s, text)]
 end
@@ -55,7 +55,8 @@ function inline_codes(text)
     return [m[1] for m in eachmatch(r"`([^`\n]+)`", prose)]
 end
 
-# 式の中で呼ばれている関数名(記号)と、LatticeBoltzmann の関数に渡したキーワード引数を集める
+# Collect the names (symbols) of the functions called in an expression, and the keyword arguments passed
+# to LatticeBoltzmann functions
 function walk!(calls, kws, defined, ex)
     ex isa Expr || return
     if ex.head === :call && ex.args[1] isa Symbol
@@ -75,7 +76,7 @@ function walk!(calls, kws, defined, ex)
             end
         end
     end
-    ## 代入や関数定義の左辺、for の変数は、その場で定義された名前
+    ## the left-hand side of an assignment or function definition, and a for variable, are names defined there
     if ex.head in (:(=), :function) && !isempty(ex.args)
         lhs = ex.args[1]
         lhs isa Symbol && push!(defined, lhs)
@@ -87,10 +88,11 @@ function walk!(calls, kws, defined, ex)
     end
 end
 
-# 構文エラーの印が式のどこかに入っていないか
+# Whether a syntax-error marker appears anywhere in the expression
 has_parse_error(ex) = ex isa Expr && (ex.head in (:error, :incomplete) || any(has_parse_error, ex.args))
 
-# 関数 `f` のメソッドが受け付けるキーワード引数の名前。`kwargs...` だけのメソッドは数えない
+# Names of the keyword arguments accepted by the methods of function `f`. Methods with only `kwargs...`
+# are not counted
 function accepted_keywords(f)
     names = Set{Symbol}()
     for m in methods(f)
@@ -101,7 +103,7 @@ function accepted_keywords(f)
     return names
 end
 
-# スキルの文章に出てくる、LatticeBoltzmann 以外の名前(ほかのパッケージ、記号、変数)
+# Names that appear in the skill texts but are not from LatticeBoltzmann (other packages, symbols, variables)
 const KNOWN_NAMES = Set(Symbol.([
     "MetalBackend", "CUDABackend", "Metal", "CUDA", "Enzyme", "MPI", "Revise", "Pkg", "JSON",
     "T", "D", "Q", "N", "H", "L", "U", "F", "I", "Re", "Pe", "Ma", "Sc", "W", "M", "C", "C_D", "Fx", "Fy",
@@ -112,17 +114,17 @@ resolvable(s::Symbol) = isdefined(LatticeBoltzmann, s) || isdefined(Base, s) || 
                         # broadcast operators such as `.-` and `./`
                         (startswith(String(s), ".") && isdefined(Base, Symbol(String(s)[2:end])))
 
-# 文章が書かれたファイル(SKILL.md と references/*.md)
+# The files that hold the text (SKILL.md and references/*.md)
 skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                     let r = joinpath(SKILLS_DIR, name, "references")
                         isdir(r) ? [joinpath(r, f) for f in readdir(r) if endswith(f, ".md")] : String[]
                     end]
 
 @testset "skills" begin
-    @testset "同梱スキルの一覧" begin
+    @testset "list of bundled skills" begin
         @test sort(SKILL_NAMES) == ["latticeboltzmann-quickstart", "latticeboltzmann-simulation-setup",
                                     "latticeboltzmann-troubleshooting"]
-        ## latticeboltzmann- で始まるフォルダはどれも SKILL.md を持つ(一覧から漏れない)
+        ## every folder starting with latticeboltzmann- has a SKILL.md (none is left out of the list)
         for name in readdir(SKILLS_DIR)
             startswith(name, "latticeboltzmann-") && @test isfile(joinpath(SKILLS_DIR, name, "SKILL.md"))
         end
@@ -134,14 +136,14 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
         @test occursin(r"^[a-z0-9]+(-[a-z0-9]+)*$", name) && length(name) <= 64
         description = get(top, "description", "")
         @test !isempty(description) && length(description) <= 1024
-        ## いつ読み込むべきかが分かる語を含む
+        ## contains words that tell when to load the skill
         @test occursin("LatticeBoltzmann.jl", description)
         @test compat_ok(get(meta, "compat", ""), pkgversion(LatticeBoltzmann))
-        ## SKILL.md 本体は長くしすぎない(詳細は references/ へ)
+        ## keep the SKILL.md body short (details go in references/)
         @test countlines(joinpath(SKILLS_DIR, name, "SKILL.md")) <= 200
     end
 
-    @testset "compat の判定" begin
+    @testset "compat check" begin
         @test compat_ok("LatticeBoltzmann 0.1", v"0.1.3")
         @test !compat_ok("LatticeBoltzmann 0.1", v"0.2.0")
         @test compat_ok("LatticeBoltzmann 1", v"1.4.0")
@@ -149,60 +151,61 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
         @test !compat_ok("Foo 0.1", v"0.1.0")
     end
 
-    @testset "文章の参照先: $name" for name in SKILL_NAMES
+    @testset "paths referenced in the text: $name" for name in SKILL_NAMES
         for path in skill_docs(name)
             text = read(path, String)
-            ## references/… と scripts/… へのリンクが実在する
-            ## 別のスキルのファイルは `latticeboltzmann-…/scripts/…` と書く。接頭辞の無いものは、
-            ## そのスキルの中か、リポジトリのルートからのパス(scripts/09_… など)
+            ## links to references/… and scripts/… exist
+            ## files of another skill are written `latticeboltzmann-…/scripts/…`. Those without the prefix are
+            ## inside the same skill, or paths from the repository root (scripts/09_… and so on)
             for m in eachmatch(r"((?:latticeboltzmann-[a-z-]+/)?(?:references|scripts)/[A-Za-z0-9_.-]+\.(?:md|jl))", text)
                 p = m[1]
                 ok = startswith(p, "latticeboltzmann-") ? isfile(joinpath(SKILLS_DIR, p)) :
                      isfile(joinpath(SKILLS_DIR, name, p)) || isfile(joinpath(@__DIR__, "..", p))
-                ok || @info "参照先が見つからない" p path
+                ok || @info "referenced file not found" p path
                 @test ok
             end
-            ## リポジトリの記録(notebooks/16 のような番号だけの書き方も含む)、benchmark/、docs/、python/
+            ## repository records (including the number-only form such as notebooks/16), benchmark/, docs/,
+            ## python/
             for m in eachmatch(r"\b((?:notebooks|benchmark|docs|python)/[A-Za-z0-9_.-]*[A-Za-z0-9_])", text)
                 p = m[1]
                 dir, base = dirname(p), basename(p)
                 full = joinpath(@__DIR__, "..", dir)
                 ok = isfile(joinpath(full, base)) ||
                      (occursin(r"^\d+$", base) && any(f -> startswith(f, base * "_"), readdir(full)))
-                ok || @info "リポジトリの参照先が見つからない" p path
+                ok || @info "referenced repository file not found" p path
                 @test ok
             end
         end
     end
 
-    @testset "コードブロック: $(basename(dirname(path)))/$(basename(path))" for path in
+    @testset "code blocks: $(basename(dirname(path)))/$(basename(path))" for path in
             reduce(vcat, skill_docs.(SKILL_NAMES))
         text = read(path, String)
         calls, kws, defined = Set{Symbol}(), Set{Tuple{Symbol,Symbol}}(), Set{Symbol}()
         for block in julia_blocks(text)
             ex = Meta.parseall(block)
-            ## 構文エラーが無い
+            ## no syntax errors
             @test !has_parse_error(ex)
             walk!(calls, kws, defined, ex)
         end
-        ## 呼んでいる関数は、LatticeBoltzmann か Base にあるか、同じファイルの中で定義されている
+        ## the called functions are in LatticeBoltzmann or Base, or defined in the same file
         unknown = filter(f -> !(resolvable(f) || f in defined), calls)
         @test isempty(unknown)
-        ## LatticeBoltzmann の関数に渡したキーワード引数は、その関数が受け付ける
+        ## keyword arguments passed to LatticeBoltzmann functions are accepted by that function
         for (f, k) in kws
             isdefined(LatticeBoltzmann, f) && parentmodule(getfield(LatticeBoltzmann, f)) === LatticeBoltzmann ||
                 continue
             ok = k in accepted_keywords(getfield(LatticeBoltzmann, f))
-            ok || @info "受け付けないキーワード引数" f k path
+            ok || @info "keyword argument not accepted" f k path
             @test ok
         end
     end
 
-    @testset "インラインの呼び出しのキーワード引数: $name" for name in SKILL_NAMES
+    @testset "keyword arguments of inline calls: $name" for name in SKILL_NAMES
         for path in skill_docs(name)
             for code in inline_codes(read(path, String))
                 occursin(r"^[A-Za-z_][A-Za-z0-9_!]*\(.*\)$", code) || continue
-                ## `TRT(ν = …, Λ = 3/16)` の … は値の省略
+                ## the … in `TRT(ν = …, Λ = 3/16)` stands for an omitted value
                 ex = Meta.parse(replace(code, "…" => "1"); raise = false)
                 calls, kws, defined = Set{Symbol}(), Set{Tuple{Symbol,Symbol}}(), Set{Symbol}()
                 walk!(calls, kws, defined, ex)
@@ -210,15 +213,15 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                     isdefined(LatticeBoltzmann, f) && parentmodule(getfield(LatticeBoltzmann, f)) === LatticeBoltzmann ||
                         continue
                     ok = k in accepted_keywords(getfield(LatticeBoltzmann, f))
-                    ok || @info "受け付けないキーワード引数" code path
+                    ok || @info "keyword argument not accepted" code path
                     @test ok
                 end
             end
         end
     end
 
-    @testset "quickstart の Simulation の表" begin
-        ## 1列目に並べたキーワードは Simulation が受け付ける
+    @testset "the Simulation table in quickstart" begin
+        ## the keywords in the first column are accepted by Simulation
         text = read(joinpath(SKILLS_DIR, "latticeboltzmann-quickstart", "SKILL.md"), String)
         accepted = accepted_keywords(Simulation)
         n = 0
@@ -231,17 +234,17 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
         @test n >= 10
     end
 
-    @testset "インラインの識別子: $name" for name in SKILL_NAMES
+    @testset "inline identifiers: $name" for name in SKILL_NAMES
         for path in skill_docs(name)
             for code in inline_codes(read(path, String))
-                ## `Simulation`、`step!(sim)`、`TRT(ν = …)` のように、識別子で始まり、呼び出しか
-                ## 識別子だけのもの。大文字で始まるか `!` で終わるか呼び出しなら API の名前とみなす
+                ## things like `Simulation`, `step!(sim)` or `TRT(ν = …)` that start with an identifier and are
+                ## a call or a bare identifier. Treated as an API name if uppercase, ending in `!`, or a call
                 m = match(r"^([A-Za-z_][A-Za-z0-9_]*!?)(\(.*\))?$", code)
                 m === nothing && continue
                 id = m[1]
                 (isuppercase(id[1]) || endswith(id, "!") || m[2] !== nothing) || continue
                 ok = resolvable(Symbol(id))
-                ok || @info "定義されていない識別子" id path
+                ok || @info "undefined identifier" id path
                 @test ok
             end
         end
@@ -251,14 +254,14 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
             script in let d = joinpath(SKILLS_DIR, name, "scripts")
                 isdir(d) ? [joinpath(d, f) for f in readdir(d) if endswith(f, ".jl")] : String[]
             end
-        ## 別のモジュールの中で実行して、テストの名前空間を汚さない。検査に失敗すると error を投げる
+        ## run in a separate module so as not to pollute the test namespace. A failed check throws an error
         m = Module(gensym(:skill_script))
         @test (redirect_stdout(devnull) do
             Base.include(m, script)
         end; true)
     end
 
-    @testset "併用の制約(simulation-setup の表)" begin
+    @testset "combination constraints (simulation-setup table)" begin
         wall(i, j) = j == 1 || j == 8
         inflow(i, j) = i == 1 && !wall(i, j) ? (0.01, 0.0) : nothing
         outflow(i, j) = i == 16 && !wall(i, j) ? 1.0 : nothing
@@ -303,7 +306,7 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
             "Interpolated bounce-back + moving walls" => function ()
                 @test_throws r"cannot be combined with moving walls" flow(; shape = circle, solid = wall, wall_velocity = moving_wall)
                 @test_throws r"cannot be moved" set_wall_velocity!(flow(; shape = circle), (i, j) -> (0.01, 0.0))
-                ## interpolated = false なら halfway の壁で、制約はかからない
+                ## with interpolated = false the walls are halfway walls and the constraint does not apply
                 @test flow(; shape = circle, interpolated = false, solid = wall,
                            wall_velocity = moving_wall) isa Simulation
             end,
@@ -347,7 +350,7 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                 ## interpolated bounce-back (shape) is supported (a "Yes" row of the table)
                 @test isfinite(adjoint_gradient(adjoint_sim(; shape = circle), obj, 2).value)
                 @test_throws r"WALE" adjoint_gradient(adjoint_sim(; collision = WALE(TRT(ν = 0.1)), solid = wall), obj, 1)
-                ## GPU の行は CI では確かめられない
+                ## the GPU row cannot be checked on CI
             end,
             "`brinkman` + `WALE`" => function ()
                 @test_throws r"brinkman cannot be combined with WALE" Simulation(D2Q9(), (16, 8);
@@ -398,13 +401,13 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                 @test all(isfinite, velocity(step!(tp, 5)))
             end,
             "`DistributedSimulation` + `WALE`" => function ()
-                ## MPI なしで確かめられるよう、1プロセスの中で交換する LocalExchange を使う
+                ## LocalExchange exchanges within one process, so this can be checked without MPI
                 dist(; collision = TRT(ν = 0.1), kw...) =
                     DistributedSimulation(D2Q9(), (16, 8); comm = LocalExchange(), halo = :all, collision, kw...)
                 @test_throws r"WALE" dist(; collision = WALE(TRT(ν = 0.1)), solid = wall)
                 @test_throws r"SDF shape" DistributedSimulation(D3Q19(), (4, 4, 4); comm = LocalExchange(),
                                                                   collision = TRT(ν = 0.1), shape = TriangleMesh([tri]))
-                ## MPI で CPU 以外のバックエンドの行は CI では確かめられない
+                ## the rows for MPI with non-CPU backends cannot be checked on CI
                 ## the "Yes" row of the table: EsotericPull, moving walls, sponge, force, Smagorinsky, open boundaries, brinkman, SDF shape
                 for kw in ((; streaming = EsotericPull(), solid = wall, force = (1e-6, 0)),
                            (; solid = wall, wall_velocity = moving_wall, collision = Smagorinsky(TRT(ν = 0.1))),
@@ -418,7 +421,7 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                     @test isequal(gather(velocity, dsim),
                                   velocity(step!(flow(; kw...), 3)))
                 end
-                ## wall_force は1ブロックでは和の順も同じでビット一致する
+                ## with a single block, wall_force sums in the same order and matches bit for bit
                 kw = (; open..., shape = circle)
                 body = (i, j) -> !wall(i, j)
                 @test isequal(wall_force(step!(dist(; kw...), 3), body), wall_force(step!(flow(; kw...), 3), body))
@@ -452,7 +455,7 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
         used = Set{String}()
         for row in rows
             keys = [k for (k, _) in prohibited if occursin(k, row)]
-            length(keys) == 1 || @info "表の行とテストの対応が1対1ではありません" row keys
+            length(keys) == 1 || @info "table row and test do not correspond one to one" row keys
             @test length(keys) == 1
             length(keys) == 1 || continue
             push!(used, keys[1])
@@ -460,24 +463,25 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                 Dict(prohibited)[keys[1]]()
             end
         end
-        ## 表から消えた行の検査が残っていない
+        ## no checks are left for rows removed from the table
         @test used == Set(first.(prohibited))
 
-        ## sponge は6つの演算子と乱流モデルのどれでも使える
+        ## sponge works with all six operators and with the turbulence models
         ops = (BGK(ν = 0.1), TRT(ν = 0.1), Regularized(ν = 0.1), RecursiveRegularized(ν = 0.1),
                CentralMoment(ν = 0.1), Cumulant(ν = 0.1), Smagorinsky(TRT(ν = 0.1)), WALE(TRT(ν = 0.1)))
         for op in ops
             sim = Simulation(D2Q9(), (16, 8); collision = op, open..., sponge = sponge_layer(16, 4, 3))
             @test all(isfinite, velocity(step!(sim, 5)))
         end
-        ## 乱流モデルと、streaming・開境界・shape・sponge・force の併用
+        ## turbulence models combined with streaming, open boundaries, shape, sponge and force
         for model in (Smagorinsky(TRT(ν = 0.1)), WALE(TRT(ν = 0.1)))
             for kw in ((; streaming = EsotericPull(), solid = wall), (; open..., sponge = sponge_layer(16, 4, 3)),
                        (; shape = circle, solid = wall, force = (1e-6, 0)))
                 @test all(isfinite, velocity(step!(Simulation(D2Q9(), (16, 8); collision = model, kw...), 5)))
             end
         end
-        ## スカラー場と phase field は、開境界・shape・動く壁のある流体と組める
+        ## scalar fields and phase fields can be combined with flows that have open boundaries, shape or
+        ## moving walls
         for kw in (open, (; shape = circle, solid = wall), (; solid = wall, wall_velocity = (i, j) -> j == 8 ? (0.01, 0) : nothing))
             sim = Simulation(D2Q9(), (16, 8); collision = TRT(ν = 0.1), kw...)
             field = ScalarField(sim; κ = 0.05, initial = 1)
@@ -490,8 +494,8 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
 
     @testset "install_skills" begin
         mktempdir() do tmp
-            ## 読み取り専用の偽のソース(~/.julia/packages の展開先を模す)。利用者が別の方法で
-            ## 入れたスキル(接頭辞が違う)と、ただのファイルも置く
+            ## a fake read-only source (mimicking the unpacked ~/.julia/packages). Also put a skill the user
+            ## installed another way (different prefix) and a plain file
             src = joinpath(tmp, "src")
             mkpath(joinpath(src, "latticeboltzmann-a", "references"))
             write(joinpath(src, "latticeboltzmann-a", "SKILL.md"), "---\nname: latticeboltzmann-a\n---\n")
@@ -517,35 +521,35 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                 @test sort(readdir(dest)) == ["latticeboltzmann-a"]
                 target = joinpath(dest, "latticeboltzmann-a")
                 @test isfile(joinpath(target, "references", "x.md"))
-                ## 出自の記録
+                ## record of the origin
                 @test startswith(read(joinpath(target, ".installed-from"), String), "LatticeBoltzmann ")
-                ## コピー先は書き込める(元が読み取り専用でも)
+                ## the copy is writable (even when the source is read-only)
                 write(joinpath(target, "SKILL.md"), "edited")
                 write(joinpath(target, "references", "x.md"), "edited")
                 touch(joinpath(target, "references", "new.md"))
-                ## force = false では既存を飛ばし、中身を変えない
+                ## force = false skips existing skills and leaves their contents unchanged
                 @test (@test_logs (:warn,) match_mode = :any _install_skills(src, dest)) == String[]
                 @test read(joinpath(target, "SKILL.md"), String) == "edited"
                 quiet(f) = Base.CoreLogging.with_logger(f, Base.CoreLogging.NullLogger())
-                ## force = true では入れ直す
+                ## force = true reinstalls
                 @test quiet(() -> _install_skills(src, dest; force = true)) == ["latticeboltzmann-a"]
                 @test startswith(read(joinpath(target, "SKILL.md"), String), "---")
                 @test !isfile(joinpath(target, "references", "new.md"))
-                ## 読み取り専用になっていても force = true で入れ直せる
+                ## force = true reinstalls even when the copy has become read-only
                 chmod(target, 0o555; recursive = true)
                 @test quiet(() -> _install_skills(src, dest; force = true)) == ["latticeboltzmann-a"]
-                ## ソースは変わらない
+                ## the source is unchanged
                 @test snapshot() == before
-                ## ソースの中やソースそのものには入れない
+                ## do not install into the source or inside it
                 @test_throws ArgumentError _install_skills(src, src)
                 @test_throws ArgumentError _install_skills(src, joinpath(src, "latticeboltzmann-a"))
                 @test_throws ArgumentError _install_skills(src, tmp)
-                ## ソースが無ければ何もしない
+                ## with no source, do nothing
                 @test (@test_logs (:warn, r"not found") _install_skills(joinpath(tmp, "missing"), dest)) == String[]
-                ## 飛ばしたスキルの記録が今のバージョンと違えば、そのことを警告する
+                ## warn when the record of a skipped skill differs from the current version
                 write(joinpath(target, ".installed-from"), "LatticeBoltzmann 0.0.1\n")
                 @test (@test_logs (:warn, r"different version") match_mode = :any _install_skills(src, dest)) == String[]
-                ## 一時フォルダは残らない
+                ## no temporary folder is left behind
                 @test sort(readdir(dest)) == ["latticeboltzmann-a"]
             finally
                 chmod(src, 0o755; recursive = true)
@@ -553,7 +557,7 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
             end
         end
 
-        ## 本物の同梱スキル: すべて入り、元のフォルダは変わらない
+        ## the real bundled skills: all are installed and the original folders are unchanged
         mktempdir() do tmp
             dest = joinpath(tmp, ".claude", "skills")
             installed = Base.CoreLogging.with_logger(Base.CoreLogging.NullLogger()) do
@@ -564,7 +568,7 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                 @test read(joinpath(dest, name, "SKILL.md")) == read(joinpath(SKILLS_DIR, name, "SKILL.md"))
                 @test !ispath(joinpath(SKILLS_DIR, name, ".installed-from"))
             end
-            ## 既定の引数(カレントディレクトリの .claude/skills)
+            ## the default argument (.claude/skills in the current directory)
             cd(tmp) do
                 again = Base.CoreLogging.with_logger(Base.CoreLogging.NullLogger()) do
                     LatticeBoltzmann.install_skills(; force = true)

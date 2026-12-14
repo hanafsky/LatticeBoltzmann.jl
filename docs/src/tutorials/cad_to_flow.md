@@ -111,7 +111,7 @@ The regions together form one closed, consistently oriented (watertight) surface
 exporter checks this on the single-precision vertices that it writes and refuses to write
 anything otherwise. For each planar region, `geom.json` also records the plane and its
 outward normal, which is how the Julia side finds the open-boundary nodes. The format is
-specified in `docs/geom_json.md` in the repository (in Japanese).
+specified in `docs/geom_json.md` in the repository.
 
 ## 3. Reading the geometry in Julia
 

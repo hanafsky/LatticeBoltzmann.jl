@@ -44,7 +44,7 @@ Julia で書いた格子ボルツマン法(LBM)の流体ソルバーです。
 - 形状: 符号付き距離関数(`Sphere`、`Box`、`HalfSpace`、`Cylinder` と、`∪`、`∩`、`\`、`!` による合成)、
   STL ファイル(`read_stl`。メッシュは3次元だけ)、[build123d](https://github.com/gumyr/build123d) で
   作った CAD の形状(`python/lbm_export.py` が領域ごとの STL と `geom.json` を書き出し、
-  `read_geometry` で読む。形式は [docs/geom_json.md](docs/geom_json.md))。
+  `read_geometry` で読む。形式は英語の [docs/geom_json.md](docs/geom_json.md))。
 - 出力: 物体にかかる力(`wall_force`)と ParaView のファイル(`write_vti`、`write_pvd`)。
 
 **GPU**
@@ -257,7 +257,7 @@ LatticeBoltzmann.install_skills(joinpath(pwd(), ".agents", "skills"))  # Codex a
 - [ドキュメント(dev)](https://hanafsky.com/LatticeBoltzmann.jl/dev/)(英語): 入門、機能ごとの説明、
   API リファレンス。
 - 検証の計算は [`scripts/`](scripts/)、実行結果つきの出力は [`notebooks/`](notebooks/) にあります。
-  検証に使った文献の値と照合の状態は [docs/references.md](docs/references.md)。
+  検証に使った文献の値と照合の状態は [docs/references.md](docs/references.md)(英語)。
 - 速さの記録(CPU、Metal、CUDA の MLUPS): [benchmark/README.md](benchmark/README.md)。
 
 ## 現状と制約

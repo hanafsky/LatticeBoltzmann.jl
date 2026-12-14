@@ -1,19 +1,19 @@
-# 検証問題: 2次元Taylor-Green減衰渦、Re = 100 のlid-driven cavity、3次元のABC流れ。
-# test/runtests.jl の末尾から読み込まれる。単独で `include` しても動く。
+# Validation cases: 2D decaying Taylor-Green vortex, lid-driven cavity at Re = 100, 3D ABC flow.
+# Included at the end of test/runtests.jl. Also works when `include`d on its own.
 
 using LatticeBoltzmann
 using Test
 
 # ---------------------------------------------------------------------------------------
-# Taylor-Green減衰渦
+# Decaying Taylor-Green vortex
 #
-# 周期 N の正方領域、波数 k = 2π/N、x = i - 1, y = j - 1 で
+# On a periodic square domain of size N, with wavenumber k = 2π/N and x = i - 1, y = j - 1,
 #
 #   u =  -u0 cos(kx) sin(ky) exp(-2νk²t)
 #   v =   u0 sin(kx) cos(ky) exp(-2νk²t)
 #   p = -(u0²/4) (cos(2kx) + cos(2ky)) exp(-4νk²t),   ρ = 1 + 3p
 #
-# は非圧縮Navier-Stokes方程式の厳密解。
+# is an exact solution of the incompressible Navier-Stokes equations.
 # ---------------------------------------------------------------------------------------
 
 function taylor_green(N, u0, ν, i, j, t)
@@ -23,13 +23,13 @@ function taylor_green(N, u0, ν, i, j, t)
     u = -u0 * cos(k * x) * sin(k * y) * d
     v = u0 * sin(k * x) * cos(k * y) * d
     ρ = 1 - 3 * u0^2 / 4 * (cos(2k * x) + cos(2k * y)) * d^2
-    ## ひずみ速度は対角成分だけが残る: ∂u/∂x = -∂v/∂y = a
+    ## Only the diagonal components of the strain rate are left: ∂u/∂x = -∂v/∂y = a
     a = u0 * k * sin(k * x) * sin(k * y) * d
     return (; ρ, u, v, a)
 end
 
-# 時刻 t = nsteps での速度の相対L2誤差。`nonequilibrium = false` なら平衡分布だけで
-# 初期化して走らせる。
+# Relative L2 error of the velocity at time t = nsteps. With `nonequilibrium = false` the run is
+# initialized with the equilibrium distribution only.
 function taylor_green_error(N; ν, u0, nsteps, collision = BGK(; ν), nonequilibrium = true,
                             T = Float64)
     init = (i, j) -> taylor_green(N, u0, ν, i, j, 0)
@@ -50,13 +50,15 @@ end
 # ---------------------------------------------------------------------------------------
 # Lid-driven cavity
 #
-# 参照値: Ghia, Ghia & Shin (1982), J. Comput. Phys. 48, 387-411 の Table I(u、鉛直中心線)と
-# Table II(v、水平中心線)の Re = 100、400 の列。速度はlidの速度で無次元化してあり、両端の壁上の点は
-# 除いた。原論文の表は見ていないが、転載どうしで値が一致することを確かめた(Table I は ivan-pi の gist と
-# OpenCMISS の例題の ghia.txt の2つ、Table II は gist、musubi の参照データ、roomate/Lattice-Boltzmann-Method の
-# 3つ。2026-12-13。docs/references.md)。
-# Re = 400 の Table II の x = 0.9063 の値(-0.23827)は、転載元に「おそらく誤り」と注記があり、前後の
-# 点とも合わないので NaN にして比較から外す。
+# Reference values: the Re = 100 and 400 columns of Table I (u, vertical centerline) and Table II
+# (v, horizontal centerline) of Ghia, Ghia & Shin (1982), J. Comput. Phys. 48, 387-411. Velocities are
+# scaled by the lid speed, and the points on the walls at both ends are left out. The tables in the
+# original paper were not seen; we only checked that the reprints agree with each other (Table I: two,
+# ivan-pi's gist and ghia.txt from the OpenCMISS examples; Table II: three, the gist, the musubi
+# reference data and roomate/Lattice-Boltzmann-Method. 2026-12-13. docs/references.md).
+# The Re = 400 Table II value at x = 0.9063 (-0.23827) is noted as "probably wrong" in the reprint it
+# comes from and does not fit the neighbouring points either, so it is set to NaN and left out of the
+# comparison.
 # ---------------------------------------------------------------------------------------
 
 const GHIA_Y = [0.9766, 0.9688, 0.9609, 0.9531, 0.8516, 0.7344, 0.6172, 0.5000,
@@ -74,16 +76,18 @@ const GHIA_V = Dict(
     400 => [-0.12146, -0.15663, -0.19254, -0.22847, NaN, -0.44993, -0.38598, 0.05186,
             0.30174, 0.30203, 0.28124, 0.22965, 0.20920, 0.19713, 0.18360])
 
-# 参照値が NaN の点(比較から外した点)を飛ばした最大の差。計算値は全点で有限であることを求める
+# Maximum difference, skipping the points whose reference value is NaN (left out of the comparison).
+# The computed values must be finite at every point
 function ghia_maxdiff(a, b)
-    length(a) == length(b) || throw(DimensionMismatch("参照値と計算値の点の数が違う"))
+    length(a) == length(b) || throw(DimensionMismatch("reference and computed point counts differ"))
     all(isfinite, a) || return Inf
     return maximum(abs(x - y) for (x, y) in zip(a, b) if !isnan(y))
 end
 
-# 一辺が流体節点 N 個の正方cavity。四辺を固体節点で囲み、上辺だけが速度 (U, 0) で動く。
-# 壁は固体節点と流体節点の中間にあるので、流体節点 i の座標は x = (i - 3/2) / N。
-# `lidspeed(i, n)` で lid に沿った速度の分布を変えられる(既定は隅の固体節点を含めて一様)。
+# Square cavity with N fluid nodes per side. Solid nodes surround all four sides; only the top one moves,
+# with velocity (U, 0). The wall lies halfway between solid and fluid nodes, so fluid node i sits at
+# x = (i - 3/2) / N. `lidspeed(i, n)` changes the velocity profile along the lid (the default is uniform,
+# including the corner solid nodes).
 function cavity(N; Re = 100, U = 0.1, T = Float64, collision = TRT(ν = U * N / Re),
                 streaming = TwoGrid(), lidspeed = (i, n) -> U)
     n = N + 2
@@ -92,7 +96,8 @@ function cavity(N; Re = 100, U = 0.1, T = Float64, collision = TRT(ν = U * N / 
     return Simulation(D2Q9(), (n, n); collision, T, streaming, solid = wall, wall_velocity = lid)
 end
 
-# 壁上の値 `lo`, `hi` を両端に足した分布を、座標 `s` (0から1) に線形補間する。
+# Linearly interpolate the profile, extended at both ends by the wall values `lo`, `hi`, to the
+# coordinate `s` (0 to 1).
 function interpolate_profile(values, lo, hi, s)
     N = length(values)
     xs = [0.0; ((1:N) .- 0.5) ./ N; 1.0]
@@ -102,8 +107,8 @@ function interpolate_profile(values, lo, hi, s)
     return (1 - θ) * vs[k] + θ * vs[k+1]
 end
 
-# 中心線上の速度分布を lid の速度で無次元化して返す。N が偶数だと中心線は節点の間に来るので、
-# 両隣の列(行)を平均する。
+# Return the velocity profiles along the centerlines, scaled by the lid speed. For even N the centerline
+# falls between nodes, so the two neighbouring columns (rows) are averaged.
 function cavity_centerlines(sim, U)
     vel = velocity(sim)
     N = size(sim)[1] - 2
@@ -115,14 +120,15 @@ function cavity_centerlines(sim, U)
 end
 
 # ---------------------------------------------------------------------------------------
-# Arnold-Beltrami-Childress (ABC) 流れ
+# Arnold-Beltrami-Childress (ABC) flow
 #
-# 周期 N の立方領域、波数 k = 2π/N で
+# On a periodic cube of size N, with wavenumber k = 2π/N,
 #
 #   u = u0 exp(-νk²t) (sin kz + cos ky, sin kx + cos kz, sin ky + cos kx),   p = -|u|²/2
 #
-# は渦度が速度に比例するBeltrami流れで、非圧縮Navier-Stokes方程式の厳密解。3次元の
-# Taylor-Green渦と違って閉じた形の解があるので、3次元の収束次数を参照データなしで確かめられる。
+# is a Beltrami flow (vorticity proportional to velocity) and an exact solution of the incompressible
+# Navier-Stokes equations. Unlike the 3D Taylor-Green vortex it has a closed-form solution, so the 3D
+# order of convergence can be checked without reference data.
 # ---------------------------------------------------------------------------------------
 
 function abc(N, u0, ν, I, t)
@@ -147,23 +153,26 @@ function abc_error(lattice, N; ν, u0, nsteps, kwargs...)
     return sqrt(num / den)
 end
 
-@testset "検証問題" begin
-    @testset "Taylor-Green減衰渦 2次収束 $(nameof(typeof(op)))" for op in (BGK(ν = 0.05), TRT(ν = 0.05))
-        ## 拡散スケーリング: ν を固定して u0 ∝ 1/N、ステップ数 ∝ N²。Mach数も格子幅に比例して
-        ## 下がるので、圧縮性の誤差 O(Ma²) も格子幅の2乗で減る。
-        ## N²/4 ステップは減衰の時定数 1/(2νk²) の約 0.99 倍で、速度は約 1/e に減衰している。
+@testset "validation cases" begin
+    @testset "decaying Taylor-Green vortex, second-order convergence $(nameof(typeof(op)))" for
+        op in (BGK(ν = 0.05), TRT(ν = 0.05))
+        ## Diffusive scaling: ν fixed, u0 ∝ 1/N, number of steps ∝ N². The Mach number also falls in
+        ## proportion to the grid spacing, so the compressibility error O(Ma²) falls with its square too.
+        ## N²/4 steps is about 0.99 times the decay time 1/(2νk²), so the velocity has decayed to about 1/e.
         ν = viscosity(op)
         tg(N; kwargs...) = taylor_green_error(N; ν, u0 = 0.16 / N, nsteps = N^2 ÷ 4, collision = op, kwargs...)
 
-        ## 平衡分布だけで初期化。初期の非平衡部分の欠落が誤差に乗るが、格子幅の2乗で減る
+        ## Initialized with the equilibrium distribution only. The missing initial non-equilibrium part
+        ## adds to the error, but that falls with the square of the grid spacing
         plain = map(N -> tg(N; nonequilibrium = false), (16, 32, 64))
         @test plain[1] < 5e-2
         @test 3.9 < plain[1] / plain[2] < 4.1
         @test 3.9 < plain[2] / plain[3] < 4.1
 
-        ## 既定の初期化(速度の勾配から非平衡部分も与える)では、次数は同じまま誤差が小さくなる
-        ## (BGKで約1/18、TRTで約1/2)。残る誤差には音波の成分が混ざって係数が揺れるので、
-        ## 比の許容幅は広めに取る
+        ## The default initialization (which also sets the non-equilibrium part from the velocity gradient)
+        ## keeps the same order with a smaller error (about 1/18 with BGK, about 1/2 with TRT). The
+        ## remaining error contains acoustic waves that make the coefficient fluctuate, so the ratio
+        ## tolerance is wider
         errs = map(tg, (32, 64, 128))
         @test errs[1] < plain[2] / 2
         @test errs[2] < plain[3] / 2
@@ -172,29 +181,32 @@ end
     end
 
     @testset "Lid-driven cavity Re = $Re" for (Re, nsteps, tol) in ((100, 20_000, 0.0075), (400, 40_000, 0.03))
-        ## N = 64 で参照値との最大の差を5千〜1万ステップごとに見ると、Re = 100 は1万5千ステップ以降、
-        ## Re = 400 は4万ステップ以降、表示の桁(1e-5)で変わらない(2026-12-13 の実測。動く壁の補正を
-        ## 基準の密度で行う修正(issue #83)の後)。その値は Re = 100 で u 0.0054、v 0.0037、Re = 400 で
-        ## u 0.0208、v 0.0233(lid の速度が単位。修正の前は Re = 100 で u 0.0050、v 0.0034。Re = 400 は
-        ## N = 64 では解像が足りず、N = 128 で 0.008 程度。scripts/02_taylor_green_cavity.jl)。
-        ## 6万ステップまで同じ値のまま(修正の前は数万ステップ後に増える不安定があった)。
+        ## Checking the maximum difference from the reference values at N = 64 every 5,000-10,000 steps,
+        ## it no longer changes in the printed digits (1e-5) after 15,000 steps for Re = 100 and after
+        ## 40,000 steps for Re = 400 (measured 2026-12-13, after the fix that applies the moving-wall
+        ## correction with the reference density, issue #83). The values are u 0.0054, v 0.0037 for
+        ## Re = 100 and u 0.0208, v 0.0233 for Re = 400 (in units of the lid speed. Before the fix:
+        ## u 0.0050, v 0.0034 for Re = 100. Re = 400 is under-resolved at N = 64; at N = 128 it is about
+        ## 0.008. scripts/02_taylor_green_cavity.jl).
+        ## They stay the same up to 60,000 steps (before the fix an instability made them grow after
+        ## tens of thousands of steps).
         N, U = 64, 0.1
         sim = cavity(N; Re, U)
         step!(sim, nsteps)
         line = cavity_centerlines(sim, U)
         @test ghia_maxdiff(line.u.(GHIA_Y), GHIA_U[Re]) < tol
         @test ghia_maxdiff(line.v.(GHIA_X), GHIA_V[Re]) < tol
-        ## 壁は質量を通さない
+        ## The walls let no mass through
         fluid = .!issolid(sim)
         @test sum(density(sim)[fluid]) ≈ count(fluid) rtol = 1e-10
     end
 
-    @testset "Lid-driven cavity の長時間の安定 $(nameof(typeof(streaming)))" for
+    @testset "lid-driven cavity long-time stability $(nameof(typeof(streaming)))" for
         streaming in (TwoGrid(), EsotericPull())
 
-        ## issue #83。動く壁の補正に節点の密度を使っていたときは、1ステップごとに符号の変わる
-        ## 縞状のモードが成長し、この条件では約6万2千ステップで発散した
-        ## (scripts/25_cavity_instability.jl)。補正は基準の密度 1 で行う。
+        ## Issue #83. When the moving-wall correction used the node density, a striped mode that changes
+        ## sign every step grew and, in this setup, diverged after about 62,000 steps
+        ## (scripts/25_cavity_instability.jl). The correction uses the reference density 1.
         N, U = 16, 0.1
         sim = cavity(N; U, streaming)
         step!(sim, 90_000)
@@ -204,18 +216,20 @@ end
         fluid = .!issolid(sim)
         @test all(isfinite, u2)
         @test maximum(abs, u2[fluid, :]) < U
-        ## 定常に収束している(1万ステップでの変化が丸め誤差の程度)。成長していたモードは1ステップごとに
-        ## 符号が変わるので、偶数ステップの差では見えない。1ステップの差も見る
+        ## Converged to a steady state (the change over 10,000 steps is at rounding-error level). The mode
+        ## that used to grow changes sign every step, so a difference over an even number of steps hides
+        ## it. Also check the one-step difference
         @test maximum(abs, u2 .- u1) < 1e-12
         step!(sim, 1)
         @test maximum(abs, velocity(sim) .- u2) < 1e-12
         @test sum(density(sim)[fluid]) ≈ count(fluid) rtol = 1e-12
     end
 
-    @testset "lid の速度が一様でない cavity の質量" begin
-        ## 隣りあう lid の節点の斜めのリンクの補正は、全体で足すと打ち消し合う。節点ごとに違う密度を
-        ## 掛けていたときは打ち消し合わず、lid の速度が場所によって違うと(隅を止める、滑らかな分布)
-        ## 質量が増えていった(issue #83)
+    @testset "mass in a cavity with a non-uniform lid velocity" begin
+        ## The corrections on the diagonal links of neighbouring lid nodes cancel when summed over the
+        ## domain. When they were multiplied by a different density at each node they did not cancel, and
+        ## with a lid velocity that varies along the lid (corners held still, a smooth profile) the mass
+        ## kept growing (issue #83)
         N, U = 16, 0.1
         for lidspeed in ((i, n) -> i <= 2 || i >= n - 1 ? 0.0 : U,
                          (i, n) -> U * max(0.0, 1 - (2 * (i - 1.5) / N - 1)^8))
@@ -226,17 +240,17 @@ end
             @test sum(density(sim)[fluid]) ≈ count(fluid) rtol = 1e-12
         end
     end
-    @testset "ABC流れ 2次収束 $(nameof(typeof(lat))) $(nameof(typeof(op)))" for
+    @testset "ABC flow, second-order convergence $(nameof(typeof(lat))) $(nameof(typeof(op)))" for
         lat in (D3Q19(), D3Q27()), op in (BGK(ν = 0.05), TRT(ν = 0.05))
 
-        ## 拡散スケーリング。N = 64 まで取ると比は 4.06(BGK)、3.91(TRT)になるが
-        ## (scripts/05_abc_flow.jl)、時間がかかるのでここでは N = 16, 32 だけを見る
+        ## Diffusive scaling. Going up to N = 64 gives ratios of 4.06 (BGK) and 3.91 (TRT)
+        ## (scripts/05_abc_flow.jl), but that is slow, so only N = 16, 32 are checked here
         ν = viscosity(op)
         err(N; kwargs...) = abc_error(lat, N; ν, u0 = 0.08 / N, nsteps = N^2 ÷ 4, collision = op, kwargs...)
         e16, e32 = err(16), err(32)
         @test e32 < 2e-3
         @test 3.4 < e16 / e32 < 4.4
-        ## その場で書き換えるstreamingでも同じ誤差になる
+        ## In-place streaming gives the same error
         @test err(16; streaming = EsotericPull()) ≈ e16 rtol = 1e-8
     end
 end

@@ -1,4 +1,5 @@
-# 随伴の checkpointing(issue #85): スケジュールの単体テスト、全保存とのビット一致、複数時刻の観測。
+# Adjoint checkpointing (issue #85): unit tests of the schedules, bit-for-bit match with storing every state,
+# observations at several times.
 using LatticeBoltzmann, Test
 using LatticeBoltzmann: UniformCheckpoints, _reverse_sweep!, binomial_split, _forward_step!, _initial_state
 
@@ -9,7 +10,7 @@ catch
     false
 end
 
-# 状態が整数 1 個のおもちゃの順方向で、スケジュールを走らせる。
+# Run a schedule on a toy forward pass whose state is a single integer.
 function toy_sweep(sched, N)
     forward, reverse = Int[], Int[]
     tape = _reverse_sweep!(sched, [0], N, (dst, src) -> (dst[1] = src[1] + 1; dst),
@@ -18,7 +19,8 @@ function toy_sweep(sched, N)
     return forward, reverse, tape
 end
 
-# binomial checkpointing の最小の順方向ステップ数(区間 l、スナップショット s。始めの状態を含む)。
+# Minimum number of forward steps for binomial checkpointing (segment length l, s snapshots, including the
+# initial state).
 function optimal_steps(lmax, smax)
     p = fill(typemax(Int) ÷ 4, lmax, smax)
     for s in 1:smax
@@ -33,7 +35,8 @@ function optimal_steps(lmax, smax)
     return p
 end
 
-# 全保存の随伴を、公開の部品(adjoint_step!)で書いた参照実装。
+# Reference implementation of the adjoint that stores every state, built from the public parts
+# (adjoint_step!).
 function reference_gradient(sim, obj, N; collision = sim.collision, vjp = LatticeBoltzmann.default_vjp(collision))
     ws = AdjointWorkspace(sim; collision, vjp)
     f0 = _initial_state(sim, nothing)
@@ -49,7 +52,7 @@ function reference_gradient(sim, obj, N; collision = sim.collision, vjp = Lattic
     return ws
 end
 
-# 演算子 `op` で f0 から n ステップ進めた状態と、その速度場(外力なし)。
+# The state after n steps from f0 with operator `op`, and its velocity field (no body force).
 function forward_states(sim, op, f0, n)
     f = copy(f0)
     for _ in 1:n
@@ -73,8 +76,8 @@ const GRAD_FIELDS = (:value, :initial, :force, :force_field, :relaxation, :relax
 
 same_gradient(a, b) = all(getfield(a, k) == getfield(b, k) for k in GRAD_FIELDS)
 
-@testset "随伴の checkpointing" begin
-    @testset "checkpoints の指定" begin
+@testset "adjoint checkpointing" begin
+    @testset "the checkpoints argument" begin
         @test checkpoint_schedule(:all, 100) == UniformCheckpoints(1)
         @test checkpoint_schedule(:auto, 100) == UniformCheckpoints(10)
         @test checkpoint_schedule(:auto, 0) == UniformCheckpoints(1)
@@ -87,19 +90,19 @@ same_gradient(a, b) = all(getfield(a, k) == getfield(b, k) for k in GRAD_FIELDS)
         @test_throws ArgumentError checkpoint_schedule(true, 100)
     end
 
-    @testset "一様: 各ステップを1回ずつ逆向きに処理する(N = $N, k = $k)" for N in (0, 1, 2, 7, 12, 30),
-                                                                         k in (1, 2, 3, 5, 12, 40)
+    @testset "uniform: each step is reversed exactly once (N = $N, k = $k)" for N in (0, 1, 2, 7, 12, 30),
+                                                                                k in (1, 2, 3, 5, 12, 40)
         forward, reverse, tape = toy_sweep(UniformCheckpoints(k), N)
         @test forward == 0:N
         @test reverse == N:-1:0
         nseg = cld(N, k)
         @test tape.steps == (N == 0 ? 0 : 2N - nseg)
-        ## 持つ配列: チェックポイント(初期状態を除く)と区間の作業用
+        ## Arrays held: the checkpoints (excluding the initial state) and the work arrays for a segment
         @test tape.allocated <= max(nseg - 1, 0) + max(k - 1, 2) + 1
         k == 1 && @test tape.allocated == N
     end
 
-    @testset "binomial: 各ステップを1回ずつ、スナップショット s 個以下で(N = $N, s = $s)" for
+    @testset "binomial: each step reversed exactly once, with at most s snapshots (N = $N, s = $s)" for
             N in (0, 1, 2, 3, 10, 37, 100), s in (1, 2, 3, 4, 8, 200)
         forward, reverse, tape = toy_sweep(BinomialCheckpoints(s), N)
         @test forward == 0:N
@@ -108,17 +111,17 @@ same_gradient(a, b) = all(getfield(a, k) == getfield(b, k) for k in GRAD_FIELDS)
         @test tape.allocated <= (min(s, max(N, 1)) - 1) + 2
     end
 
-    @testset "binomial: 順方向のステップ数が最小" begin
+    @testset "binomial: the number of forward steps is minimal" begin
         p = optimal_steps(60, 6)
         for N in 2:60, s in 1:6
             _, _, tape = toy_sweep(BinomialCheckpoints(s), N)
-            ## 最後の状態 f^N を作る1ステップを足す
+            ## Add the one step that produces the final state f^N
             @test tape.steps == p[N, s] + 1
         end
         @test all(1 <= binomial_split(l, s) <= l - 1 for l in 2:200, s in 2:10)
     end
 
-    @testset "binomial: 長い展開と多いスナップショット(再帰の深さ)" begin
+    @testset "binomial: long unroll and many snapshots (recursion depth)" begin
         for (N, s) in ((20_000, 19_999), (20_000, 20_000), (20_000, 5_000), (20_000, 2))
             forward, reverse, tape = toy_sweep(BinomialCheckpoints(s), N)
             @test forward == 0:N && reverse == N:-1:0
@@ -130,22 +133,22 @@ same_gradient(a, b) = all(getfield(a, k) == getfield(b, k) for k in GRAD_FIELDS)
     channel(; kw...) = Simulation(D2, (16, 12); collision = TRT(ν = 0.05), T = Float64,
                                   solid = (i, j) -> j == 1 || j == 12 || (6 <= i <= 8 && 5 <= j <= 7), kw...)
     cases = [
-        ("周期 + 外力 + 壁", () -> channel(force = (2e-5, 0.0)), KineticEnergy(), (;)),
-        ("開境界", () -> Simulation(D2, (16, 10); collision = BGK(ν = 0.05), T = Float64,
-                                   solid = (i, j) -> j == 1 || j == 10,
-                                   velocity_bc = (i, j) -> i == 1 && 1 < j < 10 ? (0.02, 0.0) : nothing,
-                                   density_bc = (i, j) -> i == 16 && 1 < j < 10 ? 1.0 : nothing),
+        ("periodic + body force + walls", () -> channel(force = (2e-5, 0.0)), KineticEnergy(), (;)),
+        ("open boundaries", () -> Simulation(D2, (16, 10); collision = BGK(ν = 0.05), T = Float64,
+                                             solid = (i, j) -> j == 1 || j == 10,
+                                             velocity_bc = (i, j) -> i == 1 && 1 < j < 10 ? (0.02, 0.0) : nothing,
+                                             density_bc = (i, j) -> i == 16 && 1 < j < 10 ? 1.0 : nothing),
          FlowRate(1), (;)),
         ("Brinkman", () -> channel(force = (2e-5, 0.0),
                                    brinkman = (i, j) -> 10 <= i <= 12 && 3 <= j <= 9 ? 0.1 * j : 0.0),
          BrinkmanDissipation(), (;)),
-        ("補間 bounce-back", () -> Simulation(D2, (20, 12); collision = TRT(ν = 0.05), T = Float64,
-                                            solid = (i, j) -> j == 1 || j == 12, force = (2e-5, 0.0),
-                                            shape = Sphere((8.3, 6.4), 2.7)),
+        ("interpolated bounce-back", () -> Simulation(D2, (20, 12); collision = TRT(ν = 0.05), T = Float64,
+                                                      solid = (i, j) -> j == 1 || j == 12, force = (2e-5, 0.0),
+                                                      shape = Sphere((8.3, 6.4), 2.7)),
          KineticEnergy(), (;)),
         ("time = :mean", () -> channel(force = (2e-5, 0.0)), KineticEnergy(), (; time = :mean)),
     ]
-    @testset "全保存とビット一致: $name" for (name, make, obj, kw) in cases
+    @testset "bit-for-bit match with storing every state: $name" for (name, make, obj, kw) in cases
         sim = make()
         N = 13
         full = adjoint_gradient(sim, obj, N; kw...)
@@ -155,7 +158,7 @@ same_gradient(a, b) = all(getfield(a, k) == getfield(b, k) for k in GRAD_FIELDS)
             r = adjoint_gradient(sim, obj, N; kw..., checkpoints = c)
             @test same_gradient(r, full)
         end
-        ## N = 0、1 の端
+        ## Edge cases N = 0, 1
         for M in (0, 1), c in (:all, 3, BinomialCheckpoints(2))
             haskey(kw, :time) && M == 0 && continue
             @test same_gradient(adjoint_gradient(sim, obj, M; kw..., checkpoints = c),
@@ -163,7 +166,7 @@ same_gradient(a, b) = all(getfield(a, k) == getfield(b, k) for k in GRAD_FIELDS)
         end
     end
 
-    @testset "固体節点に値のある初期状態(書き換えない)" begin
+    @testset "initial state with values at solid nodes (not modified)" begin
         sim = channel(force = (2e-5, 0.0))
         f0 = _initial_state(sim, nothing)
         for I in CartesianIndices(sim.flags)
@@ -177,7 +180,7 @@ same_gradient(a, b) = all(getfield(a, k) == getfield(b, k) for k in GRAD_FIELDS)
         @test f0 == f0copy
     end
 
-    @testset "全保存の参照実装と一致" begin
+    @testset "matches the reference implementation that stores every state" begin
         sim = channel(force = (2e-5, 0.0))
         ws = reference_gradient(sim, KineticEnergy(), 9)
         r = adjoint_gradient(sim, KineticEnergy(), 9; checkpoints = 4)
@@ -185,7 +188,7 @@ same_gradient(a, b) = all(getfield(a, k) == getfield(b, k) for k in GRAD_FIELDS)
         @test r.relaxation_field == ws.relaxation_field
     end
 
-    @testset "メモリの記録" begin
+    @testset "memory bookkeeping" begin
         sim = channel(force = (2e-5, 0.0))
         N = 100
         for (c, bound) in ((10, 10 + 10 + 1), (:auto, 22), (BinomialCheckpoints(4), 4 + 2))
@@ -210,11 +213,11 @@ same_gradient(a, b) = all(getfield(a, k) == getfield(b, k) for k in GRAD_FIELDS)
         end
     end
 
-    @testset "複数の時刻の VelocityMisfit" begin
+    @testset "VelocityMisfit at several times" begin
         ν0 = 0.04
         sim = Simulation(D2, (12, 10); collision = BGK(ν = ν0), T = Float64, nonequilibrium = false,
                          velocity = (i, j) -> (0.04 * sin(2π * j / 10), 0.02 * cos(2π * i / 12)))
-        ## ν = 0.05 で作った観測(時刻 3, 8, 14)
+        ## Observations made with ν = 0.05 (times 3, 8, 14)
         truth = BGK(ν = 0.05)
         f0 = _initial_state(sim, nothing)
         observe(n) = (f = forward_states(sim, truth, f0, n); velocity_of(sim, f))
@@ -223,7 +226,7 @@ same_gradient(a, b) = all(getfield(a, k) == getfield(b, k) for k in GRAD_FIELDS)
         obj = VelocityMisfit(targets, times)
         N = 14
         J(ν) = forward_objective(sim, obj, N; collision = BGK(; ν))
-        ## 各時刻の単独の誤差の和と一致
+        ## Equals the sum of the misfits at each time on its own
         @test J(ν0) ≈ sum(forward_objective(sim, VelocityMisfit(targets[k]), times[k]) for k in 1:3)
         full = adjoint_gradient(sim, obj, N)
         @test full.value ≈ J(ν0)
@@ -232,27 +235,27 @@ same_gradient(a, b) = all(getfield(a, k) == getfield(b, k) for k in GRAD_FIELDS)
             r = adjoint_gradient(sim, obj, N; checkpoints = c)
             @test same_gradient(r, full)
         end
-        ## 時刻 0 の観測は初期状態についての勾配に入る
+        ## An observation at time 0 goes into the gradient with respect to the initial state
         obj0 = VelocityMisfit([targets[2], targets[1]], [0, 3])
         r0 = adjoint_gradient(sim, obj0, 3; checkpoints = 2)
         @test r0.value ≈ forward_objective(sim, obj0, 3)
         @test same_gradient(r0, adjoint_gradient(sim, obj0, 3))
         Jf(θ) = forward_objective(sim, obj0, 3; initial = θ)
         @test minimum(gradient_check(Jf, f0, r0.initial).relative_error) < 1e-7
-        ## 最後の観測が N より前(λ^N = 0 から始まる)
+        ## The last observation is before N (starts from λ^N = 0)
         obj1 = VelocityMisfit(targets[1:2], times[1:2])
         J1(ν) = forward_objective(sim, obj1, N; collision = BGK(; ν))
         r1 = adjoint_gradient(sim, obj1, N; checkpoints = 4)
         @test same_gradient(r1, adjoint_gradient(sim, obj1, N))
         @test minimum(gradient_check(J1, ν0, r1.viscosity).relative_error) < 1e-7
-        ## region つき
+        ## With a region
         region = [i <= 6 for i in 1:12, j in 1:10]
         obj2 = VelocityMisfit(targets, times; region)
         J2(ν) = forward_objective(sim, obj2, N; collision = BGK(; ν))
         r2 = adjoint_gradient(sim, obj2, N; checkpoints = BinomialCheckpoints(3))
         @test minimum(gradient_check(J2, ν0, r2.viscosity).relative_error) < 1e-7
         @test_throws ArgumentError steady_adjoint(sim, obj)
-        ## 誤った指定
+        ## Invalid arguments
         @test_throws ArgumentError VelocityMisfit(targets, [1, 2])
         @test_throws ArgumentError VelocityMisfit(targets, [3, 3, 4])
         @test_throws ArgumentError VelocityMisfit(targets, [-1, 3, 4])

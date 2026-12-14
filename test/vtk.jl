@@ -1,8 +1,8 @@
-# VTK出力。書いたファイルを自前で読み戻して中身を確かめる。
+# VTK output. Read the written files back with our own reader and check their contents.
 using LatticeBoltzmann, Test
 
-@testset "VTK出力" begin
-    ## .vti を読み戻す: 見出しのXMLと、その後ろの生のバイト列
+@testset "VTK output" begin
+    ## Read a .vti back: the XML header and the raw bytes after it
     function read_vti(path)
         data = read(path)
         text = String(copy(data))
@@ -48,13 +48,13 @@ using LatticeBoltzmann, Test
             end
             D == 2 && @test all(iszero, u[3, :, :])
             @test r.arrays["solid"] == (1, UInt8.(vec(solid)))
-            ## 倍精度でも書ける
+            ## Double precision can be written too
             r64 = read_vti(write_vti(joinpath(dir, "out64_$D.vti"), sim; T = Float64))
             @test r64.arrays["density"][2] == vec(ifelse.(solid, 0, density(sim)))
             @test_throws ArgumentError write_vti(joinpath(dir, "bad"), sim; grid = Grid(dims .+ 1))
         end
 
-        @testset "時系列" begin
+        @testset "time series" begin
             sim = Simulation(D2Q9(), (6, 6); collision = BGK(ν = 0.1), force = (1e-5, 0))
             files = String[]
             for k in 0:2

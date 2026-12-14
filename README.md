@@ -42,8 +42,7 @@ three dimensions, on the CPU and on GPUs.
 - Shapes from signed distance functions (`Sphere`, `Box`, `HalfSpace`, `Cylinder`, combined with
   `∪`, `∩`, `\` and `!`), from STL files (`read_stl`; meshes are 3D only), and from CAD models made with
   [build123d](https://github.com/gumyr/build123d): `python/lbm_export.py` writes one STL per region
-  plus a `geom.json` file, which `read_geometry` reads (format: [docs/geom_json.md](docs/geom_json.md),
-  in Japanese).
+  plus a `geom.json` file, which `read_geometry` reads (format: [docs/geom_json.md](docs/geom_json.md)).
 - Output: forces on bodies (`wall_force`) and ParaView files (`write_vti`, `write_pvd`).
 
 **GPU**
@@ -270,7 +269,7 @@ The skill texts are in English.
   for each part of the package, and the API reference.
 - The validation runs are in [`scripts/`](scripts/), and their outputs with results in
   [`notebooks/`](notebooks/) (in Japanese). Literature values used in the validation and how they were
-  checked: [docs/references.md](docs/references.md) (in Japanese).
+  checked: [docs/references.md](docs/references.md).
 - Performance records (MLUPS on CPU, Metal and CUDA): [benchmark/README.md](benchmark/README.md)
   (in Japanese).
 

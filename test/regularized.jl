@@ -1,5 +1,5 @@
-# モーメント空間の衝突(regularized、recursive regularized)。
-# test/runtests.jl の末尾から読み込まれる(`channel`、`profile`、`taylor_green_error`、`abc_error` を使う)。
+# Collisions in moment space (regularized, recursive regularized).
+# Included at the end of test/runtests.jl (uses `channel`, `profile`, `taylor_green_error`, `abc_error`).
 
 using LatticeBoltzmann, Test
 using LatticeBoltzmann: equilibrium, moments, collide, with_precision, guo_source, SVector
@@ -9,21 +9,21 @@ using LatticeBoltzmann: higher_basis, higher_coefficients, higher_part
 
 const REGULARIZED = (Regularized, RecursiveRegularized)
 
-@testset "モーメント空間の衝突" begin
-    ## 重みつき内積 ⟨a, b⟩ = Σ_q w_q a_q b_q
+@testset "collisions in moment space" begin
+    ## Weighted inner product ⟨a, b⟩ = Σ_q w_q a_q b_q
     inner(lat, a, b) = sum(weights(lat, Float64) .* a .* b)
-    ## 平衡からずらした分布と、そこでの密度の偏差・速度
+    ## A distribution moved away from equilibrium, with its density deviation and velocity
     function sample(lat, T; F = zero(SVector{spacedim(lat),T}))
         D, Q = spacedim(lat), nq(lat)
         feq = equilibrium(T(0.1), SVector{D,T}(ntuple(d -> T(0.02) * d, D)), lat)
         fl = ntuple(q -> feq[q] * (1 + T(0.01) * T(sin(q))), Q)
         return fl, moments(fl, lat, F)...
     end
-    ## 応力 Σ c c g(行の組)
+    ## Stress Σ c c g (as a tuple of rows)
     stress(lat, g) = ntuple(a -> sum(g[q] * velocities(lat)[q][a] * velocities(lat)[q] for q in 1:nq(lat)),
                             spacedim(lat))
 
-    @testset "指定" begin
+    @testset "constructor arguments" begin
         for Op in REGULARIZED
             @test Op <: AbstractMomentCollision
             @test viscosity(Op(ν = 0.1)) ≈ 0.1
@@ -38,21 +38,22 @@ const REGULARIZED = (Regularized, RecursiveRegularized)
         end
     end
 
-    @testset "高次のHermite基底 $(nameof(typeof(lat)))" for lat in LATTICES
+    @testset "higher-order Hermite basis $(nameof(typeof(lat)))" for lat in LATTICES
         D, Q = spacedim(lat), nq(lat)
         c = velocities(lat)
         basis = [collect(higher_basis(lat, c[q], Float64)) for q in 1:Q]
         K = length(basis[1])
         φ = [[basis[q][k] for q in 1:Q] for k in 1:K]
         @test K == (lat isa D2Q9 ? 3 : lat isa D3Q19 ? 6 : 13)
-        ## 2次以下の多項式と直交する(質量・運動量・応力を変えない)
+        ## Orthogonal to polynomials of order 2 or lower (leaves mass, momentum and stress unchanged)
         low = [ones(Q), [[c[q][a] for q in 1:Q] for a in 1:D]...,
                [[c[q][a] * c[q][b] for q in 1:Q] for a in 1:D for b in a:D]...]
         @test all(abs(inner(lat, p, φ[k])) < 1e-15 for p in low, k in 1:K)
-        ## 互いに直交する
+        ## Mutually orthogonal
         @test all(abs(inner(lat, φ[k], φ[l])) < 1e-15 for k in 1:K, l in 1:K if k != l)
 
-        ## 係数から組み立てた分布は、基底関数との内積で元の係数を返す
+        ## A distribution built from coefficients gives those coefficients back as its inner products with
+        ## the basis functions
         ρ, u = 1.1, SVector{D,Float64}(ntuple(d -> 0.03 * d - 0.01, D))
         Π = stress(lat, [0.001 * sin(3q) for q in 1:Q])
         x = higher_coefficients(lat, ρ, Π, u)
@@ -66,7 +67,7 @@ const REGULARIZED = (Regularized, RecursiveRegularized)
         end
         @test [sum(g .* φ[k]) for k in 1:K] ≈ target rtol = 1e-12
         if !(lat isa D3Q19)
-            ## 直交する格子では、基底はHermite多項式そのもの
+            ## On orthogonal lattices the basis is the Hermite polynomials themselves
             orders = LatticeBoltzmann.higher_orders(lat)
             @test all(φ[k] == [hermite(c[q], orders[k], Float64) for q in 1:Q] for k in 1:K)
             index(::Val{n}) where {n} = n
@@ -74,8 +75,8 @@ const REGULARIZED = (Regularized, RecursiveRegularized)
         end
     end
 
-    @testset "Hermite係数の再帰式" begin
-        ## Malaspinas (2015) の D2Q9 の式
+    @testset "recursive formula for the Hermite coefficients" begin
+        ## The D2Q9 formulas of Malaspinas (2015)
         ρ, u = 1.2, SVector(0.03, -0.05)
         Π = (SVector(0.004, -0.002), SVector(-0.002, 0.007))
         ux, uy = u
@@ -83,13 +84,13 @@ const REGULARIZED = (Regularized, RecursiveRegularized)
         @test hermite_coefficient(ρ, Π, u, Val((2, 1))) ≈ ρ * ux^2 * uy + 2ux * Πxy + uy * Πxx
         @test hermite_coefficient(ρ, Π, u, Val((1, 2))) ≈ ρ * ux * uy^2 + 2uy * Πxy + ux * Πyy
         axxy, axyy = 2ux * Πxy + uy * Πxx, 2uy * Πxy + ux * Πyy
-        ## 4次は3次からの再帰 a_xxyy = u_y a_xxy + u_x² Π_yy + 2 u_x u_y Π_xy
+        ## Fourth order by recursion from third order: a_xxyy = u_y a_xxy + u_x² Π_yy + 2 u_x u_y Π_xy
         @test hermite_coefficient(ρ, Π, u, Val((2, 2))) ≈
               ρ * ux^2 * uy^2 + uy * axxy + ux^2 * Πyy + 2ux * uy * Πxy
         @test hermite_coefficient(ρ, Π, u, Val((2, 2))) ≈
               ρ * ux^2 * uy^2 + ux * axyy + uy^2 * Πxx + 2ux * uy * Πxy
-        ## 3次元: a_xyz = u_x Π_yz + u_y Π_xz + u_z Π_xy、
-        ## a_xxyz = u_z a_xxy + u_x² Π_yz + 2 u_x u_y Π_xz(a_xxy = 2 u_x Π_xy + u_y Π_xx)
+        ## 3D: a_xyz = u_x Π_yz + u_y Π_xz + u_z Π_xy,
+        ## a_xxyz = u_z a_xxy + u_x² Π_yz + 2 u_x u_y Π_xz (a_xxy = 2 u_x Π_xy + u_y Π_xx)
         u3 = SVector(0.03, -0.05, 0.02)
         Π3 = (SVector(0.004, -0.002, 0.001), SVector(-0.002, 0.007, 0.003), SVector(0.001, 0.003, -0.005))
         @test hermite_coefficient(0.0, Π3, u3, Val((1, 1, 1))) ≈
@@ -102,46 +103,49 @@ const REGULARIZED = (Regularized, RecursiveRegularized)
               4u3[1] * u3[3] * Π3[1][3]
     end
 
-    @testset "保存則と応力の緩和 $(nameof(typeof(lat))) $T $Op" for lat in LATTICES,
+    @testset "conservation and stress relaxation $(nameof(typeof(lat))) $T $Op" for lat in LATTICES,
         T in (Float32, Float64), Op in REGULARIZED
 
         D, Q = spacedim(lat), nq(lat)
         c = velocities(lat)
         op = with_precision(T, Op(τ = 0.8))
-        ## 外力による応力の補正(1e-5 程度)が欠けたら単精度でも見つかる許容幅にする
+        ## Tolerance tight enough that a missing body-force correction to the stress (about 1e-5) is
+        ## caught even in single precision
         tol = T == Float32 ? 5.0f-7 : 1e-12
         for F in (zero(SVector{D,T}), SVector{D,T}(ntuple(d -> T(1e-3) / d, D)))
             fl, δρ, u = sample(lat, T; F)
             fo = collide(op, fl, δρ, u, lat, F)
             @test fo isa NTuple{Q,T}
-            ## 質量は保存し、運動量は外力の分だけ増える
+            ## Mass is conserved; momentum grows by the body force
             @test sum(fo) ≈ sum(fl) rtol = 100eps(T)
             @test sum(fo[q] * c[q] for q in 1:Q) ≈ sum(fl[q] * c[q] for q in 1:Q) + F rtol = 100eps(T)
-            ## 衝突は3つの段の合成
+            ## The collision is the composition of its three stages
             Π = to_moments(op, fl, δρ, u, lat, F)
             Πo = relax(op, Π, δρ, u, lat, F)
             @test fo == from_moments(op, Πo, δρ, u, lat, F)
-            ## 非平衡の応力の定義: g = f - f^eq + S/2 の2次のモーメント
+            ## Definition of the non-equilibrium stress: the second moment of g = f - f^eq + S/2
             feq = equilibrium(δρ, u, lat)
             S = ntuple(q -> sum(guo_source(u, F, lat, q)), Q)
             g = ntuple(q -> fl[q] - feq[q] + S[q] / 2, Q)
             @test all(isapprox.(Π, stress(lat, g); atol = tol))
-            ## 衝突後は g* = f* - f^eq - S/2 で、応力は (1 - ω) 倍に緩和される
+            ## After collision g* = f* - f^eq - S/2, and the stress has relaxed by a factor (1 - ω)
             go = ntuple(q -> fo[q] - feq[q] - S[q] / 2, Q)
             @test all(isapprox.(stress(lat, go), map(r -> (1 - op.ω) * r, Π); atol = tol))
             if Op === Regularized
-                ## 衝突後の非平衡部分は応力だけで決まる(高次の成分が残らない)
+                ## After collision the non-equilibrium part is set by the stress alone (no higher-order part
+                ## left)
                 @test all(isapprox.(go, ntuple(q -> stress_projection(Πo, lat, q), Q); atol = tol))
             end
         end
     end
 
-    @testset "BGK・regularized・recursive regularized の関係 $(nameof(typeof(lat)))" for lat in LATTICES
+    @testset "BGK vs regularized vs recursive regularized $(nameof(typeof(lat)))" for lat in LATTICES
         D, Q = spacedim(lat), nq(lat)
         T = Float64
         F = SVector{D,T}(ntuple(d -> 1e-3 / d, D))
         bgk, reg, rr = (with_precision(T, Op(τ = 0.7)) for Op in (BGK, Regularized, RecursiveRegularized))
-        ## 非平衡部分が応力だけの分布(Chapman-Enskog展開の1次の形)では、regularized は BGK と一致する
+        ## For a distribution whose non-equilibrium part is stress only (the first-order Chapman-Enskog
+        ## form), regularized matches BGK
         δρ, u = 0.05, SVector{D,T}(ntuple(d -> 0.03 * d - 0.02, D))
         Π = stress(lat, [0.001 * sin(3q) for q in 1:Q])
         fl = ntuple(q -> equilibrium(δρ, u, lat, q) + stress_projection(Π, lat, q) -
@@ -149,24 +153,25 @@ const REGULARIZED = (Regularized, RecursiveRegularized)
         δρl, ul = moments(fl, lat, F)
         @test δρl ≈ δρ && ul ≈ u
         @test collect(collide(reg, fl, δρl, ul, lat, F)) ≈ collect(collide(bgk, fl, δρl, ul, lat, F)) rtol = 1e-12
-        ## 一般の分布では違う
+        ## For a general distribution they differ
         fl2, δρ2, u2 = sample(lat, T; F)
         @test !isapprox(collect(collide(reg, fl2, δρ2, u2, lat, F)), collect(collide(bgk, fl2, δρ2, u2, lat, F));
                         rtol = 1e-6)
-        ## 速度がゼロなら高次の係数は消え、recursive regularized は regularized と一致する
+        ## At zero velocity the higher-order coefficients vanish and recursive regularized matches regularized
         fl0 = ntuple(q -> 0.01 * (sin(q) + sin(LatticeBoltzmann.opposite(q))), Q)
         δρ0, u0 = moments(fl0, lat, zero(F))
         @test all(abs.(u0) .< 1e-16)
         @test collect(collide(rr, fl0, δρ0, u0, lat, zero(F))) ≈
               collect(collide(reg, fl0, δρ0, u0, lat, zero(F))) rtol = 1e-13
-        ## 速度があれば違い、差は2次以下のモーメントを持たない
+        ## With a velocity they differ, and the difference has no moments of order 2 or lower
         d = collect(collide(rr, fl2, δρ2, u2, lat, F)) .- collect(collide(reg, fl2, δρ2, u2, lat, F))
         @test maximum(abs, d) > 1e-8
         @test abs(sum(d)) < 1e-16
         @test all(abs.(sum(d[q] * velocities(lat)[q] for q in 1:Q)) .< 1e-16)
         @test all(maximum(abs, r) < 1e-16 for r in stress(lat, d))
-        ## 差の高次のモーメントは、衝突後の係数 ρ u^n + (緩和後の応力から作った非平衡の係数) に一致する
-        ## (密度の偏差、外力、緩和率が正しく入っていること)
+        ## The higher-order moments of the difference equal the post-collision coefficients ρ u^n + (the
+        ## non-equilibrium coefficients built from the relaxed stress) (checks that the density deviation,
+        ## body force and relaxation rate enter correctly)
         Πo = relax(rr, to_moments(rr, fl2, δρ2, u2, lat, F), δρ2, u2, lat, F)
         a(n) = hermite_coefficient(1 + δρ2, Πo, u2, n)
         pairs = lat isa D3Q19 ? LatticeBoltzmann.higher_pairs(lat) : ()
@@ -177,10 +182,11 @@ const REGULARIZED = (Regularized, RecursiveRegularized)
         @test all(abs(t) > 1e-9 for t in target)
     end
 
-    @testset "RecursiveRegularized の初期分布 $(nameof(typeof(lat)))" for lat in LATTICES
+    @testset "RecursiveRegularized initial distributions $(nameof(typeof(lat)))" for lat in LATTICES
         D, Q = spacedim(lat), nq(lat)
         dims = ntuple(_ -> 6, D)
-        ## 一様な斜めの流れ(外力なし)は衝突の不動点で、ステップを進めても分布が変わらない
+        ## A uniform oblique flow (no body force) is a fixed point of the collision: stepping leaves the
+        ## distributions unchanged
         U = ntuple(d -> 0.03 * d, D)
         sim = Simulation(lat, dims; collision = RecursiveRegularized(τ = 0.8), T = Float64,
                          density = 1.05, velocity = (I...) -> U)
@@ -189,11 +195,13 @@ const REGULARIZED = (Regularized, RecursiveRegularized)
         @test collect(collide(sim.collision, fl, moments(fl, lat, sim.force)..., lat, sim.force)) ≈
               collect(fl) atol = 1e-15
         @test Array(step!(sim, 3).f) ≈ f0 atol = 1e-15
-        ## 2次の平衡分布だけでは不動点にならない(高次の項が要る)
+        ## The second-order equilibrium distribution alone is not a fixed point (higher-order terms are
+        ## needed)
         feq = equilibrium(0.05, SVector{D,Float64}(U), lat)
         @test maximum(abs, collect(fl) .- collect(feq)) > 1e-6
 
-        ## 一様でない流れ: Regularized の初期分布との差が、その応力と速度から作った高次の項になる
+        ## Non-uniform flow: the difference from the Regularized initial distributions is the higher-order
+        ## term built from their stress and velocity
         ρ0 = (I...) -> 1 + 0.01 * cos(2π * I[1] / 6)
         u0 = (I...) -> ntuple(d -> 0.02 * sin(2π * (I[1] + d * I[end]) / 6), D)
         make(Op) = Simulation(lat, dims; collision = Op(τ = 0.8), T = Float64, density = ρ0, velocity = u0)
@@ -209,10 +217,11 @@ const REGULARIZED = (Regularized, RecursiveRegularized)
     end
 
     @testset "Poiseuille τ = 7/8 $(nameof(typeof(lat))) $Op" for lat in LATTICES, Op in REGULARIZED
-        ## 応力に射影されない非平衡成分は緩和率1で捨てられる。TRTの反対称成分の緩和時間が1の場合に
-        ## あたり、(τ - 1/2)(1 - 1/2) = 3/16 となる τ = 7/8 で放物線分布が丸め誤差まで再現される。
-        ## RecursiveRegularized は高次の非平衡成分を応力から作り直す(a_xxy = 2 u_x Π_xy はゼロでない)が、
-        ## この流れでは同じ結果になる
+        ## Non-equilibrium components not projected onto the stress are discarded with relaxation rate 1.
+        ## This corresponds to TRT with an antisymmetric relaxation time of 1, so at τ = 7/8, where
+        ## (τ - 1/2)(1 - 1/2) = 3/16, the parabolic profile is reproduced to rounding error.
+        ## RecursiveRegularized rebuilds the higher-order non-equilibrium components from the stress
+        ## (a_xxy = 2 u_x Π_xy is not zero), but gives the same result for this flow
         n, umax, op = 18, 0.05, Op(τ = 7 / 8)
         H, ν = n - 2, viscosity(op)
         g = 8ν * umax / H^2
@@ -223,8 +232,8 @@ const REGULARIZED = (Regularized, RecursiveRegularized)
         @test sum(density(sim)[.!issolid(sim)]) ≈ count(!, issolid(sim))
     end
 
-    @testset "Poiseuille 2次収束 $Op" for Op in REGULARIZED
-        ## τ ≠ 7/8 では壁の位置がずれ、誤差は格子幅の2乗で減る
+    @testset "Poiseuille, second-order convergence $Op" for Op in REGULARIZED
+        ## For τ ≠ 7/8 the wall location shifts, and the error falls with the square of the grid spacing
         errs = map((10, 18, 34)) do n
             H, umax, op = n - 2, 0.05, Op(τ = 0.8)
             ν = viscosity(op)
@@ -239,8 +248,8 @@ const REGULARIZED = (Regularized, RecursiveRegularized)
         @test 3.9 < errs[2] / errs[3] < 4.1
     end
 
-    @testset "Taylor-Green減衰渦 $Op" for Op in REGULARIZED
-        ## test/validation.jl と同じ拡散スケーリング(ν 固定、u0 ∝ 1/N、ステップ数 ∝ N²)
+    @testset "decaying Taylor-Green vortex $Op" for Op in REGULARIZED
+        ## Same diffusive scaling as test/validation.jl (ν fixed, u0 ∝ 1/N, number of steps ∝ N²)
         op = Op(ν = 0.05)
         ν = viscosity(op)
         tg(N; kwargs...) = taylor_green_error(N; ν, u0 = 0.16 / N, nsteps = N^2 ÷ 4, collision = op, kwargs...)
@@ -254,7 +263,7 @@ const REGULARIZED = (Regularized, RecursiveRegularized)
         @test 3.4 < errs[1] / errs[2] < 4.6
         @test 3.8 < errs[2] / errs[3] < 4.3
 
-        ## 粘性が指定どおり: 運動エネルギーは exp(-4νk²t) で減衰する
+        ## The viscosity is as given: the kinetic energy decays as exp(-4νk²t)
         N, u0 = 64, 0.16 / 64
         k = 2π / N
         sim = Simulation(D2Q9(), (N, N); collision = op, T = Float64,
@@ -266,7 +275,8 @@ const REGULARIZED = (Regularized, RecursiveRegularized)
         @test νeff ≈ ν rtol = 5e-4
     end
 
-    @testset "ABC流れ 2次収束 $(nameof(typeof(lat))) $Op" for lat in (D3Q19(), D3Q27()), Op in REGULARIZED
+    @testset "ABC flow, second-order convergence $(nameof(typeof(lat))) $Op" for lat in (D3Q19(), D3Q27()),
+        Op in REGULARIZED
         op = Op(ν = 0.05)
         err(N; kwargs...) = abc_error(lat, N; ν = viscosity(op), u0 = 0.08 / N, nsteps = N^2 ÷ 4,
                                       collision = op, kwargs...)
@@ -276,10 +286,11 @@ const REGULARIZED = (Regularized, RecursiveRegularized)
         @test err(16; streaming = EsotericPull()) ≈ e16 rtol = 1e-8
     end
 
-    @testset "EsotericPull は TwoGrid と一致 $(nameof(typeof(lat))) $Op U = $U" for lat in LATTICES,
+    @testset "EsotericPull matches TwoGrid $(nameof(typeof(lat))) $Op U = $U" for lat in LATTICES,
         Op in REGULARIZED, U in (0.0, 0.05)
 
-        ## test/runtests.jl の BGK・TRT と同じ配置: 障害物のある流路、体積力、動く壁、一様でない初期場
+        ## Same setup as for BGK and TRT in test/runtests.jl: a channel with an obstacle, a body force, a
+        ## moving wall, non-uniform initial fields
         D, n = spacedim(lat), 12
         dims = (ntuple(d -> 6 + d, D - 1)..., n)
         solid = (I...) -> I[end] == 1 || I[end] == n || sum(abs2, I .- 5) < 5
@@ -297,7 +308,7 @@ const REGULARIZED = (Regularized, RecursiveRegularized)
         end
     end
 
-    @testset "構築直後の場は与えた初期場 $Op" for Op in REGULARIZED
+    @testset "fields right after construction are the given initial fields $Op" for Op in REGULARIZED
         N, k = 16, 2π / 16
         ρ0 = (i, j) -> 1 + 0.01 * cos(k * (i - 1))
         u0 = (i, j) -> (0.02 * sin(k * (j - 1)), 0.01 * cos(k * (i - 1)))
@@ -311,9 +322,10 @@ const REGULARIZED = (Regularized, RecursiveRegularized)
         end
     end
 
-    @testset "開境界と補間bounce-back $Op" for Op in REGULARIZED
-        ## 速度流入・密度流出の流路に円柱を置く。開境界と補間bounce-backのカーネルから呼べること。
-        ## 定常の抗力はTRTと数%以内で合う(壁の位置の扱いが違うので一致はしない)
+    @testset "open boundaries and interpolated bounce-back $Op" for Op in REGULARIZED
+        ## A cylinder in a channel with a velocity inlet and a density outlet. Checks that the operator can be
+        ## called from the open-boundary and interpolated bounce-back kernels. The steady drag agrees with TRT
+        ## within a few % (not exactly, since the wall location is treated differently)
         nx, ny, umax = 48, 22, 0.03
         H = ny - 2
         wall(i, j) = j == 1 || j == ny
@@ -343,7 +355,8 @@ const REGULARIZED = (Regularized, RecursiveRegularized)
         y = (2:n-1) .- 1.5
         @test maximum(abs, profile(sim) .- @. g / (2ν) * y * (H - y)) / umax < 1e-4
 
-        ## 流速が小さくても丸め誤差が増えないこと: 同じ計算の倍精度との差で測る
+        ## Rounding error does not grow at low flow speed: measured as the difference from the same run in
+        ## double precision
         N, k = 32, 2π / 32
         tg(T, u0) = Float64.(velocity(step!(Simulation(D2Q9(), (N, N); collision = Op(ν = 0.05), T,
             velocity = (i, j) -> (-u0 * cos(k * (i - 1)) * sin(k * (j - 1)),

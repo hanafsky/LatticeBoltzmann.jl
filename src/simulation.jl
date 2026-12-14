@@ -583,11 +583,9 @@ _openings_to_backend(backend, ::Nothing) = nothing
 function _openings_to_backend(backend, o::LinkOpenings{P}) where {P}
     value = KA.allocate(backend, eltype(o.value), size(o.value))
     kind = KA.allocate(backend, UInt8, size(o.kind))
-    normal = KA.allocate(backend, eltype(o.normal), size(o.normal))
     copyto!(value, o.value)
     copyto!(kind, o.kind)
-    copyto!(normal, o.normal)
-    return LinkOpenings{P}(value, kind, normal)
+    return LinkOpenings{P}(value, kind)
 end
 
 _force_to_backend(backend, F::SVector) = F
@@ -1061,27 +1059,26 @@ function wall_force(sim::Simulation, body)
             throw(ArgumentError("the size of body $(size(body)) does not match the domain $(size(flags))"))
         body = Array(body)
     end
-    return _wall_force(f, flags, qw, sim.lattice, body; openings, force = _host_copy(sim.force),
-                       collision = Adapt.adapt(Array, sim.collision))
+    return _wall_force(f, flags, qw, sim.lattice, body; openings, force = _host_copy(sim.force))
 end
 
 _host_openings(::Nothing) = nothing
-_host_openings(o::LinkOpenings{P}) where {P} = LinkOpenings{P}(Array(o.value), Array(o.kind), Array(o.normal))
+_host_openings(o::LinkOpenings{P}) where {P} = LinkOpenings{P}(Array(o.value), Array(o.kind))
 
 # The distributions entering node `I` at the next step, with the wall treatment of `step!` for a simulation
 # with stationary walls (on the host). `qw` is empty and `openings` is `nothing` when unused; `F` is the
 # force (used by pressure openings).
-@inline function _pull_host(f, flags, qw, openings, lat, op, F, I)
+@inline function _pull_host(f, flags, qw, openings, lat, F, I)
     isempty(qw) && return pull(f, flags, lat, I)
     return openings === nothing ? pull_interpolated(f, flags, qw, lat, I) :
-           pull_openings(f, flags, qw, openings, lat, op, F, I)
+           pull_openings(f, flags, qw, openings, lat, F, I)
 end
 
 # `nodes` is the range of fluid nodes to sum over (in the distributed run, the interior without the halo).
 function _wall_force(f::Array{T}, flags::Array{UInt8,D}, qw::Array{T},
                      lat::AbstractLattice{D,Q}, body,
                      nodes::CartesianIndices{D} = CartesianIndices(flags); openings = nothing,
-                     force = zero(SVector{D,T}), collision = nothing) where {T,D,Q}
+                     force = zero(SVector{D,T})) where {T,D,Q}
     c = velocities(lat)
     sz = size(flags)
     ## Sum in double precision
@@ -1094,7 +1091,7 @@ function _wall_force(f::Array{T}, flags::Array{UInt8,D}, qw::Array{T},
             hit |= flags[J] == SOLID && _at(body, J)
         end
         hit || continue
-        fl = _pull_host(f, flags, qw, openings, lat, collision, force, I)
+        fl = _pull_host(f, flags, qw, openings, lat, force, I)
         for q in 2:Q
             J = upstream(I, c[q], sz)
             (flags[J] == SOLID && _at(body, J)) || continue

@@ -395,8 +395,7 @@ end
 function _incoming(sim::Simulation{D,Q,T,L,C,TwoGrid}, f, flags, u, qw, openings) where {D,Q,T,L,C}
     lat = sim.lattice
     F = _host_copy(sim.force)
-    op = Adapt.adapt(Array, sim.collision)
-    isempty(qw) || return I -> _pull_host(f, flags, qw, openings, lat, op, F, I)
+    isempty(qw) || return I -> _pull_host(f, flags, qw, openings, lat, F, I)
     return sim.open_boundaries || sim.moving_walls ? (I -> pull(f, flags, u, lat, I)) :
            (I -> pull(f, flags, lat, I))
 end

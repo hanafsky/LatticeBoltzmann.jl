@@ -178,8 +178,7 @@ function wall_force(sim::Simulation{D,Q}, w::WallLinks) where {D,Q}
     (w.dims == size(sim.flags) && w.nq == Q) || throw(ArgumentError(
         "the wall links of region \"$(w.name)\" were built for another lattice ($(w.dims), Q = $(w.nq))"))
     f, flags, qw = Array(sim.f), Array(sim.flags), Array(sim.qw)
-    return _wall_force_links(f, flags, qw, sim.lattice, w, _host_openings(sim.openings), _host_copy(sim.force),
-                             Adapt.adapt(Array, sim.collision))
+    return _wall_force_links(f, flags, qw, sim.lattice, w, _host_openings(sim.openings), _host_copy(sim.force))
 end
 
 wall_force(sim::Simulation, g::CADGeometry, grid::Grid, name::AbstractString) =
@@ -189,15 +188,14 @@ wall_force(sim::Simulation, g::CADGeometry, grid::Grid, name::AbstractString) =
 # of `CartesianIndices` and the directions ascending, as in `_wall_force`, so for the same set of links the
 # sum is the same to the last bit.
 function _wall_force_links(f::Array{T}, flags::Array{UInt8,D}, qw::Array{T}, lat::AbstractLattice{D,Q},
-                           w::WallLinks{D}, openings = nothing, force = zero(SVector{D,T}),
-                           collision = nothing) where {T,D,Q}
+                           w::WallLinks{D}, openings = nothing, force = zero(SVector{D,T})) where {T,D,Q}
     c = velocities(lat)
     sz = size(flags)
     F = zero(SVector{D,Float64})
     for (I, bits) in zip(w.nodes, w.dirs)
         flags[I] == FLUID || throw(ArgumentError(
             "the wall links of region \"$(w.name)\" do not match the solid nodes of the simulation"))
-        fl = _pull_host(f, flags, qw, openings, lat, collision, force, I)
+        fl = _pull_host(f, flags, qw, openings, lat, force, I)
         for q in 2:Q
             (bits >> (q - 1)) & one(UInt32) == one(UInt32) || continue
             flags[upstream(I, c[q], sz)] == SOLID || throw(ArgumentError(

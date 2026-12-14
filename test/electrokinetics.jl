@@ -69,6 +69,66 @@ function double_layer(λ; ζ = 2.0, Lλ = 6, κ = 0.05, c₀ = 1e-3, kwargs...)
     return (; sys, ref, cation, anion, ψ = potential(sys)[1, 2:n-1], c₀, ζ)
 end
 
+# Two Poisson solvers of the interface (`AbstractPoissonSolver`, #150). The same code is shown in the
+# docstring of `AbstractPoissonSolver` and on the manual page of the Poisson equation.
+#
+# `CountingPoisson` forwards the four methods of the interface to a `PoissonSolver` (and nothing else,
+# so any use of the fields of a `PoissonSolver` left in `NernstPlanckPoisson` fails with it).
+mutable struct CountingPoisson{D,T,S<:PoissonSolver{D,T}} <: AbstractPoissonSolver{D,T}
+    const inner::S
+    solves::Int
+end
+CountingPoisson(inner::PoissonSolver{D,T}) where {D,T} = CountingPoisson{D,T,typeof(inner)}(inner, 0)
+Base.size(s::CountingPoisson) = size(s.inner)
+LatticeBoltzmann.issolid(s::CountingPoisson) = issolid(s.inner)
+function LatticeBoltzmann.solve_poisson!(s::CountingPoisson, ψ, f; kwargs...)
+    s.solves += 1
+    return solve_poisson!(s.inner, ψ, f; kwargs...)
+end
+LatticeBoltzmann.electric_field!(E, s::CountingPoisson, ψ) = electric_field!(E, s.inner, ψ)
+
+# `PlatesPoisson` does not use `PoissonSolver`: the potential between two plates (a lattice of size
+# (1, n), walls j = 1 and j = n at the potentials ψlo and ψhi), solved directly on the host with the
+# discretization of `PoissonSolver`. No `tol`, and statistics without `iterations` or `background`.
+struct PlatesPoisson{T} <: AbstractPoissonSolver{2,T}
+    n::Int
+    ε::Float64
+    ψlo::Float64
+    ψhi::Float64
+end
+PlatesPoisson(n; T = Float64, ε = 1.0, ψlo = 0.0, ψhi = 0.0) = PlatesPoisson{T}(n, ε, ψlo, ψhi)
+Base.size(s::PlatesPoisson) = (1, s.n)
+LatticeBoltzmann.issolid(s::PlatesPoisson) = [j == 1 || j == s.n for i in 1:1, j in 1:s.n]
+function LatticeBoltzmann.solve_poisson!(s::PlatesPoisson, ψ, f)
+    n = s.n
+    b = Float64.(Array(f)[1, 2:n-1]) ./ s.ε        # the fluid nodes 2:n-1
+    b[1] += 2s.ψlo                                   # halfway walls: ψ_w / (1/2)
+    b[end] += 2s.ψhi
+    d = fill(2.0, n - 2); d[1] = d[end] = 3.0        # -ψ[j-1] + d[j] ψ[j] - ψ[j+1] = b[j]
+    for j in 2:n-2                                   # Thomas algorithm (off-diagonals -1)
+        w = 1 / d[j-1]
+        d[j] -= w
+        b[j] += w * b[j-1]
+    end
+    x = similar(b)
+    x[end] = b[end] / d[end]
+    for j in n-3:-1:1
+        x[j] = (b[j] + x[j+1]) / d[j]
+    end
+    copyto!(ψ, reshape(eltype(ψ).([s.ψlo; x; s.ψhi]), 1, n))
+    return (; converged = true, residual = 0.0)
+end
+function LatticeBoltzmann.electric_field!(E, s::PlatesPoisson, ψ)
+    p, n = Array(ψ)[1, :], s.n
+    Eh = zeros(eltype(E), 1, n, 2)                   # E_x = 0, and zero on the walls
+    for j in 2:n-1
+        Eh[1, j, 2] = j == 2     ? (3p[2] - 4p[3] + p[4]) / 2 :          # one-sided next to the walls
+                      j == n - 1 ? -(3p[n-1] - 4p[n-2] + p[n-3]) / 2 :
+                                   -(p[j+1] - p[j-1]) / 2
+    end
+    return copyto!(E, Eh)
+end
+
 @testset "Nernst–Planck–Poisson" begin
     @testset "equilibrium double layer (Poisson–Boltzmann)" begin
         r2, r4 = double_layer(2.0), double_layer(4.0)
@@ -324,5 +384,73 @@ end
         sys = NernstPlanckPoisson(simF, (a => 1, b => -1), poisson)
         @test_throws ArgumentError step!(sys, -1)
         @test size(sys) == (4, n)
+    end
+
+    @testset "a Poisson solver of the interface (AbstractPoissonSolver)" begin
+        @test PoissonSolver <: AbstractPoissonSolver
+        @test PoissonSolver((4, 6); T = Float64) isa AbstractPoissonSolver{2,Float64}
+        @test eltype(PoissonSolver((4, 6))) == Float32
+        @test eltype(PlatesPoisson(8; T = Float32)) == Float32
+
+        ## a solver that forwards to a PoissonSolver gives the same bits as the PoissonSolver itself
+        nx, ny, c₀, λ = 4, 18, 1e-4, 2.0
+        wall(i, j) = j == 1 || j == ny
+        function eof(wrap, T; kwargs...)
+            sim = Simulation(D2Q9(), (nx, ny); T, collision = TRT(ν = 1 / 6), solid = wall,
+                             force = zeros(T, nx, ny, 2))
+            cation = ScalarField(sim; κ = 0.05, initial = (i, j) -> c₀ * (1 + 0.1 * sin(2π * i / nx)),
+                                 reference = c₀)
+            anion = ScalarField(sim; κ = 0.04, initial = c₀, reference = c₀)
+            poisson = wrap(PoissonSolver(sim; ε = 2λ^2 * c₀, wall_value = 1.0))
+            sys = NernstPlanckPoisson(sim, (cation => 1, anion => -1), poisson; applied_field = (0.05, 0.0),
+                                      kwargs...)
+            step!(sys, 200)
+            return sys
+        end
+        function same(a, b)
+            @test velocity(b.flow) == velocity(a.flow)
+            @test all(scalar(fb) == scalar(fa) for (fa, fb) in zip(a.ions, b.ions))
+            @test potential(b) == potential(a)
+            @test electric_field(b) == electric_field(a)
+            @test charge_density(b) == charge_density(a)
+            @test b.poisson_stats == a.poisson_stats
+        end
+        for T in (Float64, Float32)
+            a, b = eof(identity, T), eof(CountingPoisson, T)
+            @test b.poisson isa CountingPoisson{2,T}
+            @test b.poisson.solves == 201          # at construction, then every step
+            same(a, b)
+        end
+        a, b = eof(identity, Float64; poisson_interval = 4, tol = 1e-12),
+               eof(CountingPoisson, Float64; poisson_interval = 4, tol = 1e-12)
+        @test b.poisson.solves == 51
+        same(a, b)
+
+        ## a solver that does not use PoissonSolver (the second form, without flow): the same steps
+        ## as with a PoissonSolver of the same discretization, to rounding (a tight tol for the latter)
+        n, c₀, λ, ζ = 26, 1e-3, 3.0, 1.0
+        ε = 2λ^2 * c₀
+        plates(i, j) = j == 1 || j == n
+        function double_layer_with(solver; kwargs...)
+            ion() = ScalarField(D2Q5(), (1, n); κ = 0.05, T = Float64, solid = plates, initial = c₀)
+            a, b = ion(), ion()
+            sys = NernstPlanckPoisson((a => 1, b => -1), solver(a); kwargs...)
+            step!(sys, 500)
+            return sys
+        end
+        ref = double_layer_with(a -> PoissonSolver(a; ε, wall_value = (i, j) -> j == 1 ? ζ : 0.0); tol = 1e-13)
+        sys = double_layer_with(a -> PlatesPoisson(n; ε, ψlo = ζ))
+        @test sys.poisson isa PlatesPoisson
+        @test sys.poisson_stats == (; converged = true, residual = 0.0)
+        ## (scripts/47: relative differences of 4e-15 in ψ, 1e-14 in E, 3e-15 in c)
+        @test potential(sys) ≈ potential(ref) rtol = 1e-12
+        @test electric_field(sys) ≈ electric_field(ref) rtol = 1e-12
+        @test scalar(sys.ions[1]) ≈ scalar(ref.ions[1]) rtol = 1e-12
+        @test scalar(sys.ions[2]) ≈ scalar(ref.ions[2]) rtol = 1e-12
+        ## the checks of the constructor apply to any solver
+        other = ScalarField(D2Q5(), (1, n); κ = 0.05, T = Float64, initial = c₀)   # no walls
+        @test_throws r"solid nodes" NernstPlanckPoisson((other => 1,), PlatesPoisson(n; ε))
+        @test_throws r"size" NernstPlanckPoisson((other => 1,), PlatesPoisson(n + 1; ε))
+        @test_throws r"precision" NernstPlanckPoisson((other => 1,), PlatesPoisson(n; T = Float32, ε))
     end
 end

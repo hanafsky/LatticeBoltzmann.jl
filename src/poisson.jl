@@ -37,6 +37,84 @@
 # a small buffer the solver owns (contiguous chunks on the CPU, strided on GPUs so that reads coalesce),
 # and the host adds them. On the CPU the partial sums are kept in Float64.
 
+# ---- the interface between a Poisson solver and its users (issue #150) ----
+# `NernstPlanckPoisson` (electrokinetics.jl) uses only the methods listed in the docstring below, so
+# another solver (a finite-element one, #149) can take the place of `PoissonSolver`. If the
+# electrochemistry is split into its own package one day, this is where the line falls.
+
+"""
+    AbstractPoissonSolver{D,T}
+
+Supertype of the solvers of `-ε ∇²ψ = f` that [`NernstPlanckPoisson`](@ref) can use for the electric
+potential. [`PoissonSolver`](@ref) (finite differences on the lattice, conjugate gradients) is the
+solver of the package; another one (for example a finite-element solver with a non-uniform
+permittivity or body-fitted walls) is plugged in by subtyping `AbstractPoissonSolver{D,T}` and adding
+the methods below. `D` is the dimension of the lattice and `T` the precision of the ions.
+
+The solver works on the nodes of the lattice of the ions and the flow: `ψ`, `f` and `E` are arrays of
+the shape of that lattice, whatever the solver does inside (it may interpolate to and from a mesh of
+its own).
+
+# Required methods
+- `Base.size(s)`: the size of the lattice, an `NTuple{D,Int}`.
+- `LatticeBoltzmann.issolid(s)`: the solid nodes, a `Bool` array on the host. `NernstPlanckPoisson`
+  requires them to be the solid nodes of every ion and of the flow.
+- `LatticeBoltzmann.solve_poisson!(s, ψ, f; tol)`: solve for the source `f` (the charge density, zero
+  on solid nodes) and overwrite `ψ` with the potential. On entry `ψ` holds the last solution (a warm
+  start, which the solver may ignore). `tol` is passed only when it is given to
+  `NernstPlanckPoisson`, so a solver without a tolerance need not accept it. Returns a `NamedTuple`
+  with at least the keys `converged::Bool` and `residual::Real` (a relative residual, reported in the
+  warning when `converged` is `false`). `iterations` and `background` (the charge removed in a
+  singular problem) are recommended, as [`solve_poisson!`](@ref) of `PoissonSolver` returns them.
+  `NernstPlanckPoisson` keeps the last result in its field `poisson_stats`.
+- `LatticeBoltzmann.electric_field!(E, s, ψ)`: write the field `E = -∇ψ` at the nodes into `E`, of
+  shape `(dims..., D)`, and return `E`. The applied field of `NernstPlanckPoisson` is added by it,
+  not by the solver. `E` must be finite at every node; on solid nodes give zero, as
+  [`electric_field!`](@ref) of `PoissonSolver` does.
+
+The methods of `issolid`, `solve_poisson!` and `electric_field!` extend the functions of
+`LatticeBoltzmann`, so they are defined with the module name (`LatticeBoltzmann.issolid(s::MySolver) = …`).
+
+# Arrays and backends
+`NernstPlanckPoisson` allocates `ψ`, `f` and `E` like the distributions of the ions: precision `T`,
+and the backend of the ions (device arrays for ions on a GPU). The methods must accept such arrays and
+write their results into them in place; a solver that works on the host copies them
+(`Array(f)`, then `copyto!(ψ, ψ_host)`). The same three arrays are passed at construction and then
+every `poisson_interval` steps, so a solver may keep host buffers between calls.
+
+# What stays with the solver
+The permittivity, the boundary conditions of `ψ` (wall potentials, surface charges) and how they are
+changed are the solver's alone: `NernstPlanckPoisson` never reads them. ([`set_wall_value!`](@ref)
+and [`set_wall_flux!`](@ref) are methods of `PoissonSolver`.)
+
+# Example
+A solver that forwards to a `PoissonSolver` and counts the solves:
+```julia
+mutable struct CountingPoisson{D,T,S<:PoissonSolver{D,T}} <: AbstractPoissonSolver{D,T}
+    const inner::S
+    solves::Int
+end
+CountingPoisson(inner::PoissonSolver{D,T}) where {D,T} = CountingPoisson{D,T,typeof(inner)}(inner, 0)
+Base.size(s::CountingPoisson) = size(s.inner)
+LatticeBoltzmann.issolid(s::CountingPoisson) = issolid(s.inner)
+function LatticeBoltzmann.solve_poisson!(s::CountingPoisson, ψ, f; kwargs...)
+    s.solves += 1
+    return solve_poisson!(s.inner, ψ, f; kwargs...)
+end
+LatticeBoltzmann.electric_field!(E, s::CountingPoisson, ψ) = electric_field!(E, s.inner, ψ)
+
+sys = NernstPlanckPoisson(sim, ions, CountingPoisson(PoissonSolver(sim; ε, wall_value = 1.0)))
+```
+The manual page on the Poisson equation has a solver that does not use `PoissonSolver` at all.
+"""
+abstract type AbstractPoissonSolver{D,T<:AbstractFloat} end
+
+Base.eltype(::AbstractPoissonSolver{D,T}) where {D,T} = T
+
+# Whether the arrays of a field can be passed to the solver directly. A solver of the interface accepts
+# arrays of any backend (it copies them if it needs to); `PoissonSolver` requires its own backend.
+_poisson_backend_matches(::AbstractPoissonSolver, field) = true
+
 # Kinds of nodes for the Poisson solver (per node, the shape of the lattice)
 const PW_FLUID = 0x00
 const PW_FLUX = 0x01    # solid node: given flux into the fluid (zero for a plain wall). The value holds `j`
@@ -114,6 +192,9 @@ Second form only:
 Change the conditions later with [`set_wall_value!`](@ref) and [`set_wall_flux!`](@ref).
 Not available for `DistributedSimulation` (MPI).
 
+`PoissonSolver` is the default [`AbstractPoissonSolver`](@ref): [`NernstPlanckPoisson`](@ref) takes
+it or any other solver of that interface.
+
 # Example
 Potential between two plates (`ψ = 0` at the bottom, `ψ = 1` at the top) with a uniform charge:
 ```julia
@@ -127,7 +208,7 @@ electric_field!(E, solver, ψ)
 ```
 """
 mutable struct PoissonSolver{D,T<:AbstractFloat,B,AR<:AbstractArray{T,D},AK<:AbstractArray{UInt8,D},
-                             AW<:Union{Nothing,AbstractArray{T}},AP<:AbstractArray,R<:AbstractFloat}
+                             AW<:Union{Nothing,AbstractArray{T}},AP<:AbstractArray,R<:AbstractFloat} <: AbstractPoissonSolver{D,T}
     const backend::B
     const ε::T
     ## Solid flags (`SOLID`), possibly shared with a `Simulation`
@@ -357,7 +438,7 @@ PoissonSolver(::DistributedSimulation; kwargs...) = throw(ArgumentError(
     "PoissonSolver does not support DistributedSimulation (MPI) yet; solve on a single rank"))
 
 Base.size(s::PoissonSolver) = size(s.flags)
-Base.eltype(::PoissonSolver{D,T}) where {D,T} = T
+_poisson_backend_matches(s::PoissonSolver, field) = typeof(field.backend) == typeof(s.backend)
 
 function Base.show(io::IO, s::PoissonSolver{D,T}) where {D,T}
     print(io, "PoissonSolver(", join(size(s), "×"), ", ", T, ", ε = ", s.ε,

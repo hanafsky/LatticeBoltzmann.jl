@@ -62,8 +62,9 @@ one STL per patch, ...)::
     uv run python/lbm_export.py import inlet.stl outlet.stl walls.stl -o out/model \
         --unit mm --kind inlet=inlet --kind outlet=outlet --rename walls=wall
 
-Each solid of a multi-solid ASCII STL, or each file, is a patch; its name (solid name or
-file name) becomes the region name. Vertices closer than the weld tolerance are merged,
+Each solid of a multi-solid ASCII STL, or each file with a single solid, is a patch; its
+name (the solid name, or for a file with a single solid the file name) becomes the region
+name. Vertices closer than the weld tolerance are merged,
 T-junctions on the borders between patches are closed, and the result must be watertight.
 Otherwise ``NotWatertightError`` lists the holes with their position, size and width.
 
@@ -292,10 +293,14 @@ def nearest_face(point: Iterable[float], *, tol: float = 1e-6) -> Callable[[Any]
 # ---------------------------------------------------------------------------
 
 
-def weld_map(vertices: np.ndarray, weld_tol: float) -> np.ndarray:
-    """Group vertices that are within ``weld_tol`` of each other (transitively) and return,
-    for each input vertex, the index of its group. Groups are numbered in order of their
-    first vertex in the input, and the first vertex of a group is its representative."""
+def weld_map(vertices: np.ndarray, weld_tol: float) -> tuple[np.ndarray, np.ndarray]:
+    """Group vertices that are within ``weld_tol`` of each other (transitively).
+
+    Returns:
+        ``(group, first)``: the group of each input vertex, numbered in order of the first
+        vertex of each group in the input, and that first vertex (the representative) of
+        each group.
+    """
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
     from scipy.spatial import cKDTree
@@ -306,13 +311,12 @@ def weld_map(vertices: np.ndarray, weld_tol: float) -> np.ndarray:
         (np.ones(len(pairs), dtype=bool), (pairs[:, 0], pairs[:, 1])), shape=(n, n)
     )
     _, label = connected_components(graph, directed=False)
-    # Renumber the groups compactly in order of their first vertex
     first = np.full(label.max() + 1, n, dtype=np.int64)
     np.minimum.at(first, label, np.arange(n))
     order = np.argsort(first)
     rank = np.empty_like(order)
     rank[order] = np.arange(len(order))
-    return rank[label]
+    return rank[label], first[order]
 
 
 def weld_vertices(
@@ -324,14 +328,15 @@ def weld_vertices(
         ``(vertices, triangles, keep)``. ``keep`` is a boolean array marking the input
         triangles that were kept (triangles in which two or more vertices coincide after merging are dropped).
     """
-    group = weld_map(vertices, weld_tol)
-    first = np.full(group.max() + 1, len(vertices), dtype=np.int64)
-    np.minimum.at(first, group, np.arange(len(vertices)))
-    new_vertices = vertices[first]
+    group, first = weld_map(vertices, weld_tol)
     new_triangles = group[triangles]
-    a, b, c = new_triangles.T
-    keep = (a != b) & (b != c) & (c != a)
-    return new_vertices, new_triangles[keep], keep
+    keep = _nondegenerate(new_triangles)
+    return vertices[first], new_triangles[keep], keep
+
+
+def _nondegenerate(triangles: np.ndarray) -> np.ndarray:
+    a, b, c = triangles.T
+    return (a != b) & (b != c) & (c != a)
 
 
 def check_watertight(
@@ -344,9 +349,9 @@ def check_watertight(
 
     Conditions: (1) every directed edge appears only once, (2) every directed edge has a
     reversed partner (every edge is shared by exactly two triangles, in opposite
-    directions), (3) the signed volume is positive (the normals point outwards). Vertices
-    are compared by index, so merge coincident points with ``weld_vertices`` before
-    calling this.
+    directions), (3) no triangle appears twice (in either orientation), (4) the signed
+    volume is positive (the normals point outwards). Vertices are compared by index, so
+    merge coincident points with ``weld_vertices`` before calling this.
 
     Args:
         labels: optional ``(region, names)``: the region index of each triangle and the
@@ -383,6 +388,7 @@ class Hole:
     width: float  # the largest distance across the hole (inf if it could not be measured)
     shortest_edge: float
     regions: tuple[str, ...]
+    closed: bool  # False for a chain of edges that does not close (next to orientation errors)
 
 
 @dataclass(frozen=True)
@@ -391,6 +397,7 @@ class Defects:
 
     open_edges: int
     repeated_edges: int
+    duplicated_triangles: int
     holes: list[Hole]
     nonmanifold_edges: int
     reversed_regions: list[str]
@@ -412,9 +419,10 @@ def _boundary_edge_mask(edges: np.ndarray, n: int) -> np.ndarray:
     return counts[inverse.reshape(-1)] == 1
 
 
-def _boundary_loops(open_edges: np.ndarray) -> list[np.ndarray]:
-    """Chain the open directed edges into loops (lists of edge indices). Around a hole
-    every vertex has as many outgoing open edges as incoming ones, so each walk closes."""
+def _boundary_loops(open_edges: np.ndarray) -> list[tuple[np.ndarray, bool]]:
+    """Chain the open directed edges into loops: ``(edge indices, closed)``. Around a hole
+    every vertex has as many outgoing open edges as incoming ones, so each walk closes;
+    next to orientation errors a walk can stop before (``closed`` is then False)."""
     outgoing: dict[int, list[int]] = {}
     for i, a in enumerate(open_edges[:, 0].tolist()):
         outgoing.setdefault(a, []).append(i)
@@ -433,29 +441,30 @@ def _boundary_loops(open_edges: np.ndarray) -> list[np.ndarray]:
             used[following] = True
             chain.append(following)
             current = int(open_edges[following, 1])
-        loops.append(np.array(chain, dtype=np.int64))
+        loops.append((np.array(chain, dtype=np.int64), current == first))
     return loops
 
 
 def _hole_width(
     loop: np.ndarray, starts: np.ndarray, ends: np.ndarray, eps: float
 ) -> float:
-    """The width of a hole (a loop of open edges): the largest, over the vertices of the
-    loop, of the distance to the nearest point of another open edge across from the vertex
-    (the line to that point makes more than about 37 degrees with the loop at the vertex;
-    vertices where the loop turns back, the ends of a slit, are skipped). For a slit along a seam this is the gap, and welding with a tolerance above it closes
-    the slit; for a round hole it is about the diameter."""
+    """The width of a hole (a closed loop of open edges): the largest, over the vertices of
+    the loop, of the distance to the nearest point of another open edge across from the
+    vertex (the line to that point makes more than about 37 degrees with the loop at the
+    vertex; vertices where the loop turns back, the ends of a slit, are skipped). The open
+    edges searched include those of other holes, so for a seam between two patches whose
+    borders form two separate loops it is the gap between them. For a round hole it is
+    about the diameter."""
     seg = ends - starts
     length = np.maximum(np.linalg.norm(seg, axis=1), 1e-300)
     direction = seg / length[:, None]
     incoming = np.roll(loop, 1)  # the edge of the loop that ends at each vertex
-    closed = np.allclose(ends[incoming], starts[loop])
-    tangent = direction[loop] + (direction[incoming] if closed else 0.0)
+    tangent = direction[loop] + direction[incoming]
     norm = np.linalg.norm(tangent, axis=1)
     tangent = np.where(norm[:, None] > 1e-9, tangent / np.maximum(norm, 1e-300)[:, None],
                        direction[loop])
     # Where the loop turns back on itself (the end of a slit), there is nothing across
-    cusp = closed & (np.einsum("ij,ij->i", direction[loop], direction[incoming]) < -0.5)
+    cusp = np.einsum("ij,ij->i", direction[loop], direction[incoming]) < -0.5
     points = starts[loop]
     seg_len2 = length**2
     widest = []
@@ -475,6 +484,48 @@ def _hole_width(
     return max(widest) if widest else float("inf")
 
 
+def _flip_set(
+    pair_regions: np.ndarray, same: np.ndarray, region: np.ndarray, n_regions: int
+) -> list[int] | None:
+    """The smallest set of regions to reverse so that, along the borders between regions,
+    neighbouring triangles run in opposite directions. ``pair_regions`` holds the regions
+    of the two triangles of each edge shared by two triangles of different regions, and
+    ``same`` whether they run the same way. Returns ``None`` if no set of whole regions does
+    it (the orientation is inconsistent within a region as well)."""
+    votes: dict[tuple[int, int], int] = {}
+    for (r0, r1), s in zip(pair_regions.tolist(), same.tolist()):
+        key = (min(r0, r1), max(r0, r1))
+        votes[key] = votes.get(key, 0) + (1 if s else -1)
+    neighbours: dict[int, list[tuple[int, bool]]] = {}
+    for (r0, r1), v in votes.items():
+        differ = v > 0  # mostly the same direction: exactly one of the two must be reversed
+        neighbours.setdefault(r0, []).append((r1, differ))
+        neighbours.setdefault(r1, []).append((r0, differ))
+    size = np.bincount(region, minlength=n_regions)
+    flip = [-1] * n_regions
+    chosen: list[int] = []
+    for start in range(n_regions):
+        if flip[start] >= 0 or start not in neighbours:
+            continue
+        flip[start] = 0
+        component, stack = [start], [start]
+        while stack:
+            r = stack.pop()
+            for s, differ in neighbours[r]:
+                want = flip[r] ^ int(differ)
+                if flip[s] < 0:
+                    flip[s] = want
+                    component.append(s)
+                    stack.append(s)
+                elif flip[s] != want:
+                    return None
+        ones = [r for r in component if flip[r]]
+        zeros = [r for r in component if not flip[r]]
+        # Reverse the side with fewer triangles
+        chosen += ones if size[ones].sum() <= size[zeros].sum() else zeros
+    return sorted(chosen)
+
+
 def describe_defects(
     vertices: np.ndarray,
     triangles: np.ndarray,
@@ -483,15 +534,16 @@ def describe_defects(
     max_holes: int = 5,
 ) -> Defects | None:
     """Find what makes an indexed mesh not watertight, or ``None`` if every edge is shared
-    by exactly two triangles in opposite directions (the volume is not checked).
+    by exactly two triangles in opposite directions and no triangle appears twice (the
+    volume is not checked).
 
     Holes are the loops of edges that belong to only one triangle. For each hole the
     report gives its centre, the size of its bounding box, its perimeter and its width (the
     largest distance across it: the gap of a seam where the vertices of neighbouring
-    patches do not meet, or about the diameter of a missing face). With ``labels`` (the region of
-    each triangle and the region names), it also names the regions next to each hole, and
-    the regions whose triangles run the same way as their neighbours' along the shared
-    border (reversed regions).
+    patches do not meet, or about the diameter of a missing face). With ``labels`` (the
+    region of each triangle and the region names), it also names the regions next to each
+    hole, and the smallest set of regions whose reversal makes the orientation agree along
+    the borders between regions.
     """
     vertices = np.asarray(vertices, dtype=np.float64)
     triangles = np.asarray(triangles, dtype=np.int64)
@@ -501,7 +553,12 @@ def describe_defects(
     unique, counts = np.unique(forward, return_counts=True)
     repeated = int((counts > 1).sum())
     n_open = int((~np.isin(edges[:, 1] * n + edges[:, 0], forward)).sum())
-    if not repeated and not n_open:
+    _, tri_inverse, tri_counts = np.unique(
+        np.sort(triangles, axis=1), axis=0, return_inverse=True, return_counts=True
+    )
+    duplicated = tri_counts[tri_inverse.reshape(-1)] > 1
+    n_duplicated = int(duplicated.sum())
+    if not repeated and not n_open and not n_duplicated:
         return None
 
     region, names = labels if labels is not None else (None, [])
@@ -520,6 +577,14 @@ def describe_defects(
         f"unmatched directed edges: {n_open}, repeated directed edges: {repeated} "
         f"({len(triangles)} triangles)."
     ]
+    if n_duplicated:
+        where = region_names(np.flatnonzero(duplicated))
+        sample = fmt(vertices[triangles[np.flatnonzero(duplicated)[0]]].mean(axis=0))
+        lines.append(
+            f"{n_duplicated} triangles have the same vertices as another triangle (duplicated "
+            f"triangles, in either orientation), e.g. around {sample}"
+            + (f"; in regions {', '.join(where)}." if where else ".")
+        )
 
     # Edges of only one triangle bound the holes. An edge whose reverse is missing but which
     # appears twice in the same direction is an orientation problem, reported below.
@@ -531,10 +596,11 @@ def describe_defects(
         starts, ends = vertices[open_edges[:, 0]], vertices[open_edges[:, 1]]
         lengths = np.linalg.norm(ends - starts, axis=1)
         loops = _boundary_loops(open_edges)
-        loops.sort(key=lambda loop: -float(lengths[loop].sum()))
-        for loop in loops[:max_holes]:
-            points = starts[loop]
-            width = _hole_width(loop, starts, ends, eps=1e-9 * max(scale, 1e-300))
+        loops.sort(key=lambda item: (not item[1], -float(lengths[item[0]].sum())))
+        for loop, closed in loops[:max_holes]:
+            points = starts[loop] if closed else np.concatenate([starts[loop], ends[loop[-1:]]])
+            width = (_hole_width(loop, starts, ends, eps=1e-9 * max(scale, 1e-300))
+                     if closed else float("inf"))
             holes.append(Hole(
                 n_edges=len(loop),
                 centre=tuple(float(x) for x in points.mean(axis=0)),
@@ -543,6 +609,7 @@ def describe_defects(
                 width=width,
                 shortest_edge=float(lengths[loop].min()),
                 regions=region_names(open_triangles[loop]),
+                closed=closed,
             ))
         lines.append(
             f"{len(loops)} hole(s) (loops of edges that belong to only one triangle), "
@@ -550,10 +617,13 @@ def describe_defects(
         )
         for hole in holes:
             where = f"; next to regions {', '.join(hole.regions)}" if hole.regions else ""
-            width = f"{hole.width:.3g}" if math.isfinite(hole.width) else "unknown"
+            if hole.closed:
+                width = f"width {hole.width:.3g}" if math.isfinite(hole.width) else "width unknown"
+            else:
+                width = "does not close (next to triangles of inconsistent orientation)"
             lines.append(
                 f"  - around {fmt(hole.centre)}: {hole.n_edges} edges, extent "
-                f"{fmt(hole.extent)}, perimeter {hole.perimeter:.6g}, width {width}{where}"
+                f"{fmt(hole.extent)}, perimeter {hole.perimeter:.6g}, {width}{where}"
             )
         if len(loops) > max_holes:
             lines.append(f"  - ... and {len(loops) - max_holes} more")
@@ -583,28 +653,33 @@ def describe_defects(
         pair_start = group_start[group_size == 2]
         pairs = np.stack([order[pair_start], order[pair_start + 1]], axis=1)
         same = (edges[pairs[:, 0]] == edges[pairs[:, 1]]).all(axis=1)
-        if region is not None and len(pairs):
+        explained = False
+        if region is not None and same.any():
             r0 = region[edge_triangle[pairs[:, 0]]]
             r1 = region[edge_triangle[pairs[:, 1]]]
-            for r, name in enumerate(names):
-                border = (r0 != r1) & ((r0 == r) | (r1 == r))
-                bad = int((border & same).sum())
-                if bad and bad > int((border & ~same).sum()):
-                    reversed_regions.append(name)
-                inside = (r0 == r) & (r1 == r) & same
-                if inside.any():
-                    lines.append(
-                        f"region {name!r}: {int(inside.sum())} edge(s) inside the region are "
-                        "shared by two triangles that run the same way (inconsistent "
-                        "orientation within the region)."
-                    )
-            if reversed_regions:
+            inside = (r0 == r1) & same
+            for r in np.unique(r0[inside]):
                 lines.append(
-                    "region(s) " + ", ".join(repr(x) for x in reversed_regions) + " look "
-                    "reversed: along their border, the triangles run the same way as those "
-                    "of the neighbouring regions."
+                    f"region {names[r]!r}: {int((inside & (r0 == r)).sum())} edge(s) inside "
+                    "the region are shared by two triangles that run the same way "
+                    "(inconsistent orientation within the region)."
                 )
-        if same.any() and not reversed_regions:
+            border = r0 != r1
+            if (border & same).any() and not inside.any():
+                flip = _flip_set(
+                    np.stack([r0[border], r1[border]], axis=1), same[border], region,
+                    len(names),
+                )
+                if flip:
+                    reversed_regions = [names[r] for r in flip]
+                    lines.append(
+                        "region(s) " + ", ".join(repr(x) for x in reversed_regions)
+                        + " look reversed: along their border, the triangles run the same "
+                        "way as those of the neighbouring regions."
+                    )
+                    explained = True
+            explained = explained or bool(inside.any())
+        if same.any() and not explained:
             sample = "; ".join(fmt(vertices[edges[p[0], 0]]) + " -> " + fmt(vertices[edges[p[0], 1]])
                                for p in pairs[same][:3])
             lines.append(
@@ -614,11 +689,61 @@ def describe_defects(
     return Defects(
         open_edges=n_open,
         repeated_edges=repeated,
+        duplicated_triangles=n_duplicated,
         holes=holes,
         nonmanifold_edges=nonmanifold,
         reversed_regions=reversed_regions,
         message="\n".join(lines),
     )
+
+
+def inverted_parts(vertices: np.ndarray, triangles: np.ndarray) -> list[np.ndarray]:
+    """The separate closed parts of a watertight mesh whose orientation does not fit their
+    nesting, as arrays of triangle indices.
+
+    A part (triangles connected through edges) must enclose a positive volume, unless it
+    is a cavity: a part lying inside another part, such as an obstacle surface inside a
+    fluid region, whose normals then point into the cavity. Concretely, at a vertex of a
+    part, the winding number of all the other parts must be 0 if the part's volume is
+    positive and 1 if it is negative.
+    """
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    vertices = np.asarray(vertices, dtype=np.float64)
+    triangles = np.asarray(triangles, dtype=np.int64)
+    m = len(triangles)
+    edges, edge_triangle = _edges(triangles)
+    undirected = np.sort(edges, axis=1)
+    key = undirected[:, 0] * len(vertices) + undirected[:, 1]
+    order = np.argsort(key, kind="stable")
+    shared = key[order][1:] == key[order][:-1]
+    graph = coo_matrix(
+        (np.ones(int(shared.sum()), dtype=bool),
+         (edge_triangle[order][:-1][shared], edge_triangle[order][1:][shared])),
+        shape=(m, m),
+    )
+    n_parts, label = connected_components(graph, directed=False)
+    if n_parts == 1:
+        return []
+    v = vertices - vertices.mean(axis=0)
+    a, b, c = (v[triangles[:, k]] for k in range(3))
+    volume = np.bincount(label, weights=np.einsum("ij,ij->i", a, np.cross(b, c)) / 6,
+                         minlength=n_parts)
+    wrong = []
+    for part in range(n_parts):
+        point = v[triangles[np.argmax(label == part), 0]]
+        others = label != part
+        pa, pb, pc = a[others] - point, b[others] - point, c[others] - point
+        la, lb, lc = (np.linalg.norm(x, axis=1) for x in (pa, pb, pc))
+        numerator = np.einsum("ij,ij->i", pa, np.cross(pb, pc))
+        denominator = (la * lb * lc + np.einsum("ij,ij->i", pa, pb) * lc
+                       + np.einsum("ij,ij->i", pa, pc) * lb + np.einsum("ij,ij->i", pb, pc) * la)
+        winding = float(2 * np.arctan2(numerator, denominator).sum() / (4 * np.pi))
+        expected = 1.0 if volume[part] < 0 else 0.0
+        if abs(winding - expected) > 0.5:
+            wrong.append(np.flatnonzero(label == part))
+    return wrong
 
 
 def mesh_volume(vertices: np.ndarray, triangles: np.ndarray) -> float:
@@ -1055,8 +1180,7 @@ def _region_entries(
     """The ``regions`` entries of ``geom.json``, the triangles of each region, and the area
     of each triangle."""
     triangle_area = np.linalg.norm(triangle_area_vectors(vertices32, triangles), axis=1)
-    used = vertices32[np.unique(triangles)]
-    diagonal = float(np.linalg.norm(used.max(axis=0) - used.min(axis=0)))
+    diagonal = float(np.linalg.norm(vertices32.max(axis=0) - vertices32.min(axis=0)))
     entries = []
     meshes = []
     for r, region_name in enumerate(names):
@@ -1167,7 +1291,8 @@ def check_geometry_dir(directory: str | Path) -> dict[str, Any]:
     vertices, inverse = np.unique(flat, axis=0, return_inverse=True)
     triangles = inverse.reshape(-1, 3)
     volume = check_watertight(
-        vertices, triangles, labels=(region_index, [r["name"] for r in geom["regions"]])
+        vertices, triangles,
+        labels=(region_index, [str(r.get("name", f"regions[{k}]")) for k, r in enumerate(geom["regions"])]),
     )
     area = np.linalg.norm(triangle_area_vectors(vertices, triangles), axis=1)
 
@@ -1217,8 +1342,10 @@ _INVALID_NAME_CHARS = re.compile(r"[^A-Za-z0-9_-]+")
 class Patch:
     """One solid of an STL file: a patch of the surface.
 
-    ``name`` is the solid name of an ASCII STL, or the file name without its suffix for a
-    binary STL and for an unnamed solid. ``triangles`` is an ``(n, 3, 3)`` float64 array.
+    ``name`` is the solid name in a file with several solids, and the file name without its
+    suffix for a file with a single solid (binary or ASCII; tools often write the same
+    solid name, such as "Mesh", into every file of a per-patch export). Unnamed solids in a
+    file with several are numbered: ``<file>_1``, ``<file>_2``, ... ``triangles`` is an ``(n, 3, 3)`` float64 array.
     """
 
     name: str
@@ -1246,7 +1373,7 @@ def read_stl_patches(path: str | Path) -> list[Patch]:
             if not np.isfinite(triangles).all():
                 raise ExportError(f"{path.name}: coordinates contain NaN or Inf")
             return [Patch(path.stem, path.name, triangles)]
-    text = data.decode("latin-1")
+    text = data.removeprefix(b"\xef\xbb\xbf").decode("latin-1")
     if not text.lstrip().lower().startswith("solid"):
         raise ExportError(
             f"{path.name}: not an STL file (as a binary STL its size of {len(data)} bytes does "
@@ -1303,14 +1430,17 @@ def _parse_ascii_stl(text: str, path: Path) -> list[Patch]:
             fail(lineno, f"unexpected {tokens[0]!r}")
     if current is not None or in_facet:
         fail(lineno, "the file ends inside a solid; it may be truncated")
-    unnamed = [k for k, (name, _) in enumerate(solids) if not name.strip()]
+    solids = [(name.strip(), facets) for name, facets in solids if facets]
+    if len(solids) == 1:
+        # One patch per file: the file name is the patch name (tools often write the same
+        # solid name, such as "Mesh", into every file)
+        solids = [(path.stem, solids[0][1])]
+    unnamed = [k for k, (name, _) in enumerate(solids) if not name]
     patches = []
     for k, (name, facets) in enumerate(solids):
-        if not facets:
-            continue
-        if not name.strip():
-            name = path.stem if len(unnamed) == 1 else f"{path.stem}_{unnamed.index(k) + 1}"
-        patches.append(Patch(name.strip(), path.name, np.array(facets, dtype=np.float64)))
+        if not name:
+            name = f"{path.stem}_{unnamed.index(k) + 1}"
+        patches.append(Patch(name, path.name, np.array(facets, dtype=np.float64)))
     if not patches:
         raise ExportError(f"{path.name}: no facets found")
     return patches
@@ -1361,8 +1491,9 @@ def split_t_junctions(
             if length2 == 0:
                 continue
             length = math.sqrt(length2)
+            c = triangles[t][(e // m + 2) % 3]
             near = boundary[tree.query_ball_point(0.5 * (pa + pb), 0.5 * length + tolerance)]
-            near = near[(near != a) & (near != b)]
+            near = near[(near != a) & (near != b) & (near != c)]
             if not len(near):
                 continue
             rel = vertices[near] - pa
@@ -1372,7 +1503,13 @@ def split_t_junctions(
                 distance <= tolerance
             )
             if on_edge.any():
-                splits[t] = (e // m, near[on_edge][np.argsort(s[on_edge], kind="stable")])
+                inner = near[on_edge][np.argsort(s[on_edge], kind="stable")]
+                # Keep the orientation: every new triangle must face the way the old one did
+                chain = vertices[np.r_[a, inner, b]]
+                normal = np.cross(pb - pa, vertices[c] - pa)
+                parts = np.cross(chain[1:] - chain[:-1], vertices[c] - chain[:-1])
+                if (parts @ normal > 0).all():
+                    splits[t] = (e // m, inner)
         if not splits:
             break
         keep = np.ones(m, dtype=bool)
@@ -1392,11 +1529,6 @@ def split_t_junctions(
     return triangles, owner, total
 
 
-def _nondegenerate(triangles: np.ndarray) -> np.ndarray:
-    a, b, c = triangles.T
-    return (a != b) & (b != c) & (c != a)
-
-
 def import_stl(
     inputs: Iterable[str | Path],
     out_dir: str | Path,
@@ -1414,14 +1546,16 @@ def import_stl(
 
     Each solid of the input files is a patch: the solids of a multi-solid ASCII STL (as
     written for snappyHexMesh; the solid name is the patch name), or one file per patch
-    (the file name without ``.stl`` is the patch name). A patch name becomes the region
+    (a file with a single solid; the file name without ``.stl`` is the patch name). A patch name becomes the region
     name, after replacing characters other than letters, digits, '_' and '-' by '_'.
     Patches with the same region name (case ignored) are merged into one region.
 
     The patches are put together, vertices within ``weld_tolerance`` of each other are
     merged, T-junctions on the borders between patches are closed (see
     ``split_t_junctions``), the coordinates are rounded to float32, and the result is
-    checked to be watertight. If all normals point inwards, every triangle is flipped.
+    checked to be watertight (also: no duplicated triangles, and every separate closed part
+    oriented to fit its nesting, see ``inverted_parts``). If all normals point inwards,
+    every triangle is flipped.
 
     Args:
         inputs: STL files (binary or ASCII).
@@ -1437,7 +1571,9 @@ def import_stl(
             written with its normals the wrong way).
         weld_tolerance: absolute, in the units after ``scale``. The default is
             ``DEFAULT_WELD_TOLERANCE`` times the larger of the largest absolute coordinate
-            and the diagonal of the bounding box. No vertex is moved farther than this.
+            and the diagonal of the bounding box. Welding moves no vertex farther than this
+            (rounding to float32 comes on top; ``tessellation.linear_tolerance`` records
+            the larger of the two).
         scale: factor applied to the coordinates first (``0.001`` turns mm into m).
         name: name of the shape (written to ``geom.json``).
 
@@ -1541,9 +1677,7 @@ def import_stl(
     if not (math.isfinite(tolerance) and tolerance > 0):
         raise ExportError(f"the weld tolerance must be a positive number (got {tolerance!r})")
 
-    group = weld_map(flat, tolerance)
-    first = np.full(group.max() + 1, len(flat), dtype=np.int64)
-    np.minimum.at(first, group, np.arange(len(flat)))
+    group, first = weld_map(flat, tolerance)
     welded = flat[first]
     largest_move = float(np.linalg.norm(flat - welded[group], axis=1).max())
     if largest_move > tolerance:
@@ -1564,9 +1698,12 @@ def import_stl(
     if not np.isfinite(welded32).all():
         raise ExportError("vertex coordinates are not finite in float32")
     vertices32, inverse = np.unique(welded32, axis=0, return_inverse=True)
-    triangles = inverse.reshape(-1)[triangles]
+    inverse = inverse.reshape(-1)
+    triangles = inverse[triangles]
     keep = _nondegenerate(triangles)
     triangles, owner = triangles[keep], owner[keep]
+    # How far each input vertex ended up from where it was (welding and rounding)
+    largest_move = float(np.linalg.norm(flat - vertices32[inverse[group]], axis=1).max())
 
     if not len(triangles):
         raise NotWatertightError("no triangles are left after welding")
@@ -1580,6 +1717,18 @@ def import_stl(
         volume, volume_in, reoriented = -volume, -volume_in, True
     if not volume > 0:
         raise NotWatertightError(f"the enclosed volume is not positive ({volume:g})")
+    wrong = inverted_parts(vertices32, triangles)
+    if wrong:
+        listed = "; ".join(
+            f"around {tuple(round(float(x), 6) for x in vertices32[triangles[c]].reshape(-1, 3).mean(axis=0))}"
+            f" (regions {', '.join(sorted({names[r] for r in owner[c]}))})"
+            for c in wrong[:5]
+        )
+        raise NotWatertightError(
+            f"{len(wrong)} separate closed part(s) of the surface have their normals pointing "
+            f"inwards: {listed}. Reverse their regions with --flip, or fix the normals in the "
+            "tool that made them"
+        )
 
     region_entries, region_meshes, triangle_area = _region_entries(
         vertices32, triangles, owner, names,
@@ -1605,7 +1754,7 @@ def import_stl(
                 "watertight": True,
             },
             "tessellation": {
-                "linear_tolerance": tolerance,
+                "linear_tolerance": max(tolerance, largest_move),
                 "angular_tolerance": math.pi,
                 "relative": False,
             },
@@ -1634,7 +1783,8 @@ def import_stl(
 def _import_hints(defects: Defects, tolerance: float, size: float) -> str:
     """The message of ``describe_defects`` with advice for ``import``."""
     lines = [defects.message]
-    narrow = [h for h in defects.holes if math.isfinite(h.width) and h.width < 1e-2 * size]
+    closed = [h for h in defects.holes if h.closed]
+    narrow = [h for h in closed if math.isfinite(h.width) and h.width < 1e-2 * size]
     # Welding closes a seam only if the vertices along it are farther apart than its width;
     # otherwise the vertices of one side are merged with each other (a chain)
     weldable = [h for h in narrow if 1.5 * h.width < h.shortest_edge]
@@ -1642,30 +1792,36 @@ def _import_hints(defects: Defects, tolerance: float, size: float) -> str:
         width = max(h.width for h in weldable)
         lines.append(
             f"The widest narrow hole listed is {width:.3g} across (the weld tolerance is "
-            f"{tolerance:.3g}). If the patches are meant to meet there, give --weld-tol a "
-            f"little larger than that, e.g. --weld-tol {1.5 * width:.2g} (vertices then "
+            f"{tolerance:.3g}). If the patches are meant to meet there, a --weld-tol a little "
+            f"larger than that may close it, e.g. --weld-tol {1.5 * width:.2g} (vertices then "
             "move by up to that distance)."
         )
     if len(weldable) < len(narrow):
         hole = next(h for h in narrow if h not in weldable)
         lines.append(
-            f"Welding cannot close the narrow hole around "
+            f"Welding is unlikely to close the narrow hole around "
             f"({', '.join(f'{x:.6g}' for x in hole.centre)}): it is {hole.width:.3g} across, "
-            f"but the edges along it are as short as {hole.shortest_edge:.3g}. The patches on "
-            "its two sides divide their common border differently (e.g. a curve approximated "
-            "by different polygons); mesh them with the same divisions along the border, for "
-            "example by meshing the whole surface at once."
+            f"but the edges along it are as short as {hole.shortest_edge:.3g}, so a tolerance "
+            "above its width would also merge neighbouring vertices of the same side. The "
+            "patches on its two sides probably divide their common border differently (e.g. "
+            "a curve approximated by different polygons); mesh them with the same divisions "
+            "along the border, for example by meshing the whole surface at once."
         )
-    if any(not math.isfinite(h.width) or h.width >= 1e-2 * size for h in defects.holes):
+    if any(not math.isfinite(h.width) or h.width >= 1e-2 * size for h in closed):
         lines.append(
             "A wide hole is a missing patch or an opening: add the patch to the inputs, or "
             "close the surface in the tool that made it."
         )
     if defects.reversed_regions:
         lines.append(
-            "Reverse a region with --flip "
+            "Reverse the region(s) with --flip "
             + " --flip ".join(defects.reversed_regions)
-            + " (or fix its normals in the tool that made it)."
+            + " (or fix the normals in the tool that made them)."
+        )
+    if defects.duplicated_triangles:
+        lines.append(
+            "Duplicated triangles: check that no patch is given twice (in two files, or as "
+            "two solids of different names)."
         )
     return "\n".join(lines)
 
@@ -1816,7 +1972,8 @@ def main(argv: list[str] | None = None) -> int:
         help="make geom.json and per-region STL files from STL files of another tool",
         description="Make geom.json and one STL per region from STL files of another tool: "
                     "one file per patch (the file name is the region name), or multi-solid "
-                    "ASCII STL (each solid name is a region name, as for snappyHexMesh). "
+                    "ASCII STL (each solid name is a region name, as for snappyHexMesh; a "
+                    "file with a single solid is named after the file). "
                     "Nearly coincident vertices are welded, T-junctions on the borders "
                     "between patches are closed, and the result is checked to be watertight; "
                     "if it is not, the holes are listed with their position and size.",

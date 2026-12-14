@@ -331,7 +331,8 @@ shell or a gap) before exporting.
 **STL files from another tool.** A surface meshed elsewhere (Gmsh, a multi-solid ASCII STL
 written for snappyHexMesh, one STL file per patch) has no `geom.json`, and its patches may not
 share their border vertices exactly. `lbm_export.py import` makes the directory that
-[`read_geometry`](@ref) reads: each solid name (or file name) becomes a region name,
+[`read_geometry`](@ref) reads: each solid name of a multi-solid file, or the name of a file
+with a single solid, becomes a region name,
 `--kind NAME=KIND` sets the kind (regions not given are walls), `--rename PATCH=NAME` renames or
 merges patches, and `--unit` gives the unit of the coordinates, which STL does not record.
 
@@ -345,11 +346,12 @@ $ uv run python/lbm_export.py import inlet.stl outlet.stl top.stl bottom.stl -o 
 Vertices closer than the weld tolerance (by default 1e-6 times the size of the model, enough
 for coordinates written with 7 significant digits; `--weld-tol` to change it) are merged, and
 where a vertex of one patch lies on an edge of its neighbour (a T-junction) the triangle is
-split. If the surface is still not closed, nothing is written and the error lists each hole
+split. If the surface is still not closed (or has duplicated triangles, or a separate closed
+part whose normals point inwards), nothing is written and the error lists each hole
 with its position, size and width and the regions next to it, names regions whose normals point
 the wrong way (`--flip NAME` reverses them), and says whether a larger `--weld-tol` can close a
 narrow seam. A seam where two patches approximate the same curve by different polygons, with
-edges shorter than the gap, cannot be welded; mesh the surface again with matching divisions
+edges shorter than the gap, is unlikely to be closed by welding; mesh the surface again with matching divisions
 along the border.
 
 **Tessellation tolerance.** Use a linear tolerance of about 0.05–0.1 of the grid spacing.

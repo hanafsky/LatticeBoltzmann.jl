@@ -209,10 +209,14 @@ above, and a reader needs no special case.
 
 - `volume.cad` and `area.cad` (also per region) are computed in double precision from the
   triangles of the input files (after `--scale` and `--flip`), before welding and rounding to
-  `Float32`. The difference to `mesh` is what welding and rounding changed.
-- `tessellation.linear_tolerance` is the weld tolerance: no vertex was moved farther than this
-  from where it was in the input. `angular_tolerance` is `π` (no angular limit) and `relative` is
-  `false`. The tessellation error of the input itself is unknown.
+  `Float32`; if every triangle was flipped because the normals pointed inwards, the sign of
+  `volume.cad` is flipped too. The input is not exactly closed before welding, so `volume.cad`
+  is a reference value (the signed volume about the centroid of the input vertices). The
+  difference to `mesh` is what welding and rounding changed.
+- `tessellation.linear_tolerance` is the larger of the weld tolerance and the largest distance
+  any vertex moved from where it was in the input (by welding and by rounding to `Float32`).
+  `angular_tolerance` is `π` (no angular limit) and `relative` is `false`. The tessellation
+  error of the input itself is unknown.
 - `n_faces` of a region is the number of patches (solids or files) merged into it.
 - `generator` has `"command": "import"`, the names of the input files (without directories),
   the patches of each region, the scale, the weld tolerance, the number of vertices welded, the
@@ -222,6 +226,11 @@ above, and a reader needs no special case.
 
 The STL files follow the conventions above (binary, `Float32`, outward normals, all regions
 together watertight with bit-identical shared vertices).
+
+These values fit the types of version 1 but not quite the wording of their definitions above,
+which assumes a CAD model (`cad` as the exact CAD value, `linear_tolerance` as the tessellation
+tolerance, `n_faces` as the number of CAD faces). A reader that uses these fields can tell an
+imported geometry by `generator.command == "import"`. The Julia reader does not use them.
 
 ## Versions
 
@@ -374,7 +383,7 @@ uv run python/lbm_export.py export part.step out/part --unit mm --tolerance 0.05
 uv run python/lbm_export.py check test/data/channel_cylinder
 
 # From STL files of another tool: a multi-solid ASCII STL (solid names are region names) or one
-# file per patch (file names are region names). Regions without --kind are walls; --rename merges
+# file per patch (a file with a single solid is named after the file). Regions without --kind are walls; --rename merges
 # patches into one region; --unit is required because STL has no units
 uv run python/lbm_export.py import channel.stl -o out/channel --unit m \
     --kind inlet=inlet --kind outlet=outlet

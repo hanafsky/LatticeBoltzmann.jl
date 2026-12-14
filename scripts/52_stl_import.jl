@@ -49,12 +49,13 @@ catch e
     println(hide(sprint(showerror, e)))
 end
 
-## lbm_export.py を uv で呼ぶ。成功したかを返し、出力(標準出力とエラー)を表示する
+## lbm_export.py を uv で呼び、出力(標準出力とエラー)と終了の状態を表示する
 function lbm(args...)
     out, err = IOBuffer(), IOBuffer()
     p = run(pipeline(ignorestatus(`uv run -q $PY $args`); stdout = out, stderr = err))
     print(hide(String(take!(out)) * String(take!(err))))
-    return success(p)
+    println(success(p) ? "(成功)" : "(失敗: 何も書かない)")
+    return nothing
 end
 nothing #hide
 

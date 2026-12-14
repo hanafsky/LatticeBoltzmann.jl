@@ -914,7 +914,7 @@ def test_import_seam_advice_depends_on_edge_length(tmp_path):
     with pytest.raises(NotWatertightError) as error:
         lbm_export.import_stl([source], tmp_path / "bad", unit="m")
     message = str(error.value)
-    assert "Welding cannot close the narrow hole" in message
+    assert "Welding is unlikely to close the narrow hole" in message
     assert "--weld-tol" not in message
 
 
@@ -1079,6 +1079,101 @@ def test_cli_import(tmp_path, capsys):
     assert not (tmp_path / "bad").exists()
     with pytest.raises(SystemExit):
         lbm_export.main(["import", str(source), "-o", str(out), "--unit", "mm", "--kind", "x"])
+
+
+def shifted(cube: dict[str, np.ndarray], offset, scale=1.0, prefix="") -> dict[str, np.ndarray]:
+    return {prefix + k: scale * v + np.asarray(offset, dtype=float) for k, v in cube.items()}
+
+
+def test_import_checks_orientation_of_separate_parts(tmp_path):
+    """A cavity (a part inside another, normals pointing into it) is accepted; a separate
+    part with inward normals is not, even if the total volume is positive."""
+    outer = shifted(unit_cube(), (0, 0, 0), scale=4.0)
+    inner = {k: v[:, ::-1] for k, v in shifted(unit_cube(), (1.5, 1.5, 1.5), prefix="obstacle_").items()}
+    source = tmp_path / "in" / "parts.stl"
+    source.parent.mkdir()
+    write_ascii_stl(source, {**outer, **inner})
+    geom = lbm_export.import_stl([source], tmp_path / "out", unit="m",
+                                 rename={k: "obstacle" for k in inner})
+    assert geom["volume"]["mesh"] == pytest.approx(63.0)
+    check_geometry_dir(tmp_path / "out")
+
+    apart = {k: v[:, ::-1] for k, v in shifted(unit_cube(), (10, 0, 0), prefix="other_").items()}
+    write_ascii_stl(source, {**outer, **apart})
+    with pytest.raises(NotWatertightError, match=r"1 separate closed part\(s\).*other_"):
+        lbm_export.import_stl([source], tmp_path / "bad", unit="m")
+    assert not (tmp_path / "bad").exists()
+
+
+def test_import_rejects_duplicated_triangles(tmp_path):
+    cube = unit_cube()
+    extra = np.array([[[3, 0, 0], [4, 0, 0], [3, 1, 0]], [[3, 0, 0], [3, 1, 0], [4, 0, 0]]], float)
+    source = tmp_path / "in" / "dup.stl"
+    source.parent.mkdir()
+    write_ascii_stl(source, {**cube, "extra": extra})
+    with pytest.raises(NotWatertightError, match="duplicated") as error:
+        lbm_export.import_stl([source], tmp_path / "out", unit="m")
+    assert "in regions extra" in str(error.value)
+    with pytest.raises(NotWatertightError, match="duplicated"):
+        check_watertight(
+            np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0]], float), np.array([[0, 1, 2], [0, 2, 1]])
+        )
+
+
+def test_split_t_junctions_keeps_slivers():
+    """A thin triangle is not split at its own opposite vertex."""
+    vertices = np.array([[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [1.0, 1e-5, 0.0]])
+    triangles = np.array([[0, 1, 2]])
+    out, owner, split = lbm_export.split_t_junctions(vertices, triangles, np.array([7]), 1e-3)
+    assert split == 0 and out.tolist() == [[0, 1, 2]] and owner.tolist() == [7]
+
+
+def test_import_per_file_ascii_uses_file_names(tmp_path):
+    """Tools often write the same solid name into every file of a per-patch export."""
+    inputs = []
+    for name, tris in unit_cube().items():
+        inputs.append(tmp_path / f"{name}.stl")
+        write_ascii_stl(inputs[-1], {"Mesh": tris})
+    geom = lbm_export.import_stl(inputs, tmp_path / "out", unit="m", kinds={"xmin": "inlet"})
+    assert [r["name"] for r in geom["regions"]] == list(unit_cube())
+    assert geom["regions"][0]["kind"] == "inlet"
+
+
+def test_import_flip_advice_for_two_regions(tmp_path):
+    """With two regions, one of which is reversed, only the smaller one is suggested."""
+    cube = unit_cube()
+    big = np.concatenate([v for k, v in cube.items() if k != "top"])
+    source = tmp_path / "in" / "two.stl"
+    source.parent.mkdir()
+    write_ascii_stl(source, {"body": big, "lid": cube["top"][:, ::-1]})
+    with pytest.raises(NotWatertightError) as error:
+        lbm_export.import_stl([source], tmp_path / "out", unit="m")
+    message = str(error.value)
+    assert "region(s) 'lid' look reversed" in message and "--flip lid (" in message
+    lbm_export.import_stl([source], tmp_path / "out", unit="m", flip=["lid"])
+
+
+def test_read_stl_patches_edge_cases(tmp_path):
+    lines = _ascii_facets(unit_cube()["top"])
+    path = tmp_path / "multi.stl"
+    text = "solid\nendsolid\nsolid\n" + "\n".join(lines) + "\nendsolid\nsolid b\n" + "\n".join(lines) + "\nendsolid b\n"
+    path.write_bytes(b"\xef\xbb\xbf" + text.encode("ascii"))  # UTF-8 byte order mark
+    patches = lbm_export.read_stl_patches(path)
+    assert [p.name for p in patches] == ["multi_1", "b"]
+
+
+def test_import_reports_moves_including_rounding(tmp_path):
+    """The linear tolerance written covers the rounding to float32 too."""
+    cube = shifted(unit_cube(), (0.1, 0.1, 0.1))
+    source = tmp_path / "in" / "cube.stl"
+    source.parent.mkdir()
+    write_ascii_stl(source, cube)
+    geom = lbm_export.import_stl([source], tmp_path / "out", unit="m", weld_tolerance=1e-12)
+    points = np.concatenate(list(cube.values())).reshape(-1, 3)
+    move = float(np.linalg.norm(points.astype(np.float32).astype(float) - points, axis=1).max())
+    assert move > 1e-9
+    assert geom["generator"]["largest_move"] == pytest.approx(move, rel=1e-6)
+    assert geom["tessellation"]["linear_tolerance"] == pytest.approx(move, rel=1e-6)
 
 
 def test_check_reports_holes_by_region(exported, tmp_path):

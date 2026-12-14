@@ -50,12 +50,13 @@ catch e
     println(hide(sprint(showerror, e)))
 end
 
-# lbm_export.py を uv で呼ぶ。成功したかを返し、出力(標準出力とエラー)を表示する
+# lbm_export.py を uv で呼び、出力(標準出力とエラー)と終了の状態を表示する
 function lbm(args...)
     out, err = IOBuffer(), IOBuffer()
     p = run(pipeline(ignorestatus(`uv run -q $PY $args`); stdout = out, stderr = err))
     print(hide(String(take!(out)) * String(take!(err))))
-    return success(p)
+    println(success(p) ? "(成功)" : "(失敗: 何も書かない)")
+    return nothing
 end
 ````
 
@@ -209,7 +210,8 @@ println(g_imp)
   outlet       outlet     1 faces,       2 triangles, area 0.082
   cylinder     wall       1 faces,     126 triangles, area 0.0628058
   wall         wall       1 faces,     138 triangles, area 2.66832
-  welded 129 vertices (tolerance 2.25e-06, largest move 6.39e-08), split 0 triangles at T-junctions
+  welded 129 vertices (tolerance 2.25e-06, largest move 6.32e-08), split 0 triangles at T-junctions
+(成功)
 CADGeometry("channel_jitter", 268 triangles, interior = fluid, regions = [inlet::inlet, outlet::outlet, cylinder::wall, wall::wall])
 
 ````
@@ -221,7 +223,16 @@ lbm("import", jitter, "-o", joinpath(WORK, "bad"), "--unit", "m", "--weld-tol", 
 ````
 
 ````
-false
+error: the mesh is not watertight: unmatched directed edges: 252, repeated directed edges: 0 (268 triangles).
+4 hole(s) (loops of edges that belong to only one triangle), largest first:
+  - around (0.189593, 0.190344, 0): 96 edges, extent (0.0999378, 0.099969, 0), perimeter 0.47852, width 6.32e-08; next to regions cylinder, wall
+  - around (0.189593, 0.190344, 0.2): 96 edges, extent (0.0999378, 0.099969, 0), perimeter 0.47852, width 6.32e-08; next to regions cylinder, wall
+  - around (0.233301, 0.230899, 0.2): 30 edges, extent (0.0462635, 0.0498602, 0), perimeter 0.149538, width 5.3e-08; next to regions cylinder, wall
+  - around (0.233301, 0.230899, 0): 30 edges, extent (0.0462635, 0.0498602, 0), perimeter 0.149538, width 5.3e-08; next to regions cylinder, wall
+  A narrow hole (small width) is usually a seam where the vertices of neighbouring patches do not coincide; a wide one is a missing face.
+The widest narrow hole listed is 6.32e-08 across (the weld tolerance is 1e-12). If the patches are meant to meet there, a --weld-tol a little larger than that may close it, e.g. --weld-tol 9.5e-08 (vertices then move by up to that distance).
+(失敗: 何も書かない)
+
 ````
 
 ### (b) Gmsh の STL
@@ -255,7 +266,8 @@ solid 名: inlet, outlet, cylinder, wall
   outlet       outlet     1 faces,      94 triangles, area 0.082
   cylinder     wall       1 faces,    6098 triangles, area 0.062813
   wall         wall       1 faces,    4048 triangles, area 2.66832
-  welded 0 vertices (tolerance 2.25e-06, largest move 0), split 0 triangles at T-junctions
+  welded 0 vertices (tolerance 2.25e-06, largest move 1.19e-07), split 0 triangles at T-junctions
+(成功)
 CADGeometry("channel_gmsh", 10336 triangles, interior = fluid, regions = [inlet::inlet, outlet::outlet, cylinder::wall, wall::wall])
 
 ````
@@ -289,7 +301,16 @@ end
 ````
 
 ````
-false
+error: the mesh is not watertight: unmatched directed edges: 142, repeated directed edges: 0 (4316 triangles).
+4 hole(s) (loops of edges that belong to only one triangle), largest first:
+  - around (0.2, 0.2, 0): 64 edges, extent (0.1, 0.1, 0), perimeter 0.314033, width 0.00495; next to regions wall
+  - around (0.2, 0.2, 0.2): 64 edges, extent (0.1, 0.1, 0), perimeter 0.314033, width 0.00495; next to regions wall
+  - around (0.2, 0.2, 0): 7 edges, extent (0.0950484, 0.0974928, 0), perimeter 0.303719, width 5.9e-05; next to regions cylinder
+  - around (0.2, 0.2, 0.2): 7 edges, extent (0.0950484, 0.0974928, 0), perimeter 0.303719, width 5.9e-05; next to regions cylinder
+  A narrow hole (small width) is usually a seam where the vertices of neighbouring patches do not coincide; a wide one is a missing face.
+Welding is unlikely to close the narrow hole around (0.2, 0.2, 0): it is 0.00495 across, but the edges along it are as short as 0.00491, so a tolerance above its width would also merge neighbouring vertices of the same side. The patches on its two sides probably divide their common border differently (e.g. a curve approximated by different polygons); mesh them with the same divisions along the border, for example by meshing the whole surface at once.
+(失敗: 何も書かない)
+
 ````
 
 直線の境目の T 字は分割で閉じたが、円の境目は 4 つの穴(上下の円それぞれで、円柱側と壁側)として
@@ -320,13 +341,15 @@ error: the mesh is not watertight: unmatched directed edges: 36, repeated direct
   - around (0.2, 0.2, 0): 7 edges, extent (0.0950484, 0.0974928, 0), perimeter 0.303719, width 0.00198; next to regions cylinder
   - around (0.2, 0.2, 0.2): 7 edges, extent (0.0950484, 0.0974928, 0), perimeter 0.303719, width 0.00198; next to regions cylinder
   A narrow hole (small width) is usually a seam where the vertices of neighbouring patches do not coincide; a wide one is a missing face.
-The widest narrow hole listed is 0.00491 across (the weld tolerance is 2.25e-06). If the patches are meant to meet there, give --weld-tol a little larger than that, e.g. --weld-tol 0.0074 (vertices then move by up to that distance).
+The widest narrow hole listed is 0.00491 across (the weld tolerance is 2.25e-06). If the patches are meant to meet there, a --weld-tol a little larger than that may close it, e.g. --weld-tol 0.0074 (vertices then move by up to that distance).
+(失敗: 何も書かない)
 <work>/mixed/geom.json: 7762 triangles, unit m
   inlet        inlet      1 faces,     122 triangles, area 0.082
   cylinder     wall       1 faces,      94 triangles, area 0.0614794
   outlet       outlet     1 faces,     232 triangles, area 0.082
   wall         wall       1 faces,    7314 triangles, area 2.66895
   welded 16 vertices (tolerance 0.0074, largest move 0.00714), split 58 triangles at T-junctions
+(成功)
 CADGeometry("channel_mixed", 7762 triangles, interior = fluid, regions = [inlet::inlet, cylinder::wall, outlet::outlet, wall::wall])
 
 ````
@@ -344,7 +367,17 @@ lbm("import", missing_outlet, "-o", joinpath(WORK, "missing"), "--unit", "m")
 ````
 
 ````
-false
+error: the mesh is not watertight: unmatched directed edges: 8, repeated directed edges: 4 (268 triangles).
+region(s) 'inlet' look reversed: along their border, the triangles run the same way as those of the neighbouring regions.
+Reverse the region(s) with --flip inlet (or fix the normals in the tool that made them).
+(失敗: 何も書かない)
+error: the mesh is not watertight: unmatched directed edges: 4, repeated directed edges: 0 (266 triangles).
+1 hole(s) (loops of edges that belong to only one triangle), largest first:
+  - around (2.2, 0.205, 0.1): 4 edges, extent (0, 0.41, 0.2), perimeter 1.22, width 0.2; next to regions wall
+  A narrow hole (small width) is usually a seam where the vertices of neighbouring patches do not coincide; a wide one is a missing face.
+A wide hole is a missing patch or an opening: add the patch to the inputs, or close the surface in the tool that made it.
+(失敗: 何も書かない)
+
 ````
 
 `--flip inlet` で直る。
@@ -355,7 +388,14 @@ lbm("import", flipped, "-o", joinpath(WORK, "flipped"), "--unit", "m", "--flip",
 ````
 
 ````
-true
+<work>/flipped/geom.json: 268 triangles, unit m
+  inlet        inlet      1 faces,       2 triangles, area 0.082
+  outlet       outlet     1 faces,       2 triangles, area 0.082
+  cylinder     wall       1 faces,     126 triangles, area 0.0628058
+  wall         wall       1 faces,     138 triangles, area 2.66832
+  welded 0 vertices (tolerance 2.25e-06, largest move 0), split 0 triangles at T-junctions
+(成功)
+
 ````
 
 ## 4. 流れを比べる

@@ -63,7 +63,7 @@ sim = Simulation(D2Q9(), (nx, ny); collision = TRT(ν = 0.04), grid, shape,
   (only planar regions whose normal is along a coordinate axis). The full workflow is in scripts/09_build123d_to_flow.jl.
 - STL from another tool (Gmsh, multi-solid ASCII STL for snappyHexMesh, one STL per patch): make the directory with
   `uv run python/lbm_export.py import model.stl -o dir --unit mm --kind inlet=inlet --kind outlet=outlet`
-  (solid or file names become region names; `--rename PATCH=NAME` renames or merges patches; regions without `--kind` are walls).
+  (solid names of a multi-solid file, or the file name of a single-solid file, become region names; `--rename PATCH=NAME` renames or merges patches; regions without `--kind` are walls).
   It welds nearly coincident vertices (`--weld-tol`, default 1e-6 of the model size), closes T-junctions, and if the surface is
   still open lists each hole with its position, size and width; `--flip NAME` reverses a region with inward normals
   (scripts/52_stl_import.jl). `read_geometry` itself needs bit-identical shared vertices and stops with "not watertight".

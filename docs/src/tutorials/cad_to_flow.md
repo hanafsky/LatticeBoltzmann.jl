@@ -306,8 +306,9 @@ separate: you can have two inlets `inlet_a` and `inlet_b` of kind `inlet`, or a 
 `cylinder`. Give every body whose force you want its own region of kind `wall`: forces are
 evaluated by region name ([`wall_links`](@ref), [`wall_force`](@ref)), and the open-boundary
 nodes are chosen by region name ([`region_nodes`](@ref)). For a geometry whose body is not a
-region of its own, select the solid nodes of the body and pass them to `wall_force(sim, body)`. On the command line, `--region inlet_a=xmin` infers the kind from the start of
-the name; otherwise write `--region left:inlet=xmin`.
+region of its own, select the solid nodes of the body and pass them to
+`wall_force(sim, body)`. On the command line, `--region inlet_a=xmin` infers the kind from
+the start of the name; otherwise write `--region left:inlet=xmin`.
 
 **Open boundaries.** [`region_nodes`](@ref) needs a planar region whose normal is along a
 coordinate axis. The open-boundary nodes must form a flat layer with exactly one ordinary

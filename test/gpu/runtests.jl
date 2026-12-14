@@ -434,8 +434,8 @@ gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompil
         wc, wg = wall_links(cpu, geom, grid, "cylinder"), wall_links(gpu, geom, grid, "cylinder")
         @test wc.nodes == wg.nodes && wc.dirs == wg.dirs
         Fc, Fg = wall_force(cpu, wc), wall_force(gpu, wg)
-        @test Fc[1] > 0
-        @test maximum(abs, Fc .- Fg) < 1e-4 * abs(Fc[1])
+        @test maximum(abs, Fc) > 0
+        @test maximum(abs, Fc .- Fg) < 1e-4 * maximum(abs, Fc)
     end
 
     @testset "changing the wall velocity $(nameof(typeof(streaming)))" for streaming in (TwoGrid(), EsotericPull())

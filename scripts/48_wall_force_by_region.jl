@@ -52,6 +52,7 @@ results = map((true, false)) do interpolated
     @printf("   cylinder + wall - all solid = %s (|F_all| = %.3e)\n", string(Fc + Fw - Fall), maximum(abs, Fall))
     (; s, cyl, wall, Fc, Fm)
 end
+nothing #hide
 
 # ## 2. どのリンクが違うか
 #

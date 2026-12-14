@@ -88,29 +88,40 @@ function MeshLinks(mesh::TriangleMesh, grid::Grid{3}, solid::AbstractArray{Bool,
 end
 
 function (m::MeshLinks)(I::CartesianIndex{3}, c::SVector{3,<:Integer})
+    t, _ = _link_hit(m, I, c)
+    return isfinite(t) ? t : 2.0
+end
+
+# The fraction `t` at which the link from node `I` in direction `c` first crosses a triangle, and the index
+# `k` of that triangle (`(Inf, 0)` if it crosses none). Also used to find the region of a wall link
+# (wall_links.jl), so that the region and the wall distance come from the same triangle. On a tie (a link
+# through an edge shared by two triangles) the first triangle in the list wins.
+function _link_hit(m::MeshLinks, I::CartesianIndex{3}, c::SVector{3,<:Integer})
     dims = size(m.grid)
     h = Float64(m.grid.spacing)
     ## node coordinates are computed in the precision of the lattice, as in voxelization (solid_mask)
     o = SVector{3,Float64}(position(m.grid, I))
     d = SVector{3,Float64}(c) .* h
-    t = _first_hit(m, I, o, d, Inf)
+    t, k = _first_hit(m, I, o, d, Inf, 0)
     ## the neighbouring cell. If it lies outside the domain, wrap around periodically and shift the
     ## segment by the size of the domain instead
     J = Tuple(I) .+ Tuple(c)
     Jw = mod1.(J, dims)
     shift = SVector{3,Float64}(Jw .- J) .* h
-    t = _first_hit(m, CartesianIndex(Jw), o + shift, d, t)
-    return isfinite(t) ? t : 2.0
+    return _first_hit(m, CartesianIndex(Jw), o + shift, d, t, k)
 end
 
-function _first_hit(m::MeshLinks, I::CartesianIndex{3}, o, d, t)
+function _first_hit(m::MeshLinks, I::CartesianIndex{3}, o, d, t, k)
     list = get(m.bins, LinearIndices(size(m.grid))[I], nothing)
-    list === nothing && return t
-    for k in list
-        a, b, c = m.triangles[k]
-        t = min(t, segment_triangle(o, d, a, b, c))
+    list === nothing && return t, k
+    for kk in list
+        a, b, c = m.triangles[kk]
+        s = segment_triangle(o, d, a, b, c)
+        if s < t
+            t, k = s, Int(kk)
+        end
     end
-    return t
+    return t, k
 end
 
 # Build a function that returns wall distances (used by `_wall_distances` in simulation.jl).

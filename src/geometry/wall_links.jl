@@ -20,9 +20,9 @@ struct WallLinks{D}
     dirs::Vector{UInt32}
 end
 
-Base.length(w::WallLinks) = sum(count_ones, w.dirs; init = 0)
+_nlinks(w::WallLinks) = sum(count_ones, w.dirs; init = 0)
 Base.show(io::IO, w::WallLinks) =
-    print(io, "WallLinks(", repr(w.name), ", ", length(w), " links from ", length(w.nodes), " fluid nodes)")
+    print(io, "WallLinks(", repr(w.name), ", ", _nlinks(w), " links from ", length(w.nodes), " fluid nodes)")
 
 # The region (index into `g.regions`) of each triangle of `g.mesh`. `read_geometry` appends the triangles
 # region by region, in the order of `g.regions`.
@@ -33,34 +33,10 @@ function _triangle_regions(g::CADGeometry)
     return owner
 end
 
-# The triangle that the link from node `I` in direction `c` crosses first (as `MeshLinks(I, c)` finds it,
-# with the same bins and tolerances), or `0` if it crosses none.
-function _hit_triangle(m::MeshLinks, I::CartesianIndex{3}, c::SVector{3,<:Integer})
-    dims = size(m.grid)
-    h = Float64(m.grid.spacing)
-    o = SVector{3,Float64}(position(m.grid, I))
-    d = SVector{3,Float64}(c) .* h
-    J = Tuple(I) .+ Tuple(c)
-    Jw = mod1.(J, dims)
-    shift = SVector{3,Float64}(Jw .- J) .* h
-    t, k = Inf, 0
-    for (K, oo) in ((I, o), (CartesianIndex(Jw), o + shift))
-        list = get(m.bins, LinearIndices(dims)[K], nothing)
-        list === nothing && continue
-        for kk in list
-            a, b, cc = m.triangles[kk]
-            s = segment_triangle(oo, d, a, b, cc)
-            if s < t
-                t, k = s, Int(kk)
-            end
-        end
-    end
-    return k
-end
-
 # The triangle nearest to the midpoint of the link from node `I` in direction `c`, among the triangles
-# binned in the cells of the two ends of the link, or `0` if there are none. Used for links that cross no
-# triangle (a solid node that the voxelization and the link test classify differently by rounding).
+# binned in the cells of the two ends of the link and within half the link length of the midpoint, or `0`
+# if there is none. Used for links that cross no triangle (a solid node that the voxelization and the link
+# test classify differently by rounding).
 function _nearest_triangle(m::MeshLinks, I::CartesianIndex{3}, c::SVector{3,<:Integer})
     dims = size(m.grid)
     h = Float64(m.grid.spacing)
@@ -68,7 +44,8 @@ function _nearest_triangle(m::MeshLinks, I::CartesianIndex{3}, c::SVector{3,<:In
     J = Tuple(I) .+ Tuple(c)
     Jw = mod1.(J, dims)
     shift = SVector{3,Float64}(Jw .- J) .* h
-    best, k = Inf, 0
+    ## at most half the link length from the midpoint (slightly widened against rounding)
+    best, k = sdot(SVector{3,Float64}(c), SVector{3,Float64}(c)) * (h / 2)^2 * (1 + 1e-9), 0
     for (K, pp) in ((I, p), (CartesianIndex(Jw), p + shift))
         list = get(m.bins, LinearIndices(dims)[K], nothing)
         list === nothing && continue
@@ -126,8 +103,9 @@ that it crosses first, going from the fluid node, which is the triangle that set
 interpolated bounce-back. The same rule is used for halfway bounce-back (`interpolated = false`, or
 solid nodes from `solid_mask`), so the links of a region do not depend on the wall treatment. A link that
 crosses no triangle (a node classified differently by the voxelization and the link test, by rounding)
-takes the region of the nearest triangle to its midpoint. Links into solid nodes away from the mesh
-(walls added with the `solid` keyword) belong to no region.
+takes the region of the nearest triangle within half its length of its midpoint. Links into solid nodes
+away from the mesh (walls added with the `solid` keyword) belong to no region; a wall added with `solid`
+that touches the mesh may have some of its links counted for the region it touches.
 
 The region must be of kind `wall`; open boundaries (`inlet`, `outlet`) carry no wall force. It is an
 error if no link of the simulation belongs to the region (the region is too small for the lattice, or
@@ -142,8 +120,8 @@ function wall_links(sim::Simulation{D,Q}, g::CADGeometry, grid::Grid, name::Abst
     flags = Array(sim.flags)
     size(grid) == size(flags) || throw(ArgumentError(
         "the size of grid $(size(grid)) does not match the simulation $(size(flags))"))
-    target = findfirst(r -> lowercase(r.name) == lowercase(name), g.regions)
     r = region(g, name)                 # throws for an unknown name, listing the available ones
+    target = findfirst(x -> x === r, g.regions)
     r.kind === :wall || throw(ArgumentError(
         "region \"$(r.name)\" is of kind $(r.kind), not wall; forces are only evaluated on wall regions " *
         "(wall regions: " * join((x.name for x in g.regions if x.kind === :wall), ", ") * ")"))
@@ -159,7 +137,7 @@ function wall_links(sim::Simulation{D,Q}, g::CADGeometry, grid::Grid, name::Abst
             J = upstream(I, c[q], sz)
             flags[J] == SOLID || continue
             ## the link from I towards J goes in direction -c[q]
-            k = _hit_triangle(links, I, -c[q])
+            _, k = _link_hit(links, I, -c[q])
             k == 0 && (k = _nearest_triangle(links, I, -c[q]))
             (k != 0 && owner[k] == target) && (bits |= one(UInt32) << (q - 1))
         end
@@ -186,8 +164,9 @@ The force is the momentum exchange of `wall_force(sim, body)`, summed over the l
 The links of a region are found by the surface they cross, not by the solid node they end on, so
 regions that share solid nodes (a body touching a wall, two bodies closer than a lattice spacing) are
 still separated. For a closed body surrounded by fluid, the result equals `wall_force(sim, body)` with
-`body` the solid nodes of that body, and the forces on all wall regions add up to the force on all solid
-nodes (as long as no link crosses an open boundary).
+`body` the solid nodes of that body. The forces on all wall regions add up to the force on all solid
+nodes when every wall link belongs to a wall region: no link crosses an open boundary, and there are no
+walls away from the mesh (from the `solid` keyword).
 
 The same conditions as for `wall_force(sim, body)` apply: stationary walls, `streaming = TwoGrid()`, and
 links leaving open-boundary nodes are not counted. The distributions are copied to the host.

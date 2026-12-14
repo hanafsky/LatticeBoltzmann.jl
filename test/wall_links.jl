@@ -1,7 +1,7 @@
 # The force on a named region of a CAD geometry (wall_links, wall_force(sim, geometry, grid, name)).
 # Uses stl_sphere from geometry_stl.jl (same test group).
 using LatticeBoltzmann, Test
-using LatticeBoltzmann: SVector, velocities, upstream, position, SOLID, FLUID
+using LatticeBoltzmann: SVector, velocities, upstream, position, SOLID, FLUID, _point_triangle_distance2
 
 # Write the regions (name => mesh) as a geometry directory in `dir` and read it back. geom.json holds only
 # the keys that read_geometry needs.
@@ -56,7 +56,6 @@ end
             @test wb.name == "ball" && wp.name == "pebble"
             @test links_of(wb) == links_into(sim, ball)
             @test links_of(wp) == links_into(sim, pebble)
-            @test length(wb) == length(links_into(sim, ball))
             @test occursin("WallLinks(\"ball\"", sprint(show, wb))
             ## Same links in the same order: the forces agree with the masks to the last bit
             Fb, Fp = wall_force(sim, wb), wall_force(sim, wp)
@@ -108,6 +107,21 @@ end
         end
     end
 
+    @testset "distance from a point to a triangle" begin
+        ## Against the minimum over a fine sampling of the triangle, for points facing the face, the edges
+        ## and the vertices, on both sides
+        a, b, c = SVector(0.1, -0.2, 0.3), SVector(1.3, 0.1, -0.1), SVector(0.4, 1.1, 0.5)
+        samples = [a + u * (b - a) + v * (c - a) for u in 0:0.002:1 for v in 0:0.002:(1 - u)]
+        n = LatticeBoltzmann._cross(b - a, c - a)
+        for p in (SVector(0.5, 0.4, 0.3) + 0.7n, SVector(0.5, 0.4, 0.3) - 0.2n, SVector(-1.0, -1.0, 0.0),
+                  SVector(2.0, 0.0, 0.0), SVector(0.3, 2.0, 1.0), SVector(0.7, -1.0, 0.1),
+                  SVector(1.5, 1.5, 0.2), SVector(-0.5, 0.5, 0.4), (a + b) / 2)
+            d2 = _point_triangle_distance2(p, a, b, c)
+            @test sqrt(d2) ≈ minimum(x -> sqrt(sum(abs2, p - x)), samples) atol = 3e-3
+        end
+        @test _point_triangle_distance2((a + b + c) / 3, a, b, c) ≈ 0 atol = 1e-24
+    end
+
     @testset "errors" begin
         geom = read_geometry(joinpath(@__DIR__, "data", "channel_cylinder"))
         grid = Grid(geom; spacing = 0.04)
@@ -131,12 +145,18 @@ end
                                      "speck" => stl_sphere((12.0, 6.0, 6.0), 0.3, 1)])
             sgrid = Grid((16, 12, 12))
             s = Simulation(D3Q19(), size(sgrid); collision = TRT(ν = 0.05), shape = g, grid = sgrid)
-            @test length(wall_links(s, g, sgrid, "ball")) > 0
+            @test !isempty(wall_links(s, g, sgrid, "ball").nodes)
             @test_throws r"no wall link of the simulation belongs to region \"speck\"" wall_links(s, g, sgrid, "speck")
             ## The streaming and moving-wall conditions of wall_force(sim, body) apply
             es = Simulation(D3Q19(), size(sgrid); collision = TRT(ν = 0.05), shape = g, grid = sgrid,
                             interpolated = false, streaming = EsotericPull())
             @test_throws r"streaming = TwoGrid\(\)" wall_force(es, g, sgrid, "ball")
+            ## Not available for a DistributedSimulation
+            dsim = DistributedSimulation(D3Q19(), size(sgrid); comm = LocalExchange(), halo = :all,
+                                         collision = TRT(ν = 0.05), solid = solid_mask(g, sgrid))
+            @test_throws r"not available for a DistributedSimulation" wall_links(dsim, g, sgrid, "ball")
+            @test_throws r"not available for a DistributedSimulation" wall_force(dsim, g, sgrid, "ball")
+            @test_throws r"not available for a DistributedSimulation" wall_force(dsim, wall_links(s, g, sgrid, "ball"))
         end
     end
 end

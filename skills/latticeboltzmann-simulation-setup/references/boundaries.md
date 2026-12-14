@@ -138,7 +138,7 @@ momentum per step). The drag coefficient is `C_D = 2 F_x / (ρ U² L)` (in 2D, `
 
 - `body` selects only the solid nodes of the body: `issolid(sim) .& (box around the body)`. Do not include walls.
 - For a CAD geometry (`read_geometry`), use the name of a `wall` region instead: `wall_force(sim, wall_links(sim, geom, grid, "cylinder"))`.
-  Regions of kind `inlet`/`outlet` raise an `ArgumentError`, and so does a `DistributedSimulation`.
+  Regions of kind `inlet`/`outlet` and a `DistributedSimulation` raise an `ArgumentError`.
 - Keep the body away from open boundaries (links leaving open-boundary nodes are not counted).
 - Only available with `streaming = TwoGrid()` and stationary walls. It copies the distributions to the host, so calling it every step is slow.
 - Example: scripts/cylinder_open_boundary.jl.

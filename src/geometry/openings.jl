@@ -137,19 +137,38 @@ function _opening_list(openings)
     return list
 end
 
-# The region of the triangle that each link crosses first, for a CAD geometry. Returns a function of
-# `(I, q)` giving the index of the region in `g.regions` (0 if no triangle is found). The rule is that of
-# `wall_links`.
-function _link_regions(g::CADGeometry, grid::Grid{3}, flags, lattice)
-    owner = _triangle_regions(g)
-    links = MeshLinks(g.mesh, grid, flags .== SOLID)
-    c = velocities(lattice)
-    return function (I, q)
-        ## the link from I towards its upstream node goes in direction -c[q]
-        _, k = _link_hit(links, I, -c[q])
-        k == 0 && (k = _nearest_triangle(links, I, -c[q]))
-        return k == 0 ? 0 : owner[k]
-    end
+# The triangle that the link from `I` towards its upstream node in direction `q` crosses first (the rule of
+# `wall_links`, including its fallback to the nearest triangle), or 0
+function _link_triangle(links::MeshLinks, I, cq)
+    ## the link from I towards its upstream node goes in direction -c[q]
+    _, k = _link_hit(links, I, -cq)
+    k == 0 && (k = _nearest_triangle(links, I, -cq))
+    return k
+end
+
+# The mesh of a shape made of triangles, or `nothing`
+_shape_mesh(g::CADGeometry) = g.mesh
+_shape_mesh(m::TriangleMesh) = m
+_shape_mesh(shape) = nothing
+
+# The unit normal of the surface where a link crosses it, at the point `xw` (the sign is arbitrary). From the
+# triangle crossed by the link for a mesh, from the gradient of the signed distance otherwise.
+function _surface_normal(links::MeshLinks, I, cq, xw)
+    k = _link_triangle(links, I, cq)
+    k == 0 && return nothing
+    a, b, c = links.triangles[k]
+    n = _cross(b - a, c - a)
+    return n / sqrt(sdot(n, n))
+end
+
+function _surface_normal(shape::AbstractShape{D}, h, xw::SVector{D,Float64}) where {D}
+    ε = 1e-4 * h
+    g = SVector{D,Float64}(ntuple(Val(D)) do a
+        e = SVector{D,Float64}(ntuple(b -> Float64(a == b), Val(D)))
+        (Float64(sdf(shape, xw + ε * e)) - Float64(sdf(shape, xw - ε * e))) / 2ε
+    end)
+    l = sqrt(sdot(g, g))
+    return l > 0 && isfinite(l) ? g / l : nothing
 end
 
 # The region index of each opening given by name (`0` for openings given by a function)
@@ -179,9 +198,13 @@ function _link_openings(::Type{T}, openings, shape, grid, flags::Array{UInt8,D},
                         lattice::AbstractLattice{D,Q}) where {T,D,Q}
     list = _opening_list(openings)
     rids = _opening_regions(list, shape)
-    linkregion = any(!iszero, rids) ? _link_regions(shape, grid, flags, lattice) : nothing
-    c, w = velocities(lattice), weights(lattice, Float64)
     sz = size(flags)
+    mesh = _shape_mesh(shape)
+    needlinks = any(!iszero, rids) || any(((_, o),) -> o isa PressureOpening, list)
+    links = mesh === nothing || !needlinks ? nothing : MeshLinks(mesh, grid, flags .== SOLID)
+    owner = any(!iszero, rids) ? _triangle_regions(shape) : nothing
+    c, w = velocities(lattice), weights(lattice, Float64)
+    normal = zeros(T, sz..., D)
     h = Float64(grid.spacing)
     value = zeros(T, sz..., Q)
     kind = fill(WALL_LINK, sz..., Q)
@@ -196,7 +219,11 @@ function _link_openings(::Type{T}, openings, shape, grid, flags::Array{UInt8,D},
             d = get(hits, (I, q), nothing)
             ## a link that crosses no surface (halfway bounce-back) is at the middle of the link
             xw = x - ((d === nothing ? 0.5 : d) * h) * SVector{D,Float64}(c[q])
-            rid = linkregion === nothing ? 0 : linkregion(I, q)
+            rid = 0
+            if owner !== nothing
+                kt = _link_triangle(links, I, c[q])
+                rid = kt == 0 ? 0 : owner[kt]
+            end
             k = 0
             for (n, (key, _)) in enumerate(list)
                 hit = key isa String ? rid == rids[n] : d !== nothing && Bool(key(xw))
@@ -214,6 +241,17 @@ function _link_openings(::Type{T}, openings, shape, grid, flags::Array{UInt8,D},
             kind[I, q] = _link_kind(o)
             value[I, q] = T(_link_value(o, xw, c[q], w[q]))
             counts[k] += 1
+            if o isa PressureOpening
+                nl = links === nothing ? _surface_normal(shape, h, xw) : _surface_normal(links, I, c[q], xw)
+                nl === nothing && throw(ArgumentError(
+                    "the normal of the surface could not be found where the link from node $(Tuple(I)) crosses " *
+                    "the $(_opening_label(list[k][1]))"))
+                ## orient towards the fluid (along c_q, which points into the fluid) and accumulate per node
+                nl = sdot(nl, SVector{D,Float64}(c[q])) < 0 ? -nl : nl
+                for a in 1:D
+                    normal[I, a] += T(nl[a])
+                end
+            end
         end
     end
     for (n, (key, _)) in enumerate(list)
@@ -221,7 +259,11 @@ function _link_openings(::Type{T}, openings, shape, grid, flags::Array{UInt8,D},
             "no link of the lattice crosses the $(_opening_label(key)); the opening may be too small for the " *
             "lattice spacing, or the function never returns true on the surface"))
     end
-    return LinkOpenings(value, kind)
+    for I in CartesianIndices(flags)
+        l = sqrt(sum(abs2, @view normal[I, :]))
+        l > 0 && (normal[I, :] ./= l)
+    end
+    return LinkOpenings(value, kind, normal)
 end
 
 export VelocityOpening

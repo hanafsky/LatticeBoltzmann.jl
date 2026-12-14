@@ -211,16 +211,18 @@ from node `I` to its upstream node in direction `q` crosses an opening (`VELOCIT
 `PRESSURE_LINK`) or not (`WALL_LINK`), and `value[I, q]` holds the value given there. Both arrays have the
 shape of the wall distances `qw`.
 """
-struct LinkOpenings{P,A,K}
+const _PRESSURE_SCHEME = Ref(0)  # EXPLORATION switch (host side), read when a simulation is built
+struct LinkOpenings{P,A,K,N}
     value::A
     kind::K
+    normal::N
 end
 ## `P`: whether there are pressure links (the velocity of the node is computed only then; a type parameter,
 ## so that simulations with velocity openings only do not carry that code)
-LinkOpenings{P}(value::A, kind::K) where {P,A,K} = LinkOpenings{P,A,K}(value, kind)
-LinkOpenings(value, kind) = LinkOpenings{any(==(PRESSURE_LINK), kind)}(value, kind)
+LinkOpenings{P}(value::A, kind::K, normal::N) where {P,A,K,N} = LinkOpenings{P,A,K,N}(value, kind, normal)
+LinkOpenings(value, kind, normal) = LinkOpenings{any(==(PRESSURE_LINK), kind) ? 10 + _PRESSURE_SCHEME[] : false}(value, kind, normal)
 Adapt.adapt_structure(to, o::LinkOpenings{P}) where {P} =
-    LinkOpenings{P}(Adapt.adapt(to, o.value), Adapt.adapt(to, o.kind))
+    LinkOpenings{P}(Adapt.adapt(to, o.value), Adapt.adapt(to, o.kind), Adapt.adapt(to, o.normal))
 
 """
     pull_openings(f, flags, qw, openings, lattice, F, I)
@@ -246,19 +248,41 @@ form (weights subtracted).
 The velocity of `I` is computed from its own post-collision distributions, and only if `I` has a link
 into a pressure opening.
 """
-@inline function pull_openings(f::AbstractArray{T}, flags, qw, op::LinkOpenings{P}, lat::AbstractLattice{D,Q},
-                               F, I::CartesianIndex{D}) where {T,D,Q,P}
+@inline function pull_openings(f::AbstractArray{T}, flags, qw, ops::LinkOpenings{P}, lat::AbstractLattice{D,Q},
+                               op, F, I::CartesianIndex{D}) where {T,D,Q,P}
     c = velocities(lat)
     w = weights(lat, T)
     sz = size(flags)
     ## The velocity of the node (at the time of `f`), for the anti-bounce-back of pressure openings
-    pressure = P && tuplesum(ntuple(@inline(q -> Int(@inbounds(op.kind[I, q]) == PRESSURE_LINK)), Val(Q))) > 0
+    pressure = P !== false && tuplesum(ntuple(@inline(q -> Int(@inbounds(ops.kind[I, q]) == PRESSURE_LINK)), Val(Q))) > 0
     uI = if pressure
         moments(ntuple(@inline(q -> @inbounds(f[I, q])), Val(Q)), lat, -node_force(F, I))[2]
     else
         zero(SVector{D,T})
     end
-    return ntuple(Val(Q)) do q
+    ωp = pressure ? T(shear_relaxation(local_collision(op, I))) : one(T)
+    ## EXPLORATION (scripts/50_pressure_openings.jl): the variant of the pressure links, `P - 10`
+    ##  0 anti-bounce-back (ABB) with Bouzidi interpolation (Dubois-Lallemand-Tekitek eq. (26))
+    ##  1 ABB + post-collision correction 2(1 - dω)n⁺ (d < 1/2), 2(1 - (1-d)ω)n⁺ (d ≥ 1/2, inside /2d),
+    ##    n⁺ from the post-collision stress of I divided by (1 - ω)
+    ##  2 ABB + the same correction with n⁺ = -τ ∂e⁻, ∂e⁻ from e⁻(I + c_q) - e⁻(I) (no division by 1 - ω)
+    ##  3 as 2, only on links with d < 1/2;  4 as 2, only on links with d ≥ 1/2
+    ##  5 ABB + correction exact to the second gradient: ∂e⁻ at the wall and ∂²e⁻ from I, I + c_q, I + 2c_q
+    ##  6 mixed: pressure (0) for the normal part, bounce-back of a wall at rest for the tangential part
+    ##  7 mixed: as 6 with the wall moving at the normal velocity (u_I·n)n
+    ##  8 non-equilibrium extrapolation per link: e(ρ_w, u_I) + f*(I) - e(ρ_I, u_I)
+    ##  9 mixed as 7, with the pressure part of 2
+    ## 10 mixed as 7, with the pressure part of 1;  11 as 10 with the modified bounce-back (MBB) of GVD-b
+    scheme = P === false ? 0 : P - 10
+    Πs = if pressure && (scheme == 1 || scheme >= 10)
+        fI = ntuple(@inline(q -> @inbounds(f[I, q])), Val(Q))
+        δρI, _ = moments(fI, lat, -node_force(F, I))
+        feq = equilibrium(δρI, uI, lat)
+        ntuple(@inline(a -> tuplesum(ntuple(@inline(q -> ((fI[q] - feq[q]) * c[q][a]) * SVector{D,T}(c[q])), Val(Q)))), Val(D))
+    else
+        ntuple(_ -> zero(SVector{D,T}), Val(D))
+    end
+    fl = ntuple(Val(Q)) do q
         @inline
         J = upstream(I, c[q], sz)
         @inbounds if flags[J] != SOLID
@@ -266,13 +290,36 @@ into a pressure opening.
         else
             o = opposite(q)
             d = qw[I, q]
-            k = op.kind[I, q]
-            b = op.value[I, q]
-            ispressure = P && k == PRESSURE_LINK
+            k = ops.kind[I, q]
+            b = ops.value[I, q]
+            ispressure = P !== false && k == PRESSURE_LINK
             s = ifelse(ispressure, -one(T), one(T))
             B = if ispressure
+                corr = zero(T)
+                if scheme == 1 || scheme >= 10
+                    np = stress_projection(Πs, lat, q) / (1 - ωp)
+                    corr = d < T(0.5) ? 2 * (1 - d * ωp) * np : 2 * (1 - (1 - d) * ωp) * np
+                elseif 2 <= scheme <= 5 || scheme == 9
+                    τ = 1 / ωp
+                    N1 = upstream(I, -c[q], sz)
+                    active = scheme == 3 ? d < T(0.5) : scheme == 4 ? d >= T(0.5) : true
+                    if flags[N1] != SOLID && active
+                        e0 = (f[I, q] - f[I, o]) / 2
+                        e1 = (f[N1, q] - f[N1, o]) / 2
+                        g = e1 - e0
+                        g2 = zero(T)
+                        N2 = upstream(N1, -c[q], sz)
+                        if scheme == 5 && flags[N2] != SOLID
+                            e2 = (f[N2, q] - f[N2, o]) / 2
+                            g2 = e2 - 2 * e1 + e0
+                            g = g - (d + T(0.5)) * g2
+                        end
+                        corr = d < T(0.5) ? -2 * (τ - d) * g + d * (2d - 1) * g2 :
+                               -2 * (τ - (1 - d)) * g + d * (1 - 2d) * g2
+                    end
+                end
                 cu = sdot(c[q], uI)
-                2 * w[q] * (b + (1 + b) * (9 * cu * cu / 2 - 3 * sdot(uI, uI) / 2))
+                2 * w[q] * (b + (1 + b) * (9 * cu * cu / 2 - 3 * sdot(uI, uI) / 2)) + corr
             else
                 ifelse(k == VELOCITY_LINK, b, zero(T))
             end
@@ -284,8 +331,98 @@ into a pressure opening.
             end
         end
     end
+    if pressure && scheme == 8
+        ## link-wise non-equilibrium extrapolation (Guo): e(ρ_w, u_I) + f*(I) - e(ρ_I, u_I)
+        δρI = tuplesum(ntuple(@inline(q -> @inbounds(f[I, q])), Val(Q)))
+        return _nee_pulls(f, ops, lat, uI, δρI, fl, I)
+    end
+    (pressure && (6 <= scheme <= 7 || scheme >= 9)) || return fl
+    ## mixed scheme (pressure + tangential velocity; Ginzburg, Verhaeghe & d'Humieres 2008b, sec. 2.6)
+    n = node_velocity(ops.normal, I, T)
+    Mu0 = _normal_velocity_pulls(f, flags, qw, ops.kind, lat, scheme == 6 ? zero(SVector{D,T}) : sdot(uI, n) * n, fl, I)
+    ## modified bounce-back (GVD-b eq. (3.4)): add -p_q = ω n⁺_q (divided by 2d as the other terms for d ≥ 1/2)
+    Mu = scheme == 11 ? ntuple(@inline(q -> @inbounds(ops.kind[I, q]) == PRESSURE_LINK ?
+                                Mu0[q] + ωp * stress_projection(Πs, lat, q) / (1 - ωp) /
+                                         ifelse(qw[I, q] < T(0.5), one(T), 2 * qw[I, q]) : Mu0[q]), Val(Q)) : Mu0
+    return _mixed_combination(fl, Mu, ops.kind, n, lat, I)
 end
 
+@inline function _nee_pulls(f::AbstractArray{T}, ops, lat::AbstractLattice{D,Q}, uI::SVector{D,T}, δρI::T,
+                            fl::NTuple{Q,T}, I::CartesianIndex{D}) where {T,D,Q}
+    return ntuple(Val(Q)) do q
+        @inline
+        @inbounds if ops.kind[I, q] == PRESSURE_LINK
+            f[I, q] + equilibrium(ops.value[I, q], uI, lat, q) - equilibrium(δρI, uI, lat, q)
+        else
+            fl[q]
+        end
+    end
+end
+
+@inline function _normal_velocity_pulls(f::AbstractArray{T}, flags, qw, kind, lat::AbstractLattice{D,Q},
+                                        unw::SVector{D,T}, fl::NTuple{Q,T}, I::CartesianIndex{D}) where {T,D,Q}
+    c = velocities(lat)
+    w = weights(lat, T)
+    sz = size(flags)
+    return ntuple(Val(Q)) do q
+        @inline
+        @inbounds if kind[I, q] == PRESSURE_LINK
+            o = opposite(q)
+            d = qw[I, q]
+            B = 6 * w[q] * sdot(c[q], unw)
+            if d < T(0.5)
+                K = upstream(I, -c[q], sz)
+                (flags[K] != SOLID ? 2d * f[I, o] + (1 - 2d) * f[K, o] : f[I, o]) + B
+            else
+                (f[I, o] + (2d - 1) * f[I, q] + B) / (2d)
+            end
+        else
+            fl[q]
+        end
+    end
+end
+
+@inline function _tangent_solve(Mp::NTuple{Q,T}, Mu::NTuple{Q,T}, kind, n::SVector{2,T}, b::SVector{2,T},
+                                lat::AbstractLattice{2,Q}, I) where {Q,T}
+    c = velocities(lat)
+    t = SVector{2,T}(-n[2], n[1])
+    a = tuplesum(ntuple(@inline(q -> ifelse(@inbounds(kind[I, q]) == PRESSURE_LINK, sdot(SVector{2,T}(c[q]), t)^2, zero(T))), Val(Q)))
+    return a > T(1e-6) ? (sdot(b, t) / a) * t : zero(SVector{2,T})
+end
+
+@inline function _tangent_solve(Mp::NTuple{Q,T}, Mu::NTuple{Q,T}, kind, n::SVector{3,T}, b::SVector{3,T},
+                                lat::AbstractLattice{3,Q}, I) where {Q,T}
+    c = velocities(lat)
+    e = abs(n[1]) < T(0.9) ? SVector{3,T}(1, 0, 0) : SVector{3,T}(0, 1, 0)
+    t1 = e - sdot(e, n) * n
+    t1 = t1 / sqrt(sdot(t1, t1))
+    t2 = SVector{3,T}(n[2] * t1[3] - n[3] * t1[2], n[3] * t1[1] - n[1] * t1[3], n[1] * t1[2] - n[2] * t1[1])
+    ispl(q) = @inbounds(kind[I, q]) == PRESSURE_LINK
+    a11 = tuplesum(ntuple(@inline(q -> ifelse(ispl(q), sdot(SVector{3,T}(c[q]), t1)^2, zero(T))), Val(Q)))
+    a22 = tuplesum(ntuple(@inline(q -> ifelse(ispl(q), sdot(SVector{3,T}(c[q]), t2)^2, zero(T))), Val(Q)))
+    a12 = tuplesum(ntuple(@inline(q -> ifelse(ispl(q), sdot(SVector{3,T}(c[q]), t1) * sdot(SVector{3,T}(c[q]), t2), zero(T))), Val(Q)))
+    b1, b2 = sdot(b, t1), sdot(b, t2)
+    tr = a11 + a22
+    det = a11 * a22 - a12 * a12
+    return if det > T(1e-6) * tr * tr
+        ((a22 * b1 - a12 * b2) / det) * t1 + ((a11 * b2 - a12 * b1) / det) * t2
+    elseif tr > T(1e-6)
+        (b1 * t1 + b2 * t2) / tr
+    else
+        zero(SVector{3,T})
+    end
+end
+
+## the tangential part of the vectors `c_q`, and a solve in the tangent plane
+@inline function _mixed_combination(Mp::NTuple{Q,T}, Mu::NTuple{Q,T}, kind, n::SVector{D,T},
+                                    lat::AbstractLattice{D,Q}, I) where {Q,T,D}
+    c = velocities(lat)
+    ispl(q) = @inbounds(kind[I, q]) == PRESSURE_LINK
+    tang(q) = SVector{D,T}(c[q]) - sdot(SVector{D,T}(c[q]), n) * n
+    b = tuplesum(ntuple(@inline(q -> ifelse(ispl(q), (Mu[q] - Mp[q]) * tang(q), zero(SVector{D,T}))), Val(Q)))
+    λ = _tangent_solve(Mp, Mu, kind, n, b, lat, I)
+    return ntuple(@inline(q -> ifelse(ispl(q), Mp[q] + sdot(tang(q), λ), Mp[q])), Val(Q))
+end
 """
     open_boundary(fl, t, ub, δρb, lattice)
 
@@ -401,7 +538,7 @@ end
     t = @inbounds flags[I]
     if t != SOLID
         FI = node_force(F, I)
-        fl, δρ, v = node_state(pull_openings(f, flags, qw, ops, lat, F, I), t, ρ, u, lat, FI, I)
+        fl, δρ, v = node_state(pull_openings(f, flags, qw, ops, lat, op, F, I), t, ρ, u, lat, FI, I)
         store!(fnew, I, collide(local_collision(op, I), fl, δρ, v, lat, FI))
     end
     return nothing

@@ -367,6 +367,7 @@ if ingroup("core")
     include("units_unitful.jl")   # after units.jl, which runs without Unitful loaded
     include("skills.jl")
     include("readme.jl")
+    include("commonsolve.jl")
 end
 if ingroup("physics")
     include("phasefield.jl")

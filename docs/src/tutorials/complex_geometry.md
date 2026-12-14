@@ -136,8 +136,9 @@ the layer made the simulation 5–10 % slower.
 - **Conservation**: with an inlet and an outlet, the mass flux through both should agree once
   the transient has left the domain.
 - **Forces**: give [`wall_force`](@ref) the solid nodes of the body only, not the channel
-  walls; for example `issolid(sim) .& (box around the body)`. Keep the body away from the
-  open boundaries.
+  walls; for example `issolid(sim) .& (box around the body)`. For a CAD geometry, export the
+  body as a `wall` region of its own and use its name ([`wall_links`](@ref)). Keep the body
+  away from the open boundaries.
 - **Compressibility**: halve the flow speed (and ``\nu`` with it) and see whether the result
   moves.
 

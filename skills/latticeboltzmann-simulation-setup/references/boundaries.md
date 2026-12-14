@@ -61,6 +61,9 @@ sim = Simulation(D2Q9(), (nx, ny); collision = TRT(ν = 0.04), grid, shape,
   Read them in Julia with `geom = read_geometry(dir)`. `grid = Grid(geom; spacing = h)` gives a lattice that covers the shape,
   `solid_mask(geom, grid)` gives the solid nodes, and `region_nodes(geom, grid, "inlet")` gives the nodes for an open boundary
   (only planar regions whose normal is along a coordinate axis). The full workflow is in scripts/09_build123d_to_flow.jl.
+- The force on a named `wall` region (export each body as a region of its own, e.g. `"cylinder": Region("wall", select=...)`):
+  `cylinder = wall_links(sim, geom, grid, "cylinder")` once, then `wall_force(sim, cylinder)`. A link from a fluid node to a solid node
+  belongs to the region of the triangle it crosses first, so a body touching a wall is still separated (scripts/48_wall_force_by_region.jl).
 
 ```julia
 geom = read_geometry("channel_cylinder")       # directory with geom.json and one STL per region
@@ -72,6 +75,9 @@ sim = Simulation(D3Q19(), size(grid); collision = TRT(ν = 0.04), solid,
                  velocity = (I...) -> (ū, 0, 0),
                  velocity_bc = (I...) -> inlet[I...] ? (ū, 0, 0) : nothing,
                  density_bc = (I...) -> outlet[I...] ? 1 : nothing)
+cylinder = wall_links(sim, geom, grid, "cylinder")   # the links of the wall region "cylinder", built once
+step!(sim, 1000)
+F = wall_force(sim, cylinder)                        # force on the cylinder alone (lattice units)
 ```
 
 ## Open boundaries
@@ -131,6 +137,8 @@ sim = Simulation(D2Q9(), (nx, ny); collision = BGK(ν = ν), solid = wall,
 momentum per step). The drag coefficient is `C_D = 2 F_x / (ρ U² L)` (in 2D, `L` is the diameter).
 
 - `body` selects only the solid nodes of the body: `issolid(sim) .& (box around the body)`. Do not include walls.
+- For a CAD geometry (`read_geometry`), use the name of a `wall` region instead: `wall_force(sim, wall_links(sim, geom, grid, "cylinder"))`.
+  Regions of kind `inlet`/`outlet` and a `DistributedSimulation` raise an `ArgumentError`.
 - Keep the body away from open boundaries (links leaving open-boundary nodes are not counted).
 - Only available with `streaming = TwoGrid()` and stationary walls. It copies the distributions to the host, so calling it every step is slow.
 - Example: scripts/cylinder_open_boundary.jl.

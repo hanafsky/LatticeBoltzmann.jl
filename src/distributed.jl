@@ -675,6 +675,13 @@ function wall_force(dsim::DistributedSimulation{D}, body) where {D}
     return global_sum(dsim.comm, F::SVector{D,Float64})
 end
 
+_no_region_force() = throw(ArgumentError(
+    "the force on a named region (wall_links) is not available for a DistributedSimulation; " *
+    "select the solid nodes of the body with a Bool array or a function of the global indices instead"))
+wall_force(::DistributedSimulation, ::WallLinks) = _no_region_force()
+wall_force(::DistributedSimulation, ::CADGeometry, ::Grid, ::AbstractString) = _no_region_force()
+wall_links(::DistributedSimulation, ::CADGeometry, ::Grid, ::AbstractString) = _no_region_force()
+
 """
     set_inverse_permeability!(dsim::DistributedSimulation, α)
 

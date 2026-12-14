@@ -57,7 +57,8 @@ FIXTURE = REPO / "test" / "data" / "channel_cylinder"
 L, H, D, R = example.LENGTH, example.HEIGHT, example.DEPTH, example.DIAMETER / 2
 VOLUME = L * H * D - math.pi * R**2 * D
 INLET_AREA = H * D
-WALL_AREA = 2 * L * D + 2 * (L * H - math.pi * R**2) + 2 * math.pi * R * D
+CYLINDER_AREA = 2 * math.pi * R * D
+WALL_AREA = 2 * L * D + 2 * (L * H - math.pi * R**2)
 
 
 # --- Reading and checking without lbm_export ---------------------------------
@@ -207,8 +208,9 @@ def test_combined_mesh_is_watertight(exported):
     assert len(np.unique(vertices.reshape(-1, 3), axis=0)) == geom["mesh"]["n_vertices"]
     # The STL of a single region is not closed on its own (only all regions together are
     # watertight)
-    _, _, wall_only = read_stl(directory / "wall.stl")
-    assert edge_defects(wall_only)[0] > 0
+    for name in ("wall.stl", "cylinder.stl"):
+        _, _, part = read_stl(directory / name)
+        assert edge_defects(part)[0] > 0, name
 
 
 def test_stl_normals_follow_vertex_order(exported):
@@ -256,15 +258,24 @@ def test_region_areas_are_close_to_analytic(exported):
     _, _, vertices, region = read_all(directory)
     area = areas(vertices)
     by_name = {r["name"]: (i, r) for i, r in enumerate(geom["regions"])}
-    assert list(by_name) == ["inlet", "outlet", "wall"]
+    assert list(by_name) == ["inlet", "outlet", "cylinder", "wall"]
     for name in ("inlet", "outlet"):
         i, entry = by_name[name]
         assert entry["kind"] == name
         assert area[region == i].sum() == pytest.approx(INLET_AREA, rel=1e-6)
         assert entry["area"]["mesh"] == pytest.approx(INLET_AREA, rel=1e-6)
         assert entry["area"]["cad"] == pytest.approx(INLET_AREA, rel=1e-12)
+    # The curved surface of the cylinder is a wall region of its own (one CAD face)
+    i, cylinder = by_name["cylinder"]
+    assert cylinder["kind"] == "wall" and cylinder["n_faces"] == 1
+    assert cylinder["area"]["cad"] == pytest.approx(CYLINDER_AREA, rel=1e-9)
+    assert area[region == i].sum() == pytest.approx(CYLINDER_AREA, rel=1e-3)
+    assert "plane" not in cylinder
+    v_cylinder = vertices[region == i].astype(np.float64)
+    radius = np.hypot(v_cylinder[:, :, 0] - example.CENTER[0], v_cylinder[:, :, 1] - example.CENTER[1])
+    assert np.allclose(radius, R, rtol=0, atol=1e-6)
     i, wall = by_name["wall"]
-    assert wall["kind"] == "wall" and wall["n_faces"] == 5
+    assert wall["kind"] == "wall" and wall["n_faces"] == 4
     assert wall["area"]["cad"] == pytest.approx(WALL_AREA, rel=1e-9)
     assert area[region == i].sum() == pytest.approx(WALL_AREA, rel=1e-4)
     assert "plane" not in wall
@@ -313,7 +324,7 @@ def test_export_is_deterministic_and_replaces_old_output(exported, tmp_path):
     example.export(tmp_path)
     names = sorted(p.name for p in tmp_path.iterdir())
     assert names == sorted(p.name for p in directory.iterdir())
-    assert names == ["geom.json", "inlet.stl", "outlet.stl", "wall.stl"]
+    assert names == ["cylinder.stl", "geom.json", "inlet.stl", "outlet.stl", "wall.stl"]
     for name in names:
         assert (tmp_path / name).read_bytes() == (directory / name).read_bytes(), name
 
@@ -326,7 +337,7 @@ def test_fixture_matches_example(exported):
     directory, geom = exported
     assert FIXTURE.is_dir(), "uv run python/examples/channel_cylinder.py test/data/channel_cylinder"
     files = sorted(p.name for p in FIXTURE.iterdir())
-    assert files == ["geom.json", "inlet.stl", "outlet.stl", "wall.stl"]
+    assert files == ["cylinder.stl", "geom.json", "inlet.stl", "outlet.stl", "wall.stl"]
     assert sum(p.stat().st_size for p in FIXTURE.iterdir()) <= 300_000
     fixture = json.loads((FIXTURE / "geom.json").read_text(encoding="utf-8"))
     assert_conforms(fixture, FIXTURE)
@@ -337,7 +348,7 @@ def test_fixture_matches_example(exported):
     assert [r["n_triangles"] for r in fixture["regions"]] == [
         r["n_triangles"] for r in geom["regions"]
     ]
-    for name in ("inlet.stl", "outlet.stl", "wall.stl"):
+    for name in ("inlet.stl", "outlet.stl", "cylinder.stl", "wall.stl"):
         _, _, a = read_stl(FIXTURE / name)
         _, _, b = read_stl(directory / name)
         assert np.allclose(a, b, rtol=0, atol=1e-6), name

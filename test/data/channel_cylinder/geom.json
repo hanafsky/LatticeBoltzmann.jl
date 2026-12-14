@@ -67,14 +67,29 @@
       }
     },
     {
+      "name": "cylinder",
+      "kind": "wall",
+      "file": "cylinder.stl",
+      "n_faces": 1,
+      "n_triangles": 126,
+      "area": {
+        "cad": 0.06283185307179587,
+        "mesh": 0.06280581540657448
+      },
+      "bbox": {
+        "min": [0.15006216, 0.15001555, 0.0],
+        "max": [0.25, 0.24998446, 0.2]
+      }
+    },
+    {
       "name": "wall",
       "kind": "wall",
       "file": "wall.stl",
-      "n_faces": 5,
-      "n_triangles": 264,
+      "n_faces": 4,
+      "n_triangles": 138,
       "area": {
-        "cad": 2.7311238898038472,
-        "mesh": 2.7311239358492667
+        "cad": 2.6682920367320513,
+        "mesh": 2.668318120442692
       },
       "bbox": {
         "min": [0.0, 0.0, 0.0],

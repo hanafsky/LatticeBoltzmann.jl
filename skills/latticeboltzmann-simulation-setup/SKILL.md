@@ -85,6 +85,7 @@ bounce-back" is the default when `shape` is given (`interpolated = true`). With 
 | `set_force!` with an array or function on a `Simulation` built with a uniform (tuple) `force` | No |
 | A moving wall that touches an open boundary (at construction, `set_wall_velocity!`) | No |
 | Both `velocity_bc` and `density_bc` on one node | No |
+| Adding or removing open-boundary nodes after construction (`set_velocity_bc!` / `set_density_bc!` returning a value at a node that is not a boundary node of that kind, or `nothing` at one) | No. Only the values change; `scale` multiplies the last values (references/boundaries.md) |
 | Moving wall + initial density (`density`) far from 1 | Yes, but the wall correction uses the reference density 1, so for a fluid of density ρ0 the wall acts as a wall with 1/ρ0 times the velocity (references/boundaries.md) |
 | Interpolated bounce-back + moving walls | No. `set_wall_velocity!` is not allowed either |
 | Interpolated bounce-back + `EsotericPull()` | No |

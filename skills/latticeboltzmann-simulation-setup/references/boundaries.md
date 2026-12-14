@@ -99,6 +99,42 @@ Placement rules (breaking them throws an `ArgumentError`):
 - Open boundaries cannot be combined with a body force `force` (a per-node force is rejected even if it is zero). Walls that touch the boundary must be stationary.
 - Do not give both on one node. Exclude the wall nodes (`solid`) from the boundary: `i == 1 && !wall(i, j)`.
 
+### Changing the values in time: `set_velocity_bc!`, `set_density_bc!`, `set_openings!`
+
+The boundary nodes are fixed at construction; the values can change between steps (pulsating inflow,
+oscillating pressure, a ramped start).
+
+- `set_velocity_bc!(sim, f)` / `set_density_bc!(sim, f)`: `f` as at construction (a value at every
+  boundary node of that kind, `nothing` elsewhere, otherwise `ArgumentError`). Its values become the base.
+  Evaluated on the host at every non-solid node, then one copy of the boundary values to the backend.
+- `set_velocity_bc!(sim; scale = s)` / `set_density_bc!(sim; scale = s)`: `s` times the base (for the
+  density, `ρ = 1 + s (ρ_base - 1)`, i.e. the pressure is scaled). No host work, no transfer: use this every
+  step on a GPU (profile × `sin(ωt)`, ramps).
+- `set_openings!(sim; scale = s)`: all velocity openings times `s` (passed to the kernel by value).
+- Time: before the step `n → n + 1` give the open-boundary value at time `n + 1` (checked against the
+  Womersley solution in scripts/51_time_dependent_open_bc.jl: second order; `n + 1/2` or `n` is worse).
+  Openings act like moving walls: give the value at `n + 1/2`.
+
+```julia
+nx, ny, U, ω, Tr = 200, 42, 0.05, 2π / 4000, 2000
+wall(i, j) = j == 1 || j == ny
+inflow(i, j) = i == 1 && !wall(i, j) ? (6U * (j - 1.5) * (ny - 0.5 - j) / (ny - 2)^2, 0.0) : nothing
+outflow(i, j) = i == nx && !wall(i, j) ? 1.0 : nothing
+sim = Simulation(D2Q9(), (nx, ny); collision = TRT(ν = 0.02), solid = wall,
+                 velocity_bc = inflow, density_bc = outflow, sponge = sponge_layer(nx, 30, 4))
+for n in 0:9_999
+    t = n + 1                                            # time at the end of this step
+    ramp = t < Tr ? (1 - cos(π * t / Tr)) / 2 : 1.0      # smooth start
+    set_velocity_bc!(sim; scale = ramp * (1 + 0.3 * sin(ω * t)))
+    step!(sim)
+end
+```
+
+- The construction-time stability warning (`U/ν`) is not repeated: keep the largest velocity of the run
+  within the limit. Reversed flow through a velocity boundary has not been checked for stability.
+- The adjoint uses the values held when it is called (constant in time). `DistributedSimulation` supports
+  both forms (functions of global indices, called on every rank).
+
 ### Stability limit (lattice Reynolds number `U/ν`)
 
 When the ratio of the flow speed `U` at the boundary to `ν` is large, a checkerboard mode attached to the boundary grows and the simulation diverges.

@@ -82,6 +82,7 @@ include("geometry/openings.jl")
 include("shape.jl")
 # Uses the types of the geometry (geometry/) and porosity (porosity.jl), so it is loaded after them
 include("distributed.jl")
+include("open_values.jl")
 include("poisson.jl")
 include("electrokinetics.jl")
 include("vtk.jl")

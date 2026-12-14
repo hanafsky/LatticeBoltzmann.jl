@@ -295,6 +295,16 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                 @test_throws r"set_force!" adjoint_gradient(sim, KineticEnergy(), 1)
                 @test isfinite(adjoint_gradient(step!(sim), KineticEnergy(), 1).value)
             end,
+            "Adding or removing open-boundary nodes after construction" => function ()
+                sim = flow(; open...)
+                @test_throws r"not a velocity-boundary node" set_velocity_bc!(sim,
+                    (i, j) -> i <= 2 && !wall(i, j) ? (0.01, 0.0) : nothing)
+                @test_throws r"returned nothing at the density-boundary node" set_density_bc!(sim,
+                    (i, j) -> i == 16 && j > 2 && !wall(i, j) ? 1.0 : nothing)
+                ## new values on the same nodes, and a scale, are accepted
+                @test set_velocity_bc!(sim, (i, j) -> i == 1 && !wall(i, j) ? (0.02, 0.0) : nothing) isa Simulation
+                @test set_density_bc!(sim; scale = 0.5) isa Simulation
+            end,
             "moving wall that touches an open boundary" => function ()
                 @test_throws r"touches a moving wall" flow(; open..., wall_velocity = (i, j) -> (0.01, 0.0))
                 @test_throws r"touches a moving wall" set_wall_velocity!(flow(; open...), (i, j) -> (0.01, 0.0))

@@ -103,6 +103,35 @@ end
         @test sum(density(sim)[.!issolid(sim)]) - m0 ≈ expected rtol = 1e-10
     end
 
+    @testset "scaling the openings (set_openings!)" begin
+        ## Scaling by 2 is the same as building with twice the velocity (the doubling is exact), also in
+        ## the force on the walls; scaling back by 1 gives the original values
+        c = opening_channel(8)
+        mk(u) = Simulation(D2Q9(), size(c.sim); T = Float64, collision = TRT(ν = 0.05), shape = !c.fluid,
+                           grid = c.grid, openings = (c.oncut => VelocityOpening(x -> u .* (c.uexact(x[2]), 0.0)),),
+                           density_bc = (i, j) -> i == c.nx && !issolid(c.sim)[i, j] ? 1.0 : nothing)
+        a, b, ref = mk(1.0), mk(2.0), mk(1.0)
+        set_openings!(a; scale = 2)
+        step!(a, 30)
+        step!(b, 30)
+        @test a.f == b.f
+        @test wall_force(a, issolid(a)) == wall_force(b, issolid(b))
+        set_openings!(a; scale = 1)
+        set_openings!(b; scale = 0.5)
+        step!(a, 10)
+        step!(b, 10)
+        @test a.f == b.f
+        ## A pulsating inflow every step
+        step!(ref, 40)
+        for n in 1:20
+            set_openings!(ref; scale = 1 + 0.5 * sin(0.3n))
+            step!(ref)
+        end
+        @test all(isfinite, velocity(ref))
+        @test ref.openings.scale == 1 + 0.5 * sin(0.3 * 20)
+        @test_throws "scale must be finite" set_openings!(ref; scale = NaN)
+    end
+
     @testset "inclined inlet: Poiseuille flow, steady state, convergence" begin
         errs = map((8, 16)) do N
             c = opening_channel(N)

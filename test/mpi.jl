@@ -101,6 +101,38 @@ include(joinpath(@__DIR__, "mpi", "cases.jl"))
         @test bit_equal(gather(velocity, dsim), velocity(ref))
     end
 
+    @testset "time-dependent open boundaries $(nameof(typeof(streaming)))" for streaming in (TwoGrid(), EsotericPull())
+        dims = (11, 8)
+        wall(i, j) = j == 1 || j == 8
+        vbc(s) = (i, j) -> i == 1 && !wall(i, j) ? (s * 0.002 * (j - 1.5) * (7.5 - j), 0.0) : nothing
+        dbc(s) = (i, j) -> i == 11 && !wall(i, j) ? 1 + s * 1e-3 : nothing
+        kw = (; collision = TRT(ν = 0.05), streaming, T = Float64, solid = wall, velocity_bc = vbc(1),
+              density_bc = dbc(1))
+        ref = Simulation(D2Q9(), dims; kw...)
+        dsim = DistributedSimulation(D2Q9(), dims; comm = LocalExchange(), halo = :all, kw...)
+        for n in 1:6
+            s = 1 + 0.5 * sin(0.4n)
+            if isodd(n)
+                set_velocity_bc!(ref, vbc(s)); set_velocity_bc!(dsim, vbc(s))
+                set_density_bc!(ref, dbc(s)); set_density_bc!(dsim, dbc(s))
+            else
+                set_velocity_bc!(ref; scale = s); set_velocity_bc!(dsim; scale = s)
+                set_density_bc!(ref; scale = s); set_density_bc!(dsim; scale = s)
+            end
+            step!(ref)
+            step!(dsim)
+        end
+        @test bit_equal(gather(velocity, dsim), velocity(ref))
+        @test bit_equal(gather(density, dsim), density(ref))
+        ## A wrong function throws without changing anything; the messages give global indices
+        @test_throws r"node \(3, 4\), which is not a velocity-boundary node" set_velocity_bc!(dsim,
+            (i, j) -> (i, j) == (3, 4) ? (0.0, 0.0) : vbc(1)(i, j))
+        @test_throws r"no velocity-boundary node" set_velocity_bc!(
+            DistributedSimulation(D2Q9(), dims; comm = LocalExchange(), halo = :all, collision = TRT(ν = 0.05),
+                                  solid = (i, j) -> wall(i, j) || i == 1, density_bc = dbc(1)); scale = 2)
+        @test bit_equal(gather(velocity, dsim), velocity(ref))
+    end
+
     @testset "resetting the inverse permeability, and walls touching an open boundary" begin
         dims = (13, 10)
         case = only(filter(c -> c.name == "porosity", open_cases(D2Q9())))

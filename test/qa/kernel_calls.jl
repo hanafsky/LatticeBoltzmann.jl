@@ -109,6 +109,24 @@ function kernel_call_cases(backend)
         push!(cases, ("$(name(lat)) $(name(op)) open + openings", openings_k,
                       () -> run!(open_channel(lat, op; openings))))
     end
+    ## Open boundaries changed between steps (set_velocity_bc!, set_density_bc!): the kernels that write the
+    ## values of the boundary nodes, with a function and with a scale; and the scale of the openings
+    for lat in (D2Q9(), D3Q19())
+        D = spacedim(lat)
+        push!(cases, ("$(name(lat)) time-dependent open boundaries",
+                      ["open_velocity_kernel!", "open_density_kernel!", "stream_collide_interpolated_kernel!"],
+                      () -> begin
+                          sim = open_channel(lat, TRT(ν = 0.05))
+                          set_velocity_bc!(sim, (I...) -> I[1] == 1 && !(I[D] == 1 || I[D] == 12) ?
+                                                          ntuple(d -> d == 1 ? 0.01f0 : 0.0f0, D) : nothing)
+                          set_velocity_bc!(sim; scale = 0.5)
+                          set_density_bc!(sim; scale = 2)
+                          run!(sim)
+                      end))
+        openings = ((x -> x[1] < 8.3) => VelocityOpening(ntuple(d -> d == 1 ? -0.01 : 0.0, D)),)
+        push!(cases, ("$(name(lat)) scaled openings", openings_k,
+                      () -> run!(set_openings!(open_channel(lat, TRT(ν = 0.05); openings); scale = 0.5))))
+    end
     for (lat, op) in ((D2Q9(), BGK(ν = 0.004)), (D3Q19(), Regularized(ν = 0.004)), (D2Q9(), Cumulant(ν = 0.004)))
         push!(cases, ("$(name(lat)) $(name(op)) sponge", interp,
                       () -> run!(open_channel(lat, op; sponge = sponge_layer(24, 6, 5)))))

@@ -22,8 +22,9 @@ from the three-dimensional problems of the paper (3D-1Z and so on), so the resul
 compared with their reference values.
 
 x is the flow direction, y the height of the channel and z the axis of the cylinder. The
-inflow face (x = 0) becomes ``inlet``, the outflow face (x = 2.2) ``outlet``, and the rest
-(top and bottom walls, the two side faces in z, the surface of the cylinder) ``wall``.
+inflow face (x = 0) becomes ``inlet``, the outflow face (x = 2.2) ``outlet``, the surface of
+the cylinder ``cylinder`` (a region of kind ``wall``, so that the force on it can be evaluated
+by name), and the rest (top and bottom walls, the two side faces in z) ``wall``.
 
     uv run python/examples/channel_cylinder.py test/data/channel_cylinder
 
@@ -39,7 +40,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True  # do not leave __pycache__ in the repository
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from build123d import Align, Axis, Box, Cylinder, Pos  # noqa: E402
+from build123d import Align, Axis, Box, Cylinder, GeomType, Pos  # noqa: E402
 
 from lbm_export import Region, export_geometry, on_plane  # noqa: E402
 
@@ -74,6 +75,8 @@ def export(out_dir, tolerance=TOLERANCE, angular_tolerance=ANGULAR_TOLERANCE):
             "inlet": Region("inlet", where=on_plane(x=0.0)),
             # selected by a build123d selector
             "outlet": Region("outlet", select=lambda faces: faces.sort_by(Axis.X)[-1]),
+            # a wall with its own name: the curved surface of the cylinder
+            "cylinder": Region("wall", select=lambda faces: faces.filter_by(GeomType.CYLINDER)),
         },
         # the default unit of build123d is mm, but the numbers of this shape are in m
         unit="m",

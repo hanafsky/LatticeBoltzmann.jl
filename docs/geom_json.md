@@ -14,6 +14,7 @@ channel_cylinder/
 ├── geom.json     metadata (specified in this document)
 ├── inlet.stl     one binary STL per region
 ├── outlet.stl
+├── cylinder.stl
 └── wall.stl
 ```
 
@@ -175,7 +176,12 @@ it, split the face in CAD).
 | `outlet` | Open boundary where the fluid goes out | As above |
 
 - Kind and name are separate. A `wall` named `cylinder`, or two `inlet`s named `inlet_a` and
-  `inlet_b`, are possible. Forces are evaluated and boundary values are assigned by name.
+  `inlet_b`, are possible. Forces are evaluated and boundary values are assigned by name. On the
+  Julia side, `wall_force(sim, geometry, grid, name)` (or `wall_links` once, then
+  `wall_force(sim, links)`) returns the force on a region of kind `wall`: each link from a fluid node
+  to a solid node belongs to the region of the triangle it crosses first. `region_nodes(geometry,
+  grid, name)` returns the nodes of a planar `inlet` or `outlet`, to which the boundary values are
+  given. To evaluate the force on a body separately, export it as a `wall` region of its own.
 - Boundary values (such as the inflow velocity) are not part of this format.
 - For a shape whose `interior` is `"solid"`, all regions are usually `wall`.
 - A version 1 writer guarantees neither that `inlet` and `outlet` are planar nor that they are
@@ -200,7 +206,8 @@ treat it as `wall`).
 
 Output of `python/examples/channel_cylinder.py` (`test/data/channel_cylinder/geom.json`). It is a
 fluid region: a 2.2 × 0.41 × 0.2 channel with a cylinder of diameter 0.1 (center (0.2, 0.2), axis
-along z) cut out of it. The numbers are given in m.
+along z) cut out of it. The curved surface of the cylinder is the `wall` region `cylinder`, and the
+remaining walls are the default region `wall`. The numbers are given in m.
 
 ```json
 {
@@ -272,14 +279,29 @@ along z) cut out of it. The numbers are given in m.
       }
     },
     {
+      "name": "cylinder",
+      "kind": "wall",
+      "file": "cylinder.stl",
+      "n_faces": 1,
+      "n_triangles": 126,
+      "area": {
+        "cad": 0.06283185307179587,
+        "mesh": 0.06280581540657448
+      },
+      "bbox": {
+        "min": [0.15006216, 0.15001555, 0.0],
+        "max": [0.25, 0.24998446, 0.2]
+      }
+    },
+    {
       "name": "wall",
       "kind": "wall",
       "file": "wall.stl",
-      "n_faces": 5,
-      "n_triangles": 264,
+      "n_faces": 4,
+      "n_triangles": 138,
       "area": {
-        "cad": 2.7311238898038472,
-        "mesh": 2.7311239358492667
+        "cad": 2.6682920367320513,
+        "mesh": 2.668318120442692
       },
       "bbox": {
         "min": [0.0, 0.0, 0.0],

@@ -10,7 +10,8 @@ This tutorial takes a geometry drawn in CAD all the way to a flow simulation:
 2. export one STL file per boundary region and a `geom.json` file with
    `python/lbm_export.py`,
 3. read them in Julia, turn the geometry into solid nodes and open-boundary nodes,
-4. run the flow, compute the force on a body and write ParaView files.
+4. run the flow, compute the force on the cylinder by the name of its region and write
+   ParaView files.
 
 The example is a channel with a cylinder in it: the channel of the Schäfer–Turek
 benchmark (2.2 × 0.41 m, cylinder of diameter 0.1 m centred at (0.2, 0.2)), extruded to a
@@ -27,7 +28,7 @@ so you can follow the Julia part without installing build123d.
 The script is `python/examples/channel_cylinder.py`. Its core is short:
 
 ```python
-from build123d import Align, Axis, Box, Cylinder, Pos
+from build123d import Align, Axis, Box, Cylinder, GeomType, Pos
 from lbm_export import Region, export_geometry, on_plane
 
 LENGTH, HEIGHT, DEPTH = 2.2, 0.41, 0.2
@@ -49,6 +50,8 @@ export_geometry(
         "inlet": Region("inlet", where=on_plane(x=0.0)),
         # selected by a build123d selector
         "outlet": Region("outlet", select=lambda faces: faces.sort_by(Axis.X)[-1]),
+        # a wall with its own name: the curved surface of the cylinder
+        "cylinder": Region("wall", select=lambda faces: faces.filter_by(GeomType.CYLINDER)),
     },
     # the default unit of build123d is mm, but the numbers of this shape are in m
     unit="m",
@@ -68,6 +71,9 @@ Things to notice:
   `inlet`. Faces are chosen with a predicate (`where=`, here `on_plane(x=0.0)`) or with a
   build123d selector (`select=`). Every face that is not chosen goes to the default region
   `wall`.
+- The surface of the cylinder is a region of kind `wall` with its own name, `cylinder`. It
+  is a wall like the others in the simulation, but its name lets the Julia side compute the
+  force on it alone (section 6).
 - `unit` says what the coordinates mean. build123d works in millimetres by default; this
   shape was drawn with numbers in metres, so `unit="m"`.
 - `tolerance` is the largest distance between the curved surfaces and their triangles, in
@@ -82,7 +88,8 @@ $ uv run python/examples/channel_cylinder.py test/data/channel_cylinder
 test/data/channel_cylinder: 268 triangles, volume 0.178832 (CAD 0.178829)
   inlet    inlet       2 triangles, area 0.082 (CAD 0.082)
   outlet   outlet      2 triangles, area 0.082 (CAD 0.082)
-  wall     wall      264 triangles, area 2.73112 (CAD 2.73112)
+  cylinder wall      126 triangles, area 0.0628058 (CAD 0.0628319)
+  wall     wall      138 triangles, area 2.66832 (CAD 2.66829)
 ```
 
 The volume and the areas of the triangle mesh are printed next to the exact values from
@@ -104,6 +111,7 @@ test/data/channel_cylinder/
 ├── geom.json     metadata: unit, regions, bounding box, volume, ...
 ├── inlet.stl     binary STL, one file per region
 ├── outlet.stl
+├── cylinder.stl
 └── wall.stl
 ```
 
@@ -191,16 +199,21 @@ nothing # hide
 
 ## 6. Running, forces and ParaView output
 
-To measure the force on the cylinder alone, select the solid nodes that belong to it: the
-solid nodes within 0.08 of its axis, between the two side walls.
+The force on the cylinder alone is found by the name of its region. [`wall_links`](@ref)
+collects the links from fluid nodes to solid nodes that cross the surface of the cylinder
+first; [`wall_force`](@ref) sums the momentum exchange over those links. Finding the links
+searches the mesh, so do it once and reuse the result:
 
 ```@example cad
-body = map(CartesianIndices(solid)) do I
-    x = LatticeBoltzmann.position(grid, I)    # coordinates of the node
-    solid[I] && hypot(x[1] - 0.2, x[2] - 0.2) < 0.08 && 0 < x[3] < 0.2
-end
-count(body)
+cylinder = wall_links(sim, geom, grid, "cylinder")
 ```
+
+A link belongs to the region of the triangle it crosses first, which is also the triangle
+that sets its wall distance in interpolated bounce-back. Bodies that share solid nodes with
+a wall are therefore still separated: here the cylinder touches both side walls, and the
+diagonal links at those corners that cross the cylinder before the side wall count for the
+cylinder. (`wall_force(sim, geom, grid, "cylinder")` does the same in one call, building the
+links every time.)
 
 Now run 2000 steps, writing a VTK file and printing the drag coefficient every 500 steps.
 The coefficient uses the diameter times the depth (`0.2 / h` cells) as reference area.
@@ -214,7 +227,7 @@ for frame in 1:4
     step!(sim, 500)
     push!(files, write_vti(joinpath(outdir, "channel_$frame.vti"), sim; grid = grid))
     push!(times, sim.nsteps)
-    F = wall_force(sim, body)
+    F = wall_force(sim, cylinder)
     @printf("step %4d  C_D = %.3f\n", sim.nsteps, 2F[1] / (ū^2 * D * depth))
 end
 pvd = write_pvd(joinpath(outdir, "channel.pvd"), files, times)
@@ -238,14 +251,15 @@ flux(mask) = sum(ρ[I] * u[I, 1] for I in CartesianIndices(mask) if mask[I])
 
 The run above is a demonstration of the workflow: 2000 steps are less than one flow-through
 time (the channel is 112 nodes long and the flow moves 0.04 nodes per step), and 5 nodes
-across the cylinder are too few. The script `scripts/31_tutorial_figures.jl` runs the same
-set-up for four flow-through times on finer grids (single precision, Metal GPU):
+across the cylinder are too few. The script `scripts/48_wall_force_by_region.jl` runs the
+same set-up for four flow-through times on finer grids (single precision, Metal GPU; the
+set-up of `scripts/31_tutorial_figures.jl`, with the force on the region `cylinder`):
 
 | `h` | grid | nodes across the cylinder | ``\tau`` | ``C_D``, halfway | ``C_D``, interpolated |
 |---|---|---|---|---|---|
-| 0.02 | 112 × 23 × 12 | 5 | 0.530 | 5.4770 | 5.7461 |
-| 0.01 | 222 × 43 × 22 | 10 | 0.560 | 6.7782 | 6.6525 |
-| 0.005 | 442 × 84 × 42 | 20 | 0.620 | 6.7790 | 6.7041 |
+| 0.02 | 112 × 23 × 12 | 5 | 0.530 | 5.5451 | 5.8258 |
+| 0.01 | 222 × 43 × 22 | 10 | 0.560 | 6.8055 | 6.6831 |
+| 0.005 | 442 × 84 × 42 | 20 | 0.620 | 6.7920 | 6.7182 |
 
 All runs are steady: between the last two samples, half a flow-through time apart, the
 drag coefficient changes by less than 2e-5.
@@ -256,8 +270,15 @@ close to 1/2. In addition, the nodes of the top row sit exactly on the top wall
 CAD volume implies; with halfway bounce-back the top wall moves to y = 0.40 and the channel
 becomes 2.4 % narrower. Its drag coefficients are far from those of the finer grids. From
 `h = 0.01` (10 nodes across the cylinder) on, the results settle: from `h = 0.01` to
-`h = 0.005` the drag coefficient changes by 0.01 % with halfway and by 0.8 % with
+`h = 0.005` the drag coefficient changes by 0.2 % with halfway and by 0.5 % with
 interpolated bounce-back, and the two wall treatments agree to about 1–2 %.
+
+Selecting the solid nodes of the cylinder instead (those within 0.08 of its axis and
+between the side walls, passed to `wall_force(sim, body)`) gives a drag coefficient that is
+1.2–1.4 % lower at `h = 0.02`, 0.4–0.5 % at `h = 0.01` and 0.2 % at `h = 0.005`. The
+difference is the diagonal links at the corners where the cylinder meets the side walls:
+they end on solid nodes behind the side walls, outside that selection, but they cross the
+cylinder first. Their share of the links shrinks in proportion to `h`.
 
 This geometry is the two-dimensional benchmark extruded in z with a depth chosen for this
 example, so **there is no reference value to compare with**. The numbers also differ from the
@@ -282,7 +303,10 @@ functions such as `(i, j, k) -> i == 1 ? (ū, 0, 0) : nothing`.
 **Region names.** Names may contain letters, digits, `_` and `-` (not starting with `-`),
 and must be unique when upper and lower case are ignored. The name and the kind are
 separate: you can have two inlets `inlet_a` and `inlet_b` of kind `inlet`, or a wall called
-`cylinder`. On the command line, `--region inlet_a=xmin` infers the kind from the start of
+`cylinder`. Give every body whose force you want its own region of kind `wall`: forces are
+evaluated by region name ([`wall_links`](@ref), [`wall_force`](@ref)), and the open-boundary
+nodes are chosen by region name ([`region_nodes`](@ref)). For a geometry whose body is not a
+region of its own, select the solid nodes of the body and pass them to `wall_force(sim, body)`. On the command line, `--region inlet_a=xmin` infers the kind from the start of
 the name; otherwise write `--region left:inlet=xmin`.
 
 **Open boundaries.** [`region_nodes`](@ref) needs a planar region whose normal is along a
@@ -308,7 +332,7 @@ tolerance.
 **Resolution.** Choose the spacing from the smallest feature that matters for the flow (here
 the cylinder). With interpolated bounce-back and 10 nodes across the cylinder, the steady
 benchmark of [Cylinder in a channel](@ref) is within 1.9 % of its reference value, and the
-drag in this tutorial within 0.8 % of the result with 20 nodes; 5 nodes are clearly not
+drag in this tutorial within 0.5 % of the result with 20 nodes; 5 nodes are clearly not
 enough. Then check the relaxation time and the Mach number
 as in section 5; the [Complex geometries: troubleshooting](@ref) page lists what to look at
 when the simulation diverges.

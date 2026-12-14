@@ -73,6 +73,7 @@ include("geometry/sdf.jl")
 include("geometry/stl.jl")
 include("geometry/cad.jl")
 include("geometry/links.jl")
+include("geometry/wall_links.jl")
 include("shape.jl")
 # Uses the types of the geometry (geometry/) and porosity (porosity.jl), so it is loaded after them
 include("distributed.jl")

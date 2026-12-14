@@ -6,7 +6,7 @@ using LatticeBoltzmann: SVector
 
 @testset "build123d fixture" begin
     dir = joinpath(@__DIR__, "data", "channel_cylinder")
-    parts = [read_stl(joinpath(dir, name * ".stl")) for name in ("inlet", "outlet", "wall")]
+    parts = [read_stl(joinpath(dir, name * ".stl")) for name in ("inlet", "outlet", "cylinder", "wall")]
     triangles(m) = [ntuple(k -> m.vertices[f[k]], 3) for f in m.faces]
     ## No region is closed on its own; all of them together are watertight
     @test !any(iswatertight, parts)
@@ -33,7 +33,11 @@ using LatticeBoltzmann: SVector
         @test geom.unit == "m" && geom.unit_to_m == 1.0
         @test geom.interior === :fluid
         @test [(r.name, r.kind) for r in geom.regions] ==
-              [("inlet", :inlet), ("outlet", :outlet), ("wall", :wall)]
+              [("inlet", :inlet), ("outlet", :outlet), ("cylinder", :wall), ("wall", :wall)]
+        ## The curved surface of the cylinder is a wall region of its own
+        cyl = region(geom, "cylinder")
+        @test length(cyl.mesh.faces) == 126 && cyl.plane === nothing
+        @test all(x -> abs(hypot(x[1] - 0.2, x[2] - 0.2) - 0.05) < 1e-6, cyl.mesh.vertices)
         @test iswatertight(geom.mesh) && length(geom.mesh.faces) == 268
         @test region(geom, "Inlet").plane[2] ≈ [-1, 0, 0]
         @test region(geom, "wall").plane === nothing
@@ -53,6 +57,7 @@ using LatticeBoltzmann: SVector
         @test all(inlet[2, 2:42, 2:21]) && all(outlet[221, 2:42, 2:21])
         @test !any(inlet .& solid)
         @test_throws ArgumentError region_nodes(geom, g, "wall")
+        @test_throws ArgumentError region_nodes(geom, g, "cylinder")
 
         ## Run a flow simulation through it: uniform velocity at the inlet, density at the outlet
         h = 0.02

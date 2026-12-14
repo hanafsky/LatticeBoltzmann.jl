@@ -430,6 +430,12 @@ gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompil
         du, dρ = compare(cpu, gpu)
         @test du < RTOL
         @test dρ < RTOL
+        ## the force on a named region: the links are found on the host from the solid nodes on the GPU
+        wc, wg = wall_links(cpu, geom, grid, "cylinder"), wall_links(gpu, geom, grid, "cylinder")
+        @test wc.nodes == wg.nodes && wc.dirs == wg.dirs
+        Fc, Fg = wall_force(cpu, wc), wall_force(gpu, wg)
+        @test Fc[1] > 0
+        @test maximum(abs, Fc .- Fg) < 1e-4 * abs(Fc[1])
     end
 
     @testset "changing the wall velocity $(nameof(typeof(streaming)))" for streaming in (TwoGrid(), EsotericPull())

@@ -74,6 +74,7 @@ A version checked against the analytical solution is
   initial fields given; after `n` steps they are the fields at time `n`.
 - `issolid(sim)`: a `Bool` array of the solid nodes.
 - `wall_force(sim, body)`: the force on the body (lattice units). `body` is a `Bool` array or a function selecting the body's solid nodes.
+  For a CAD geometry, `wall_force(sim, wall_links(sim, geom, grid, "cylinder"))` gives the force on the `wall` region of that name.
 - `write_vti("out.vti", sim)`: a `.vti` file for ParaView. For a time series, call `write_vti` repeatedly
   and write the index with `write_pvd("out.pvd", files, times)`.
 

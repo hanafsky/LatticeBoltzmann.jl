@@ -53,7 +53,7 @@ in the repository.
 
 ```@autodocs
 Modules = [LatticeBoltzmann]
-Pages = ["geometry/cad.jl"]
+Pages = ["geometry/cad.jl", "geometry/wall_links.jl"]
 Private = false
 ```
 

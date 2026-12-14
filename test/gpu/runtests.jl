@@ -785,7 +785,10 @@ gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompil
         @test rel(gpu.u, cpu.u) < 1e-3
         ## a solver of the interface gets device arrays of the ions' type and gives the same bits
         fwd = run(GPU, Float32; wrap = ForwardingPoisson)
-        @test all(t -> t <: typeof(fwd.sys.ψ) || t <: typeof(fwd.sys.E), fwd.sys.poisson.argtypes)
+        types = fwd.sys.poisson.argtypes      # (ψ, f) per solve, then E
+        @test length(types) == 3 * 2001
+        @test all(types[k] === typeof(fwd.sys.ψ) for k in eachindex(types) if mod(k, 3) != 0)
+        @test all(types[k] === typeof(fwd.sys.E) for k in 3:3:length(types))
         @test !(typeof(fwd.sys.ψ) <: Array)
         @test typeof(gpu.sys.ψ) == typeof(gpu.sys.poisson.x)      # the arrays of the solver's own type
         @test fwd.u == gpu.u && fwd.ψ == gpu.ψ && fwd.c == gpu.c

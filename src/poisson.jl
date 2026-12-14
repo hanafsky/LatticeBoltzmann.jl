@@ -40,7 +40,10 @@
 # ---- the interface between a Poisson solver and its users (issue #150) ----
 # `NernstPlanckPoisson` (electrokinetics.jl) uses only the methods listed in the docstring below, so
 # another solver (a finite-element one, #149) can take the place of `PoissonSolver`. If the
-# electrochemistry is split into its own package one day, this is where the line falls.
+# electrochemistry (this file and electrokinetics.jl) moves to a package of its own one day, the
+# abstract type and the functions of the interface go with it, and external solvers then extend
+# `solve_poisson!` and `electric_field!` of that package instead of `LatticeBoltzmann` (`issolid`
+# stays here): a breaking change for them, to be announced.
 
 """
     AbstractPoissonSolver{D,T}
@@ -57,20 +60,27 @@ its own).
 
 # Required methods
 - `Base.size(s)`: the size of the lattice, an `NTuple{D,Int}`.
-- `LatticeBoltzmann.issolid(s)`: the solid nodes, a `Bool` array on the host. `NernstPlanckPoisson`
-  requires them to be the solid nodes of every ion and of the flow.
+- `LatticeBoltzmann.issolid(s)`: the solid nodes, an `AbstractArray{Bool}` on the host.
+  `NernstPlanckPoisson` requires them to be the solid nodes of every ion and of the flow.
 - `LatticeBoltzmann.solve_poisson!(s, ψ, f; tol)`: solve for the source `f` (the charge density, zero
-  on solid nodes) and overwrite `ψ` with the potential. On entry `ψ` holds the last solution (a warm
-  start, which the solver may ignore). `tol` is passed only when it is given to
+  on solid nodes) and overwrite `ψ` with the potential. `f` is only read: `NernstPlanckPoisson` uses
+  the same array for the force on the flow, so the solver must not change it (copy it to remove a
+  mean, for example). On entry `ψ` holds the last solution (zero at the first call), a warm start
+  that the solver may ignore. `tol` (a `Float64`) is passed only when it is given to
   `NernstPlanckPoisson`, so a solver without a tolerance need not accept it. Returns a `NamedTuple`
   with at least the keys `converged::Bool` and `residual::Real` (a relative residual, reported in the
   warning when `converged` is `false`). `iterations` and `background` (the charge removed in a
   singular problem) are recommended, as [`solve_poisson!`](@ref) of `PoissonSolver` returns them.
   `NernstPlanckPoisson` keeps the last result in its field `poisson_stats`.
 - `LatticeBoltzmann.electric_field!(E, s, ψ)`: write the field `E = -∇ψ` at the nodes into `E`, of
-  shape `(dims..., D)`, and return `E`. The applied field of `NernstPlanckPoisson` is added by it,
-  not by the solver. `E` must be finite at every node; on solid nodes give zero, as
-  [`electric_field!`](@ref) of `PoissonSolver` does.
+  shape `(dims..., D)`, and return `E`. Every entry must be overwritten: finite values at the fluid
+  nodes and zero at the solid nodes, as [`electric_field!`](@ref) of `PoissonSolver` does.
+  `NernstPlanckPoisson` adds its applied field to `E` in place after each call (at every node), so
+  entries left from the last call would accumulate it.
+
+The first three methods are those of a Poisson solver in general; `electric_field!` is what
+`NernstPlanckPoisson` needs in addition. Both `solve_poisson!` and `electric_field!` must have
+finished writing when they return (a solver that runs on its own GPU stream synchronizes).
 
 The methods of `issolid`, `solve_poisson!` and `electric_field!` extend the functions of
 `LatticeBoltzmann`, so they are defined with the module name (`LatticeBoltzmann.issolid(s::MySolver) = …`).
@@ -80,7 +90,9 @@ The methods of `issolid`, `solve_poisson!` and `electric_field!` extend the func
 and the backend of the ions (device arrays for ions on a GPU). The methods must accept such arrays and
 write their results into them in place; a solver that works on the host copies them
 (`Array(f)`, then `copyto!(ψ, ψ_host)`). The same three arrays are passed at construction and then
-every `poisson_interval` steps, so a solver may keep host buffers between calls.
+every `poisson_interval` steps, so a solver may keep host buffers between calls. (The backend check
+of `NernstPlanckPoisson`, that the ions are on the backend of the solver, applies to `PoissonSolver`
+only.)
 
 # What stays with the solver
 The permittivity, the boundary conditions of `ψ` (wall potentials, surface charges) and how they are
@@ -105,7 +117,8 @@ LatticeBoltzmann.electric_field!(E, s::CountingPoisson, ψ) = electric_field!(E,
 
 sys = NernstPlanckPoisson(sim, ions, CountingPoisson(PoissonSolver(sim; ε, wall_value = 1.0)))
 ```
-The manual page on the Poisson equation has a solver that does not use `PoissonSolver` at all.
+The manual page on the Poisson equation, [Plugging in another solver](@ref poisson-interface), has
+a solver that does not use `PoissonSolver` at all.
 """
 abstract type AbstractPoissonSolver{D,T<:AbstractFloat} end
 

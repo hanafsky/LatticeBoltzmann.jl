@@ -221,7 +221,7 @@ u, c = velocity(sim), scalar(cation)
   `ε = 2 λ_D² e z² c₀ / V_T` (symmetric z:z electrolyte).
 - Ion walls without a condition: zero total flux, so each species and the charge are conserved to
   rounding. Ion `wall_value` = reservoir. Charged walls with `wall_flux` only: start neutral and watch
-  `sys.poisson_stats.background` (should stay 0).
+  `sys.poisson_stats.background` (of a `PoissonSolver`; should stay 0).
 - Accuracy (scripts/40, 41 in the repository): ψ error 1.4% at λ_D = 4 nodes (ζ = 2 k_BT/e), second
   order, mostly the Poisson wall discretization. Electroosmotic velocity within 0.4% of
   `-(εE₀/μ)(ζ - ψ)` at λ_D = 4; Helmholtz–Smoluchowski `u_HS = -εζE₀/μ` in the thin-layer limit.

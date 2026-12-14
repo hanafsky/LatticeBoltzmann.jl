@@ -192,20 +192,22 @@ its own, for instance).
 The solver is a subtype of `AbstractPoissonSolver{D,T}`, with `D` the dimension of the lattice
 and `T` the precision of the ions. The contract in detail:
 
-- On entry to `solve_poisson!`, `ψ` holds the last solution (a warm start, which the solver may
-  ignore). `f` is ``\rho_e``, zero on solid nodes.
+- On entry to `solve_poisson!`, `ψ` holds the last solution (zero at the first call), a warm
+  start that the solver may ignore. `f` is ``\rho_e``, zero on solid nodes, and is only read:
+  `NernstPlanckPoisson` uses the same array for the force on the flow.
 - `tol` is passed only when it is given to `NernstPlanckPoisson`; a solver without a tolerance
   need not accept the keyword.
 - The statistics need `converged` and `residual` (a relative residual, reported in the warning
   when `converged` is `false`). `iterations` and `background` are recommended, as
   [`solve_poisson!`](@ref) returns them. `NernstPlanckPoisson` keeps the last result in
   `sys.poisson_stats`.
-- `electric_field!` writes ``-\nabla\psi`` only; `NernstPlanckPoisson` adds the applied field.
+- `electric_field!` overwrites every entry of `E` with ``-\nabla\psi`` (zero on solid nodes);
+  `NernstPlanckPoisson` then adds the applied field in place.
 - The arrays `ψ`, `f` and `E` have the precision and the backend of the ions (device arrays
   when the ions are on a GPU). A solver that works on the host copies them (`Array(f)`, then
   `copyto!(ψ, ψ_host)`). The same three arrays are passed at every call, so host buffers can be
-  kept between calls. On a GPU each solve then costs two transfers; `poisson_interval` spaces the
-  solves.
+  kept between calls. On a GPU such a solver copies `f` to the host and `ψ` and `E` back at every
+  solve (the example below copies `ψ` once more); `poisson_interval` spaces the solves.
 - The permittivity and the boundary conditions of ``\psi`` belong to the solver;
   `NernstPlanckPoisson` never reads them.
 
@@ -213,8 +215,8 @@ The extended functions are those of `LatticeBoltzmann`, so their methods are def
 module name. A solver that forwards to a `PoissonSolver` (to count or time the solves, say) is in
 the docstring of [`AbstractPoissonSolver`](@ref); it gives the same results as the
 `PoissonSolver` to the last bit. The solver below does not use `PoissonSolver` at all. It solves
-for the potential between two plates (a lattice of size `(1, n)`, walls at `j = 1` and `j = n`)
-directly on the host, with the discretization of `PoissonSolver`:
+for the potential between two plates (a lattice of size `(1, n)`, walls at `j = 1` and `j = n`,
+`n ≥ 6`) directly on the host, with the discretization of `PoissonSolver`:
 
 ```julia
 using LatticeBoltzmann

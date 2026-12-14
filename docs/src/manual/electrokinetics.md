@@ -83,7 +83,8 @@ stay with the parts:
 - **Potential.** `wall_value` fixes the wall potential (ζ). `wall_flux` gives the surface charge
   density ``\sigma = -\varepsilon\,\partial\psi/\partial n``. Without a fixed value the problem
   is singular. Then the solver removes the mean charge as a uniform background:
-  `sys.poisson_stats.background` should stay zero when the ions neutralize the walls.
+  `sys.poisson_stats.background` (of a `PoissonSolver`) should stay zero when the ions neutralize
+  the walls.
 - **Flow.** The usual walls of the `Simulation`. Open boundaries cannot be combined with a
   per-node force.
 
@@ -334,7 +335,7 @@ the full accuracy of every solve.
 
 ## Limitations
 
-- Uniform permittivity, and solid nodes are not dielectric, with `PoissonSolver` (see the
+- With `PoissonSolver`, the permittivity is uniform and solid nodes are not dielectric (see the
   Poisson page). Another solver can lift both ([Another Poisson solver](@ref)).
 - Explicit coupling: no implicit treatment of the charge relaxation, so the Debye time must be
   resolved (see above).

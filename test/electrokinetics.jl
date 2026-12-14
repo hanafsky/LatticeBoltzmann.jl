@@ -88,8 +88,8 @@ end
 LatticeBoltzmann.electric_field!(E, s::CountingPoisson, ψ) = electric_field!(E, s.inner, ψ)
 
 # `PlatesPoisson` does not use `PoissonSolver`: the potential between two plates (a lattice of size
-# (1, n), walls j = 1 and j = n at the potentials ψlo and ψhi), solved directly on the host with the
-# discretization of `PoissonSolver`. No `tol`, and statistics without `iterations` or `background`.
+# (1, n), walls j = 1 and j = n at the potentials ψlo and ψhi, n ≥ 6), solved directly on the host with
+# the discretization of `PoissonSolver`. No `tol`, and statistics without `iterations` or `background`.
 struct PlatesPoisson{T} <: AbstractPoissonSolver{2,T}
     n::Int
     ε::Float64
@@ -395,7 +395,7 @@ end
         ## a solver that forwards to a PoissonSolver gives the same bits as the PoissonSolver itself
         nx, ny, c₀, λ = 4, 18, 1e-4, 2.0
         wall(i, j) = j == 1 || j == ny
-        function eof(wrap, T; kwargs...)
+        function channel_eof(wrap, T; kwargs...)
             sim = Simulation(D2Q9(), (nx, ny); T, collision = TRT(ν = 1 / 6), solid = wall,
                              force = zeros(T, nx, ny, 2))
             cation = ScalarField(sim; κ = 0.05, initial = (i, j) -> c₀ * (1 + 0.1 * sin(2π * i / nx)),
@@ -416,13 +416,13 @@ end
             @test b.poisson_stats == a.poisson_stats
         end
         for T in (Float64, Float32)
-            a, b = eof(identity, T), eof(CountingPoisson, T)
+            a, b = channel_eof(identity, T), channel_eof(CountingPoisson, T)
             @test b.poisson isa CountingPoisson{2,T}
             @test b.poisson.solves == 201          # at construction, then every step
             same(a, b)
         end
-        a, b = eof(identity, Float64; poisson_interval = 4, tol = 1e-12),
-               eof(CountingPoisson, Float64; poisson_interval = 4, tol = 1e-12)
+        a, b = channel_eof(identity, Float64; poisson_interval = 4, tol = 1e-12),
+               channel_eof(CountingPoisson, Float64; poisson_interval = 4, tol = 1e-12)
         @test b.poisson.solves == 51
         same(a, b)
 

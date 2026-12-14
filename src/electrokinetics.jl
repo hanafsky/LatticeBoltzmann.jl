@@ -62,8 +62,8 @@ a symmetric `z:z` electrolyte of bulk concentration `c₀` is `λ_D = √(ε V_T
 # Requirements
 All fields have the size, precision and backend of `sim` and the same solid nodes (a solver other
 than `PoissonSolver` receives arrays of the backend of the ions; see [`AbstractPoissonSolver`](@ref)
-for what it must provide). `sim` must be
-built with a per-node force (`force = zeros(dims..., D)`), which `step!` overwrites with `ρ_e E`.
+for what it must provide). `sim` must be built with a per-node force (`force = zeros(dims..., D)`),
+which `step!` overwrites with `ρ_e E`.
 Build the fields with `ScalarField(sim; …)` and `PoissonSolver(sim; …)` so that they share the solid
 nodes of the flow. Ion walls without a condition are impermeable (zero total flux, advective plus
 diffusive plus migrative), which conserves every species and the charge to rounding. Not for
@@ -348,9 +348,9 @@ end
     potential(sys::NernstPlanckPoisson)
 
 The electric potential `ψ` as an `Array` on the host, for the concentrations of the current time
-(solved at the end of the last step; with `poisson_interval > 1`, at the last step that solved). Solid
-nodes hold the wall potential where it is fixed and zero elsewhere. Does not include the applied
-uniform field.
+(solved at the end of the last step; with `poisson_interval > 1`, at the last step that solved). With
+a [`PoissonSolver`](@ref), solid nodes hold the wall potential where it is fixed and zero elsewhere
+(another solver decides what it writes there). Does not include the applied uniform field.
 """
 potential(sys::NernstPlanckPoisson) = Array(sys.ψ)
 

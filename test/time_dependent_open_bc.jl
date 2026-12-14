@@ -91,13 +91,27 @@ using LatticeBoltzmann, Test
         @test_throws r"not a density-boundary node" set_density_bc!(sim, (i, j) -> !wall(i, j) && i >= nx - 1 ? 1.0 : nothing)
         @test_throws r"scale must be finite" set_velocity_bc!(sim; scale = NaN)
         @test_throws r"scale must be finite" set_density_bc!(sim, dbc; scale = Inf)
-        ## Values on solid nodes are not asked for: the function given at construction may cover them
-        set_velocity_bc!(sim, (i, j) -> i == 1 ? (0.0, 0.0) : nothing)
-        set_velocity_bc!(sim, vbc)
-        ## Nothing was changed by the failed calls
+        ## The density must stay positive: base 1.001 with scale -1001 gives 0, and so does a new base
+        @test_throws r"must stay positive" set_density_bc!(sim; scale = -1001)
+        @test_throws r"must stay positive" set_density_bc!(sim, (i, j) -> i == nx && !wall(i, j) ? 3.0 : nothing;
+                                                           scale = -0.5)
+        ## Nothing was changed by the failed calls: neither the values nor the base
         @test sim.f == f0
         @test velocity(sim) == u0
         @test density(sim) == ρ0
+        set_velocity_bc!(sim; scale = 1)
+        set_density_bc!(sim; scale = 1)
+        @test velocity(sim) == u0
+        @test density(sim) == ρ0
+        set_density_bc!(sim; scale = -999)                       # 1 - 999 × 0.001 = 0.001 is allowed
+        @test all(≈(0.001), density(sim)[nx, 2:ny-1])
+        ## Values on solid nodes are not asked for: the function given at construction may cover them
+        set_velocity_bc!(sim, (i, j) -> i == 1 ? (0.0, 0.0) : nothing)
+        @test all(iszero, velocity(sim)[1, 2:ny-1, :])
+        ## The scale is checked in the precision of the Simulation
+        s32 = build(; T = Float32)
+        @test_throws r"scale must be finite" set_velocity_bc!(s32; scale = 1e100)
+        @test_throws r"positive finite" set_density_bc!(s32, (i, j) -> i == nx && !wall(i, j) ? 1e100 : nothing)
         ## No boundary of that kind, or no open boundary at all
         @test_throws r"no velocity-boundary node" set_velocity_bc!(
             Simulation(D2Q9(), (nx, ny); collision = TRT(ν = 0.1), solid = (i, j) -> wall(i, j) || i == 1,

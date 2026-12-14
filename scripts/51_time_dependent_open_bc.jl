@@ -14,6 +14,17 @@
 # 境界の節点の集合は構築時に決まり、変えられない。関数が境界でない節点で値を返したり、境界の節点で
 # `nothing` を返したりすると `ArgumentError`(何も書き換えない)。
 #
+# **結果の要約**:
+#
+# - 圧力で駆動する Womersley 流れ(`set_density_bc!(sim; scale = cos(ωt))`、α = 4)は解析解と2次で
+#   一致した(半幅 8、16、32、64 節点で相対 L2 誤差 3.2e-3、6.5e-4、1.5e-4、3.7e-5)。
+# - 時刻 `n → n + 1` のステップの前に与える値は、時刻 `n + 1` の値が正しい(`n + 1/2`、`n` の値では
+#   誤差が 9.1e-4、1.4e-3 に増える。半幅 16 節点)。
+# - 入口に Womersley の速度分布を毎ステップの関数で与えると、流路の中の圧力勾配が解析解と 1.2e-4
+#   (半幅 32 節点)で一致した。
+# - GPU(Apple M2、D3Q19 の 192×48×48)では、毎ステップの `scale` は1ステップ 1.6 ms に約 0.02 ms を
+#   足すだけ。
+#
 # ## 案 (a) と案 (b) の比較
 #
 # | | (a) ステップの合間に値を差し替える(今回) | (b) 時刻つきの関数 `(I..., t)` を kernel で評価 |
@@ -198,13 +209,21 @@ end
 # 最大 `π U / (2 T_r)` から `δρ ≈ 3 L π U / (2 T_r)`(流路の長さ `L`、粘性のぶんは入れていない)。
 # 入口の列の平均の密度の、1からのずれの最大値で比べる。片道の音波の時間は `nx / c_s` ≈ 350 ステップで、
 # これより十分長い `T_r` で波が消える。
+#
+# 静止から始めるには、構築時の入口の速度を 0 にしておく(時刻 0 の分布は構築時の値で作られ、
+# `set_velocity_bc!` は与える値を変えるだけで、今の時刻の分布は変えない)。そのあと分布の形を
+# `set_velocity_bc!(sim, inflow; scale = 0)` で基準にする。比較のため、構築時に `inflow` を与えたまま
+# `scale` を 0 から上げた場合(時刻 0 の入口の分布だけが定格の流速のもの)も載せる。
 
-function ramp_channel(Tr; nx = 200, ny = 42, U = 0.05, ν = 0.02, nsteps = 6000)
+function ramp_channel(Tr; from_rest = true, nx = 200, ny = 42, U = 0.05, ν = 0.02, nsteps = 6000)
     wall(i, j) = j == 1 || j == ny
     inflow(i, j) = i == 1 && !wall(i, j) ? (6U * (j - 1.5) * (ny - 0.5 - j) / (ny - 2)^2, 0.0) : nothing
-    sim = Simulation(D2Q9(), (nx, ny); collision = TRT(ν = ν), solid = wall, velocity_bc = inflow,
+    rest(i, j) = inflow(i, j) === nothing ? nothing : (0.0, 0.0)
+    sim = Simulation(D2Q9(), (nx, ny); collision = TRT(ν = ν), solid = wall,
+                     velocity_bc = from_rest && Tr > 0 ? rest : inflow,
                      density_bc = (i, j) -> i == nx && !wall(i, j) ? 1.0 : nothing, T = Float64,
                      sponge = sponge_layer(nx, 30, 4))
+    set_velocity_bc!(sim, inflow; scale = 0)
     peak, ρin = 0.0, 1.0
     for n in 0:nsteps-1
         t = n + 1
@@ -219,6 +238,10 @@ end
 for Tr in (0, 500, 2000, 4000)
     peak, last = ramp_channel(Tr)
     @printf "T_r = %4d: 入口の |ρ - 1| の最大 %.2e(加速の目安 %.1e)、6000 ステップ後 %.2e\n" Tr peak (Tr == 0 ? Inf : 3 * 199 * π * 0.05 / (2Tr)) last
+end
+for Tr in (2000, 4000)
+    peak, _ = ramp_channel(Tr; from_rest = false)
+    @printf "T_r = %4d、構築時に inflow を与えたまま: 入口の |ρ - 1| の最大 %.2e\n" Tr peak
 end
 
 # ## 4. GPU(Metal)での1ステップあたりの手間

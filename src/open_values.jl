@@ -27,6 +27,8 @@ struct OpenValues{D,T,I<:AbstractVector{Int},A<:AbstractVector{T}}
     ## Host buffers for the values evaluated from a function, copied to `vbase` and `dbase` in one copy each
     vbuf::Vector{T}
     dbuf::Vector{T}
+    ## The smallest and largest base density (on the host), to check that a scale keeps the density positive
+    drange::Vector{T}
 end
 
 function OpenValues(backend, flags::Array{UInt8,D}, ρ::Array{T,D}, u::Array{T}) where {D,T}
@@ -37,9 +39,12 @@ function OpenValues(backend, flags::Array{UInt8,D}, ρ::Array{T,D}, u::Array{T})
     vbuf = T[u[n + (d - 1) * N] for d in 1:D for n in vn]
     dbuf = T[ρ[n] for n in dn]
     dev(A) = (B = KA.allocate(backend, eltype(A), size(A)); isempty(A) || copyto!(B, A); B)
-    return OpenValues{D,T,typeof(dev(vn)),typeof(dev(vbuf))}(copy(flags), dev(vn), dev(vbuf), dev(dn), dev(dbuf),
-                                                            vbuf, dbuf)
+    vnodes, vbase = dev(vn), dev(vbuf)
+    return OpenValues{D,T,typeof(vnodes),typeof(vbase)}(copy(flags), vnodes, vbase, dev(dn), dev(dbuf), vbuf,
+                                                        dbuf, _extrema(dbuf))
 end
+
+_extrema(x::Vector{T}) where {T} = isempty(x) ? T[1, 1] : collect(T, extrema(x))
 
 @inline _isopen(t::UInt8) = t != FLUID && t != SOLID
 
@@ -69,8 +74,22 @@ end
     _set_open_density!(ρ, nodes, base, s, k)
 end
 
-_open_scale(::Type{T}, scale::Real) where {T} =
-    isfinite(scale) ? T(scale) : throw(ArgumentError("scale must be finite, got $scale"))
+# The scale in the precision of the simulation, checked after the conversion
+function _open_scale(::Type{T}, scale::Real) where {T}
+    s = T(scale)
+    isfinite(s) || throw(ArgumentError("scale must be finite (in the precision $T of the Simulation), got $scale"))
+    return s
+end
+
+# A scale `s` gives densities `1 + s (ρ_b - 1)` from base densities between `lo` and `hi`; they must stay
+# positive and finite
+function _check_density_scale(lo::T, hi::T, s::T) where {T}
+    a, b = 1 + s * (lo - 1), 1 + s * (hi - 1)
+    (min(a, b) > 0 && isfinite(max(a, b))) || throw(ArgumentError(
+        "scale = $s makes the density of the density boundary $(min(a, b)) (from base densities between $lo " *
+        "and $hi); it must stay positive"))
+    return nothing
+end
 
 _nvelocity(::Nothing) = 0
 _nvelocity(ov::OpenValues) = length(ov.vnodes)
@@ -107,7 +126,6 @@ function _velocity_values!(flags::Array{UInt8,D}, buf::Vector{T}, velocity_bc, l
     end
     return nothing
 end
-_velocity_values!(ov::OpenValues, velocity_bc, label = Tuple) = _velocity_values!(ov.flags, ov.vbuf, velocity_bc, label)
 
 function _density_values!(flags::Array{UInt8,D}, buf::Vector{T}, density_bc, label = Tuple) where {D,T}
     k = 0
@@ -119,7 +137,7 @@ function _density_values!(flags::Array{UInt8,D}, buf::Vector{T}, density_bc, lab
             ρ === nothing && throw(ArgumentError(
                 "density_bc returned nothing at the density-boundary node $(label(I)); the boundary nodes are " *
                 "fixed when the Simulation is built, and every one of them needs a value"))
-            (ρ isa Real && isfinite(ρ) && ρ > 0) || throw(ArgumentError(
+            (ρ isa Real && isfinite(T(ρ)) && T(ρ) > 0) || throw(ArgumentError(
                 "density_bc must return a positive finite number or nothing: got $ρ at node $(label(I))"))
             k += 1
             buf[k] = T(ρ)
@@ -131,27 +149,54 @@ function _density_values!(flags::Array{UInt8,D}, buf::Vector{T}, density_bc, lab
     end
     return nothing
 end
-_density_values!(ov::OpenValues, density_bc, label = Tuple) = _density_values!(ov.flags, ov.dbuf, density_bc, label)
 
-# Copy the evaluated values to the base (one copy) and write them, times `s`, into `u` or `ρ`
+# The steps of a replacement: `_prepare_*` evaluates the function (if any) into the host buffer and checks
+# everything, writing nothing to the simulation; `_commit_*` copies a new base (one copy) and writes the
+# values times `s` into `u` or `ρ`. A distributed run prepares on every rank inside `collectively` before
+# any rank commits. `label` gives the indices shown in the messages (global indices for the distributed run).
+function _prepare_velocity!(sim::Simulation, velocity_bc, label = Tuple)
+    velocity_bc === nothing && return nothing
+    _velocity_values!(_open_check_target(sim, :velocity)..., velocity_bc, label)
+    return nothing
+end
+
+# Returns the range of the base densities after the replacement
+function _prepare_density!(sim::Simulation{D,Q,T}, density_bc, s::T, label = Tuple) where {D,Q,T}
+    flags, buf = _open_check_target(sim, :density)
+    density_bc === nothing || _density_values!(flags, buf, density_bc, label)
+    ov = sim.open_values
+    lo, hi = density_bc === nothing ? (ov === nothing ? (one(T), one(T)) : Tuple(ov.drange)) : Tuple(_extrema(buf))
+    _check_density_scale(lo, hi, s)
+    return (lo, hi)
+end
+
+# The flags and the host buffer to evaluate a new function into. A rank of a distributed run without
+# open-boundary nodes of its own has no `OpenValues`: its flags are fetched to check that the function gives
+# `nothing` everywhere, into an empty buffer.
+function _open_check_target(sim::Simulation, kind::Symbol)
+    ov = sim.open_values
+    ov === nothing && return Array(sim.flags), eltype(sim)[]
+    return ov.flags, kind === :velocity ? ov.vbuf : ov.dbuf
+end
+
 function _commit_velocity!(sim::Simulation, s, newbase::Bool)
     ov = sim.open_values
     _nvelocity(ov) == 0 && return nothing
     newbase && copyto!(ov.vbase, ov.vbuf)
     open_velocity_kernel!(sim.backend)(sim.u, ov.vnodes, ov.vbase, s; ndrange = length(ov.vnodes))
-    ## The next kernel on the backend runs after this one, so only a new base (copied from the host buffer,
-    ## which the next call overwrites) waits here. Without the wait, a scale costs no round trip to the host
+    ## Kernels on the backend run in the order of launch, so the next step sees the new values. Only a new
+    ## base (copied from the host buffer, which the next call overwrites) waits here: a scale costs no round
+    ## trip to the host. Host code that reads `sim.u` directly synchronizes first (`velocity` does)
     newbase && KA.synchronize(sim.backend)
     return nothing
 end
 
-function _commit_density!(sim::Simulation, s, newbase::Bool)
+function _commit_density!(sim::Simulation, s, newbase::Bool, range)
     ov = sim.open_values
     _ndensity(ov) == 0 && return nothing
     newbase && copyto!(ov.dbase, ov.dbuf)
+    ov.drange .= range
     open_density_kernel!(sim.backend)(sim.ρ, ov.dnodes, ov.dbase, s; ndrange = length(ov.dnodes))
-    ## The next kernel on the backend runs after this one, so only a new base (copied from the host buffer,
-    ## which the next call overwrites) waits here. Without the wait, a scale costs no round trip to the host
     newbase && KA.synchronize(sim.backend)
     return nothing
 end
@@ -197,26 +242,38 @@ for n in 0:nsteps-1
     step!(sim)
 end
 
-## A smooth start (ramp) over the first Tr steps
+## A smooth start from rest (ramp) over the first Tr steps. Build with zero velocities on the inlet, so that
+## the distributions of time 0 are at rest there too, then make the profile the base with scale 0
+rest(i, j) = inflow(i, j) === nothing ? nothing : (0.0, 0.0)
+sim = Simulation(D2Q9(), (nx, ny); collision = TRT(ν = 0.05), solid = wall,
+                 velocity_bc = rest, density_bc = outflow)
+set_velocity_bc!(sim, inflow; scale = 0)
 for n in 0:nsteps-1
-    set_velocity_bc!(sim; scale = n + 1 < Tr ? (1 - cos(π * (n + 1) / Tr)) / 2 : 1)
+    t = n + 1
+    set_velocity_bc!(sim; scale = t < Tr ? (1 - cos(π * t / Tr)) / 2 : 1)
     step!(sim)
 end
 ```
 
-`velocity(sim)` shows the new values at the boundary nodes right away. The stability warning of
+Only the given values change: the distributions of the boundary nodes at the current time (set at
+construction from the values of `velocity_bc`) are read by the next step as they are.
+
+`velocity(sim)` shows the new values at the boundary nodes right away. The values are written by a kernel
+that is not waited for; the next kernel on the backend runs after it. The stability warning of
 construction (lattice Reynolds number `U/ν` at the boundary) is not repeated: keep the largest velocity
 of the run within the limit (see [`Simulation`](@ref)). Flow that leaves through a velocity boundary (a
-pulsation with reversal) has not been checked for stability.
+pulsation with reversal) has not been checked for stability. With `WALE`, the velocity gradient next to
+the boundary uses the given value of the next time.
 
-The adjoint ([`steady_adjoint`](@ref), [`adjoint_gradient`](@ref)) takes the values held by `sim` when it
-is called and keeps them fixed in time. For a [`DistributedSimulation`](@ref), call it on every rank with a
-function of the global indices.
+The adjoint ([`steady_adjoint`](@ref), [`adjoint_gradient`](@ref), also with `checkpoints`) uses the
+values held by `sim` while it runs, constant in time: the history of the values is not recorded or
+replayed. For a [`DistributedSimulation`](@ref), call it on every rank with a function of the global
+indices.
 """
 function set_velocity_bc!(sim::Simulation{D,Q,T}, velocity_bc; scale::Real = 1) where {D,Q,T}
     _nvelocity(sim.open_values) == 0 && _no_velocity_nodes()
     s = _open_scale(T, scale)
-    _velocity_values!(sim.open_values, velocity_bc)
+    _prepare_velocity!(sim, velocity_bc)
     _commit_velocity!(sim, s, true)
     return sim
 end
@@ -235,8 +292,9 @@ Replace the densities of the density boundary (`density_bc` of [`Simulation`](@r
 [`set_velocity_bc!`](@ref) does for the velocity boundary. `density_bc` takes the indices and returns a
 positive number at the density-boundary nodes and `nothing` elsewhere; its values become the *base*
 densities `ρ_b`. `scale` multiplies the deviation from the reference density 1, that is the pressure
-`p = (ρ - 1) / 3`: the boundary gets `ρ = 1 + scale (ρ_b - 1)`. With `scale` alone the base densities of
-the last function are used, and on a GPU no transfer takes place.
+`p = (ρ - 1) / 3`: the boundary gets `ρ = 1 + scale (ρ_b - 1)`, which must stay positive (an
+`ArgumentError` otherwise). With `scale` alone the base densities of the last function are used, and on a
+GPU no transfer takes place.
 
 As for the velocity, the value given before the step from time `n` to `n + 1` is the density at time
 `n + 1`.
@@ -259,14 +317,16 @@ The checks, the cost and the relation to the adjoint and to [`DistributedSimulat
 function set_density_bc!(sim::Simulation{D,Q,T}, density_bc; scale::Real = 1) where {D,Q,T}
     _ndensity(sim.open_values) == 0 && _no_density_nodes()
     s = _open_scale(T, scale)
-    _density_values!(sim.open_values, density_bc)
-    _commit_density!(sim, s, true)
+    range = _prepare_density!(sim, density_bc, s)
+    _commit_density!(sim, s, true, range)
     return sim
 end
 
 function set_density_bc!(sim::Simulation{D,Q,T}; scale::Real) where {D,Q,T}
     _ndensity(sim.open_values) == 0 && _no_density_nodes()
-    _commit_density!(sim, _open_scale(T, scale), false)
+    s = _open_scale(T, scale)
+    range = _prepare_density!(sim, nothing, s)
+    _commit_density!(sim, s, false, range)
     return sim
 end
 
@@ -291,40 +351,32 @@ function set_openings!(sim::Simulation{D,Q,T}; scale::Real) where {D,Q,T}
 end
 
 # ---- DistributedSimulation ----
-
-# The flags and the host buffer to evaluate a new function into. A rank of a distributed run without
-# open-boundary nodes of its own has no `OpenValues`: its flags are fetched to check that the function gives
-# `nothing` everywhere, into an empty buffer.
-function _open_check_target(sim::Simulation, kind::Symbol)
-    ov = sim.open_values
-    ov === nothing && return Array(sim.flags), eltype(sim)[]
-    return ov.flags, kind === :velocity ? ov.vbuf : ov.dbuf
-end
+#
+# Every rank checks the scale, evaluates the function and checks the values inside `collectively` (an error
+# on one rank throws on every rank), then writes. The scale path has one collective call more than on a
+# single domain (the check that some rank has boundary nodes of that kind).
 
 """
     set_velocity_bc!(dsim::DistributedSimulation, velocity_bc; scale = 1)
     set_velocity_bc!(dsim::DistributedSimulation; scale)
 
 Replace the velocities of the velocity boundary, as [`set_velocity_bc!`](@ref) for a `Simulation`.
-`velocity_bc` is called with global indices. Call it on every rank.
+`velocity_bc` is called with global indices. Call it on every rank (with the same `scale`).
 """
-function set_velocity_bc!(dsim::DistributedSimulation, velocity_bc; scale::Real = 1)
+set_velocity_bc!(dsim::DistributedSimulation, velocity_bc; scale::Real = 1) =
+    _set_velocity_bc!(dsim, velocity_bc, scale)
+set_velocity_bc!(dsim::DistributedSimulation; scale::Real) = _set_velocity_bc!(dsim, nothing, scale)
+
+function _set_velocity_bc!(dsim::DistributedSimulation, velocity_bc, scale)
     sim, dec = dsim.sim, dsim.decomposition
     global_any(dsim.comm, _nvelocity(sim.open_values) > 0) || _no_velocity_nodes()
-    s = _open_scale(eltype(sim), scale)
-    g = _localize(velocity_bc, dec)
-    ## Check on every rank before any rank writes
-    collectively(dsim.comm) do
-        _velocity_values!(_open_check_target(sim, :velocity)..., g, I -> global_index(dec, Tuple(I)))
+    g = velocity_bc === nothing ? nothing : _localize(velocity_bc, dec)
+    s = collectively(dsim.comm) do
+        s = _open_scale(eltype(sim), scale)
+        _prepare_velocity!(sim, g, I -> global_index(dec, Tuple(I)))
+        s
     end
-    _commit_velocity!(sim, s, true)
-    return dsim
-end
-
-function set_velocity_bc!(dsim::DistributedSimulation; scale::Real)
-    sim = dsim.sim
-    global_any(dsim.comm, _nvelocity(sim.open_values) > 0) || _no_velocity_nodes()
-    _commit_velocity!(sim, _open_scale(eltype(sim), scale), false)
+    _commit_velocity!(sim, s, velocity_bc !== nothing)
     return dsim
 end
 
@@ -333,24 +385,21 @@ end
     set_density_bc!(dsim::DistributedSimulation; scale)
 
 Replace the densities of the density boundary, as [`set_density_bc!`](@ref) for a `Simulation`.
-`density_bc` is called with global indices. Call it on every rank.
+`density_bc` is called with global indices. Call it on every rank (with the same `scale`).
 """
-function set_density_bc!(dsim::DistributedSimulation, density_bc; scale::Real = 1)
+set_density_bc!(dsim::DistributedSimulation, density_bc; scale::Real = 1) =
+    _set_density_bc!(dsim, density_bc, scale)
+set_density_bc!(dsim::DistributedSimulation; scale::Real) = _set_density_bc!(dsim, nothing, scale)
+
+function _set_density_bc!(dsim::DistributedSimulation, density_bc, scale)
     sim, dec = dsim.sim, dsim.decomposition
     global_any(dsim.comm, _ndensity(sim.open_values) > 0) || _no_density_nodes()
-    s = _open_scale(eltype(sim), scale)
-    g = _localize(density_bc, dec)
-    collectively(dsim.comm) do
-        _density_values!(_open_check_target(sim, :density)..., g, I -> global_index(dec, Tuple(I)))
+    g = density_bc === nothing ? nothing : _localize(density_bc, dec)
+    s, range = collectively(dsim.comm) do
+        s = _open_scale(eltype(sim), scale)
+        s, _prepare_density!(sim, g, s, I -> global_index(dec, Tuple(I)))
     end
-    _commit_density!(sim, s, true)
-    return dsim
-end
-
-function set_density_bc!(dsim::DistributedSimulation; scale::Real)
-    sim = dsim.sim
-    global_any(dsim.comm, _ndensity(sim.open_values) > 0) || _no_density_nodes()
-    _commit_density!(sim, _open_scale(eltype(sim), scale), false)
+    _commit_density!(sim, s, density_bc !== nothing, range)
     return dsim
 end
 

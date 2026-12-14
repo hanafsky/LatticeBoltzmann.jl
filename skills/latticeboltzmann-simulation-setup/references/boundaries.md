@@ -119,9 +119,13 @@ oscillating pressure, a ramped start).
 nx, ny, U, ω, Tr = 200, 42, 0.05, 2π / 4000, 2000
 wall(i, j) = j == 1 || j == ny
 inflow(i, j) = i == 1 && !wall(i, j) ? (6U * (j - 1.5) * (ny - 0.5 - j) / (ny - 2)^2, 0.0) : nothing
+rest(i, j) = inflow(i, j) === nothing ? nothing : (0.0, 0.0)
 outflow(i, j) = i == nx && !wall(i, j) ? 1.0 : nothing
+## Start from rest: build with zero inlet velocities (the distributions of time 0 follow the values given at
+## construction), then make the profile the base with scale 0
 sim = Simulation(D2Q9(), (nx, ny); collision = TRT(ν = 0.02), solid = wall,
-                 velocity_bc = inflow, density_bc = outflow, sponge = sponge_layer(nx, 30, 4))
+                 velocity_bc = rest, density_bc = outflow, sponge = sponge_layer(nx, 30, 4))
+set_velocity_bc!(sim, inflow; scale = 0)
 for n in 0:9_999
     t = n + 1                                            # time at the end of this step
     ramp = t < Tr ? (1 - cos(π * t / Tr)) / 2 : 1.0      # smooth start
@@ -132,8 +136,9 @@ end
 
 - The construction-time stability warning (`U/ν`) is not repeated: keep the largest velocity of the run
   within the limit. Reversed flow through a velocity boundary has not been checked for stability.
-- The adjoint uses the values held when it is called (constant in time). `DistributedSimulation` supports
-  both forms (functions of global indices, called on every rank).
+- The adjoint (also with `checkpoints`) uses the values held while it runs (constant in time; no history).
+  `DistributedSimulation` supports both forms (functions of global indices, called on every rank).
+- The density scale must keep `ρ` positive (`ArgumentError`).
 
 ### Stability limit (lattice Reynolds number `U/ν`)
 

@@ -162,7 +162,14 @@ function time_dependent_open()
         catch e
             e isa ArgumentError
         end
-        good = MPI.Allreduce(threw && local_field(velocity, dsim) == before, &, comm)
+        ## a scale that is invalid on one rank only (here infinite, on the last rank)
+        threw2 = try
+            set_velocity_bc!(dsim; scale = rank == nranks - 1 ? Inf : 0.5)
+            false
+        catch e
+            e isa ArgumentError
+        end
+        good = MPI.Allreduce(threw && threw2 && local_field(velocity, dsim) == before, &, comm)
         good || (rank == 0 && println("mismatch: a wrong velocity_bc on one rank only"))
         ok = MPI.Allreduce(ok, &, comm) && good
     end

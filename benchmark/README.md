@@ -55,8 +55,12 @@ low-power mode off. Julia 1.12.5, KernelAbstractions 0.10.9 (CPU backend POCL), 
 LatticeBoltzmann 0.2.0 (commits 4d967c1 to 1b337c3 of this branch; `src/` is the same in all of
 them). Measured 2026-12-14 (UTC 2026-12-13 23:29 to 2026-12-14 02:40) by `run_baseline.jl` and its
 functions, with no other computation on the machine. A Parallels virtual machine was running in the
-background (about 10 % of one core). The 1-minute load average was below 1 before the speed runs;
-during the runs it includes the benchmark's own threads.
+background (about 10 % of one core). The 1-minute load average was 0.97 at the start of the
+headline speed run (`mlups-20261213-232859.json`). The other files start at 1.1–5.6
+(`loadavg_start` in each file): every one of them was started right after the previous run of the
+benchmark, whose own threads were still in the 1-minute average, and `top` showed no other program
+above a few percent of one core at those times (Spotlight indexing once, see the thread sweep). The
+per-round and per-run load averages in the files include the benchmark's own threads.
 
 ### Speed
 
@@ -105,10 +109,10 @@ Metal, Float32:
 † Spread `(q3 − q1) / median` above 10 %. This is not other load: measured again with 6 rounds
 (`results/mlups-Metal-D3Q19-6rounds-20261214-004857.json`), Metal D3Q19 128³ with `TwoGrid` again
 had spreads of 16–23 % (medians 465–528, best 569–585 MLUPS), while 120³ and `EsotericPull` at 128³,
-interleaved with it, stayed within 0.1–2.4 %. The samples of one simulation are either near 570 or
-near 450 and stay there for the whole round; a newly built simulation can land on either. The cause
-(probably where the two power-of-two arrays of `TwoGrid` lie relative to each other) has not been
-established. Use 120³, or `EsotericPull`, for stable timings of this size on Metal.
+interleaved with it, stayed within 0.1–2.4 %. Within a round (one newly built simulation, 5
+samples) the speed either stays near 570, or starts near 440–480 and stays there or climbs back to
+570 within the round. The cause (perhaps where the two power-of-two arrays of `TwoGrid` lie relative
+to each other) has not been established. Use 120³, or `EsotericPull`, for stable timings of this size on Metal.
 
 With walls (`:walls`, solid first and last layers in every direction but `x`) the medians are within
 5 % of the periodic box in every case (same file), except Metal D3Q19 128³ `TwoGrid`, whose bimodal
@@ -116,15 +120,16 @@ behaviour is described above.
 
 Readings:
 
-- **Metal is limited by memory bandwidth**: D2Q9 and D3Q19 reach 97–101 % of the copy bandwidth
+- **Metal is limited by memory bandwidth**: D2Q9 and D3Q19 reach 97–103 % of the copy bandwidth
   (above 100 % is possible: the traffic is a nominal count, PROTOCOL.md section 1). The two streaming
   patterns run at the same speed, and TRT costs nothing over BGK. D2Q9 / D3Q19 ≈ 2.1, the ratio of
   the traffic per node.
 - **The CPU is not limited by memory bandwidth**: 18–32 % of the copy bandwidth, and a single
   thread already copies at 75–78 GB/s. The kernel is limited by the work per node (vectorization,
   address arithmetic); see "Earlier findings" below for what is known.
-- On the CPU, `EsotericPull` is slower than `TwoGrid` with BGK in 2D (0.73–0.84×) and with Float64 in
-  3D, but faster with TRT in Float64 and with Float32 in 3D at 120³. The CPU Float64 + BGK +
+- On the CPU, `EsotericPull` is slower than `TwoGrid` in 2D with BGK (0.73–0.84×) and with TRT in
+  Float32 (0.89–0.91×), and in 3D with BGK in Float64 (0.77–0.90×); it is faster with TRT in Float64
+  (1.06–1.35×) and with Float32 in 3D (1.00–1.31×). The CPU Float64 + BGK +
   `EsotericPull` combination is the slowest relative to its traffic (see "Earlier findings").
 - The CPU padding against cache-set conflicts works: 1024² and 128³ run as fast as 1000² and 120³
   (D3Q19 Float32 `TwoGrid` is even 8 % faster at 128³ than at 120³).
@@ -201,8 +206,9 @@ same C_D to five digits. In series A the error stops at about +1.3 % from N = 40
 compressibility error of `umax = 0.06`, as PROTOCOL.md says), so N = 80 costs 8× the time of N = 40
 for nothing. Series B converges at about second order (the error falls by 3.6×, 4.5× and 4.3× per
 doubling of N), but the time grows by about 6×, 9× and 21× per doubling (steps ∝ N², nodes ∝ N²):
-on Metal, 0.5 % costs 4 s, 0.1 % 35 s and 0.03 % 12 minutes. Metal runs these grids at 860–1100
-MLUPS (D2Q9 with boundary nodes), the CPU at 73–103 MLUPS in Float64.
+on Metal, 0.5 % costs 4 s, 0.1 % 35 s and 0.03 % 12 minutes. Metal runs these grids at 510–530 MLUPS at
+N = 10 (too small to fill the GPU) and 860–1100 MLUPS from N = 20 on; the CPU at 73–103 MLUPS in
+Float64.
 
 ### Cost per accuracy: 3D Taylor–Green vortex, Re = 1600
 

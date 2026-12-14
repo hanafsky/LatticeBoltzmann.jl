@@ -129,7 +129,8 @@ query).
 function free_device_memory(b)
     if backend_name(b) == "CUDABackend"
         GC.gc()
-        return Int(Base.invokelatest(() -> (CUDA.reclaim(); CUDA.free_memory())))
+        ## `CUDA.free_memory` is public since CUDA.jl 6 (checked in v6.6.0); fall back to the total
+        return _try(() -> Int(Base.invokelatest(() -> (CUDA.reclaim(); CUDA.free_memory()))), device_memory(b))
     end
     return device_memory(b)
 end

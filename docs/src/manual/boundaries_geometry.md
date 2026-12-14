@@ -49,7 +49,7 @@ Private = false
 ## CAD geometry
 
 The exchange format written by `python/lbm_export.py` is specified in `docs/geom_json.md`
-in the repository (in Japanese).
+in the repository.
 
 ```@autodocs
 Modules = [LatticeBoltzmann]

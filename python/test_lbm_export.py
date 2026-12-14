@@ -1153,6 +1153,27 @@ def test_import_flip_advice_for_two_regions(tmp_path):
     lbm_export.import_stl([source], tmp_path / "out", unit="m", flip=["lid"])
 
 
+def test_flip_set():
+    flip_set = lbm_export._flip_set
+    # The smaller number of regions is reversed, even if it has more triangles
+    pairs = np.array([[0, 1], [0, 2]])
+    region = np.array([0] * 8 + [1, 1, 2, 2])
+    assert flip_set(pairs, np.array([True, True]), region, 3) == [0]
+    # Both directions along one border: no set of whole regions helps
+    assert flip_set(np.array([[0, 1]] * 3), np.array([True, True, False]),
+                    np.array([0, 0, 1]), 2) is None
+
+
+def test_inverted_parts_rejects_flat_parts():
+    tetra = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], float)
+    flat = np.array([[2, 0, 0], [3, 0, 0], [2, 1, 0], [3, 1, 0]], float)
+    faces = np.array([[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]])
+    vertices = np.concatenate([tetra, flat])
+    triangles = np.concatenate([faces, faces + 4])
+    wrong = lbm_export.inverted_parts(vertices, triangles)
+    assert len(wrong) == 1 and wrong[0].tolist() == [4, 5, 6, 7]
+
+
 def test_read_stl_patches_edge_cases(tmp_path):
     lines = _ascii_facets(unit_cube()["top"])
     path = tmp_path / "multi.stl"

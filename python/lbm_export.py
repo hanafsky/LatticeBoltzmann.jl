@@ -492,13 +492,14 @@ def _flip_set(
     of the two triangles of each edge shared by two triangles of different regions, and
     ``same`` whether they run the same way. Returns ``None`` if no set of whole regions does
     it (the orientation is inconsistent within a region as well)."""
-    votes: dict[tuple[int, int], int] = {}
+    kinds: dict[tuple[int, int], set[bool]] = {}
     for (r0, r1), s in zip(pair_regions.tolist(), same.tolist()):
-        key = (min(r0, r1), max(r0, r1))
-        votes[key] = votes.get(key, 0) + (1 if s else -1)
+        kinds.setdefault((min(r0, r1), max(r0, r1)), set()).add(bool(s))
     neighbours: dict[int, list[tuple[int, bool]]] = {}
-    for (r0, r1), v in votes.items():
-        differ = v > 0  # mostly the same direction: exactly one of the two must be reversed
+    for (r0, r1), seen in kinds.items():
+        if len(seen) > 1:
+            return None  # both directions along one border: flipping whole regions cannot help
+        (differ,) = seen  # the same direction: exactly one of the two must be reversed
         neighbours.setdefault(r0, []).append((r1, differ))
         neighbours.setdefault(r1, []).append((r0, differ))
     size = np.bincount(region, minlength=n_regions)
@@ -521,8 +522,8 @@ def _flip_set(
                     return None
         ones = [r for r in component if flip[r]]
         zeros = [r for r in component if not flip[r]]
-        # Reverse the side with fewer triangles
-        chosen += ones if size[ones].sum() <= size[zeros].sum() else zeros
+        # Reverse the side with fewer regions (then fewer triangles)
+        chosen += min((ones, zeros), key=lambda side: (len(side), int(size[side].sum())))
     return sorted(chosen)
 
 
@@ -699,7 +700,7 @@ def describe_defects(
 
 def inverted_parts(vertices: np.ndarray, triangles: np.ndarray) -> list[np.ndarray]:
     """The separate closed parts of a watertight mesh whose orientation does not fit their
-    nesting, as arrays of triangle indices.
+    nesting, or that enclose no volume, as arrays of triangle indices.
 
     A part (triangles connected through edges) must enclose a positive volume, unless it
     is a cavity: a part lying inside another part, such as an obstacle surface inside a
@@ -730,8 +731,12 @@ def inverted_parts(vertices: np.ndarray, triangles: np.ndarray) -> list[np.ndarr
     a, b, c = (v[triangles[:, k]] for k in range(3))
     volume = np.bincount(label, weights=np.einsum("ij,ij->i", a, np.cross(b, c)) / 6,
                          minlength=n_parts)
+    extent = float(np.linalg.norm(v.max(axis=0) - v.min(axis=0)))
     wrong = []
     for part in range(n_parts):
+        if abs(volume[part]) <= 1e-12 * extent**3:
+            wrong.append(np.flatnonzero(label == part))  # encloses no volume (flat)
+            continue
         point = v[triangles[np.argmax(label == part), 0]]
         others = label != part
         pa, pb, pc = a[others] - point, b[others] - point, c[others] - point
@@ -1726,7 +1731,7 @@ def import_stl(
         )
         raise NotWatertightError(
             f"{len(wrong)} separate closed part(s) of the surface have their normals pointing "
-            f"inwards: {listed}. Reverse their regions with --flip, or fix the normals in the "
+            f"inwards (or enclose no volume): {listed}. Reverse their regions with --flip, or fix the normals in the "
             "tool that made them"
         )
 

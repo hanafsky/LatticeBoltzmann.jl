@@ -1,4 +1,4 @@
-# 気液二相流(TwoPhase)。探索と表は scripts/18_two_phase_flow.jl。
+# Two-phase flow (TwoPhase). Exploration and tables are in scripts/18_two_phase_flow.jl.
 
 using LatticeBoltzmann
 using LatticeBoltzmann: pressure_equilibrium, twophase_moments, twophase_collide, twophase_derivatives,
@@ -6,7 +6,7 @@ using LatticeBoltzmann: pressure_equilibrium, twophase_moments, twophase_collide
                         TwoPhaseBGK, TwoPhaseTRT, TwoPhaseRegularized, stress_projection, SVector
 using Test
 
-# 静止した円(球)の液滴。中心は領域の中央。
+# A circular (spherical) droplet at rest, with its center at the middle of the domain.
 function tp_droplet(lat, N, R; W = 4, T = Float64, kwargs...)
     D = spacedim(lat)
     x0 = ntuple(_ -> N / 2 + 0.5, D)
@@ -16,14 +16,15 @@ end
 
 tp_speed(tp) = (u = velocity(tp); sqrt.(dropdims(sum(abs2, u; dims = ndims(u)); dims = ndims(u))))
 
-# 鋭い界面の層状 Poiseuille 流れの解析解。壁は y = ±h、界面は y = 0、下が μ1、上が μ0。
+# Analytic solution of layered Poiseuille flow with a sharp interface. Walls at y = ±h, interface at y = 0,
+# μ1 below and μ0 above.
 function tp_layered_exact(y, h, G, μ1, μ0)
     μ = y < 0 ? μ1 : μ0
     return G * h^2 / (2μ) * (-(y / h)^2 - (y / h) * (μ0 - μ1) / (μ0 + μ1) + 2μ / (μ0 + μ1))
 end
 
-@testset "二相流" begin
-    @testset "平衡分布と衝突 $(nameof(typeof(lat))) $T" for lat in (D2Q9(), D3Q19(), D3Q27()),
+@testset "two-phase flow" begin
+    @testset "equilibrium and collision $(nameof(typeof(lat))) $T" for lat in (D2Q9(), D3Q19(), D3Q27()),
         T in (Float32, Float64)
 
         D, Q = spacedim(lat), nq(lat)
@@ -32,13 +33,13 @@ end
         u = SVector{D,T}(ntuple(d -> T(0.03) * d, D))
         geq = pressure_equilibrium(p, u, lat)
         @test geq isa NTuple{Q,T}
-        ## 0次のモーメントは p*、1次は u、2次は p* c_s² δ + u u
+        ## The zeroth moment is p*, the first is u, the second is p* c_s² δ + u u
         @test sum(geq) ≈ p
         @test sum(geq[q] * c[q] for q in 1:Q) ≈ u
         for a in 1:D, b in 1:D
             @test sum(geq[q] * c[q][a] * c[q][b] for q in 1:Q) ≈ (a == b) * p / 3 + u[a] * u[b] atol = 10 * eps(T)
         end
-        ## 静止・圧力ゼロで分布はゼロ
+        ## At rest with zero pressure the distributions are zero
         @test all(iszero, pressure_equilibrium(zero(T), zero(u), lat))
 
         ω = T(1.3)
@@ -46,11 +47,11 @@ end
         zeroΠ = ntuple(_ -> zero(SVector{D,T}), Val(D))
         ops = (TwoPhaseBGK(), TwoPhaseTRT{T}(T(3) / 16), TwoPhaseRegularized())
         for op in ops
-            ## 力が無ければ、平衡分布は衝突の不動点
+            ## Without forces, the equilibrium distribution is a fixed point of the collision
             out = twophase_collide(op, geq, p, u, ω, zero(acc), zeroΠ, lat)
             @test out isa NTuple{Q,T}
             @test all(isapprox.(out, geq; atol = 10 * eps(T)))
-            ## 衝突は p* を変えず、1次のモーメントを加速度の分だけ増やす(u = j + a/2)
+            ## Collision keeps p* and raises the first moment by the acceleration (u = j + a/2)
             gl = ntuple(q -> geq[q] + T(0.01) * w[q] * sin(T(q)), Val(Q))
             pl = sum(gl)
             j = sum(gl[q] * c[q] for q in 1:Q)
@@ -60,13 +61,14 @@ end
             out = twophase_collide(op, gl, pl, v, ω, acc, Π, lat)
             @test sum(out) ≈ pl atol = 20 * eps(T)
             @test all(isapprox.(sum(out[q] * c[q] for q in 1:Q), j + acc; atol = 20 * eps(T)))
-            ## 応力の非平衡部分は 1 - ω 倍になる
+            ## The non-equilibrium part of the stress is multiplied by 1 - ω
             Πo = [sum(out[q] * c[q][a] * c[q][b] for q in 1:Q) - (a == b) * pl / 3 - v[a] * v[b]
                   for a in 1:D, b in 1:D]
             @test all(isapprox.(Πo, [(1 - ω) * Π[a][b] for a in 1:D, b in 1:D]; atol = 50 * eps(T)))
         end
-        ## モーメントと衝突をつないだ経路(節点更新と同じ順)。密度勾配のある節点で、粘性の補正を含む
-        ## 加速度の分だけ1次のモーメントが増え、応力の非平衡部分(最終の速度で評価)が 1 - ω 倍になる
+        ## The path that chains moments and collision (same order as the node update). At a node with a density
+        ## gradient, the first moment rises by the acceleration including the viscous correction, and the
+        ## non-equilibrium part of the stress (evaluated with the final velocity) is multiplied by 1 - ω
         for op in ops, dg in (:log, :linear)
             prm = TwoPhase(D == 2 ? D2Q9() : D3Q19(), ntuple(_ -> 4, D); density = (100, 1),
                            viscosity = (0.02, 0.2), surface_tension = 0.01, width = 4, mobility = 0.02, T,
@@ -84,7 +86,8 @@ end
             @test all(isapprox.(v, j + a / 2; atol = 20 * eps(T)))
             S = [sum(gl[q] * c[q][a] * c[q][b] for q in 1:Q) - (a == b) * pl / 3 for a in 1:D, b in 1:D]
             @test all(isapprox.([Π[a][b] for a in 1:D, b in 1:D], S .- v * v'; atol = 20 * eps(T)))
-            ## 加速度: 表面張力 + 重力 + 圧力の補正 + 粘性の補正(補正を除いた速度 u0 で評価)
+            ## Acceleration: surface tension + gravity + pressure correction + viscous correction (evaluated
+            ## with the uncorrected velocity u0)
             a0 = (twophase_chemical_potential(prm, φ, Δφ) / ρ) * ∇φ + prm.gravity - (pl / 3) * Gp
             u0 = j + a0 / 2
             ## The default regularized relaxes the trace with ωb = 1, so the trace factor is 1 - 1/2
@@ -134,19 +137,19 @@ end
                 @test all(isapprox.(dΠ, [(a == b) * (ω - ωb) * tr for a in 1:D, b in 1:D]; atol = 50 * eps(T)))
             end
         end
-        ## Λ = (1/ω - 1/2)² の TRT は BGK と同じ
+        ## TRT with Λ = (1/ω - 1/2)² is the same as BGK
         gl = ntuple(q -> geq[q] + T(0.01) * w[q] * cos(T(q)), Val(Q))
         trt = TwoPhaseTRT{T}((1 / ω - T(1) / 2)^2)
         @test all(isapprox.(twophase_collide(trt, gl, p, u, ω, acc, zeroΠ, lat),
                             twophase_collide(TwoPhaseBGK(), gl, p, u, ω, acc, zeroΠ, lat); atol = 20 * eps(T)))
-        ## 非平衡部分が応力だけの分布では、regularized は BGK と同じ
+        ## For distributions whose non-equilibrium part is stress only, regularized is the same as BGK
         Π = ntuple(a -> SVector{D,T}(ntuple(b -> T(1e-3) * (a + b), Val(D))), Val(D))
         gl = ntuple(q -> geq[q] - w[q] * 3 * sum(c[q] .* acc) / 2 + stress_projection(Π, lat, q), Val(Q))
         @test all(isapprox.(twophase_collide(TwoPhaseRegularized(), gl, p, u, ω, acc, Π, lat),
                             twophase_collide(TwoPhaseBGK(), gl, p, u, ω, acc, Π, lat); atol = 20 * eps(T)))
     end
 
-    @testset "差分 $(nameof(typeof(st))) $T" for st in (D2Q9(), D3Q19(), D3Q27()), T in (Float32, Float64)
+    @testset "differences $(nameof(typeof(st))) $T" for st in (D2Q9(), D3Q19(), D3Q27()), T in (Float32, Float64)
         D = spacedim(st)
         dims = ntuple(_ -> 6, D)
         flags = zeros(UInt8, dims)
@@ -158,40 +161,43 @@ end
         prm, prmlin = make(:log), make(:linear)
         @test all(iszero, twophase_derivatives(T[T(0.3) + T(0.02) * J[1] for J in CartesianIndices(dims)], flags, st,
                                                I, Val(true), make(:log; pc = :invariant))[4])
-        ## 1次式: 勾配は厳密、∇² はゼロ
+        ## Linear function: the gradient is exact and ∇² is zero
         a = ntuple(d -> T(0.02) * d, D)
         linear = T[T(0.3) + sum(a .* (Tuple(J) .- 3)) for J in CartesianIndices(dims)]
         ∇φ, Δφ, ∇lnρ, Gp = twophase_derivatives(linear, flags, st, I, Val(true), prm)
         @test ∇φ isa SVector{D,T} && Δφ isa T && ∇lnρ isa SVector{D,T} && Gp isa SVector{D,T}
         @test all(isapprox.(∇φ, a; rtol = 50 * eps(T)))
         @test abs(Δφ) < 50 * eps(T)
-        ## PhaseField の勾配と同じ値
+        ## Same value as the PhaseField gradient
         @test all(isapprox.(∇φ, LatticeBoltzmann.phase_gradient(linear, flags, st, I); rtol = 50 * eps(T)))
-        ## 固体節点の無い領域用の形は同じ値を返す
+        ## The form for domains without solid nodes returns the same value
         @test all(isapprox.(twophase_derivatives(linear, flags, st, I, Val(false), prm)[1], ∇φ; rtol = 50 * eps(T)))
-        ## 2次式 |x|²: ∇² = 2D
+        ## Quadratic |x|²: ∇² = 2D
         quad = T[sum(abs2, Tuple(J) .- 3) for J in CartesianIndices(dims)]
         @test twophase_derivatives(quad, flags, st, I, Val(true), prm)[2] ≈ 2D
-        ## ∇ln ρ: 2通りの求め方は、ゆるやかな変化では近い
+        ## ∇ln ρ: the two ways of computing it are close for a slow variation
         ρ = twophase_density(prm, linear[I])
         lin = twophase_derivatives(linear, flags, st, I, Val(true), prmlin)[3]
         @test all(isapprox.(lin, ((prm.ρ1 - prm.ρ0) / ρ) .* a; rtol = 200 * eps(T)))
         @test all(isapprox.(∇lnρ, lin; rtol = 0.1))
-        ## 圧力の補正用は、求め方の指定によらず密度の差分を密度で割る形
+        ## The pressure-correction gradient is always the density difference divided by the density,
+        ## whatever density_gradient is set to
         @test Gp == twophase_derivatives(linear, flags, st, I, Val(true), prmlin)[4] == lin
-        ## はみ出した φ(密度は切り詰める)では、密度の勾配はゼロ。∇φ はゼロではない
+        ## For an overshooting φ (the density is clamped), the density gradient is zero. ∇φ is not zero
         over = linear .+ T(2)
         ∇o, _, Go, Gpo = twophase_derivatives(over, flags, st, I, Val(true), prm)
         @test all(isapprox.(∇o, a; rtol = 200 * eps(T)))
         @test all(iszero, Go) && all(iszero, Gpo)
-        ## 密度が指数関数 ρ = ρ₀ e^(k x₁) なら、ln ρ の差分は厳密(級数の誤差の範囲)
+        ## If the density is exponential, ρ = ρ₀ e^(k x₁), the difference of ln ρ is exact (up to the series
+        ## truncation error)
         k = T(0.8)
         expo = T[(exp(k * (J[1] - 3)) * 5 - 1) / 49 for J in CartesianIndices(dims)]
         e1 = twophase_derivatives(expo, flags, st, I, Val(true), prm)[3]
         @test e1[1] ≈ k rtol = 1e-3
         @test all(x -> abs(x) < 50 * eps(T), e1[2:end])
         @test twophase_derivatives(expo, flags, st, I, Val(true), prmlin)[3][1] ≈ sinh(k) rtol = 1e-4
-        ## 壁: +x 側が固体なら、x 方向の勾配は片側の差の半分で、固体節点の値は読まない
+        ## Wall: if +x is solid, the x gradient is half the one-sided difference, and the value in the solid
+        ## node is not read
         flags[4, ntuple(_ -> :, D - 1)...] .= 0x01
         g1 = twophase_derivatives(linear, flags, st, I, Val(true), prm)
         @test g1[1][1] ≈ a[1] / 2
@@ -200,18 +206,18 @@ end
         @test twophase_derivatives(garbage, flags, st, I, Val(true), prm) == g1
     end
 
-    @testset "密度・粘性・化学ポテンシャル" begin
+    @testset "density, viscosity and chemical potential" begin
         @test log_ratio(4.0, 1.0) ≈ log(4.0) rtol = 1e-3
         @test log_ratio(1.0, 7.0) ≈ -log(7.0) rtol = 5e-3
         @test log_ratio(1.01f0, 1.0f0) ≈ log(1.01f0)
         @test log_ratio(2.0, 2.0) == 0
-        ## 比が大きいと過小になる(級数を z¹¹ で打ち切っている)
+        ## Too small at large ratios (the series is truncated at z¹¹)
         @test 0.7 * log(100.0) < log_ratio(100.0, 1.0) < 0.8 * log(100.0)
         for T in (Float32, Float64), ip in (:harmonic, :dynamic, :kinematic, :kinematic_harmonic)
             prm = TwoPhase(D2Q9(), (4, 4); density = (800, 2), viscosity = (0.01, 0.15), surface_tension = 0.02,
                            width = 5, mobility = 0.02, T, interpolation = ip).parameters
             @test isbits(prm)
-            ## 両端で各相の値。はみ出した φ は切り詰める
+            ## Each phase's value at the two ends. An overshooting φ is clamped
             @test twophase_density(prm, T(1)) ≈ 800
             @test twophase_density(prm, T(0)) ≈ 2
             @test twophase_density(prm, T(-0.01)) ≈ 2
@@ -220,23 +226,24 @@ end
             @test twophase_relaxation(prm, T(1), T(800)) ≈ 1 / (3 * 0.01 + 0.5)
             @test twophase_relaxation(prm, T(0), T(2)) ≈ 1 / (3 * 0.15 + 0.5)
             @test twophase_relaxation(prm, T(-0.5), T(2)) ≈ 1 / (3 * 0.15 + 0.5)
-            ## 界面の中の動粘性係数
+            ## Kinematic viscosity inside the interface
             ν = (1 / twophase_relaxation(prm, T(0.5), T(401)) - 0.5) / 3
             expected = ip === :kinematic ? 0.08 : ip === :kinematic_harmonic ? 1 / (0.5 / 0.01 + 0.5 / 0.15) :
                        ip === :dynamic ? (8 + 0.3) / 2 / 401 : 1 / ((1 / 8 + 1 / 0.3) / 2 * 401)
             @test ν ≈ expected rtol = 1e-5
-            ## 化学ポテンシャル: 4β φ(φ-1)(φ-1/2) - κ ∇²φ、β = 12σ/W、κ = 3σW/2。両相と界面の中央でゼロ
+            ## Chemical potential: 4β φ(φ-1)(φ-1/2) - κ ∇²φ, β = 12σ/W, κ = 3σW/2. Zero in both phases and at
+            ## the middle of the interface
             @test twophase_chemical_potential(prm, T(0.3), T(0.01)) ≈
                   4 * (12 * 0.02 / 5) * 0.3 * (0.3 - 1) * (0.3 - 0.5) - 1.5 * 0.02 * 5 * 0.01
             @test all(φ -> twophase_chemical_potential(prm, T(φ), T(0)) == 0, (0, 0.5, 1))
         end
-        ## 平らな tanh 形の界面で積分 ∫ κ (dφ/dx)² dx が σ になる(係数の確認)
+        ## For a flat tanh interface the integral ∫ κ (dφ/dx)² dx equals σ (checks the coefficients)
         W, σ = 6.0, 0.01
         @test sum(1.5σ * W * ((interface_profile(x + 1e-4, W) - interface_profile(x - 1e-4, W)) / 2e-4)^2 * 0.01
                   for x in -40:0.01:40) ≈ σ rtol = 1e-6
     end
 
-    @testset "構築と引数の検査" begin
+    @testset "construction and argument checks" begin
         kw = (; density = (10, 1), viscosity = (0.1, 0.1), surface_tension = 1e-3, width = 4, mobility = 0.02)
         tp = TwoPhase(D2Q9(), (8, 6); kw..., solid = (i, j) -> j == 1)
         @test size(tp) == (8, 6)
@@ -255,7 +262,7 @@ end
         step!(tp, 0)
         @test tp.nsteps == 3
         @test_throws ArgumentError step!(tp, -1)
-        ## 対応していない組み合わせ
+        ## Unsupported combinations
         @test_throws ArgumentError TwoPhase(D2Q9(), (8, 6); kw..., streaming = EsotericPull())
         @test_throws ArgumentError TwoPhase(D2Q9(), (8, 6); kw..., velocity_bc = (i, j) -> nothing)
         @test_throws ArgumentError TwoPhase(D2Q9(), (8, 6); kw..., density_bc = (i, j) -> nothing)
@@ -295,8 +302,9 @@ end
         for pc in (:invariant, :sender, :transport, :force, :force_reciprocal)
             @test TwoPhase(D2Q9(), (8, 6); kw..., pressure_coupling = pc) isa TwoPhase
         end
-        ## 緩和率は界面の中でも (0, 2) に入ること。`:harmonic` は界面の中で動粘性係数が両相より小さくなり、
-        ## 単精度では緩和率が 2 に丸まる組がある
+        ## The relaxation rate must lie in (0, 2) inside the interface too. With `:harmonic` the kinematic
+        ## viscosity inside the interface is smaller than in either phase, and for some combinations the
+        ## relaxation rate rounds to 2 in single precision
         thin = (; kw..., density = (1000, 1), viscosity = (1e-7, 1e-7))
         @test_throws ArgumentError TwoPhase(D2Q9(), (8, 6); thin..., interpolation = :harmonic)
         @test TwoPhase(D2Q9(), (8, 6); thin..., interpolation = :dynamic) isa TwoPhase
@@ -306,8 +314,9 @@ end
         @test_throws ArgumentError TwoPhase(D2Q9(), (8, 6); kw..., phase_lattice = D3Q19())
     end
 
-    @testset "一様な相: 自由落下と単相の Poiseuille 流れ $col" for col in (:bgk, :trt, :regularized)
-        ## 周期領域の一様な流体は、重力で u = g t、体積力で u = F t / ρ になる(厳密)
+    @testset "uniform phase: free fall, single-phase Poiseuille flow $col" for col in (:bgk, :trt, :regularized)
+        ## A uniform fluid on a periodic domain gets u = g t from gravity and u = F t / ρ from a body force
+        ## (exact)
         g, F = (1e-5, -2e-5), (3e-5, 0)
         for φ in (0, 1)
             tp = TwoPhase(D2Q9(), (6, 5); density = (4, 2), viscosity = (0.1, 0.05), surface_tension = 1e-3,
@@ -322,7 +331,8 @@ end
             @test maximum(abs, pressure(tp)) < 1e-14
             @test all(isapprox.(density(tp), ρ; rtol = 1e-13))
         end
-        ## 壁のある流路。一様な相なら単相の Poiseuille 流れ(壁は節点の中間。TRT の Λ = 3/16 で厳密)
+        ## Walled channel. A uniform phase gives single-phase Poiseuille flow (the wall is halfway between
+        ## nodes; exact for TRT with Λ = 3/16)
         n, ν, G, ρ = 18, 0.1, 1e-6, 3.0
         tp = TwoPhase(D2Q9(), (4, n); density = (ρ, 1), viscosity = (ν, 0.3), surface_tension = 1e-3, width = 4,
                       mobility = 0.02, T = Float64, phase = 1, force = (G, 0), collision = col,
@@ -336,7 +346,7 @@ end
         @test all(iszero, pressure(tp)[:, [1, n]])
     end
 
-    @testset "静止した液滴: Laplace 則 密度比 $(ρ[1])" for ρ in ((1, 1), (10, 1), (1000, 1))
+    @testset "droplet at rest: Laplace law, density ratio $(ρ[1])" for ρ in ((1, 1), (10, 1), (1000, 1))
         N, R = 64, 16
         tp = tp_droplet(D2Q9(), N, R; density = ρ, viscosity = (0.1, 0.1))
         φ0 = scalar(tp)
@@ -346,17 +356,17 @@ end
         ## Pressure jump σ/R; with W = 4 it is 1.5-9% smaller because of the difference error
         Δp = p[N÷2, N÷2] - p[1, 1]
         @test -0.12 < Δp / (1e-3 / R) - 1 < -0.01
-        ## 圧力は各相の中で一様
+        ## The pressure is uniform inside each phase
         @test maximum(p[φ .> 0.999]) - minimum(p[φ .> 0.999]) < 0.02 * Δp
         @test maximum(p[φ .< 0.001]) - minimum(p[φ .< 0.001]) < 0.02 * Δp
-        ## spurious current は小さく、形と質量は変わらない
+        ## The spurious current is small, and shape and mass do not change
         @test maximum(u) < 1e-5
         @test maximum(abs, φ .- φ0) < 1e-2
         @test abs(sum(φ) / sum(φ0) - 1) < 1e-12
         @test abs(sum(density(tp)) / sum(ρ[2] .+ (ρ[1] - ρ[2]) .* φ0) - 1) < 1e-6
     end
 
-    @testset "静止した液滴: 表面張力に比例、半径に反比例" begin
+    @testset "droplet at rest: proportional to surface tension, inversely proportional to radius" begin
         Δp(R, σ) = begin
             tp = TwoPhase(D2Q9(), (64, 64); density = (10, 1), viscosity = (0.1, 0.1), surface_tension = σ,
                           width = 4, mobility = 0.02, T = Float64,
@@ -368,24 +378,24 @@ end
         a, b, c = Δp(16, 1e-3), Δp(16, 4e-3), Δp(10, 1e-3)
         @test b / a ≈ 4 rtol = 0.02
         @test c / a ≈ 1.6 rtol = 0.05
-        ## 表面張力がゼロなら圧力差も流れも無い
+        ## With zero surface tension there is neither a pressure difference nor a flow
         @test abs(Δp(16, 0)) < 1e-12
     end
 
-    @testset "3次元の静止した液滴 $(nameof(typeof(lat)))" for lat in (D3Q19(), D3Q27())
+    @testset "3D droplet at rest $(nameof(typeof(lat)))" for lat in (D3Q19(), D3Q27())
         N, R = 32, 9
         tp = tp_droplet(lat, N, R; density = (100, 1), viscosity = (0.1, 0.1), T = Float32)
         φ0 = scalar(tp)
         step!(tp, 1500)
         p, u = pressure(tp), tp_speed(tp)
         @test all(isfinite, u)
-        ## 球では 2σ/R
+        ## For a sphere it is 2σ/R
         @test (p[N÷2, N÷2, N÷2] - p[1, 1, 1]) / (2 * 1e-3 / R) ≈ 1 atol = 0.15
         @test maximum(u) < 2e-5
         @test abs(sum(Float64, scalar(tp)) / sum(Float64, φ0) - 1) < 1e-5
     end
 
-    @testset "層状の二相 Poiseuille 流れ" begin
+    @testset "layered two-phase Poiseuille flow" begin
         H = 32
         n, h = H + 2, H / 2
         y(j) = j - 1.5 - h
@@ -398,20 +408,23 @@ end
             step!(tp, 30000)
             u = velocity(tp)[1, 2:n-1, 1]
             exact = [tp_layered_exact(y(j), h, G, μ1, μ0) for j in 2:n-1]
-            ## 流れは x 方向だけ(界面を横切る速度は、界面での流速 1e-3 の 1e-4 以下)
+            ## The flow is along x only (the velocity across the interface is at most 1e-4 of the interface
+            ## velocity 1e-3)
             @test maximum(abs, velocity(tp)[:, :, 2]) < 1e-7
             sqrt(sum(abs2, u .- exact) / sum(abs2, exact))
         end
-        ## 粘性の逆数を補間する形は、粘性比・密度比が大きくても鋭い界面の解に近い
+        ## Interpolating the inverse viscosity stays close to the sharp-interface solution even at large
+        ## viscosity and density ratios
         @test run((1, 1), (0.1, 0.01), :harmonic) < 0.06
         @test run((100, 1), (0.1, 0.1), :harmonic) < 0.1
         @test run((1000, 1), (0.1, 0.1), :harmonic) < 0.1
-        ## 既定の補間(粘性係数を線形)は、界面の幅のぶん粘性の大きい層が厚くなる
+        ## The default interpolation (linear in dynamic viscosity) thickens the more viscous layer by the
+        ## interface width
         @test 0.05 < run((1, 1), (0.1, 0.01), :dynamic) < 0.2
         @test run((1, 1), (0.1, 0.05), :dynamic) < 0.03
     end
 
-    @testset "液滴の対角方向の並進 密度比 $(ρ[1])" for ρ in ((1, 1), (1000, 1))
+    @testset "diagonal translation of a droplet, density ratio $(ρ[1])" for ρ in ((1, 1), (1000, 1))
         N, R, U, W = 48, 12, 0.05, 4
         tp = TwoPhase(D2Q9(), (N, N); density = ρ, viscosity = (0.1, 0.1), surface_tension = 1e-3, width = W,
                       mobility = 0.02, T = Float64, velocity = (U, U),
@@ -420,15 +433,15 @@ end
         step!(tp, round(Int, N / U))
         φ, u = scalar(tp), velocity(tp)
         @test all(isfinite, u)
-        ## 一様な速度のまま1周して元の位置に戻る
+        ## Keeps a uniform velocity and returns to its starting position after one pass
         @test maximum(abs, u .- U) / U < 5e-3
         @test sqrt(sum(abs2, φ .- φ0) / sum(abs2, φ0)) < 0.03
         @test abs(sum(φ) / sum(φ0) - 1) < 1e-12
         @test -1e-3 < minimum(φ) && maximum(φ) < 1 + 1e-3
     end
 
-    @testset "静水圧の釣り合いと浮力" begin
-        ## 重い流体が下の成層。静水圧から始めれば静止したまま
+    @testset "hydrostatic balance and buoyancy" begin
+        ## Stratified with the heavy fluid below. Starting from the hydrostatic pressure, it stays at rest
         n, g, W = 34, 1e-5, 4
         ρ(j) = 1 + 9 * interface_profile(17.5 - j, W)
         hydro = zeros(n)
@@ -443,9 +456,10 @@ end
         step!(tp, 2000)
         @test maximum(tp_speed(tp)) < 1e-6
         p = pressure(tp)
-        ## 底と上端の圧力差は、流体の重さ(壁は節点の中間)
+        ## The pressure difference between bottom and top is the weight of the fluid (walls halfway between
+        ## nodes)
         @test p[1, 2] - p[1, n-1] ≈ g * (sum(ρ, 2:n-1) - (ρ(2) + ρ(n - 1)) / 2) rtol = 1e-2
-        ## 軽い滴は浮き、重い滴は沈む
+        ## A light droplet rises and a heavy one sinks
         rise(ρdrop) = begin
             tp = TwoPhase(D2Q9(), (32, 50); density = (ρdrop, 2), viscosity = (0.1, 0.1), surface_tension = 1e-3,
                           width = W, mobility = 0.02, T = Float64, gravity = (0, -g),
@@ -562,8 +576,8 @@ end
         @test maximum(abs, velocity(g32) .- velocity(h32)) < 1e-6
     end
 
-    @testset "壁に乗った滴(接触角 90°)" begin
-        ## 半円の滴が壁に乗った状態は釣り合い。動かない
+    @testset "droplet on a wall (90° contact angle)" begin
+        ## A half-circle droplet sitting on the wall is in equilibrium. It does not move
         N, R, W = 48, 14, 4
         tp = TwoPhase(D2Q9(), (N, 26); density = (100, 1), viscosity = (0.1, 0.1), surface_tension = 1e-3,
                       width = W, mobility = 0.02, T = Float64, solid = (i, j) -> j == 1 || j == 26,
@@ -577,7 +591,7 @@ end
         @test abs(sum(scalar(tp)) / sum(φ0) - 1) < 1e-12
     end
 
-    @testset "精度: Float32 と Float64" begin
+    @testset "precision: Float32 and Float64" begin
         make(T) = TwoPhase(D2Q9(), (40, 40); density = (1000, 1), viscosity = (0.05, 0.1), surface_tension = 2e-3,
                            width = 4, mobility = 0.02, T, velocity = (0.02, -0.01), gravity = (0, -1e-6),
                            force = (0, 1e-3),

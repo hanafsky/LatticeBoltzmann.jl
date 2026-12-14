@@ -1,15 +1,16 @@
-# 少数パラメータの形状最適化(issue #51): 面積を保つ星形、SDF から多孔度への写像(経路A)、
-# 補間bounce-backの随伴と壁までの距離についての感度(経路B)。
+# Shape optimization with a few parameters (issue #51): area-preserving star shapes, the map from SDF to
+# porosity (path A), and the adjoint of interpolated bounce-back with sensitivities to wall distances (path B).
 using LatticeBoltzmann, Test
 using LatticeBoltzmann: SVector, pull_interpolated, adjoint_stream!, adjoint_stream_interpolated!,
                         interpolation_derivative, node_value, node_gradient, BrinkmanNode, SOLID, FLUID,
                         with_precision
 
-# 再現できる擬似乱数([-1, 1] の一様)。
+# Reproducible pseudo-random numbers (uniform on [-1, 1]).
 srand(seed, dims...) =
     reshape([2 * mod(sin(seed + 12.9898 * k) * 43758.5453, 1) - 1 for k in 1:prod(dims)], dims)
 
-# 上下が壁の小さな流路。左から放物型の速度で流入し、右で密度 1 を与えて流出する。物体は中心線上。
+# A small channel with walls at top and bottom. Parabolic velocity inlet on the left, density 1 outlet on the
+# right. The body is on the center line.
 function small_channel(; R = 2.5, nx = 41, ny = 18, xc = 14.0, umax = 0.05, ν = 0.05, αmax = 1.5, width = 1.0)
     H = ny - 2
     grid = Grid((nx, ny); origin = (-0.5, -1.0))
@@ -26,28 +27,28 @@ function small_channel(; R = 2.5, nx = 41, ny = 18, xc = 14.0, umax = 0.05, ν =
     return (; porous, design, family, grid, sharp, near, common, nx, ny)
 end
 
-@testset "形状最適化" begin
-    @testset "面積を保つ星形" begin
+@testset "shape optimization" begin
+    @testset "area-preserving star shape" begin
         for a in ([0.0, 0.0], [0.3, -0.1, 0.05], [-0.2, 0.15, 0.1, -0.05])
             s = FourierShape((1.0, -2.0), 3.0, a)
-            ## 面積 = (1/2)∮ r² dφ(台形則は周期関数で指数的に収束する)
+            ## Area = (1/2)∮ r² dφ (the trapezoidal rule converges exponentially for periodic functions)
             φs = range(0, 2π; length = 2001)[1:end-1]
             @test sum(φ -> surface_radius(s, φ)^2, φs) / 2 * (2π / length(φs)) ≈ 9π rtol = 1e-12
-            ## 表面の上で 0、内側で負、外側で正
+            ## Zero on the surface, negative inside, positive outside
             for φ in (0.3, 1.7, 4.0)
                 e = SVector(cos(φ), sin(φ))
                 r = surface_radius(s, φ)
                 @test abs(sdf(s, s.center + r * e)) < 1e-12
                 @test sdf(s, s.center + 0.9r * e) < 0 < sdf(s, s.center + 1.1r * e)
             end
-            ## 表面の近くでは距離に1次で一致する(法線方向に少しずらす)
+            ## Near the surface it agrees with the distance to first order (shift slightly along the normal)
             @test sdf(s, s.center + (surface_radius(s, 0.0) + 1e-3) * SVector(1.0, 0.0)) ≈ 1e-3 rtol = 1e-3
-            ## x 軸について対称
+            ## Symmetric about the x axis
             @test sdf(s, SVector(2.1, -2.0 + 1.3)) ≈ sdf(s, SVector(2.1, -2.0 - 1.3))
         end
         @test_throws ArgumentError FourierShape((0.0, 0.0), 1.0, [0.6, -0.5])
         @test_throws ArgumentError FourierShape((0.0, 0.0), -1.0, [0.1])
-        ## 手書きのパラメータ微分と中心差分
+        ## Hand-written parameter derivative vs central differences
         body = FourierBody((0.5, 0.2), 2.0)
         p = [0.25, -0.1, 0.07]
         xs = [SVector(0.5 + 2.3 * cos(t), 0.2 + 1.6 * sin(t)) for t in 0.1:0.37:6.2]
@@ -57,13 +58,13 @@ end
         @test maximum(abs, G1 .- G2) < 1e-8 * maximum(abs, G1)
     end
 
-    @testset "補間bounce-backの転置" begin
+    @testset "transpose of interpolated bounce-back" begin
         lat = D2Q9()
         dims = (14, 11)
         flags = fill(FLUID, dims)
         for I in CartesianIndices(dims)
             i, j = Tuple(I)
-            ## 壁、円、1節点の厚さの板(遠い側の隣が固体になるリンク)
+            ## Wall, circle, a plate one node thick (links whose far-side neighbour is solid)
             (j == 1 || (i - 7)^2 + (j - 6)^2 <= 5 || (i == 3 && 3 <= j <= 8)) && (flags[I] = SOLID)
         end
         for seed in 1:3
@@ -76,7 +77,7 @@ end
                 adjoint_stream_interpolated!(λ, μ, flags, qw, lat, I)
             end
             @test sum(Pf .* μ) ≈ sum(f .* λ) rtol = 1e-13
-            ## 壁までの距離についての導関数と中心差分
+            ## Derivative with respect to the wall distance vs central differences
             for I in (CartesianIndex(7, 3), CartesianIndex(4, 5), CartesianIndex(2, 6), CartesianIndex(9, 6)), q in 2:9
                 h = 1e-6
                 qp, qm = copy(qw), copy(qw)
@@ -86,7 +87,7 @@ end
                 @test interpolation_derivative(f, flags, qw, lat, I, q) ≈ fd atol = 1e-8
             end
         end
-        ## 距離がすべて 1/2 なら halfway bounce-back の転置と同じ
+        ## With all distances 1/2 it equals the transpose of halfway bounce-back
         μ = srand(7, dims..., 9)
         μ[flags .== SOLID, :] .= 0
         a, b = zeros(dims..., 9), zeros(dims..., 9)
@@ -97,7 +98,7 @@ end
         @test a ≈ b rtol = 1e-14
     end
 
-    @testset "多孔質の物体の力 BrinkmanForce" begin
+    @testset "force on a porous body BrinkmanForce" begin
         lat = D2Q9()
         fl = (0.01, 0.02, -0.01, 0.005, 0.0, 0.003, -0.002, 0.001, 0.004)
         G = SVector(1e-3, -2e-3)
@@ -120,8 +121,9 @@ end
             α > 0 && @test (node_value(obj, fl, lat, G, np) - node_value(obj, fl, lat, G, nm)) / 2h ≈ dα atol = 1e-7
             α == 0 && @test v == 0
         end
-        ## 周期の流路(上下は壁)に外力を掛け、中に多孔質の塊(上下対称)を置く。定常では、外力の合計が
-        ## 壁の摩擦と多孔質の抵抗の和とつり合い、横向きの力は消える
+        ## Drive a periodic channel (walls at top and bottom) by a body force, with a porous block (symmetric
+        ## top to bottom) inside. At steady state the total body force balances wall friction plus porous drag,
+        ## and the lateral force vanishes
         g = 2e-6
         sim = Simulation(D2Q9(), (20, 14); collision = TRT(ν = 0.1), T = Float64, force = (g, 0.0),
                          solid = (i, j) -> j == 1 || j == 14,
@@ -135,25 +137,26 @@ end
         @test_throws ArgumentError objective_value(sim, BrinkmanForce(3))
     end
 
-    @testset "経路A: SDF から多孔度へ" begin
+    @testset "path A: SDF to porosity" begin
         c = small_channel()
         p = [0.2, 0.05]
         α = inverse_permeability(c.design, p)
         @test all(0 .<= α .< 1.5)
         @test all(iszero, α[.!c.design.active])
         @test maximum(α) > 1.4
-        ## 滑らかにした物体の面積は π (R² + π² ε²/12)(円の場合)。パラメータによらずほぼ一定
+        ## The area of the smoothed body is π (R² + π² ε²/12) (for a circle). Nearly constant whatever the
+        ## parameters
         @test body_area(c.design, [0.0, 0.0]) ≈ π * (2.5^2 + π^2 / 12) rtol = 0.02
         @test body_area(c.design, p) ≈ body_area(c.design, [0.0, 0.0]) rtol = 0.02
-        ## α の1次式の勾配と中心差分
+        ## Gradient of a linear function of α vs central differences
         w = srand(3, size(α)...)
         check = gradient_check(x -> sum(w .* inverse_permeability(c.design, x)), p, design_gradient(c.design, p, w);
                                steps = [1e-4, 1e-5, 1e-6])
         @test minimum(check.relative_error) < 1e-8
-        ## 中心差分で求める族でも同じ勾配
+        ## A family differentiated by central differences gives the same gradient
         generic = ShapeDesign(a -> FourierShape((14.0, 8.0), 2.5, a), c.porous; grid = c.grid, αmax = 1.5)
         @test design_gradient(generic, p, w) ≈ design_gradient(c.design, p, w) rtol = 1e-7
-        ## 流れを通した勾配(非定常、120 ステップ後の物体の力)
+        ## Gradient through the flow (unsteady, force on the body after 120 steps)
         sim = c.porous
         set_inverse_permeability!(sim, α)
         step!(sim, 150)
@@ -168,21 +171,21 @@ end
         @test_throws ArgumentError ShapeDesign(c.family, sim; αmax = 2.0)
     end
 
-    @testset "経路B: 補間bounce-backの随伴" begin
+    @testset "path B: adjoint of interpolated bounce-back" begin
         c = small_channel()
         p = [0.15, -0.05]
         sim = c.sharp(p)
         step!(sim, 150)
         body = issolid(sim) .& c.design.active
         @test body == body_mask(c.design, p)
-        ## 物体の力の目的関数は、wall_force と同じ値
+        ## The body-force objective has the same value as wall_force
         obj = wall_force_objective(sim, body, 1)
         @test obj isa InterpolatedWallForce
         @test objective_value(sim, obj) ≈ wall_force(sim, body)[1] rtol = 1e-14
         r = adjoint_gradient(sim, obj, 100)
         @test r.value ≈ forward_objective(sim, obj, 100)
         @test size(r.wall_distance_field) == size(sim.qw)
-        ## 壁までの距離についての勾配(物体へ向かうリンクだけを動かす。d = 1/2 の近くは避ける)
+        ## Gradient with respect to wall distances (perturb only links pointing into the body; avoid d near 1/2)
         qw = Array(sim.qw)
         dir = zeros(size(qw))
         links = LatticeBoltzmann._body_links(c.design, Array(sim.flags), sim.lattice)
@@ -194,7 +197,7 @@ end
         Jq(x) = forward_objective(sim, wall_force_objective(sim, body, 1; wall_distance = x), 100; wall_distance = x)
         check = gradient_check(Jq, qw, r.wall_distance_field; direction = dir, steps = [1e-3, 1e-4, 1e-5])
         @test minimum(check.relative_error) < 1e-6
-        ## 形状のパラメータについての勾配(固体節点の配置は変わらない範囲)
+        ## Gradient with respect to the shape parameters (within the range where the solid nodes do not change)
         @test wall_distances(c.design, p, sim) ≈ qw rtol = 1e-12
         g = wall_distance_gradient(c.design, p, sim, r.wall_distance_field)
         d = [0.8, 0.6]
@@ -206,28 +209,28 @@ end
         end
         check = gradient_check(Jp, p, g; direction = d, steps = [1e-4, 1e-5, 1e-6])
         @test minimum(check.relative_error) < 1e-6
-        ## 流量のように壁までの距離に陽に依存しない目的関数でも動く
+        ## Also works for an objective with no explicit dependence on wall distances, such as the flow rate
         rf = adjoint_gradient(sim, FlowRate(1), 30)
         Jf(x) = forward_objective(sim, FlowRate(1), 30; wall_distance = x)
         check = gradient_check(Jf, qw, rf.wall_distance_field; direction = dir, steps = [1e-3, 1e-4, 1e-5])
         @test minimum(check.relative_error) < 1e-6
-        ## 定常随伴(順方向を定常まで進めてから)
+        ## Steady adjoint (after running the forward problem to steady state)
         steady_state!(sim; tol = 1e-12, maxsteps = 200_000)
         rs = steady_adjoint(sim, obj; tol = 1e-12)
         @test rs.converged && rs.value ≈ wall_force(sim, body)[1]
         @test size(rs.wall_distance_field) == size(sim.qw)
 
-        ## 誤り
+        ## Errors
         halfway = Simulation(D2Q9(), (8, 8); collision = TRT(ν = 0.1), T = Float64, solid = (i, j) -> j == 1 || j == 8)
         @test_throws ArgumentError wall_force_objective(halfway, (i, j) -> j == 1, 1; wall_distance = zeros(8, 8, 9))
         @test_throws ArgumentError forward_objective(halfway, FlowRate(1), 2; wall_distance = zeros(8, 8, 9))
         @test_throws ArgumentError adjoint_gradient(sim, obj, 2; wall_distance = qw[:, :, 1:5])
         @test_throws ArgumentError adjoint_gradient(sim, obj, 2; wall_distance = zeros(size(qw)))
-        ## 目的関数の距離と流れの距離が違う
+        ## The objective's wall distances differ from the flow's
         @test_throws ArgumentError adjoint_gradient(sim, obj, 2; wall_distance = clamp.(qw .+ 0.01, 0.01, 1.0))
-        ## 配置が変わる形状
+        ## A shape that changes which nodes are solid
         @test_throws ArgumentError wall_distances(c.design, [0.4, 0.2], sim)
-        ## 密度を与える境界につながらない流体(周期の流路)の定常随伴
+        ## Steady adjoint of a fluid not connected to a density boundary (periodic channel)
         closed = Simulation(D2Q9(), (20, 12); collision = TRT(ν = 0.1), T = Float64, force = (1e-6, 0.0),
                             solid = (i, j) -> j == 1 || j == 12, shape = Sphere((10.0, 6.0), 2.5))
         @test_throws ArgumentError steady_adjoint(closed, FlowRate(1))

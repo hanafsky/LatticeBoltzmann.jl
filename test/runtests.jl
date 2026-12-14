@@ -3,7 +3,7 @@ using LatticeBoltzmann: equilibrium, moments, collide, with_precision
 using LatticeBoltzmann: esoteric_step!, StaticWalls, MovingWalls, OpenBoundaries, open_flag, SVector
 using Test
 
-# 旧実装のテストはタグ v0.1.0 にある。
+# The tests of the old implementation are at the tag v0.1.0.
 
 const LATTICES = (D2Q9(), D3Q19(), D3Q27())
 
@@ -16,8 +16,8 @@ TEST_GROUP in ("all", "core", "physics", "adjoint_mpi") ||
     error("unknown LBM_TEST_GROUP = $(repr(TEST_GROUP)); use core, physics, adjoint_mpi or all")
 ingroup(g) = TEST_GROUP == "all" || TEST_GROUP == g
 
-# 平行平板間の流れ。最後の軸の両端を固体にし、壁は固体節点と流体節点の中間にある。
-# 流路幅は H = n - 2、壁からの距離は y = j - 3/2。
+# Flow between parallel plates. Both ends of the last axis are solid, and the walls lie halfway between the
+# solid and fluid nodes. The channel width is H = n - 2 and the distance from the wall is y = j - 3/2.
 function channel(lattice, n; kwargs...)
     D = spacedim(lattice)
     dims = (ntuple(_ -> 4, D - 1)..., n)
@@ -25,8 +25,8 @@ function channel(lattice, n; kwargs...)
     return Simulation(lattice, dims; solid = wall, kwargs...)
 end
 
-# 読み書きした添字を記録する配列。その場で書き換えるstreamingで、節点どうしの読み書きが
-# 重ならないことを確かめるのに使う。
+# An array that records the indices read and written. Used to check that, with in-place streaming,
+# the reads and writes of different nodes do not overlap.
 struct Recording{T,N} <: AbstractArray{T,N}
     data::Array{T,N}
     reads::Vector{NTuple{N,Int}}
@@ -37,7 +37,7 @@ Base.size(A::Recording) = size(A.data)
 Base.getindex(A::Recording{T,N}, I::Vararg{Int,N}) where {T,N} = (push!(A.reads, I); A.data[I...])
 Base.setindex!(A::Recording{T,N}, v, I::Vararg{Int,N}) where {T,N} = (push!(A.writes, I); A.data[I...] = v)
 
-# 流路中央の列の、最初の軸方向の速度分布。
+# Profile of the velocity along the first axis, on the column at the centre of the channel.
 function profile(sim)
     u = velocity(sim)
     D = ndims(u) - 1
@@ -47,7 +47,7 @@ end
 
 if ingroup("core")
 @testset "LatticeBoltzmann.jl" begin
-    @testset "格子 $(nameof(typeof(lat)))" for lat in LATTICES
+    @testset "lattice $(nameof(typeof(lat)))" for lat in LATTICES
         D, Q = spacedim(lat), nq(lat)
         c, w = velocities(lat), weights(lat, Float64)
         @test length(c) == length(w) == Q
@@ -56,42 +56,43 @@ if ingroup("core")
         @test all(c[opposite(q)] == -c[q] for q in 1:Q)
         @test all(opposite(opposite(q)) == q for q in 1:Q)
         @test allunique(c)
-        ## 2次までのモーメントの等方性(音速の2乗は1/3)
+        ## isotropy of the moments up to second order (the speed of sound squared is 1/3)
         @test all(abs(sum(w[q] * c[q][a] for q in 1:Q)) < 1e-15 for a in 1:D)
         @test all(sum(w[q] * c[q][a] * c[q][b] for q in 1:Q) ≈ (a == b) / 3 for a in 1:D, b in 1:D)
-        ## 3次のモーメントは消える
+        ## the third-order moments vanish
         @test all(abs(sum(w[q] * c[q][a] * c[q][b] * c[q][d] for q in 1:Q)) < 1e-15
                   for a in 1:D, b in 1:D, d in 1:D)
-        ## 4次のモーメントは等方的: Σ w c_a c_b c_d c_e = (δab δde + δad δbe + δae δbd) / 9
+        ## the fourth-order moments are isotropic: Σ w c_a c_b c_d c_e = (δab δde + δad δbe + δae δbd) / 9
         δ(i, j) = i == j
         @test all(sum(w[q] * c[q][a] * c[q][b] * c[q][d] * c[q][e] for q in 1:Q) ≈
                   (δ(a, b) * δ(d, e) + δ(a, d) * δ(b, e) + δ(a, e) * δ(b, d)) / 9
                   for a in 1:D, b in 1:D, d in 1:D, e in 1:D)
-        ## 奇数次のモーメントが厳密に消えるよう、重みは逆向きの対で等しい
+        ## opposite pairs have equal weights, so that the odd-order moments vanish exactly
         @test all(w[opposite(q)] == w[q] for q in 1:Q)
-        ## 重みは有理数から作られ、精度を落としても和が1に保たれる
+        ## the weights are built from rationals, so their sum stays 1 at lower precision
         @test weights(lat, Rational{Int}) isa NTuple{Q,Rational{Int}}
         @test sum(weights(lat, Rational{Int})) == 1
         @test weights(lat, Float32) isa NTuple{Q,Float32}
         @test sum(weights(lat, Float32)) ≈ 1
     end
 
-    @testset "平衡分布と衝突 $(nameof(typeof(lat))) $T" for lat in LATTICES, T in (Float32, Float64)
+    @testset "equilibrium and collision $(nameof(typeof(lat))) $T" for lat in LATTICES, T in (Float32, Float64)
         D, Q = spacedim(lat), nq(lat)
         V = LatticeBoltzmann.SVector{D,T}
         ρ = T(1.1)
         u = V(ntuple(d -> T(0.02) * d, D))
         zeroF = zero(V)
-        ## 分布は重みを引いた形、密度は偏差 δρ = ρ - 1 で扱う
+        ## the distributions are stored with the weights subtracted, the density as the deviation δρ = ρ - 1
         feq = equilibrium(ρ - 1, u, lat)
         @test feq isa NTuple{Q,T}
         δρ2, u2 = moments(feq, lat, zeroF)
         @test 1 + δρ2 ≈ ρ
         @test u2 ≈ u
-        ## 静止状態は厳密にゼロ
+        ## the state at rest is exactly zero
         @test all(iszero, equilibrium(zero(T), zero(V), lat))
 
-        ## 平衡からずらした分布で、衝突が質量を保存し、運動量を外力の分だけ変えること
+        ## with distributions moved away from equilibrium, the collision conserves mass and changes the
+        ## momentum by exactly the force
         fl = ntuple(q -> feq[q] * (1 + T(0.01) * T(sin(q))), Q)
         F = V(ntuple(d -> T(1e-3) / d, D))
         c = velocities(lat)
@@ -105,7 +106,7 @@ if ingroup("core")
         end
     end
 
-    @testset "衝突演算子の指定" begin
+    @testset "specifying the collision operator" begin
         @test viscosity(BGK(ν = 0.1)) ≈ 0.1
         @test viscosity(BGK(τ = 0.8)) ≈ 0.1
         @test viscosity(TRT(ν = 0.1)) ≈ 0.1
@@ -115,7 +116,7 @@ if ingroup("core")
         @test_throws ArgumentError BGK(ν = 0.1, τ = 0.8)
     end
 
-    @testset "緩い型の入力から具体型へ" begin
+    @testset "loosely typed inputs become concrete types" begin
         sim = Simulation(D2Q9(), [8, 8]; collision = BGK(ν = 1 // 10), force = [1e-5, 0])
         @test sim isa Simulation{2,9,Float32}
         @test isconcretetype(typeof(sim))
@@ -130,7 +131,7 @@ if ingroup("core")
     @testset "Poiseuille $(nameof(typeof(lat))) $(nameof(typeof(op)))" for lat in LATTICES,
         op in (BGK(τ = 0.5 + sqrt(3 / 16)), TRT(τ = 0.8))
 
-        ## Λ = 3/16 では放物線分布が丸め誤差まで再現される
+        ## with Λ = 3/16 the parabolic profile is reproduced to rounding error
         n, umax = 18, 0.05
         H = n - 2
         ν = viscosity(op)
@@ -144,8 +145,8 @@ if ingroup("core")
         @test sum(density(sim)[.!issolid(sim)]) ≈ count(!, issolid(sim))
     end
 
-    @testset "Poiseuille 2次収束" begin
-        ## Λ ≠ 3/16 では壁の位置がずれ、誤差は格子幅の2乗で減る
+    @testset "Poiseuille, second-order convergence" begin
+        ## with Λ ≠ 3/16 the wall position shifts, and the error falls with the square of the grid spacing
         errs = map((10, 18, 34)) do n
             H, umax, op = n - 2, 0.05, BGK(τ = 0.8)
             ν = viscosity(op)
@@ -160,7 +161,7 @@ if ingroup("core")
     end
 
     @testset "Couette $(nameof(typeof(lat)))" for lat in LATTICES
-        ## 上の壁だけが動く。定常解は直線分布で、halfway bounce-backで厳密に再現される
+        ## only the top wall moves. The steady solution is linear and halfway bounce-back reproduces it exactly
         n, U = 18, 0.05
         H = n - 2
         D = spacedim(lat)
@@ -171,8 +172,8 @@ if ingroup("core")
         @test maximum(abs, profile(sim) .- U .* y ./ H) / U < 1e-10
     end
 
-    @testset "構築直後の場は与えた初期場" begin
-        ## 外力があっても、非平衡部分を与えても、密度と速度は与えた値のまま
+    @testset "fields right after construction are the given initial fields" begin
+        ## density and velocity keep the given values, even with a body force or a non-equilibrium part
         N, k = 16, 2π / 16
         ρ0 = (i, j) -> 1 + 0.01 * cos(k * (i - 1))
         u0 = (i, j) -> (0.02 * sin(k * (j - 1)), 0.01 * cos(k * (i - 1)))
@@ -187,11 +188,12 @@ if ingroup("core")
         end
     end
 
-    @testset "EsotericPull は TwoGrid と一致 $(nameof(typeof(lat))) $(nameof(typeof(op))) U = $U" for
+    @testset "EsotericPull matches TwoGrid $(nameof(typeof(lat))) $(nameof(typeof(op))) U = $U" for
         lat in LATTICES, op in (BGK(τ = 0.9), TRT(τ = 0.8)), U in (0.0, 0.05)
 
-        ## 格子に沿わない障害物のある流路。体積力で駆動し、上の壁を速度 U で動かす。
-        ## 一様でない初期場から始め、偶数・奇数どちらのステップ数でも比べる
+        ## a channel with an obstacle that is not aligned with the lattice. Driven by a body force, with the
+        ## top wall moving at velocity U. Starts from a non-uniform initial field and compares after both
+        ## even and odd numbers of steps
         D, n = spacedim(lat), 12
         dims = (ntuple(d -> 6 + d, D - 1)..., n)
         solid = (I...) -> I[end] == 1 || I[end] == n || sum(abs2, I .- 5) < 5
@@ -210,23 +212,23 @@ if ingroup("core")
         end
     end
 
-    @testset "EsotericPull の読み書きは節点間で重ならない $(nameof(typeof(lat))) $(nameof(typeof(walls))) P = $P" for
+    @testset "EsotericPull: no read/write overlap between nodes $(nameof(typeof(lat))) $(nameof(typeof(walls))) P = $P" for
         lat in LATTICES, walls in (StaticWalls(), MovingWalls(), OpenBoundaries()), P in (false, true)
 
-        ## 節点を1つずつ処理し、分布の配列のどこを読み書きしたかを記録する。並列に実行しても
-        ## 安全であるためには、ある節点が書く場所を、別の節点が読んでも書いてもいけない
+        ## process the nodes one at a time and record where each reads and writes the distribution array.
+        ## To be safe in parallel, no node may read or write a location that another node writes
         D, Q = spacedim(lat), nq(lat)
         dims = ntuple(d -> 4 + d, D)
         flags = zeros(UInt8, dims)
         for I in CartesianIndices(dims)
-            ## 壁、孤立した固体節点、周期境界をまたぐ流体をすべて含む配置
+            ## a layout with walls, an isolated solid node and fluid that crosses the periodic boundary
             (I[D] == 1 || sum(abs2, Tuple(I) .- 3) <= 1) && (flags[I] = 0x01)
         end
         u = zeros(dims..., D)
         u[flags .== 0x01, 1] .= 0.05
         ρ = ones(dims)
         if walls isa OpenBoundaries
-            ## 速度境界と密度境界の節点を1つずつ置く(法線は格子速度2番)
+            ## one velocity-boundary node and one density-boundary node (the normal is lattice velocity 2)
             flags[CartesianIndex(ntuple(d -> d == D ? 2 : 1, D))] = open_flag(0x02, 2)
             flags[CartesianIndex(ntuple(d -> d == D ? 3 : 1, D))] = open_flag(0x03, 2)
         end
@@ -238,7 +240,7 @@ if ingroup("core")
             empty!(f.writes)
             esoteric_step!(f, flags, ρ, u, lat, op, F, walls, I, Val(P))
             if flags[I] == 0x01
-                ## 固体節点は、書くとしても自分の静止方向のスロットだけ
+                ## a solid node writes, if at all, only its own rest slot
                 @test all(==((Tuple(I)..., 1)), f.writes)
                 walls isa StaticWalls || @test isempty(f.reads) && isempty(f.writes)
             else
@@ -252,13 +254,13 @@ if ingroup("core")
         @test all(loc -> all(==(writers[loc][1]), get(readers, loc, Int[])), keys(writers))
     end
 
-    @testset "分布の配列の余白" begin
+    @testset "padding of the distribution array" begin
         pad, crowding = LatticeBoltzmann._storage_padding, LatticeBoltzmann._stream_crowding
-        ## 面の大きさがキャッシュのウェイの倍数でなければ付けない。小さな計算にも付けない
+        ## no padding unless the plane size is a multiple of the cache ways, and none for small simulations
         @test pad(D2Q9(), (1000, 1000), 4) == (0, 0)
         @test pad(D3Q19(), (100, 100, 100), 4) == (0, 0, 0)
         @test pad(D2Q9(), (8, 8), 8) == (0, 0)
-        ## 2の冪の寸法では全部の流れが同じセットに重なる。余白で4本以下になる
+        ## with power-of-two dims all the streams fall into the same set. Padding brings this to 4 or fewer
         for (lat, dims, s) in ((D2Q9(), (1024, 1024), 4), (D2Q9(), (1024, 1024), 8),
                                (D3Q19(), (128, 128, 128), 4), (D3Q27(), (128, 128, 128), 8),
                                (D3Q19(), (96, 96, 96), 4), (D2Q9(), (1000, 1024), 4))
@@ -269,7 +271,7 @@ if ingroup("core")
         end
     end
 
-    @testset "余白を付けた配列の中身" begin
+    @testset "contents of the padded array" begin
         A = rand(Float32, 3, 4, 5)
         B = LatticeBoltzmann._padded(A, (2, 1))
         @test size(B) == (5, 5, 5)
@@ -278,11 +280,11 @@ if ingroup("core")
         @test LatticeBoltzmann._padded(A, (0, 0)) === A
     end
 
-    @testset "余白は結果を変えない $(nameof(typeof(lat))) $(nameof(typeof(streaming))) U = $U" for
+    @testset "padding does not change the result $(nameof(typeof(lat))) $(nameof(typeof(streaming))) U = $U" for
         (lat, dims) in ((D2Q9(), (64, 64)), (D3Q19(), (16, 16, 16))),
         streaming in (TwoGrid(), EsotericPull()), U in (0.0, 0.05)
 
-        ## 余白が付く寸法で、余白を取り除いた配列に差し替えた計算とビット単位で一致する
+        ## with dims that get padding, matches bit for bit a simulation whose arrays have the padding removed
         D = spacedim(lat)
         make() = Simulation(lat, dims; collision = TRT(τ = 0.8), T = Float32, streaming,
             solid = (I...) -> I[end] == 1 || I[end] == dims[end] || sum(abs2, I .- 6) < 6,
@@ -305,7 +307,7 @@ if ingroup("core")
         end
     end
 
-    @testset "ステップ数の検査 $(nameof(typeof(streaming)))" for streaming in (TwoGrid(), EsotericPull())
+    @testset "step count checks $(nameof(typeof(streaming)))" for streaming in (TwoGrid(), EsotericPull())
         sim = Simulation(D2Q9(), (4, 4); collision = BGK(ν = 0.1), streaming,
                          velocity = (i, j) -> (0.01 * i, 0.0))
         u0 = velocity(sim)
@@ -325,10 +327,12 @@ if ingroup("core")
         step!(sim, 12_000)
         @test eltype(velocity(sim)) == Float32
         y = (2:n-1) .- 1.5
-        ## 分布を重みを引いた形で持つので、単精度でも丸め誤差は 1e-4 を下回る
+        ## the distributions are stored with the weights subtracted, so even in single precision the
+        ## rounding error is below 1e-4
         @test maximum(abs, profile(sim) .- @. g / (2ν) * y * (H - y)) / umax < 1e-4
 
-        ## 流速が小さくても丸め誤差が増えないこと: 同じ計算の倍精度との差で測る
+        ## rounding error does not grow at small velocities: measured against the same simulation in double
+        ## precision
         N, k = 32, 2π / 32
         tg(T, u0) = Float64.(velocity(step!(Simulation(D2Q9(), (N, N); collision = BGK(ν = 0.05), T,
             velocity = (i, j) -> (-u0 * cos(k * (i - 1)) * sin(k * (j - 1)),
@@ -381,8 +385,9 @@ if ingroup("adjoint_mpi")
     include("shape.jl")
 end
 
-# MPI は弱い依存。読み込めれば領域分割と halo 交換(パッケージ拡張 LatticeBoltzmannMPIExt)を調べる。
-# `Pkg.test` では `[extras]` から入る。CI では読み込めなければ失敗にする。
+# MPI is a weak dependency. If it loads, test domain decomposition and the halo exchange (package
+# extension LatticeBoltzmannMPIExt). With `Pkg.test` it comes from `[extras]`. On CI, failing to load
+# it is a failure.
 const HAS_MPI = try
     @eval using MPI
     true

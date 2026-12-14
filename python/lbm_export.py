@@ -10,14 +10,14 @@
 # [tool.uv]
 # exclude-newer = "2026-12-12T00:00:00Z"
 # ///
-"""build123d の形状を LatticeBoltzmann.jl へ渡すためのエクスポート。
+"""Export build123d shapes for LatticeBoltzmann.jl.
 
-閉じた形状(流体が流れる領域そのもの、または流体中の障害物)の境界面を
-「領域」(wall / inlet / outlet …)に分け、領域ごとのバイナリ STL と
-サイドカーの ``geom.json`` を出力ディレクトリに書く。形式の仕様は
-``docs/geom_json.md`` にある。
+The boundary of a closed shape (either the fluid region itself or an obstacle in the
+fluid) is split into "regions" (wall / inlet / outlet ...), and one binary STL per region
+plus a sidecar ``geom.json`` are written to the output directory. The format is specified
+in ``docs/geom_json.md``.
 
-使い方(ライブラリとして)::
+Usage (as a library)::
 
     from build123d import Axis, Box
     from lbm_export import Region, export_geometry, on_plane
@@ -34,20 +34,22 @@
         tolerance=0.05,
     )
 
-使い方(CLI、STEP / BREP ファイルから)::
+Usage (CLI, from a STEP / BREP file)::
 
     uv run python/lbm_export.py export part.step out/part \
         --unit mm --tolerance 0.05 --region inlet=xmin --region outlet=xmax
     uv run python/lbm_export.py check out/part
 
-設計上の要点:
+Design points:
 
-* tessellation は形状全体に対して 1 回だけ行い、その三角形を面ごとに領域へ
-  振り分ける。領域ごとに tessellate すると境界の頂点がずれて隙間ができる。
-* 全領域を合わせたメッシュが水密(閉じていて、向きのそろった 2-多様体)で
-  あることを、STL に書く float32 の頂点で検査してから出力する。水密でなければ
-  何も書かずに ``NotWatertightError`` を送出する。
-* 出力は決定的(同じ入力なら同じバイト列)。時刻や絶対パスは書かない。
+* The whole shape is tessellated only once, and its triangles are then assigned to regions
+  face by face. Tessellating each region separately would shift the vertices on the
+  region borders and leave gaps.
+* Before writing, the mesh of all regions together is checked to be watertight (a closed,
+  consistently oriented 2-manifold), using the float32 vertices that go into the STL. If it
+  is not watertight, nothing is written and ``NotWatertightError`` is raised.
+* The output is deterministic (the same input gives the same bytes). No timestamps or
+  absolute paths are written.
 """
 
 from __future__ import annotations
@@ -69,10 +71,10 @@ FORMAT_NAME = "lbm-geom"
 FORMAT_VERSION = 1
 GEOM_JSON = "geom.json"
 
-#: 形式バージョン 1 で定義されている領域の種別。
+#: Region kinds defined in format version 1.
 REGION_KINDS = ("wall", "inlet", "outlet")
 
-#: 1 モデル単位が何メートルか。
+#: How many metres one model unit is.
 UNIT_TO_M = {
     "um": 1e-6,
     "mm": 1e-3,
@@ -86,40 +88,40 @@ _NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_-]*$")
 
 
 class ExportError(Exception):
-    """エクスポートできない入力に対する例外の基底。"""
+    """Base class of the exceptions for input that cannot be exported."""
 
 
 class NotWatertightError(ExportError):
-    """全領域を合わせたメッシュが水密でない。"""
+    """The mesh of all regions together is not watertight."""
 
 
 class RegionError(ExportError):
-    """面の領域への割り当てが不正(重複、空、形状に無い面など)。"""
+    """Invalid assignment of faces to regions (overlap, empty region, face not in the shape, ...)."""
 
 
 # ---------------------------------------------------------------------------
-# 領域の指定
+# Region specification
 # ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class Region:
-    """1 つの領域の定義。面の選び方は ``select`` と ``where`` のどちらか、または両方。
+    """Definition of one region. Faces are chosen with ``select``, ``where``, or both.
 
     Args:
-        kind: 領域の種別。``REGION_KINDS`` のいずれか。
-        select: 面の集合による指定。次のどちらか。
+        kind: kind of the region, one of ``REGION_KINDS``.
+        select: selection by a set of faces, either
 
-            * ``Face`` または ``Face`` の反復可能オブジェクト(``ShapeList`` など)。
-              エクスポートする形状の面でなければならない。
-            * 形状の全面の ``ShapeList`` を受け取り、``Face`` か ``Face`` の
-              反復可能オブジェクトを返す関数。build123d のセレクタをそのまま書ける:
-              ``lambda faces: faces.filter_by(Axis.X).sort_by(Axis.X)[-1]``
+            * a ``Face`` or an iterable of ``Face`` (``ShapeList`` and so on). They must be
+              faces of the shape being exported, or
+            * a function that takes the ``ShapeList`` of all faces of the shape and returns
+              a ``Face`` or an iterable of ``Face``. build123d selectors can be written
+              directly: ``lambda faces: faces.filter_by(Axis.X).sort_by(Axis.X)[-1]``
 
-        where: 面ごとの述語 ``Face -> bool``。真を返した面が選ばれる。
-            ``on_plane`` と ``normal_along`` が述語を作る。
+        where: per-face predicate ``Face -> bool``. Faces for which it returns true are
+            selected. ``on_plane`` and ``normal_along`` build predicates.
 
-    両方を与えた場合は、選ばれた面の和集合になる。
+    If both are given, the region is the union of the selected faces.
     """
 
     kind: str
@@ -129,24 +131,25 @@ class Region:
     def __post_init__(self) -> None:
         if self.kind not in REGION_KINDS:
             raise RegionError(
-                f"未知の領域種別 {self.kind!r}。使えるのは {', '.join(REGION_KINDS)}"
+                f"unknown region kind {self.kind!r}; allowed kinds are {', '.join(REGION_KINDS)}"
             )
         if self.select is None and self.where is None:
-            raise RegionError("Region には select か where の少なくとも一方が必要")
+            raise RegionError("Region needs at least one of select and where")
 
 
 def on_plane(
     *, x: float | None = None, y: float | None = None, z: float | None = None,
     tol: float = 1e-6,
 ) -> Callable[[Any], bool]:
-    """座標平面に平行な平面 ``x = 値``(または y, z)の上にある平面の面を選ぶ述語。
+    """Predicate selecting the planar faces that lie on the axis-aligned plane ``x = value``
+    (or y, z).
 
-    面のバウンディングボックスがその軸方向に ``tol`` 以内の厚さで、指定の値に
-    あることを見る。``tol`` はモデル単位の絶対値。
+    It checks that the bounding box of the face is at most ``tol`` thick along that axis and
+    lies at the given value. ``tol`` is absolute, in model units.
     """
     given = [(i, v) for i, v in enumerate((x, y, z)) if v is not None]
     if len(given) != 1:
-        raise ValueError("on_plane には x, y, z のうちちょうど 1 つを与える")
+        raise ValueError("give exactly one of x, y, z to on_plane")
     axis, value = given[0]
 
     def predicate(face: Any) -> bool:
@@ -163,11 +166,12 @@ def on_plane(
 def normal_along(
     direction: Iterable[float], *, tol_deg: float = 1.0
 ) -> Callable[[Any], bool]:
-    """外向き法線が ``direction`` を向いた平面の面を選ぶ述語(向きも区別する)。"""
+    """Predicate selecting the planar faces whose outward normal points along ``direction``
+    (the sign matters)."""
     d = np.asarray(tuple(direction), dtype=float)
     norm = np.linalg.norm(d)
     if d.shape != (3,) or norm == 0:
-        raise ValueError("direction は零でない 3 成分のベクトル")
+        raise ValueError("direction must be a nonzero vector with 3 components")
     d = d / norm
     cos_tol = np.cos(np.deg2rad(tol_deg))
 
@@ -181,18 +185,18 @@ def normal_along(
 
 
 # ---------------------------------------------------------------------------
-# メッシュの処理(build123d に依存しない)
+# Mesh processing (does not depend on build123d)
 # ---------------------------------------------------------------------------
 
 
 def weld_vertices(
     vertices: np.ndarray, triangles: np.ndarray, weld_tol: float
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """``weld_tol`` 以内にある頂点を 1 つにまとめる。
+    """Merge vertices that are within ``weld_tol`` of each other into one.
 
     Returns:
-        ``(vertices, triangles, keep)``。``keep`` は入力の三角形のうち残したものの
-        真偽値配列(まとめた結果 2 頂点以上が一致した三角形は捨てる)。
+        ``(vertices, triangles, keep)``. ``keep`` is a boolean array marking the input
+        triangles that were kept (triangles in which two or more vertices coincide after merging are dropped).
     """
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
@@ -204,7 +208,8 @@ def weld_vertices(
         (np.ones(len(pairs), dtype=bool), (pairs[:, 0], pairs[:, 1])), shape=(n, n)
     )
     _, label = connected_components(graph, directed=False)
-    # 各グループの代表は入力順で最初の頂点。代表の番号を出現順に詰め直す。
+    # The representative of each group is its first vertex in input order. Renumber the
+    # representatives compactly in order of appearance.
     first = np.full(label.max() + 1, n, dtype=np.int64)
     np.minimum.at(first, label, np.arange(n))
     order = np.argsort(first)
@@ -218,20 +223,21 @@ def weld_vertices(
 
 
 def check_watertight(vertices: np.ndarray, triangles: np.ndarray) -> float:
-    """添字つき三角形メッシュが水密であることを検査し、囲む体積を返す。
+    """Check that an indexed triangle mesh is watertight and return the volume it encloses.
 
-    条件: (1) どの有向辺も 1 回だけ現れる、(2) どの有向辺にも逆向きの辺がある
-    (どの辺もちょうど 2 枚の三角形に、逆向きに共有される)、(3) 符号つき体積が
-    正(法線が外向き)。頂点の一致は添字で判定するので、呼び出し前に
-    ``weld_vertices`` で同一点をまとめておくこと。
+    Conditions: (1) every directed edge appears only once, (2) every directed edge has a
+    reversed partner (every edge is shared by exactly two triangles, in opposite
+    directions), (3) the signed volume is positive (the normals point outwards). Vertices
+    are compared by index, so merge coincident points with ``weld_vertices`` before
+    calling this.
 
     Raises:
-        NotWatertightError: 条件を満たさないとき。
+        NotWatertightError: if a condition is not met.
     """
     triangles = np.asarray(triangles, dtype=np.int64)
     vertices = np.asarray(vertices, dtype=np.float64)
     if len(triangles) == 0:
-        raise NotWatertightError("三角形が 1 枚も無い")
+        raise NotWatertightError("the mesh has no triangles")
     n = int(triangles.max()) + 1
     edges = np.concatenate(
         [triangles[:, [0, 1]], triangles[:, [1, 2]], triangles[:, [2, 0]]]
@@ -250,29 +256,31 @@ def check_watertight(vertices: np.ndarray, triangles: np.ndarray) -> float:
             for i, j in bad
         )
         raise NotWatertightError(
-            "メッシュが水密でない: "
-            f"相手のいない有向辺 {open_edges} 本、重複した有向辺 {repeated} 本 "
-            f"(三角形 {len(triangles)} 枚)。例: {sample}"
+            "the mesh is not watertight: "
+            f"unmatched directed edges: {open_edges}, repeated directed edges: {repeated} "
+            f"({len(triangles)} triangles). Examples: {sample}"
         )
     volume = mesh_volume(vertices, triangles)
     if not volume > 0:
         raise NotWatertightError(
-            f"メッシュの符号つき体積が正でない ({volume:g})。法線が内向きになっている"
+            f"the signed volume of the mesh is not positive ({volume:g}); "
+            "the normals point inwards"
         )
     return volume
 
 
 def mesh_volume(vertices: np.ndarray, triangles: np.ndarray) -> float:
-    """閉じたメッシュの符号つき体積(法線が外向きなら正)。"""
+    """Signed volume of a closed mesh (positive if the normals point outwards)."""
     v = np.asarray(vertices, dtype=np.float64)
-    # 桁落ちを減らすため重心を原点に移してから四面体の体積を足す
+    # Move the centroid to the origin before summing the tetrahedron volumes, to reduce
+    # cancellation
     v = v - v.mean(axis=0)
     a, b, c = (v[triangles[:, k]] for k in range(3))
     return float(np.einsum("ij,ij->i", a, np.cross(b, c)).sum() / 6.0)
 
 
 def triangle_area_vectors(vertices: np.ndarray, triangles: np.ndarray) -> np.ndarray:
-    """各三角形の面積ベクトル(向きは右ねじの法線、大きさは面積)。"""
+    """Area vector of each triangle (right-hand-rule normal, length equal to the area)."""
     v = np.asarray(vertices, dtype=np.float64)
     a, b, c = (v[triangles[:, k]] for k in range(3))
     return 0.5 * np.cross(b - a, c - a)
@@ -281,12 +289,13 @@ def triangle_area_vectors(vertices: np.ndarray, triangles: np.ndarray) -> np.nda
 def write_binary_stl(
     path: Path, vertices: np.ndarray, triangles: np.ndarray, header: str = ""
 ) -> None:
-    """バイナリ STL を書く。頂点は float32 に丸め、法線は丸めた頂点から計算する。"""
+    """Write a binary STL. Vertices are rounded to float32; normals are computed from the
+    rounded vertices."""
     head = header.encode("ascii")
     if head[:5].lower() == b"solid":
-        raise ValueError("バイナリ STL のヘッダを 'solid' で始めてはいけない")
+        raise ValueError("a binary STL header must not start with 'solid'")
     if len(head) > 80:
-        raise ValueError("STL のヘッダは 80 バイトまで")
+        raise ValueError("an STL header must be at most 80 bytes")
     v32 = np.asarray(vertices, dtype=np.float32)
     tri = np.asarray(triangles, dtype=np.int64)
     area = triangle_area_vectors(v32, tri)
@@ -307,14 +316,15 @@ def write_binary_stl(
 
 
 def read_binary_stl(path: Path) -> tuple[np.ndarray, np.ndarray]:
-    """バイナリ STL を読む。``(normals (n,3), vertices (n,3,3))`` を float32 で返す。"""
+    """Read a binary STL. Returns ``(normals (n,3), vertices (n,3,3))`` as float32."""
     data = Path(path).read_bytes()
     if len(data) < 84:
-        raise ExportError(f"{path}: バイナリ STL として短すぎる")
+        raise ExportError(f"{path}: too short for a binary STL")
     (n,) = struct.unpack_from("<I", data, 80)
     if len(data) != 84 + 50 * n:
         raise ExportError(
-            f"{path}: 大きさ {len(data)} バイトが三角形数 {n} と合わない (84 + 50 n)"
+            f"{path}: the size of {len(data)} bytes does not match the triangle count {n} "
+            "(84 + 50 n)"
         )
     record = np.frombuffer(
         data,
@@ -325,7 +335,8 @@ def read_binary_stl(path: Path) -> tuple[np.ndarray, np.ndarray]:
 
 
 def _shortest(x: Any) -> float:
-    """float32 の値を、float32 として往復する最短の 10 進表記の float にする。"""
+    """Turn a float32 value into the float with the shortest decimal form that round-trips
+    as float32."""
     return float(str(np.float32(x)))
 
 
@@ -339,7 +350,8 @@ def _bbox(vertices32: np.ndarray) -> dict[str, list[float]]:
 def _plane_of(
     vertices: np.ndarray, triangles: np.ndarray, length_scale: float
 ) -> dict[str, list[float]] | None:
-    """領域のメッシュが 1 枚の平面に載っていれば、その平面(点と外向き単位法線)。"""
+    """If the mesh of a region lies in one plane, that plane (a point and the outward unit
+    normal)."""
     area = triangle_area_vectors(vertices, triangles)
     total = area.sum(axis=0)
     norm = float(np.linalg.norm(total))
@@ -352,7 +364,7 @@ def _plane_of(
     offset = points @ n
     if float(offset.max() - offset.min()) > 1e-6 * length_scale:
         return None
-    # 表記のゆれを消す(-0.0 や 1e-17 を 0 にする)
+    # Normalise the representation (turn -0.0 and 1e-17 into 0)
     n = np.where(np.abs(n) < 1e-12, 0.0, n)
     n = n / np.linalg.norm(n)
     point = n * float(np.median(offset))
@@ -363,23 +375,26 @@ def _plane_of(
 
 
 # ---------------------------------------------------------------------------
-# build123d / OCP とのやり取り
+# Interaction with build123d / OCP
 # ---------------------------------------------------------------------------
 
 
 def tessellate_by_face(
     shape: Any, tolerance: float, angular_tolerance: float
 ) -> tuple[list[Any], np.ndarray, np.ndarray, np.ndarray]:
-    """形状全体を 1 回だけ tessellate し、三角形を面ごとに返す。
+    """Tessellate the whole shape only once and return the triangles per face.
 
-    build123d の ``Shape.tessellate`` はどの三角形がどの面のものかを返さず、
-    公差を辺の長さに対する相対値として扱い、公差を満たす既存の三角形分割があれば
-    使い回す。ここでは OCP を直接呼び、既存の分割を捨てたうえで絶対公差で
-    分割し直す(同じ形状と公差なら、それまでの操作によらず同じ結果になる)。
+    build123d's ``Shape.tessellate`` does not say which triangle belongs to which face,
+    treats the tolerance as relative to the edge lengths, and reuses an existing
+    triangulation if it already meets the tolerance. Here OCP is called directly: the
+    existing triangulation is discarded and the shape is triangulated again with an
+    absolute tolerance (the same shape and tolerance give the same result, whatever was
+    done to the shape before).
 
     Returns:
-        ``(faces, vertices (n,3) float64, triangles (m,3), face_index (m,))``。
-        頂点は面ごとに別々(まだまとめていない)。三角形の向きは形状の外向き。
+        ``(faces, vertices (n,3) float64, triangles (m,3), face_index (m,))``.
+        Vertices are separate per face (not merged yet). Triangles are oriented outwards
+        from the shape.
     """
     from OCP.BRep import BRep_Tool
     from OCP.BRepMesh import BRepMesh_IncrementalMesh
@@ -389,7 +404,7 @@ def tessellate_by_face(
 
     faces = list(shape.faces())
     if not faces:
-        raise ExportError("形状に面が無い")
+        raise ExportError("the shape has no faces")
     BRepTools.Clean_s(shape.wrapped)
     BRepMesh_IncrementalMesh(shape.wrapped, tolerance, False, angular_tolerance, True)
 
@@ -402,7 +417,7 @@ def tessellate_by_face(
         poly = BRep_Tool.Triangulation_s(face.wrapped, location)
         if poly is None or poly.NbTriangles() == 0:
             raise NotWatertightError(
-                f"面 {k}({face.geom_type}、面積 {face.area:g})を三角形に分割できなかった"
+                f"could not triangulate face {k} ({face.geom_type}, area {face.area:g})"
             )
         trsf = location.Transformation()
         nodes = np.empty((poly.NbNodes(), 3))
@@ -414,7 +429,8 @@ def tessellate_by_face(
             t = poly.Triangle(i + 1)
             tri[i] = (t.Value(1), t.Value(2), t.Value(3))
         tri -= 1
-        # 面の向きが逆、または鏡映を含む配置なら三角形の巻き方を反転する
+        # Flip the winding of the triangles if the face is reversed or its placement
+        # includes a mirror
         reverse = face.wrapped.Orientation() == TopAbs_Orientation.TopAbs_REVERSED
         if reverse != trsf.IsNegative():
             tri = tri[:, [0, 2, 1]]
@@ -442,25 +458,28 @@ def _as_faces(obj: Any, what: str) -> list[Any]:
     try:
         items = list(obj)
     except TypeError:
-        raise RegionError(f"{what}: Face か Face の並びが必要({type(obj).__name__})") from None
+        raise RegionError(
+            f"{what}: expected a Face or a sequence of Faces (got {type(obj).__name__})"
+        ) from None
     for item in items:
         if not _is_face(item):
-            raise RegionError(f"{what}: Face でないものが含まれる({type(item).__name__})")
+            raise RegionError(f"{what}: contains something that is not a Face ({type(item).__name__})")
     return items
 
 
 def assign_faces(
     faces: list[Any], regions: Mapping[str, Region], default_region: str
 ) -> tuple[list[str], np.ndarray]:
-    """各面を領域に割り当てる。
+    """Assign each face to a region.
 
     Returns:
-        ``(names, owner)``。``names`` は領域名(与えた順。既定の領域は、面が残って
-        いれば、同名の指定が無いかぎり最後)、``owner[k]`` は面 ``k`` の領域の番号。
+        ``(names, owner)``. ``names`` are the region names (in the order given; the
+        default region, if faces are left over, comes last unless it was given by name),
+        and ``owner[k]`` is the index of the region of face ``k``.
 
     Raises:
-        RegionError: 同じ面が 2 つの領域に選ばれた、領域が空、形状に無い面が
-            選ばれた、名前が不正、のいずれか。
+        RegionError: the same face was selected by two regions, a region is empty, a face
+            that is not in the shape was selected, or a name is invalid.
     """
     from build123d import ShapeList
 
@@ -468,11 +487,12 @@ def assign_faces(
     for name in [*names, default_region]:
         if not _NAME_RE.match(name):
             raise RegionError(
-                f"領域名 {name!r} が不正。英数字・'_'・'-' だけが使える(先頭は '-' 以外)"
+                f"invalid region name {name!r}: only letters, digits, '_' and '-' are allowed "
+                "(and it must not start with '-')"
             )
     lowered = [n.lower() for n in names]
     if len(set(lowered)) != len(lowered):
-        raise RegionError("領域名が大文字小文字を無視すると重複している")
+        raise RegionError("region names are duplicated when case is ignored")
 
     buckets: dict[int, list[int]] = {}
     for k, face in enumerate(faces):
@@ -482,28 +502,28 @@ def assign_faces(
         for k in buckets.get(hash(face), ()):
             if faces[k].wrapped.IsSame(face.wrapped):
                 return k
-        raise RegionError(f"領域 {name!r}: エクスポートする形状に無い面が選ばれた")
+        raise RegionError(f"region {name!r}: selected a face that is not in the exported shape")
 
     owner = np.full(len(faces), -1, dtype=np.int64)
     for r, (name, region) in enumerate(regions.items()):
         if not isinstance(region, Region):
-            raise RegionError(f"領域 {name!r}: Region のインスタンスが必要")
+            raise RegionError(f"region {name!r}: expected a Region instance")
         chosen: set[int] = set()
         if region.select is not None:
             selected = region.select
             if callable(selected) and not _is_face(selected):
                 selected = selected(ShapeList(faces))
-            for face in _as_faces(selected, f"領域 {name!r} の select"):
+            for face in _as_faces(selected, f"select of region {name!r}"):
                 chosen.add(index_of(face, name))
         if region.where is not None:
             chosen.update(k for k, face in enumerate(faces) if region.where(face))
         if not chosen:
-            raise RegionError(f"領域 {name!r} に面が 1 枚も選ばれなかった")
+            raise RegionError(f"region {name!r}: no face was selected")
         for k in sorted(chosen):
             if owner[k] >= 0:
                 raise RegionError(
-                    f"面 {k}(中心 {tuple(round(c, 6) for c in faces[k].center())})が "
-                    f"領域 {names[owner[k]]!r} と {name!r} の両方に選ばれた"
+                    f"face {k} (center {tuple(round(c, 6) for c in faces[k].center())}) was "
+                    f"selected by both region {names[owner[k]]!r} and region {name!r}"
                 )
             owner[k] = r
 
@@ -512,13 +532,13 @@ def assign_faces(
         if default_region in regions:
             if regions[default_region].kind != "wall":
                 raise RegionError(
-                    f"どの領域にも選ばれなかった面が {int(rest.sum())} 枚あるが、既定の領域 "
-                    f"{default_region!r} の種別が wall でない"
+                    f"{int(rest.sum())} faces are not in any region, but the default region "
+                    f"{default_region!r} is not of kind wall"
                 )
             owner[rest] = names.index(default_region)
         else:
             if default_region.lower() in lowered:
-                raise RegionError("領域名が大文字小文字を無視すると重複している")
+                raise RegionError("region names are duplicated when case is ignored")
             names.append(default_region)
             owner[rest] = len(names) - 1
     return names, owner
@@ -526,9 +546,9 @@ def assign_faces(
 
 def _unit_name(unit: Any) -> str:
     name = str(getattr(unit, "name", unit)).lower()
-    name = {"mc": "um"}.get(name, name)  # build123d の Unit.MC はマイクロメートル
+    name = {"mc": "um"}.get(name, name)  # build123d's Unit.MC is micrometres
     if name not in UNIT_TO_M:
-        raise ExportError(f"未知の単位 {unit!r}。使えるのは {', '.join(UNIT_TO_M)}")
+        raise ExportError(f"unknown unit {unit!r}; allowed units are {', '.join(UNIT_TO_M)}")
     return name
 
 
@@ -544,45 +564,48 @@ def export_geometry(
     default_region: str = "wall",
     name: str | None = None,
 ) -> dict[str, Any]:
-    """形状の境界を領域別のバイナリ STL と ``geom.json`` として書き出す。
+    """Write the boundary of a shape as one binary STL per region plus ``geom.json``.
 
     Args:
-        shape: 閉じた build123d の形状(``Solid``、``Part`` など)。流体が流れる
-            領域そのもの(``interior="fluid"``)か、流体中の障害物
-            (``interior="solid"``)。座標は変換せずそのまま書く。
-        out_dir: 出力ディレクトリ。無ければ作る。前回の出力
-            (``geom.json`` とそこに書かれた STL)は置き換える。
-        regions: 領域名から ``Region`` への対応。どの領域にも選ばれなかった面は
-            ``default_region``(種別 wall)に入る。順序が出力の領域の順序になる。
-        tolerance: tessellation の線形公差(曲面と三角形の最大距離)。モデル単位の
-            絶対値。格子間隔より十分小さく取る(目安は 0.05〜0.1 Δx)。
-        angular_tolerance: tessellation の角度公差 [rad]。
-        unit: 座標の単位。``"um"``、``"mm"``、``"cm"``、``"m"``、``"in"``、``"ft"``
-            か build123d の ``Unit``。build123d の既定は mm。
-        interior: 閉曲面の内側が何か。``"fluid"`` か ``"solid"``。
-        default_region: 選ばれなかった面が入る領域の名前。
-        name: 形状の名前(任意、``geom.json`` に書くだけ)。
+        shape: a closed build123d shape (``Solid``, ``Part``, ...). Either the fluid region
+            itself (``interior="fluid"``) or an obstacle in the fluid
+            (``interior="solid"``). Coordinates are written as they are, untransformed.
+        out_dir: output directory, created if missing. A previous output
+            (``geom.json`` and the STL files listed in it) is replaced.
+        regions: mapping from region name to ``Region``. Faces not selected by any region
+            go to ``default_region`` (kind wall). The order is the order of the regions in
+            the output.
+        tolerance: linear tolerance of the tessellation (largest distance between the
+            curved surface and the triangles). Absolute, in model units. Take it well
+            below the lattice spacing (0.05 to 0.1 Δx as a rule of thumb).
+        angular_tolerance: angular tolerance of the tessellation [rad].
+        unit: unit of the coordinates: ``"um"``, ``"mm"``, ``"cm"``, ``"m"``, ``"in"``,
+            ``"ft"`` or a build123d ``Unit``. The build123d default is mm.
+        interior: what is inside the closed surface: ``"fluid"`` or ``"solid"``.
+        default_region: name of the region that receives the faces not selected.
+        name: name of the shape (optional, only written to ``geom.json``).
 
     Returns:
-        ``geom.json`` に書いた内容。
+        The content written to ``geom.json``.
 
     Raises:
-        NotWatertightError: 全領域を合わせたメッシュが水密でない。
-        RegionError: 領域の指定が不正。
-        ExportError: その他の不正な入力。
+        NotWatertightError: the mesh of all regions together is not watertight.
+        RegionError: the region specification is invalid.
+        ExportError: other invalid input.
     """
     if interior not in ("fluid", "solid"):
-        raise ExportError(f"interior は 'fluid' か 'solid'({interior!r})")
+        raise ExportError(f"interior must be 'fluid' or 'solid' (got {interior!r})")
     if not (tolerance > 0 and angular_tolerance > 0):
-        raise ExportError("tolerance と angular_tolerance は正の数")
+        raise ExportError("tolerance and angular_tolerance must be positive")
     unit_name = _unit_name(unit)
     if getattr(shape, "wrapped", None) is None or shape.is_empty:
-        raise ExportError("空の形状はエクスポートできない")
+        raise ExportError("cannot export an empty shape")
 
-    # 領域の割り当てを先に検査する(tessellation より安く、誤りを早く報告できる)
+    # Check the region assignment first (cheaper than tessellation, so errors are
+    # reported early)
     faces = list(shape.faces())
     if not faces:
-        raise ExportError("形状に面が無い")
+        raise ExportError("the shape has no faces")
     names, owner = assign_faces(faces, dict(regions or {}), default_region)
     kinds = {n: r.kind for n, r in (regions or {}).items()}
 
@@ -590,24 +613,26 @@ def export_geometry(
         shape, tolerance, angular_tolerance
     )
 
-    # STL に書く float32 の値に丸めてから、同一点をまとめて水密性を検査する。
-    # 読む側が見るのはこの値なので、検査もこの値で行う。
+    # Round to the float32 values written to the STL, then merge coincident points and
+    # check watertightness. The reader sees these values, so the check uses them too.
     vertices32 = raw_vertices.astype(np.float32)
     if not np.isfinite(vertices32).all():
-        raise ExportError("頂点の座標が float32 で有限の値にならない")
+        raise ExportError("vertex coordinates are not finite in float32")
     max_abs = float(np.abs(vertices32).max())
-    # 同じ点が面ごとに倍精度の丸め誤差だけ違う値で出ても、float32 では高々 1 目盛りの差
+    # If the same point comes out of different faces with values that differ only by
+    # double-precision rounding error, they differ by at most one float32 step
     weld_tol = 2.0 * float(np.spacing(np.float32(max(max_abs, 1e-30))))
     if tolerance < 8 * weld_tol:
         raise ExportError(
-            f"tolerance {tolerance:g} が float32 の座標の分解能({weld_tol / 2:g})に近すぎる。"
-            "原点から遠い形状は原点の近くへ移すか、単位を変える"
+            f"tolerance {tolerance:g} is too close to the resolution of float32 coordinates "
+            f"({weld_tol / 2:g}). Move a shape that is far from the origin closer to it, "
+            "or change the unit"
         )
     welded, triangles, keep = weld_vertices(
         vertices32.astype(np.float64), raw_triangles, weld_tol
     )
     face_index = face_index[keep]
-    welded32 = welded.astype(np.float32) + np.float32(0)  # -0.0 は 0.0 にして書く
+    welded32 = welded.astype(np.float32) + np.float32(0)  # write -0.0 as 0.0
     volume_mesh = check_watertight(welded32, triangles)
 
     area_vectors = triangle_area_vectors(welded32, triangles)
@@ -620,7 +645,7 @@ def export_geometry(
     for r, region_name in enumerate(names):
         mask = triangle_owner == r
         if not mask.any():
-            raise ExportError(f"領域 {region_name!r} の三角形が 1 枚も残らなかった")
+            raise ExportError(f"region {region_name!r}: no triangles are left")
         tri = triangles[mask]
         own_faces = [faces[k] for k in np.flatnonzero(owner == r)]
         entry: dict[str, Any] = {
@@ -680,7 +705,8 @@ def export_geometry(
         }
     )
 
-    # ここまで例外が出なければ書く。前回の出力のうち今回書かないものは消す。
+    # Write only if nothing has raised so far. Remove files of the previous output that
+    # are not written this time.
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     _remove_previous(out)
@@ -692,7 +718,7 @@ def export_geometry(
 
 
 def _dump_json(geom: dict[str, Any]) -> str:
-    """字下げつきの JSON。数値だけの配列(座標)は 1 行にまとめる。"""
+    """Indented JSON. Arrays of numbers only (coordinates) are kept on one line."""
     text = json.dumps(geom, indent=2, ensure_ascii=False, allow_nan=False)
     number = r"-?[0-9][0-9.eE+-]*"
     text = re.sub(
@@ -704,7 +730,8 @@ def _dump_json(geom: dict[str, Any]) -> str:
 
 
 def _remove_previous(out: Path) -> None:
-    """前回の ``geom.json`` と、そこに書かれた同じディレクトリの STL を消す。"""
+    """Remove the previous ``geom.json`` and the STL files in the same directory listed in
+    it."""
     old = out / GEOM_JSON
     if not old.is_file():
         return
@@ -719,16 +746,16 @@ def _remove_previous(out: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# 出力の検査(build123d に依存しない)
+# Checking the output (does not depend on build123d)
 # ---------------------------------------------------------------------------
 
 
 def load_geometry(directory: str | Path) -> tuple[dict[str, Any], np.ndarray, np.ndarray]:
-    """出力ディレクトリを読む。
+    """Read an output directory.
 
     Returns:
-        ``(geom, vertices (n,3,3) float32, region_index (n,))``。三角形は
-        ``geom["regions"]`` の順に連結してあり、``region_index`` は 0 始まり。
+        ``(geom, vertices (n,3,3) float32, region_index (n,))``. The triangles are
+        concatenated in the order of ``geom["regions"]``; ``region_index`` is 0-based.
     """
     directory = Path(directory)
     geom = json.loads((directory / GEOM_JSON).read_text(encoding="utf-8"))
@@ -742,19 +769,19 @@ def load_geometry(directory: str | Path) -> tuple[dict[str, Any], np.ndarray, np
 
 
 def check_geometry_dir(directory: str | Path) -> dict[str, Any]:
-    """出力ディレクトリが自己整合していることを検査する。
+    """Check that an output directory is self-consistent.
 
-    STL を読み直し、座標が厳密に一致する頂点を同一点として、全領域を合わせた
-    メッシュが水密であること、三角形数・体積・面積・バウンディングボックスが
-    ``geom.json`` と合うことを確かめる。
+    Reads the STL files again, treats vertices with exactly equal coordinates as the same
+    point, and checks that the mesh of all regions together is watertight and that the
+    triangle counts, volume, areas and bounding boxes agree with ``geom.json``.
 
     Returns:
-        ``{"n_triangles", "n_vertices", "volume", "area"}``(読み直した値)。
+        ``{"n_triangles", "n_vertices", "volume", "area"}`` (the values read back).
     """
     geom, tri_vertices, region_index = load_geometry(directory)
     if geom.get("format") != FORMAT_NAME or geom.get("format_version") != FORMAT_VERSION:
         raise ExportError(
-            f"format / format_version が {FORMAT_NAME!r} / {FORMAT_VERSION} でない"
+            f"format / format_version is not {FORMAT_NAME!r} / {FORMAT_VERSION}"
         )
     flat = tri_vertices.reshape(-1, 3)
     vertices, inverse = np.unique(flat, axis=0, return_inverse=True)
@@ -783,7 +810,7 @@ def check_geometry_dir(directory: str | Path) -> dict[str, Any]:
         if not close(float(area[mask].sum()), region["area"]["mesh"]):
             problems.append(f"regions[{r}].area.mesh")
     if problems:
-        raise ExportError("geom.json と STL が合わない: " + ", ".join(problems))
+        raise ExportError("geom.json and the STL files do not agree: " + ", ".join(problems))
     return {
         "n_triangles": int(len(triangles)),
         "n_vertices": int(len(vertices)),
@@ -800,25 +827,25 @@ _BBOX_SELECTOR = re.compile(r"^([xyz])(min|max)$")
 
 
 def _parse_region(spec: str) -> tuple[str, str, str]:
-    """``NAME[:KIND]=SELECTOR`` を分解する。KIND を省くと NAME から決める。"""
+    """Split ``NAME[:KIND]=SELECTOR``. If KIND is omitted, it is inferred from NAME."""
     try:
         left, selector = spec.split("=", 1)
     except ValueError:
         raise argparse.ArgumentTypeError(
-            f"{spec!r}: NAME[:KIND]=SELECTOR の形で書く(例 inlet=xmin)"
+            f"{spec!r}: write it as NAME[:KIND]=SELECTOR (e.g. inlet=xmin)"
         ) from None
     name, _, kind = left.partition(":")
     if not kind:
         kind = next((k for k in REGION_KINDS if name.lower().startswith(k)), "")
         if not kind:
             raise argparse.ArgumentTypeError(
-                f"{spec!r}: 名前から種別を決められない。NAME:KIND=SELECTOR と書く"
+                f"{spec!r}: cannot infer the kind from the name; write NAME:KIND=SELECTOR"
             )
     if kind not in REGION_KINDS:
-        raise argparse.ArgumentTypeError(f"{spec!r}: 未知の種別 {kind!r}")
+        raise argparse.ArgumentTypeError(f"{spec!r}: unknown kind {kind!r}")
     if not _BBOX_SELECTOR.match(selector):
         raise argparse.ArgumentTypeError(
-            f"{spec!r}: SELECTOR は xmin, xmax, ymin, ymax, zmin, zmax のいずれか"
+            f"{spec!r}: SELECTOR must be one of xmin, xmax, ymin, ymax, zmin, zmax"
         )
     return name, kind, selector
 
@@ -832,7 +859,7 @@ def _load_shape(path: Path) -> Any:
     elif suffix == ".brep":
         loaded = import_brep(path)
     else:
-        raise ExportError(f"{path.name}: 読めるのは .step / .stp / .brep")
+        raise ExportError(f"{path.name}: only .step / .stp / .brep files can be read")
     if isinstance(loaded, Shape):
         return loaded
     shapes = list(loaded)
@@ -843,27 +870,29 @@ def _load_shape(path: Path) -> Any:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="build123d / STEP の形状を LatticeBoltzmann.jl 用の領域別 STL と geom.json にする"
+        description="Turn a build123d / STEP shape into per-region STL files and geom.json "
+                    "for LatticeBoltzmann.jl"
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    export = sub.add_parser("export", help="STEP / BREP ファイルをエクスポートする")
+    export = sub.add_parser("export", help="export a STEP / BREP file")
     export.add_argument("input", type=Path, help=".step / .stp / .brep")
     export.add_argument("out_dir", type=Path)
     export.add_argument("--tolerance", type=float, required=True,
-                        help="線形公差(モデル単位の絶対値)")
-    export.add_argument("--angular-tolerance", type=float, default=0.1, help="角度公差 [rad]")
+                        help="linear tolerance (absolute, in model units)")
+    export.add_argument("--angular-tolerance", type=float, default=0.1,
+                        help="angular tolerance [rad]")
     export.add_argument("--unit", default="mm", choices=sorted(UNIT_TO_M))
     export.add_argument("--interior", default="fluid", choices=("fluid", "solid"))
     export.add_argument("--name", default=None)
     export.add_argument(
         "--region", action="append", default=[], type=_parse_region,
         metavar="NAME[:KIND]=SELECTOR",
-        help="バウンディングボックスの面上にある平面の面を領域にする。"
-             "SELECTOR は xmin, xmax, ymin, ymax, zmin, zmax。例: --region inlet=xmin",
+        help="make the planar faces that lie on a side of the bounding box a region. "
+             "SELECTOR is xmin, xmax, ymin, ymax, zmin or zmax. Example: --region inlet=xmin",
     )
 
-    check = sub.add_parser("check", help="出力ディレクトリを読み直して検査する")
+    check = sub.add_parser("check", help="read an output directory back and check it")
     check.add_argument("dir", type=Path)
 
     args = parser.parse_args(argv)
@@ -871,8 +900,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "check":
             result = check_geometry_dir(args.dir)
             print(
-                f"OK: 水密、三角形 {result['n_triangles']} 枚、頂点 {result['n_vertices']} 個、"
-                f"体積 {result['volume']:.9g}、面積 {result['area']:.9g}"
+                f"OK: watertight, {result['n_triangles']} triangles, "
+                f"{result['n_vertices']} vertices, "
+                f"volume {result['volume']:.9g}, area {result['area']:.9g}"
             )
             return 0
 
@@ -892,13 +922,13 @@ def main(argv: list[str] | None = None) -> int:
             name=args.name if args.name is not None else args.input.stem,
         )
     except (ExportError, OSError) as error:
-        print(f"エラー: {error}", file=sys.stderr)
+        print(f"error: {error}", file=sys.stderr)
         return 1
-    print(f"{args.out_dir / GEOM_JSON}: 三角形 {geom['mesh']['n_triangles']} 枚、"
-          f"単位 {geom['unit']}")
+    print(f"{args.out_dir / GEOM_JSON}: {geom['mesh']['n_triangles']} triangles, "
+          f"unit {geom['unit']}")
     for region in geom["regions"]:
-        print(f"  {region['name']:<12} {region['kind']:<7} 三角形 {region['n_triangles']:>7} 枚 "
-              f"面積 {region['area']['mesh']:.6g}")
+        print(f"  {region['name']:<12} {region['kind']:<7} {region['n_triangles']:>7} triangles, "
+              f"area {region['area']['mesh']:.6g}")
     return 0
 
 

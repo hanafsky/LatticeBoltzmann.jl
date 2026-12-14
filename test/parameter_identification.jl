@@ -1,5 +1,5 @@
-# 衝突演算子のスカラー(粘性、TRT の Λ、Smagorinsky 定数)についての、展開した随伴の勾配と、
-# 観測した速度場からの再同定(issue #53)。
+# Gradients of the unrolled adjoint with respect to the scalars of a collision operator (viscosity, TRT's Λ,
+# Smagorinsky constant), and re-identifying them from an observed velocity field (issue #53).
 using LatticeBoltzmann, Test
 using LatticeBoltzmann: SVector, stress_norm
 
@@ -10,7 +10,7 @@ catch
     false
 end
 
-# 再現できる擬似乱数([-1, 1] の一様)。
+# Reproducible pseudo-random numbers (uniform on [-1, 1]).
 ident_pseudo(seed, dims...) =
     reshape([2 * mod(sin(seed + 12.9898 * k) * 43758.5453, 1) - 1 for k in 1:prod(dims)], dims)
 
@@ -28,7 +28,8 @@ function ident_shear_layer(N; collision, U = 0.04, κ = 80, δ = 0.05)
     return Simulation(D2Q9(), (N, N); collision, T = Float64, velocity = u0, nonequilibrium = false)
 end
 
-# `make(x)` で作った演算子で `N` ステップ進めたときの終端の速度場(衝突後の分布から)。
+# Final velocity field after `N` steps with the operator built by `make(x)` (from the post-collision
+# distributions).
 function ident_final_velocity(sim, N, op)
     f = LatticeBoltzmann._state(sim)
     fnew = zero(f)
@@ -45,7 +46,7 @@ function ident_final_velocity(sim, N, op)
     return u
 end
 
-# パラメータ `x` についての目的関数と勾配。
+# Objective and gradient with respect to the parameter `x`.
 function ident_gradient(sim, obj, N, make, grad, x)
     op = make(x)
     r = adjoint_gradient(sim, obj, N; collision = op)
@@ -56,7 +57,7 @@ ident_check(sim, obj, N, make, grad, x; steps = x .* [1e-4, 1e-5, 1e-6]) =
     gradient_check(y -> forward_objective(sim, obj, N; collision = make(y)), x,
                    ident_gradient(sim, obj, N, make, grad, x)[2]; steps)
 
-# Adam で log x を動かす(scripts/24 と同じ設定)。
+# Move log x with Adam (same settings as scripts/24).
 function ident_adam(sim, obj, N, make, grad, x0; iterations = 100, η = 0.1, γ = 0.97, β1 = 0.5, β2 = 0.9)
     θ, m, v = log(x0), 0.0, 0.0
     for k in 1:iterations
@@ -69,8 +70,8 @@ function ident_adam(sim, obj, N, make, grad, x0; iterations = 100, η = 0.1, γ 
     return exp(θ)
 end
 
-@testset "衝突演算子のパラメータの同定" begin
-    @testset "パラメータの並びと換算" begin
+@testset "identifying collision operator parameters" begin
+    @testset "parameter order and conversions" begin
         sm = Smagorinsky(BGK(τ = 0.8); C = 0.15)
         @test relaxation_rates(sm) == (1 / 0.8, 0.15)
         @test length(relaxation_rates(Smagorinsky(TRT(ν = 0.01)))) == 3
@@ -78,7 +79,7 @@ end
         g = (0.3, -0.7)
         @test viscosity_gradient(sm, g) == viscosity_gradient(sm.op, (0.3,))
         @test smagorinsky_gradient(sm, g) == -0.7
-        ## Λ についての換算: 緩和率を差分で動かしたものと比べる
+        ## Conversion to Λ: compare with finite differences of the relaxation rates
         for (ν, Λ) in ((0.05, 3 / 16), (0.01, 0.25))
             op = TRT(; ν, Λ)
             g = (0.4, -1.3)
@@ -89,7 +90,7 @@ end
         end
         @test_throws ArgumentError magic_parameter_gradient(BGK(ν = 0.1), (1.0,))
         @test_throws ArgumentError smagorinsky_gradient(BGK(ν = 0.1), (1.0,))
-        ## ひずみの大きさ: √ の前で分けても値は変わらない(ゼロを含む)
+        ## Strain magnitude: splitting before the √ does not change the value (zero included)
         for Π in ((SVector(0.0, 0.0), SVector(0.0, 0.0)), (SVector(1e-3, 2e-4), SVector(2e-4, -5e-4)),
                   (SVector(1e-3, 0.0), SVector(0.0, 1e-3)))
             tr = Π[1][1] + Π[2][2]
@@ -104,10 +105,10 @@ end
                          velocity = (i, j) -> (0.02 * sin(i), 0.01 * cos(i + j)), density = (i, j) -> 1 + 0.01 * sin(j))
         target = 0.01 .* ident_pseudo(1, N, N, 2)
         obj = VelocityMisfit(target)
-        ## 速度は velocity(sim) と同じ定義(外力の半分を引く)
+        ## The velocity has the same definition as velocity(sim) (half the body force subtracted)
         @test objective_value(sim, obj) ≈ sum(abs2, velocity(sim) .- target) / 2 rtol = 1e-12
         @test forward_objective(sim, obj, 0) ≈ objective_value(sim, obj) rtol = 1e-14
-        ## 初期状態と外力についての勾配
+        ## Gradients with respect to the initial state and the body force
         r = adjoint_gradient(sim, obj, 5)
         f0 = LatticeBoltzmann._state(sim)
         c = gradient_check(f -> forward_objective(sim, obj, 5; initial = f), f0, r.initial;
@@ -116,7 +117,7 @@ end
         c = gradient_check(F -> forward_objective(sim, obj, 5; force = F), [2e-5, -1e-5], collect(r.force);
                            direction = [0.6, 0.8], steps = [1e-5, 1e-6, 1e-7])
         @test minimum(c.relative_error) < 1e-7
-        ## region で節点を選べる
+        ## region selects the nodes
         region = falses(N, N)
         region[2:4, 3:5] .= true
         @test objective_value(sim, VelocityMisfit(target; region)) ≈
@@ -129,7 +130,7 @@ end
         @test rb.value ≈ r0.value && rb.relaxation[1] ≈ r0.relaxation[1]
     end
 
-    @testset "展開を通した勾配: $name" for (name, make, grad, x) in (
+    @testset "gradient through the unroll: $name" for (name, make, grad, x) in (
         ("ν (BGK)", x -> BGK(ν = x), viscosity_gradient, 0.02),
         ("ν (TRT)", x -> TRT(ν = x), viscosity_gradient, 0.02),
         ("Λ (TRT)", x -> TRT(ν = 0.02, Λ = x), magic_parameter_gradient, 3 / 16))
@@ -139,7 +140,7 @@ end
         @test minimum(ident_check(sim, obj, 30, make, grad, x).relative_error) < 1e-7
     end
 
-    @testset "既知の ν を再同定する(Taylor-Green 渦)" begin
+    @testset "re-identify a known ν (Taylor-Green vortex)" begin
         sim = ident_taylor_green(16; collision = BGK(ν = 0.02))
         make = x -> BGK(ν = x)
         obj = VelocityMisfit(ident_final_velocity(sim, 50, make(0.02)))
@@ -149,7 +150,7 @@ end
     end
 
     if IDENT_HAS_ENZYME
-        @testset "Smagorinsky: 展開を通した勾配" begin
+        @testset "Smagorinsky: gradient through the unroll" begin
             sim = ident_shear_layer(32; collision = BGK(ν = 1e-4))
             for (make, grad, x) in ((x -> Smagorinsky(BGK(ν = 1e-4); C = x), smagorinsky_gradient, 0.1),
                                     (x -> Smagorinsky(TRT(ν = 1e-4); C = x), smagorinsky_gradient, 0.1),
@@ -157,7 +158,7 @@ end
                 obj = VelocityMisfit(ident_final_velocity(sim, 30, make(0.75x)))
                 @test minimum(ident_check(sim, obj, 30, make, grad, x).relative_error) < 1e-7
             end
-            ## 3次元(D3Q19)
+            ## 3D (D3Q19)
             k = 2π / 8
             sim3 = Simulation(D3Q19(), (8, 8, 8); collision = BGK(ν = 0.005), T = Float64, nonequilibrium = false,
                               velocity = (i, j, l) -> (0.05 * sin(k * i) * cos(k * j) * cos(k * l),
@@ -165,7 +166,8 @@ end
             make = x -> Smagorinsky(BGK(ν = 0.005); C = x)
             obj = VelocityMisfit(ident_final_velocity(sim3, 10, make(0.075)))
             @test minimum(ident_check(sim3, obj, 10, make, smagorinsky_gradient, 0.1).relative_error) < 1e-6
-            ## 壁(halfway)、開境界(速度流入・密度流出)、補間bounce-back(shape)のある流路でも、C の勾配が差分と合う
+            ## The gradient in C matches differences also in channels with walls (halfway), open boundaries
+            ## (velocity inlet, density outlet) and interpolated bounce-back (shape)
             wall(i, j) = j == 1 || j == 8
             make = x -> Smagorinsky(TRT(ν = 0.02); C = x)
             for kw in ((; solid = (i, j) -> wall(i, j) || (6 <= i <= 7 && 4 <= j <= 5), force = (2e-5, 0.0)),
@@ -179,7 +181,7 @@ end
                                    steps = [1e-4, 1e-5, 1e-6])
                 @test minimum(c.relative_error) < 1e-6
             end
-            ## ひずみがゼロの節点(静止状態)でも勾配は有限
+            ## The gradient stays finite at nodes with zero strain (fluid at rest)
             rest = Simulation(D2Q9(), (8, 8); collision = BGK(ν = 0.01), T = Float64)
             r = adjoint_gradient(rest, VelocityMisfit(0.01 .* ident_pseudo(3, 8, 8, 2)), 5;
                                  collision = Smagorinsky(BGK(ν = 0.01); C = 0.1))
@@ -203,12 +205,12 @@ end
             @test_throws r"WALE" forward_objective(porous, KineticEnergy(), 1; collision = WALE(TRT(ν = 0.02)))
             @test_throws r"WALE" adjoint_gradient(rest, KineticEnergy(), 1; collision = WALE(BGK(ν = 0.01)),
                                                   brinkman = 0.1)
-            ## Smagorinsky は既定で Enzyme の VJP を使う。手書きの VJP は無い
+            ## Smagorinsky uses the Enzyme VJP by default. There is no hand-written VJP
             @test_throws ArgumentError adjoint_gradient(rest, FlowRate(1), 2;
                                                         collision = Smagorinsky(BGK(ν = 0.01)), vjp = AnalyticVJP())
         end
 
-        @testset "既知の Smagorinsky 定数を再同定する(double shear layer)" begin
+        @testset "re-identify a known Smagorinsky constant (double shear layer)" begin
             sim = ident_shear_layer(32; collision = BGK(ν = 1e-4))
             make = x -> Smagorinsky(BGK(ν = 1e-4); C = x)
             obj = VelocityMisfit(ident_final_velocity(sim, 50, make(0.1)))
@@ -217,10 +219,10 @@ end
     elseif get(ENV, "CI", "false") == "true"
         @test IDENT_HAS_ENZYME
     else
-        @info "Enzyme を読み込めないので、Smagorinsky の随伴のテストを飛ばします"
+        @info "Enzyme cannot be loaded; skipping the Smagorinsky adjoint tests"
     end
 
-    @testset "WALE は扱わない" begin
+    @testset "WALE is not supported" begin
         sim = Simulation(D2Q9(), (8, 8); collision = BGK(ν = 0.01), T = Float64)
         @test_throws ArgumentError adjoint_gradient(sim, FlowRate(1), 2; collision = WALE(BGK(ν = 0.01)))
         @test_throws ArgumentError adjoint_gradient(Simulation(D2Q9(), (8, 8); collision = WALE(BGK(ν = 0.01))),

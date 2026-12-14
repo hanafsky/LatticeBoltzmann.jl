@@ -1,11 +1,12 @@
-# 開境界(速度流入・密度流出)。流路のPoiseuille流れの解析解と比べる。
+# Open boundaries (velocity inlet, density outlet). Compared with the analytic Poiseuille flow in a channel.
 using LatticeBoltzmann, Test
 using LatticeBoltzmann: open_boundary, open_flag, equilibrium, sdot, SVector
 
-@testset "開境界" begin
+@testset "open boundaries" begin
     profile(y, H, umax) = 4umax * y * (H - y) / H^2
 
-    ## 壁は最後の軸の両端、流れは第1軸の向き。速度と密度の誤差(umax、Δρ で割った値)を返す
+    ## Walls at both ends of the last axis, flow along the first axis. Returns the velocity and density
+    ## errors (divided by umax and Δρ)
     function channel(lattice, nx, n; ν = 0.1, umax = 0.02, inlet = :velocity, nsteps, kwargs...)
         D = spacedim(lattice)
         H, L = n - 2, nx - 1
@@ -17,7 +18,7 @@ using LatticeBoltzmann: open_boundary, open_flag, equilibrium, sdot, SVector
         ρbc(I...) = wall(I...) ? nothing :
                     I[1] == nx ? 1.0 : (inlet == :density && I[1] == 1) ? 1 + Δρ : nothing
         sim = Simulation(lattice, dims; collision = BGK(ν = ν), T = Float64, solid = wall,
-                         velocity_bc = vbc, density_bc = ρbc, kwargs...)  # kwargs が後勝ち
+                         velocity_bc = vbc, density_bc = ρbc, kwargs...)  # kwargs take precedence
         step!(sim, nsteps)
         u, ρ = velocity(sim), density(sim)
         ux = u[ntuple(d -> d == 1 ? nx ÷ 2 : d == D ? (2:n-1) : 2, D)..., 1]
@@ -27,7 +28,7 @@ using LatticeBoltzmann: open_boundary, open_flag, equilibrium, sdot, SVector
         return (; err, perr, sim, u, ρ)
     end
 
-    @testset "流路 $(nameof(typeof(lat))) $inlet" for lat in (D2Q9(), D3Q19(), D3Q27()),
+    @testset "channel $(nameof(typeof(lat))) $inlet" for lat in (D2Q9(), D3Q19(), D3Q27()),
         inlet in (:velocity, :density)
 
         r = channel(lat, 17, 10; inlet, nsteps = 4000)
@@ -35,11 +36,11 @@ using LatticeBoltzmann: open_boundary, open_flag, equilibrium, sdot, SVector
         @test r.err < 2e-2
         @test r.perr < 4e-2
         @test all(isfinite, r.u)
-        ## 与えた値は書き換えられない
+        ## The prescribed values are not overwritten
         D = spacedim(lat)
         out = ntuple(d -> d == 1 ? 17 : d == D ? (2:9) : 2, D)
         @test all(==(1.0), r.ρ[out...])
-        ## 二格子とesoteric pullは同じ結果になる(偶数・奇数のステップ数で)
+        ## Two-grid and esoteric pull give the same result (after an even and an odd number of steps)
         for nsteps in (40, 41)
             a = channel(lat, 17, 10; inlet, nsteps)
             b = channel(lat, 17, 10; inlet, nsteps, streaming = EsotericPull())
@@ -48,14 +49,14 @@ using LatticeBoltzmann: open_boundary, open_flag, equilibrium, sdot, SVector
         end
     end
 
-    ## 境界の作り直しそのもの。節点1つ分の関数を直接調べる
+    ## The boundary reconstruction itself. Tests the single-node function directly
     @testset "open_boundary $(nameof(typeof(lat))) $T" for lat in (D2Q9(), D3Q19(), D3Q27()),
         T in (Float32, Float64)
 
         D, Q = spacedim(lat), nq(lat)
         c = velocities(lat)
         tol = T == Float32 ? 2f-5 : 1e-12
-        ## 軸方向の全ての向き(正負)を法線にする
+        ## Use every axis direction (positive and negative) as the normal
         for qn in 2:Q
             sum(abs, c[qn]) == 1 || continue
             n = c[qn]
@@ -66,7 +67,7 @@ using LatticeBoltzmann: open_boundary, open_flag, equilibrium, sdot, SVector
                 t = open_flag(kind, qn)
                 freg, δρ, v = open_boundary(fl, t, ub, δρb, lat)
                 @test freg isa NTuple{Q,T}
-                ## 作り直した分布のモーメントは、返した密度と速度に一致する
+                ## The moments of the reconstructed distributions match the returned density and velocity
                 @test sum(freg) ≈ δρ atol = tol
                 j = sum(freg[q] * c[q] for q in 1:Q)
                 @test j ≈ (1 + δρ) * v atol = tol
@@ -74,28 +75,31 @@ using LatticeBoltzmann: open_boundary, open_flag, equilibrium, sdot, SVector
                     @test v == ub
                 else
                     @test δρ == δρb
-                    ## 接線方向の速度はゼロ
+                    ## The tangential velocity is zero
                     @test v ≈ sdot(v, n) * n atol = tol
                 end
-                ## 質量の関係: 外へ出る流束は、既知の分布から決まる
+                ## Mass relation: the outgoing flux is determined by the known distributions
                 S = sum(q -> sdot(c[q], n) == 0 ? fl[q] : sdot(c[q], n) < 0 ? 2fl[q] : zero(T), 1:Q)
                 @test (1 + δρ) * (1 - sdot(v, n)) ≈ 1 + S atol = tol
-                ## 領域の外から来る方向の値には依らない
+                ## Independent of the values for directions coming from outside the domain
                 fl2 = ntuple(q -> sdot(c[q], n) > 0 ? fl[q] + T(0.5) : fl[q], Q)
                 @test all(open_boundary(fl2, t, ub, δρb, lat)[1] .== freg)
-                ## 平衡分布を入れれば平衡分布が返る(非平衡部分を作らない)
+                ## An equilibrium distribution in gives the equilibrium distribution back (no non-equilibrium
+                ## part is created)
                 feq = equilibrium(δρ, v, lat)
                 @test collect(open_boundary(feq, t, v, δρ, lat)[1]) ≈ collect(feq) atol = tol
             end
         end
-        ## 単精度でも、小さな密度差から法線速度が求まる(桁落ちしない)
+        ## Even in single precision the normal velocity is recovered from a small density difference (no
+        ## cancellation)
         fl0 = ntuple(_ -> zero(T), Q)
         _, _, v = open_boundary(fl0, open_flag(0x03, 2), zero(SVector{D,T}), T(1e-7), lat)
         @test sdot(v, c[2]) ≈ T(1e-7) rtol = 1e-4
     end
 
-    @testset "2次収束" begin
-        ## 流速を格子幅に比例して下げ、圧縮性の誤差も一緒に小さくする
+    @testset "second-order convergence" begin
+        ## Lower the flow speed in proportion to the grid spacing so that the compressibility error shrinks
+        ## too
         e = map((8, 16)) do H
             channel(D2Q9(), 2H + 1, H + 2; umax = 0.02 * 8 / H, nsteps = 300 * H^2)
         end
@@ -150,32 +154,33 @@ using LatticeBoltzmann: open_boundary, open_flag, equilibrium, sdot, SVector
         end
     end
 
-    @testset "指定の検査" begin
+    @testset "argument checks" begin
         wall(i, j) = j == 1 || j == 6
-        ## 法線が決まらない: 流体の中に孤立した開境界の節点
+        ## No normal can be determined: an isolated open-boundary node inside the fluid
         @test_throws ArgumentError Simulation(D2Q9(), (8, 6); collision = BGK(ν = 0.1), solid = wall,
             density_bc = (i, j) -> (i, j) == (4, 3) ? 1.0 : nothing)
-        ## 同じ節点に両方
+        ## Both on the same node
         @test_throws ArgumentError Simulation(D2Q9(), (8, 6); collision = BGK(ν = 0.1), solid = wall,
             velocity_bc = (i, j) -> i == 1 ? (0.01, 0.0) : nothing,
             density_bc = (i, j) -> i == 1 || i == 8 ? 1.0 : nothing)
-        ## 固体節点への指定は無視される
+        ## Conditions given on solid nodes are ignored
         sim = Simulation(D2Q9(), (8, 6); collision = BGK(ν = 0.1), solid = wall,
             velocity_bc = (i, j) -> i == 1 ? (0.01, 0.0) : nothing,
             density_bc = (i, j) -> i == 8 ? 1.0 : nothing)
         @test issolid(sim) == [wall(i, j) for i in 1:8, j in 1:6]
-        ## 外力との併用、開境界に接する動く壁は受け付けない
+        ## A body force together with open boundaries, and a moving wall touching an open boundary, are
+        ## rejected
         ok = (velocity_bc = (i, j) -> i == 1 ? (0.01, 0.0) : nothing,
               density_bc = (i, j) -> i == 8 ? 1.0 : nothing)
         @test_throws ArgumentError Simulation(D2Q9(), (8, 6); collision = BGK(ν = 0.1), solid = wall,
             force = (1e-6, 0), ok...)
         @test_throws ArgumentError Simulation(D2Q9(), (8, 6); collision = BGK(ν = 0.1), solid = wall,
             wall_velocity = (i, j) -> j == 6 ? (0.01, 0.0) : (0.0, 0.0), ok...)
-        ## 開口の裏側が斜めに流体: 外側の検査で弾く
+        ## Fluid diagonally behind the opening: rejected by the outside check
         @test_throws ArgumentError Simulation(D2Q9(), (8, 7); collision = BGK(ν = 0.1),
             solid = (i, j) -> j == 1 || j == 7 || (i == 1 && j == 5) || (i == 8 && j in 2:4),
             density_bc = (i, j) -> i == 1 && j in 2:4 ? 1.0 : nothing)
-        ## 開境界が無ければ従来の経路
+        ## Without open boundaries the usual code path is taken
         @test !Simulation(D2Q9(), (8, 6); collision = BGK(ν = 0.1), solid = wall).open_boundaries
     end
 end

@@ -78,7 +78,7 @@ definition before comparison (and the conversion is written down).
 | Initial state | A small shear wave `u_x = 0.01 sin(2π y / n_y)` rather than a fluid at rest, so that the kernel does not run on exact zeros. ν = 0.05. |
 | Steps per sample | CPU: 50 (D2Q9) and 20 (D3Q19). GPUs: 5 times as many. |
 | Warm-up, statistics | 10 steps; 3 rounds × 5 samples (every other round in reverse order); median, best and quartiles of the per-sample MLUPS. |
-| CPU threads | `julia -t auto` (all logical cores) for the headline number; a sweep over 1, 2, 4, ... threads for scaling. The thread count is in the result file. |
+| CPU threads | `julia -t auto` for the headline number (all logical cores; on Apple silicon Julia 1.12 counts the performance cores only, 4 on an M2, so the efficiency cores are not used); a sweep over 1, 2, 4, ... threads for scaling (add the physical core count with `LBM_BASELINE_THREADS` when it is not a power of two). The thread count is in the result file. |
 
 ### Memory traffic and bandwidth
 
@@ -145,7 +145,7 @@ if needed.
   with the default magic parameter, Float64 on the CPU and CUDA (Float32 on Metal, recorded). The
   fluid starts with the inflow profile everywhere. C = 2F / (ρ Ū² D), forces by momentum exchange
   (`wall_force`).
-- **Resolutions** N = 10, 20, 40, and 80 on GPUs.
+- **Resolutions** N = 10, 20, 40, and 80 on GPUs. On the CPU, series A up to N = 40 only.
 - **Inflow speed.** Two series. (A) Fixed Mach number: `umax = 0.06` at every N (τ grows with N).
   The error then levels off at the compressibility error of `umax = 0.06`: C_D is 1.3 % high at
   N = 40, and halving `umax` at N = 20 lowers it by about 1 % (`scripts/07_cylinder_drag.jl`).
@@ -295,8 +295,18 @@ before the comparison and corrected here.
 
 ## 7. Running the scripts
 
-From the repository root, in an environment with LatticeBoltzmann, KernelAbstractions and JSON
-(and Metal or CUDA to measure a GPU), for example `julia --project=scripts -t auto`:
+The whole baseline of a machine (speed on every backend, the CPU thread sweep and the cost-per-accuracy
+studies with the resolutions above) runs with one command from the repository root:
+
+```sh
+julia --project=scripts -t auto benchmark/run_baseline.jl
+```
+
+`benchmark/README.md` lists its environment variables (parts, backends, thread counts, output
+directory, note, and a quick smoke test) and the files it writes.
+
+The scripts can also be used one by one, in an environment with LatticeBoltzmann, KernelAbstractions
+and JSON (and Metal or CUDA to measure a GPU), for example `julia --project=scripts -t auto`:
 
 ```julia
 include("benchmark/mlups.jl")        # speed, bandwidth and memory for all default cases

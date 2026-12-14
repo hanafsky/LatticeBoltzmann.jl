@@ -1,0 +1,89 @@
+{
+  "environment": {
+    "arch": "aarch64",
+    "cpu": "Apple M2",
+    "cpu_cores": {
+      "efficiency": 4,
+      "performance": 4,
+      "physical": 8
+    },
+    "cpu_threads_logical": 4,
+    "date_utc": "2026-12-14T01:04:09.094",
+    "git_commit": "7b65d625aa4a29f68376a813c26573fbda5314ef",
+    "git_dirty": false,
+    "gpu": {
+      "metal": {
+        "Metal.jl": "1.13.0",
+        "device": "Apple M2",
+        "working_set_bytes": 19069665280
+      }
+    },
+    "julia": "1.12.5",
+    "julia_threads_default": 4,
+    "julia_threads_interactive": 1,
+    "ka_cpu_backend": "POCLBackend",
+    "ka_cpu_workers": 4,
+    "loadavg_end": [
+      1.05908203125,
+      1.2373046875,
+      1.8544921875
+    ],
+    "loadavg_start": [
+      1.52783203125,
+      2.744140625,
+      2.81982421875
+    ],
+    "machine": "arm64-apple-darwin24.0.0",
+    "memory_bytes": 25769803776,
+    "note": "Mac mini M2 (Mac14,3), AC power, low power mode off. Background: Parallels Desktop VM (about 10 % of one core), idle Julia REPL sessions of other agents. Settings of benchmark/run_baseline.jl (baseline_plan), run from a Julia session part by part. Issue #112.",
+    "os": "Darwin 27.0.0",
+    "packages": {
+      "JSON": "1.13.4",
+      "KernelAbstractions": "0.10.9",
+      "LatticeBoltzmann": "0.2.0"
+    },
+    "python": null
+  },
+  "kind": "cylinder2d1",
+  "protocol": "benchmark/PROTOCOL.md",
+  "results": [
+    {
+      "N": 80,
+      "T": "Float32",
+      "backend": "MetalBackend",
+      "cd": 5.581045706835042,
+      "cd_error": 0.0002707166335075495,
+      "cl": 0.010651780399939526,
+      "cl_error": 0.003091855566871101,
+      "collision": "TRT",
+      "collision_parameters": "TRT{Float32}(1.7857143f0, 0.27586207f0)",
+      "converged": true,
+      "diagnostics_s": 0.122967832,
+      "flowthroughs": 4,
+      "fluid_nodes": 572592,
+      "last_change": 1.393304679451417e-5,
+      "loadavg_1min_start_end": [
+        1.52783203125,
+        1.05908203125
+      ],
+      "mlups": 1101.8949586620656,
+      "nodes": 581130,
+      "nx": 1761,
+      "ny": 330,
+      "step_s": 742.9891003349999,
+      "steps": 1408800,
+      "tau": 0.56,
+      "umax": 0.0075
+    }
+  ],
+  "schema": "LatticeBoltzmann.jl benchmark v1",
+  "settings": {
+    "case": "Schäfer–Turek 2D-1",
+    "max_flowthroughs": 40,
+    "min_flowthroughs": 3,
+    "reference_cd": 5.57953523384,
+    "reference_cl": 0.010618948146,
+    "reference_status": "official data",
+    "tol": 0.0001
+  }
+}

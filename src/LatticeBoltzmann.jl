@@ -11,6 +11,10 @@ using KernelAbstractions
 using KernelAbstractions: @kernel, @index, @Const
 using StaticArrays: SVector
 import Adapt
+# `step!` extends `CommonSolve.step!` (the function SciMLBase / DifferentialEquations.jl also export), so that
+# `using DifferentialEquations, LatticeBoltzmann` does not make `step!` ambiguous. All `step!` methods
+# below are methods of this one function.
+import CommonSolve: step!
 
 const KA = KernelAbstractions
 

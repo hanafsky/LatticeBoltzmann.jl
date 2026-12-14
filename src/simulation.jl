@@ -592,6 +592,9 @@ end
     step!(sim, n = 1)
 
 Advance `n` steps.
+
+`step!` is a method of `CommonSolve.step!`, the function that DifferentialEquations.jl (SciMLBase) also
+exports, so loading both packages does not make `step!` ambiguous.
 """
 function step!(sim::Simulation, n::Integer = 1)
     n >= 0 || throw(ArgumentError("the number of steps must be non-negative: $n"))

@@ -7,7 +7,8 @@ CurrentModule = LatticeBoltzmann
 [`NernstPlanckPoisson`](@ref) couples three parts that also work on their own:
 
 - the ion species, one [`ScalarField`](@ref) each, with valence ``z_k`` and diffusivity ``D_k``;
-- the electric potential, a [`PoissonSolver`](@ref) (see [Poisson equation](poisson.md));
+- the electric potential, a [`PoissonSolver`](@ref) (see [Poisson equation](poisson.md)) or
+  another solver of the [`AbstractPoissonSolver`](@ref) interface;
 - optionally the flow, a [`Simulation`](@ref) with a per-node force.
 
 The coupled system is the Nernst–Planck–Poisson–Stokes model of electrolytes. Everything is in
@@ -82,7 +83,8 @@ stay with the parts:
 - **Potential.** `wall_value` fixes the wall potential (ζ). `wall_flux` gives the surface charge
   density ``\sigma = -\varepsilon\,\partial\psi/\partial n``. Without a fixed value the problem
   is singular. Then the solver removes the mean charge as a uniform background:
-  `sys.poisson_stats.background` should stay zero when the ions neutralize the walls.
+  `sys.poisson_stats.background` (of a `PoissonSolver`) should stay zero when the ions neutralize
+  the walls.
 - **Flow.** The usual walls of the `Simulation`. Open boundaries cannot be combined with a
   per-node force.
 
@@ -253,8 +255,9 @@ channel with fixed wall potentials, an applied field and a perturbed initial sta
 ## Building it from the parts
 
 `NernstPlanckPoisson` is a short loop over the public parts. Writing the loop by hand is useful
-when a variant is needed, for example a non-uniform permittivity, reactions, or another order
-within the step. This loop does what `step!(sys)` does with the default options:
+when a variant is needed, for example reactions or another order within the step. (A
+non-uniform permittivity is easier through another Poisson solver, see the next section.)
+This loop does what `step!(sys)` does with the default options:
 
 ```julia
 z = (1, -1)
@@ -288,6 +291,31 @@ On a GPU, keep `ψ`, `E` and `ueff` on the device: use `similar(sim.u)` for the 
 `macroscopic!(sim).u` instead of `velocity(sim)` and `macroscopic!(f).φ` instead of `scalar(f)`
 (both of which return host arrays). `NernstPlanckPoisson` does this.
 
+## Another Poisson solver
+
+The `poisson` argument may be any [`AbstractPoissonSolver`](@ref), not only a
+[`PoissonSolver`](@ref). `NernstPlanckPoisson` calls four of its methods: `size`, `issolid`,
+`solve_poisson!` (with `tol` only when `tol` is given) and `electric_field!`. It never reads
+the permittivity or the boundary conditions of the potential, which stay with the solver. The
+constructor checks the solver against the ions and the flow as it checks a `PoissonSolver`:
+same size, dimension and precision, and the same solid nodes (`issolid`). The arrays passed to
+the solver have the precision and backend of the ions; a solver that works on the host copies
+them at each solve.
+
+```julia
+poisson = MySolver(...)                     # a subtype of AbstractPoissonSolver{2,Float64}
+sys = NernstPlanckPoisson(sim, (cation => 1, anion => -1), poisson; applied_field = (0.05, 0.0))
+step!(sys, 1000)
+sys.poisson_stats                           # the NamedTuple of the last solve
+```
+
+The methods to write, the contract of each and a complete example (a direct solver between two
+plates) are on the Poisson page, [Plugging in another solver](@ref poisson-interface). A
+solver that forwards to a `PoissonSolver` gives the same results as the `PoissonSolver` to the
+last bit (`test/electrokinetics.jl`). This is the way to a non-uniform permittivity, dielectric
+solids or body-fitted walls of the potential, for example with a finite-element package. The
+loop of the previous section remains the way to change the coupling itself.
+
 ## Cost
 
 The ions cost one `ScalarField` step per species; the Poisson solve usually dominates. In a
@@ -307,7 +335,8 @@ the full accuracy of every solve.
 
 ## Limitations
 
-- Uniform permittivity, and solid nodes are not dielectric (see the Poisson page).
+- With `PoissonSolver`, the permittivity is uniform and solid nodes are not dielectric (see the
+  Poisson page). Another solver can lift both ([Another Poisson solver](@ref)).
 - Explicit coupling: no implicit treatment of the charge relaxation, so the Debye time must be
   resolved (see above).
 - Not with `DistributedSimulation` (MPI) or the adjoint. Not with open boundaries of the flow,

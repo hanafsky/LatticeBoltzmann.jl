@@ -66,6 +66,24 @@ function compare(cpu, gpu)
 end
 
 include(joinpath(@__DIR__, "..", "qa", "kernel_calls.jl"))
+
+# A Poisson solver of the interface (`AbstractPoissonSolver`, #150) that forwards to a `PoissonSolver` and
+# records the types of the arrays `NernstPlanckPoisson` passes to it
+mutable struct ForwardingPoisson{D,T,S<:PoissonSolver{D,T}} <: AbstractPoissonSolver{D,T}
+    const inner::S
+    argtypes::Vector{Type}
+end
+ForwardingPoisson(inner::PoissonSolver{D,T}) where {D,T} = ForwardingPoisson{D,T,typeof(inner)}(inner, Type[])
+Base.size(s::ForwardingPoisson) = size(s.inner)
+LatticeBoltzmann.issolid(s::ForwardingPoisson) = issolid(s.inner)
+function LatticeBoltzmann.solve_poisson!(s::ForwardingPoisson, ψ, f; kwargs...)
+    push!(s.argtypes, typeof(ψ), typeof(f))
+    return solve_poisson!(s.inner, ψ, f; kwargs...)
+end
+function LatticeBoltzmann.electric_field!(E, s::ForwardingPoisson, ψ)
+    push!(s.argtypes, typeof(E))
+    return electric_field!(E, s.inner, ψ)
+end
 gpucompiler(::Val{:Metal}) = Metal.GPUCompiler
 gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompiler : CUDA.GPUCompiler
 
@@ -737,13 +755,13 @@ gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompil
         ## compared with the CPU in Float64.
         nx, ny, c₀, λ = 16, 26, 1e-3, 3.0
         wall(i, j) = j == 1 || j == ny
-        function run(backend, T)
+        function run(backend, T; wrap = identity)
             sim = Simulation(D2Q9(), (nx, ny); T, backend, collision = TRT(ν = 0.1), solid = wall,
                              force = zeros(T, nx, ny, 2))
             init(s) = (i, j) -> c₀ * (1 + s * 0.2 * sin(2π * i / nx) * sin(π * (j - 1.5) / (ny - 2)))
             cation = ScalarField(sim; κ = 0.05, reference = c₀, initial = init(1))
             anion = ScalarField(sim; κ = 0.05, Λ = 1 / 4, reference = c₀, initial = init(-1))
-            poisson = PoissonSolver(sim; ε = 2λ^2 * c₀, wall_value = (i, j) -> j == 1 ? 1.0 : 0.5)
+            poisson = wrap(PoissonSolver(sim; ε = 2λ^2 * c₀, wall_value = (i, j) -> j == 1 ? 1.0 : 0.5))
             sys = NernstPlanckPoisson(sim, (cation => 1, anion => -1), poisson; applied_field = (0.05, 0.0))
             fluid = .!issolid(sim)
             total(f) = sum(Float64.(scalar(f))[fluid])
@@ -765,6 +783,15 @@ gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompil
         end
         @test maximum(abs, (ref.N .- ref.N0) ./ ref.N0) < 1e-12
         @test rel(gpu.u, cpu.u) < 1e-3
+        ## a solver of the interface gets device arrays of the ions' type and gives the same bits
+        fwd = run(GPU, Float32; wrap = ForwardingPoisson)
+        types = fwd.sys.poisson.argtypes      # (ψ, f) per solve, then E
+        @test length(types) == 3 * 2001
+        @test all(types[k] === typeof(fwd.sys.ψ) for k in eachindex(types) if mod(k, 3) != 0)
+        @test all(types[k] === typeof(fwd.sys.E) for k in 3:3:length(types))
+        @test !(typeof(fwd.sys.ψ) <: Array)
+        @test typeof(gpu.sys.ψ) == typeof(gpu.sys.poisson.x)      # the arrays of the solver's own type
+        @test fwd.u == gpu.u && fwd.ψ == gpu.ψ && fwd.c == gpu.c
     end
 
     ## Kernels must not keep calls to other Julia functions (issue #91): the same check as test/qa on the

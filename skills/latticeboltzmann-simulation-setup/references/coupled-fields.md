@@ -209,13 +209,19 @@ u, c = velocity(sim), scalar(cation)
   order in time; steady states do not depend on it. Needs `poisson_interval × D / λ_D² ≲ 1`.
 - Keywords: `applied_field` (uniform E₀, not periodic as a potential), `body_force` (uniform, added to
   ρ_e E), `poisson_interval = 1`, `tol`, `max_velocity = 0.1`, `check_interval = 10`.
+- Another Poisson solver (non-uniform `ε`, dielectric solids, a finite-element package): subtype
+  `AbstractPoissonSolver{D,T}` and define `Base.size`, `LatticeBoltzmann.issolid`,
+  `LatticeBoltzmann.solve_poisson!(s, ψ, f; tol)` (returns a NamedTuple with at least `converged`
+  and `residual`) and `LatticeBoltzmann.electric_field!(E, s, ψ)` on the lattice nodes; pass it as
+  `poisson`. Arrays come with the backend of the ions. Contract and example: docstring of
+  `AbstractPoissonSolver`, manual page "Poisson equation".
 - Warns once when `|u + u_m|` exceeds `max_velocity` (`sys.max_speed`): near a wall of potential ζ,
   `|u_m| ≈ 2 D |sinh(zζ/2V_T)|/λ_D`. Fix: more nodes per Debye length, smaller `κ`, weaker field.
 - Choose `c₀` small (osmotic pressure `2 e c₀ V_T (cosh(zζ/V_T) - 1)` ≪ 1/3), then
   `ε = 2 λ_D² e z² c₀ / V_T` (symmetric z:z electrolyte).
 - Ion walls without a condition: zero total flux, so each species and the charge are conserved to
   rounding. Ion `wall_value` = reservoir. Charged walls with `wall_flux` only: start neutral and watch
-  `sys.poisson_stats.background` (should stay 0).
+  `sys.poisson_stats.background` (of a `PoissonSolver`; should stay 0).
 - Accuracy (scripts/40, 41 in the repository): ψ error 1.4% at λ_D = 4 nodes (ζ = 2 k_BT/e), second
   order, mostly the Poisson wall discretization. Electroosmotic velocity within 0.4% of
   `-(εE₀/μ)(ζ - ψ)` at λ_D = 4; Helmholtz–Smoluchowski `u_HS = -εζE₀/μ` in the thin-layer limit.

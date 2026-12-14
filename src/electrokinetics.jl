@@ -1,5 +1,6 @@
 # Nernst–Planck–Poisson coupling (issue #105): ions as `ScalarField`s, the electric potential from a
-# `PoissonSolver`, and the electric body force on the flow of a `Simulation`.
+# Poisson solver (`PoissonSolver`, or any `AbstractPoissonSolver`, #150), and the electric body force on
+# the flow of a `Simulation`.
 #
 # Each ion species `k` (valence `z_k`, diffusivity `D_k`) obeys the Nernst–Planck equation
 #
@@ -8,7 +9,7 @@
 # where `E = -∇ψ + E₀` (`E₀`: a uniform applied field), `V_T = k_B T / e` is the thermal voltage in
 # lattice units, and `u_m` is the electromigration (drift) velocity of the Einstein relation. The
 # potential solves `-ε ∇²ψ = ρ_e`, `ρ_e = e Σ_k z_k c_k` (`e`: charge per unit of concentration), and
-# the flow feels the force density `ρ_e E`. Nothing in `ScalarField`, `PoissonSolver` or `Simulation`
+# the flow feels the force density `ρ_e E`. Nothing in `ScalarField`, the Poisson solver or `Simulation`
 # is changed: the effective velocity `u + u_m,k` is the velocity array passed to
 # `step!(field, u::AbstractArray)`, and the force is set with `set_force!`.
 #
@@ -26,9 +27,10 @@
     NernstPlanckPoisson(sim, ions, poisson; thermal_voltage = 1, charge = 1, kwargs...)
     NernstPlanckPoisson(ions, poisson; thermal_voltage = 1, charge = 1, kwargs...)
 
-Couples ion species ([`ScalarField`](@ref)s), the electric potential ([`PoissonSolver`](@ref)) and,
-in the first form, the flow `sim` ([`Simulation`](@ref)). [`step!`](@ref) advances all of them. The
-second form has no flow (the ions only diffuse and migrate).
+Couples ion species ([`ScalarField`](@ref)s), the electric potential (a [`PoissonSolver`](@ref), or
+any other [`AbstractPoissonSolver`](@ref)) and, in the first form, the flow `sim`
+([`Simulation`](@ref)). [`step!`](@ref) advances all of them. The second form has no flow (the ions
+only diffuse and migrate).
 
 `ions` gives the species with their valences as pairs `field => z`, for example
 `(cation => 1, anion => -1)`. The diffusivity of each species is the one of its field
@@ -58,8 +60,10 @@ a symmetric `z:z` electrolyte of bulk concentration `c₀` is `λ_D = √(ε V_T
 - `check_interval = 10`: check the velocity every that many steps (a reduction over the lattice)
 
 # Requirements
-All fields have the size, precision and backend of `sim` and the same solid nodes. `sim` must be
-built with a per-node force (`force = zeros(dims..., D)`), which `step!` overwrites with `ρ_e E`.
+All fields have the size, precision and backend of `sim` and the same solid nodes (a solver other
+than `PoissonSolver` receives arrays of the backend of the ions; see [`AbstractPoissonSolver`](@ref)
+for what it must provide). `sim` must be built with a per-node force (`force = zeros(dims..., D)`),
+which `step!` overwrites with `ρ_e E`.
 Build the fields with `ScalarField(sim; …)` and `PoissonSolver(sim; …)` so that they share the solid
 nodes of the flow. Ion walls without a condition are impermeable (zero total flux, advective plus
 diffusive plus migrative), which conserves every species and the charge to rounding. Not for
@@ -102,8 +106,8 @@ step!(sys, 1000)
 ψ, u = potential(sys), velocity(sim)
 ```
 """
-mutable struct NernstPlanckPoisson{D,T<:AbstractFloat,N,S<:Union{Nothing,Simulation},I<:Tuple,P<:PoissonSolver,
-                                   AR<:AbstractArray{T,D},AF<:AbstractArray{T}}
+mutable struct NernstPlanckPoisson{D,T<:AbstractFloat,N,S<:Union{Nothing,Simulation},I<:Tuple,
+                                   P<:AbstractPoissonSolver{D,T},AR<:AbstractArray{T,D},AF<:AbstractArray{T}}
     const flow::S
     const ions::I
     const valences::NTuple{N,T}
@@ -137,7 +141,7 @@ end
 NernstPlanckPoisson(sim::DistributedSimulation, ions, poisson; kwargs...) = throw(ArgumentError(
     "NernstPlanckPoisson is not available for DistributedSimulation (MPI)"))
 
-NernstPlanckPoisson(ions, poisson::PoissonSolver; kwargs...) = NernstPlanckPoisson(nothing, ions, poisson; kwargs...)
+NernstPlanckPoisson(ions, poisson::AbstractPoissonSolver; kwargs...) = NernstPlanckPoisson(nothing, ions, poisson; kwargs...)
 
 _ion_pairs(p::Pair) = (p,)
 _ion_pairs(ps::Union{Tuple,AbstractVector}) = Tuple(ps)
@@ -157,7 +161,7 @@ function _positive_number(x, name)
     return x
 end
 
-function NernstPlanckPoisson(sim::Union{Nothing,Simulation}, ions, poisson::PoissonSolver{D,T}; thermal_voltage::Real = 1, charge::Real = 1,
+function NernstPlanckPoisson(sim::Union{Nothing,Simulation}, ions, poisson::AbstractPoissonSolver{D,T}; thermal_voltage::Real = 1, charge::Real = 1,
               applied_field = nothing, body_force = nothing, poisson_interval::Integer = 1,
               tol = nothing, max_velocity::Real = 0.1, check_interval::Integer = 10) where {D,T}
     pairs = _ion_pairs(ions)
@@ -184,27 +188,27 @@ function NernstPlanckPoisson(sim::Union{Nothing,Simulation}, ions, poisson::Pois
     solid = issolid(poisson)
     for (k, f) in enumerate(fields)
         f isa ScalarField{D,<:Any,T} || throw(ArgumentError(
-            "ion $k differs from the PoissonSolver ($D dimensions, precision $T) in dimension or precision"))
+            "ion $k differs from the Poisson solver ($D dimensions, precision $T) in dimension or precision"))
         size(f) == sz || throw(ArgumentError(
-            "the size $(size(f)) of ion $k does not match the size $sz of the PoissonSolver"))
-        typeof(f.backend) == typeof(poisson.backend) || throw(ArgumentError(
-            "ion $k and the PoissonSolver are on different backends"))
+            "the size $(size(f)) of ion $k does not match the size $sz of the Poisson solver"))
+        _poisson_backend_matches(poisson, f) || throw(ArgumentError(
+            "ion $k and the Poisson solver are on different backends"))
         issolid(f) == solid || throw(ArgumentError(
-            "the solid nodes of ion $k differ from those of the PoissonSolver; build both from the same " *
+            "the solid nodes of ion $k differ from those of the Poisson solver; build both from the same " *
             "Simulation (ScalarField(sim; …), PoissonSolver(sim; …))"))
         typeof(f.g) == typeof(first(fields).g) || throw(ArgumentError(
             "the arrays of ion $k are of another type than those of ion 1"))
     end
     if sim !== nothing
         sim isa Simulation{D,<:Any,T} || throw(ArgumentError(
-            "the Simulation and the PoissonSolver differ in dimension or precision"))
+            "the Simulation and the Poisson solver differ in dimension or precision"))
         size(sim) == sz || throw(ArgumentError(
-            "the size $(size(sim)) of the Simulation does not match the size $sz of the PoissonSolver"))
+            "the size $(size(sim)) of the Simulation does not match the size $sz of the Poisson solver"))
         typeof(sim.u) == typeof(first(fields).g) || throw(ArgumentError(
             "the velocity array of the Simulation ($(typeof(sim.u))) is of another type than the " *
             "distributions of the ions ($(typeof(first(fields).g))): use the same precision and backend"))
         issolid(sim) == solid || throw(ArgumentError(
-            "the solid nodes of the Simulation differ from those of the PoissonSolver; build it with " *
+            "the solid nodes of the Simulation differ from those of the Poisson solver; build it with " *
             "PoissonSolver(sim; …)"))
         sim.force isa NodeForce || throw(ArgumentError(
             "the Simulation needs a per-node force for the electric force ρ_e E: build it with " *
@@ -213,10 +217,11 @@ function NernstPlanckPoisson(sim::Union{Nothing,Simulation}, ions, poisson::Pois
     mob = ntuple(k -> z[k] * T(diffusivity(fields[k])) / VT, length(fields))
     all(isfinite, mob) && all(isfinite, map(zk -> e * zk, z)) || throw(ArgumentError(
         "the mobilities z D / V_T or the charges e z overflow in precision $T"))
+    ## every array, ψ and ρ_e (passed to the solver) included, is of the precision and backend of the ions
     proto = first(fields).g
-    ψ = similar(poisson.x)
+    ψ = similar(proto, sz)
     fill!(ψ, zero(T))
-    ρe = similar(poisson.x)
+    ρe = similar(proto, sz)
     E = similar(proto, sz..., D)
     ueff = similar(proto, sz..., D)
     F = sim === nothing ? similar(proto, ntuple(_ -> 0, D + 1)) : similar(proto, sz..., D)
@@ -247,7 +252,7 @@ function _charge_density!(sys::NernstPlanckPoisson{D,T}) where {D,T}
         a = sys.charge * sys.valences[k]
         ρ .+= a .* field.φ
     end
-    ρ .= ifelse.(sys.poisson.flags .== SOLID, zero(T), ρ)
+    ρ .= ifelse.(first(sys.ions).flags .== SOLID, zero(T), ρ)   # (the solid nodes of every field are the same)
     return ρ
 end
 
@@ -304,7 +309,7 @@ function _npp_step!(sys::NernstPlanckPoisson{D,T}) where {D,T}
         else
             sys.ueff .= sim.u .+ a .* sys.E
         end
-        check && (speed = max(speed, _max_speed(sys.ueff, sys.poisson.flags, Val(D))))
+        check && (speed = max(speed, _max_speed(sys.ueff, first(sys.ions).flags, Val(D))))
         step!(field, sys.ueff)
     end
     if check
@@ -343,9 +348,9 @@ end
     potential(sys::NernstPlanckPoisson)
 
 The electric potential `ψ` as an `Array` on the host, for the concentrations of the current time
-(solved at the end of the last step; with `poisson_interval > 1`, at the last step that solved). Solid
-nodes hold the wall potential where it is fixed and zero elsewhere. Does not include the applied
-uniform field.
+(solved at the end of the last step; with `poisson_interval > 1`, at the last step that solved). With
+a [`PoissonSolver`](@ref), solid nodes hold the wall potential where it is fixed and zero elsewhere
+(another solver decides what it writes there). Does not include the applied uniform field.
 """
 potential(sys::NernstPlanckPoisson) = Array(sys.ψ)
 

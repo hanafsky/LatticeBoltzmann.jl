@@ -46,7 +46,7 @@ export TopologyDesign, filtered_density, physical_density, design_gradient
 export volume_fraction, volume_gradient
 export MMA, mma_update!, steady_state!, topology_optimize!
 export UnitConverter, to_lattice, to_physical, scalar_parameters
-export PoissonSolver, solve_poisson!, electric_field!
+export AbstractPoissonSolver, PoissonSolver, solve_poisson!, electric_field!
 export NernstPlanckPoisson, potential, electric_field, charge_density
 
 include("lattices.jl")

@@ -339,7 +339,8 @@ for a pulsating or ramped inflow through openings. The factor is passed to the s
 costs nothing on the device and no transfer.
 
 The bounce-back of an opening acts during the streaming of a step, as for a moving wall, so for the step
-from time `n` to `n + 1` give the factor at the midpoint `n + 1/2` (as for [`set_wall_velocity!`](@ref)).
+from time `n` to `n + 1` give the factor at the midpoint `n + 1/2` (as for [`set_wall_velocity!`](@ref);
+by analogy with moving walls, not yet checked against an analytic solution).
 The same factor applies to every velocity opening; the openings cannot yet be given new functions after
 construction.
 """

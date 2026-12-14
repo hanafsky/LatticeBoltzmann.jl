@@ -70,13 +70,16 @@ oscillating pressure or a smooth start. The set of boundary nodes is fixed when 
 - `set_velocity_bc!(sim; scale = s)` and `set_density_bc!(sim; scale = s)` multiply the base
   values by `s` (for the density, the deviation `ρ - 1`, i.e. the pressure). Nothing is evaluated
   on the host and nothing is transferred: on a GPU this is one small kernel over the boundary
-  nodes, cheap enough for every step (scripts/51_time_dependent_open_bc.jl: +0.02 ms on a
-  1.6 ms step of a 192×48×48 D3Q19 channel on an Apple M2 GPU).
+  nodes, cheap enough for every step (scripts/51_time_dependent_open_bc.jl, a 192×48×48 D3Q19
+  channel on an Apple M2 GPU: +0.02 ms on a step of 1.62 ms. Stepping one step at a time already
+  costs 1.62 ms against 1.39 ms per step for `step!(sim, n)`, from the synchronization at the end
+  of each `step!`).
 - `set_openings!(sim; scale = s)` multiplies the velocities of all velocity openings.
 
 The value given before the step from time `n` to `n + 1` is the value at time `n + 1` (the
 boundary node is rebuilt at the new time). Openings, like moving walls, act during streaming:
-give them the value at the midpoint `n + 1/2`.
+give them the value at the midpoint `n + 1/2` (by analogy with moving walls; not yet checked
+against an analytic solution).
 
 A pulsating inflow with a smooth start from rest (`Tr` steps). The `Simulation` is built with zero
 velocities on the inlet, so that the distributions of time 0 are at rest there too (only the given

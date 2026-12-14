@@ -507,7 +507,9 @@ gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompil
         D = spacedim(lat)
         dims = D == 2 ? (24, 12) : (16, 8, 8)
         wall(I...) = any(d -> I[d] == 1 || I[d] == dims[d], 2:D)
-        inflow(s) = (I...) -> I[1] == 1 && !wall(I...) ? ntuple(d -> d == 1 ? s * 0.03f0 : 0.0f0, D) : nothing
+        ## every component nonzero and varying from node to node (the strides of the components)
+        inflow(s) = (I...) -> I[1] == 1 && !wall(I...) ?
+                              ntuple(d -> s * (d == 1 ? 0.03f0 : 0.001f0 * (I[d] - 3)), D) : nothing
         outflow(I...) = I[1] == dims[1] && !wall(I...) ? 1.002 : nothing
         sims = map((CPU(), GPU)) do backend
             Simulation(lat, dims; T = Float32, backend, collision = TRT(ν = 0.05), streaming, solid = wall,

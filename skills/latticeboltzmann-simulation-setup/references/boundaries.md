@@ -113,7 +113,7 @@ oscillating pressure, a ramped start).
 - `set_openings!(sim; scale = s)`: all velocity openings times `s` (passed to the kernel by value).
 - Time: before the step `n → n + 1` give the open-boundary value at time `n + 1` (checked against the
   Womersley solution in scripts/51_time_dependent_open_bc.jl: second order; `n + 1/2` or `n` is worse).
-  Openings act like moving walls: give the value at `n + 1/2`.
+  Openings act like moving walls: give the value at `n + 1/2` (by analogy, not checked).
 
 ```julia
 nx, ny, U, ω, Tr = 200, 42, 0.05, 2π / 4000, 2000

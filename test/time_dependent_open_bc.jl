@@ -45,6 +45,40 @@ using LatticeBoltzmann, Test
         @test a.nsteps == b.nsteps == 30
     end
 
+    ## Every component of the velocity nonzero and different from node to node, in 3D (the strides of the
+    ## components in `u` and in the base)
+    @testset "all components, 3D $(nameof(typeof(streaming)))" for streaming in (TwoGrid(), EsotericPull())
+        dims = (8, 6, 7)
+        wall3(i, j, k) = j == 1 || j == 6 || k == 1 || k == 7
+        f0(i, j, k) = i == 1 && !wall3(i, j, k) ? (0.01, 0.0, 0.0) : nothing
+        f1(i, j, k) = i == 1 && !wall3(i, j, k) ? (0.02 + 1e-3 * j, 3e-3 * k, -2e-3 * j + 1e-3 * k) : nothing
+        twice(i, j, k) = (v = f1(i, j, k); v === nothing ? nothing : 2 .* v)
+        out(i, j, k) = i == 8 && !wall3(i, j, k) ? 1.0 + 1e-4 * j : nothing
+        mk(f) = Simulation(D3Q19(), dims; collision = TRT(ν = 0.1), solid = wall3, velocity_bc = f,
+                           density_bc = out, T = Float64, streaming)
+        ## the values of f1 replace those of f0 at every node and component
+        a = mk(f0)
+        set_velocity_bc!(a, f1)
+        u = velocity(a)
+        @test all(u[1, j, k, :] == collect(f1(1, j, k)) for j in 2:5, k in 2:6)
+        ## the same values every step change nothing
+        b, ref = mk(f1), mk(f1)
+        for _ in 1:4
+            set_velocity_bc!(b, f1)
+            step!(b)
+        end
+        step!(ref, 4)
+        @test b.f == ref.f
+        ## scale 2 and a function of twice the values give the same run (doubling is exact)
+        c, d = mk(f1), mk(f1)
+        set_velocity_bc!(c; scale = 2)
+        set_velocity_bc!(d, twice)
+        step!(c, 4)
+        step!(d, 4)
+        @test c.f == d.f
+        @test velocity(c)[1, 2:5, 2:6, :] == 2 .* velocity(ref)[1, 2:5, 2:6, :]
+    end
+
     @testset "values and base" begin
         sim = build()
         ## The new values show at the boundary nodes right away

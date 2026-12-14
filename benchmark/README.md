@@ -1,9 +1,12 @@
-# ベンチマーク
+# Benchmarks
 
 **Measurement protocol: [PROTOCOL.md](PROTOCOL.md)** (cases, timing rules, statistics, memory traffic,
-environment record, comparisons with other codes and how results are published). New measurements
-follow it.
+environment record, comparisons with other codes and how results are published). Every number in
+the tables below marked as a PROTOCOL result comes from a result file in [`results/`](results/),
+named next to the table.
 
+- `run_baseline.jl`: the whole baseline (issue #112) in one command: speed on every backend, the CPU
+  thread sweep and the cost-per-accuracy studies.
 - `mlups.jl`: speed in MLUPS (million lattice updates per second), with the median and best of
   interleaved samples, the effective memory bandwidth and its fraction of a plain copy, and the memory
   per node.
@@ -11,53 +14,293 @@ follow it.
   (Schäfer–Turek 2D-1 and the 3D Taylor–Green vortex at Re = 1600).
 - `common.jl`: shared helpers (statistics, environment record, JSON output).
 
-Each run prints a table and writes a JSON file with the environment record to `benchmark/results/`.
+## Running
 
-リポジトリのルートで `julia --project=scripts -t auto` を起動して使う。環境には JSON が要る。CPU は
-常に測り、Metal か CUDA が環境に入っていて使えるなら、それも測る。
+From the repository root, in an environment with LatticeBoltzmann, KernelAbstractions and JSON, and
+Metal or CUDA to measure a GPU (the `scripts` environment has all of them on a Mac):
 
-```julia
-include("benchmark/mlups.jl")          # 既定のケースを全部測る
-measure_mlups(D3Q19(), (120, 120, 120); collision = TRT(ν = 0.05), streaming = EsotericPull()).median
-include("benchmark/accuracy.jl")       # 2D-1 と Taylor-Green 渦
+```sh
+julia --project=scripts -t auto benchmark/run_baseline.jl
 ```
 
-下の「記録」の表は PROTOCOL.md より前の計測で、数回測った最良値。中央値は
-記録していない。
+This takes about 2–2.5 hours on an Apple M2. It writes one JSON file per study to `benchmark/results/`.
+Environment variables:
 
-## 記録
+| Variable | Effect |
+|---|---|
+| `LBM_BENCH_QUICK=1` | smoke test with tiny cases (about 2 minutes); files go to a new temporary directory |
+| `LBM_BASELINE_PARTS` | subset of `mlups,threads,cylinder,tgv` (default: all), to run the parts separately |
+| `LBM_BENCH_BACKENDS` | subset of `CPU,Metal,CUDA` (default: all that work in the session) |
+| `LBM_BASELINE_THREADS` | CPU thread counts of the sweep, e.g. `1,2,4,8` (default: powers of two up to `Sys.CPU_THREADS`, and this process's count) |
+| `LBM_BENCH_OUTDIR` | directory of the result files |
+| `LBM_BENCH_NOTE` | free text stored in every result file: machine, power mode, other load |
 
-Apple M2(性能コア4スレッド)、Julia 1.12.5、KernelAbstractions 0.10.9、Metal 1.13.0、
-BenchmarkTools 1.8.0、
-2026-12-12 計測。BGK、壁なしの周期領域。単位は MLUPS。同じマシンで他の仕事も走っていたので、
-CPU の数字は測るたびに1〜2割動く。
+The parts:
 
-| バックエンド | 格子 | 寸法 | 精度 | TwoGrid | EsotericPull |
-|---|---|---|---|---|---|
-| CPU | D2Q9 | 1000² | Float32 | 305 | 283 |
-| CPU | D2Q9 | 1000² | Float64 | 164 | 111 |
-| CPU | D2Q9 | 1024² | Float32 | 336 | 280 |
-| CPU | D2Q9 | 1024² | Float64 | 173 | 129 |
-| CPU | D3Q19 | 120³ | Float32 | 97 | 125 |
-| CPU | D3Q19 | 120³ | Float64 | 63 | 51 |
-| CPU | D3Q19 | 128³ | Float32 | 95 | 113 |
-| CPU | D3Q19 | 128³ | Float64 | 69 | 55 |
-| Metal | D2Q9 | 1000² | Float32 | 1228 | 1193 |
-| Metal | D2Q9 | 1024² | Float32 | 1240 | 1220 |
-| Metal | D3Q19 | 120³ | Float32 | 587 | 586 |
-| Metal | D3Q19 | 128³ | Float32 | 590 | 588 |
+| Part | What | Files |
+|---|---|---|
+| `mlups` | every backend at this process's thread count; D2Q9 1024² and 1000², D3Q19 128³ and 120³; BGK and TRT; Float32 and Float64 (Float32 only on Metal); `TwoGrid` and `EsotericPull`; periodic box and walls | `mlups-<stamp>.json` |
+| `threads` | the CPU alone at each thread count, each in a new Julia process; periodic box | `mlups-CPU-t<n>-<stamp>.json` |
+| `cylinder` | Schäfer–Turek 2D-1: series A (`umax = 0.06`) on every backend, N = 10–40 on the CPU and 10–80 on GPUs; series B (`umax = 0.6/N`, fixed τ) on GPUs, N = 10–80. Float64, except Float32 on Metal | `cylinder2d1-<backend>-<T>-<series>-<stamp>.json` |
+| `tgv` | Taylor–Green vortex, Re = 1600, D3Q27, BGK and Cumulant: N = 64, 128 on the CPU (Float64); N = 64–256 on GPUs (Float32, and Float64 on CUDA); `EsotericPull` where `TwoGrid` does not fit; sizes that do not fit at all are skipped and written to the note | `tgv1600-<backend>-<T>-<stamp>.json` |
 
-Metal と CPU の行は、カーネルの `ntuple` の do ブロックを inline し、和を `tuplesum` で完全に展開する
-修正(PR #70、0ad8907)より前の計測。CUDA ではこの修正で D3Q19 が大きく変わったので(下の表)、
-Metal の D3Q19 も測り直す必要がある。
+The individual scripts can also be used alone, e.g.
+`include("benchmark/mlups.jl")` (all default speed cases) or, after `MLUPS_NO_AUTORUN = true`,
+`measure_mlups(D3Q19(), (120, 120, 120); collision = TRT(ν = 0.05), streaming = EsotericPull())`.
 
-### CUDA(issue #23)
+## Baseline on Apple M2 (issue #112)
 
-NVIDIA RTX A2000 Laptop GPU(sm_86、4 GiB、WSL2)、Intel tigerlake(8 スレッド)、Julia 1.13.3、
-CUDA.jl 6.6.0、KernelAbstractions 0.10.9。main e490bac(PR #70 の修正を含む)、2026-12-13、
-利用者による計測(`-t auto`)。単位は MLUPS、BGK、壁なしの周期領域。
+Mac mini (Apple M2, 4 performance + 4 efficiency cores, 24 GB), macOS (Darwin 27.0), mains power,
+low-power mode off. Julia 1.12.5, KernelAbstractions 0.10.9 (CPU backend POCL), Metal.jl 1.13.0,
+LatticeBoltzmann 0.2.0 (commits 4d967c1 to 1b337c3 of this branch; `src/` is the same in all of
+them). Measured 2026-12-14 (UTC 2026-12-13 23:29 to 2026-12-14 02:40) by `run_baseline.jl` and its
+functions, with no other computation on the machine. A Parallels virtual machine was running in the
+background (about 10 % of one core). The 1-minute load average was 0.97 at the start of the
+headline speed run (`mlups-20261213-232859.json`). The other files start at 1.1–5.6
+(`loadavg_start` in each file): every one of them was started right after the previous run of the
+benchmark, whose own threads were still in the 1-minute average, and `top` showed no other program
+above a few percent of one core at those times (Spotlight indexing once, see the thread sweep). The
+per-round and per-run load averages in the files include the benchmark's own threads.
 
-| バックエンド | 格子 | 寸法 | 精度 | TwoGrid | EsotericPull |
+### Speed
+
+`-t auto` gives 4 threads on this Mac (Julia 1.12 counts the performance cores only), so the
+headline CPU numbers use 4 threads; the efficiency cores were not used. Units are MLUPS, median /
+best of 15 samples (3 interleaved rounds × 5), BGK and TRT, periodic box.
+Result file: `results/mlups-20261213-232859.json`. The copy bandwidth measured just before (best of
+a KernelAbstractions kernel and `copyto!`, 256 MiB) was **78.6 GB/s on the CPU** and **89.4 GB/s on
+Metal**; "% copy" is the median effective bandwidth (nominal traffic `2Qs + 1` bytes per update,
+PROTOCOL.md section 1) divided by it.
+
+CPU, 4 threads:
+
+| Lattice | Size | Op | T | TwoGrid | % copy | EsotericPull | % copy |
+|---|---|---|---|---|---|---|---|
+| D2Q9 | 1024² | BGK | Float32 | 336 / 338 | 31 % | 283 / 288 | 26 % |
+| D2Q9 | 1024² | BGK | Float64 | 172 / 173 | 32 % | 126 / 128 | 23 % |
+| D2Q9 | 1024² | TRT | Float32 | 273 / 282 | 25 % | 250 / 256 | 23 % |
+| D2Q9 | 1024² | TRT | Float64 | 155 / 157 | 29 % | 165 / 167 | 30 % |
+| D2Q9 | 1000² | BGK | Float32 | 341 / 343 | 32 % | 282 / 285 | 26 % |
+| D2Q9 | 1000² | BGK | Float64 | 159 / 162 | 29 % | 127 / 128 | 23 % |
+| D2Q9 | 1000² | TRT | Float32 | 281 / 293 | 26 % | 251 / 254 | 23 % |
+| D2Q9 | 1000² | TRT | Float64 | 145 / 147 | 27 % | 174 / 176 | 32 % |
+| D3Q19 | 128³ | BGK | Float32 | 109 / 113 | 21 % | 110 / 115 | 21 % |
+| D3Q19 | 128³ | BGK | Float64 | 70 / 73 | 27 % | 54 / 55 | 21 % |
+| D3Q19 | 128³ | TRT | Float32 | 104 / 106 | 20 % | 116 / 119 | 23 % |
+| D3Q19 | 128³ | TRT | Float64 | 63 / 64 | 25 % | 70 / 71 | 27 % |
+| D3Q19 | 120³ | BGK | Float32 | 101 / 113 | 20 % | 126 / 132 | 25 % |
+| D3Q19 | 120³ | BGK | Float64 | 63 / 64 | 24 % | 57 / 57 | 22 % |
+| D3Q19 | 120³ | TRT | Float32 | 90 / 107 | 18 % | 113 / 116 | 22 % |
+| D3Q19 | 120³ | TRT | Float64 | 57 / 59 | 22 % | 76 / 79 | 29 % |
+
+Metal, Float32:
+
+| Lattice | Size | Op | TwoGrid | % copy | EsotericPull | % copy |
+|---|---|---|---|---|---|---|
+| D2Q9 | 1024² | BGK | 1229 / 1238 | 100 % | 1190 / 1219 | 97 % |
+| D2Q9 | 1024² | TRT | 1224 / 1240 | 100 % | 1202 / 1223 | 98 % |
+| D2Q9 | 1000² | BGK | 1229 / 1232 | 100 % | 1210 / 1214 | 99 % |
+| D2Q9 | 1000² | TRT | 1226 / 1230 | 100 % | 1208 / 1212 | 99 % |
+| D3Q19 | 128³ | BGK | 563 / 586 † | 96 % | 577 / 583 | 99 % |
+| D3Q19 | 128³ | TRT | 494 / 574 † | 85 % | 575 / 585 | 98 % |
+| D3Q19 | 120³ | BGK | 588 / 591 | 101 % | 586 / 589 | 100 % |
+| D3Q19 | 120³ | TRT | 588 / 591 | 101 % | 585 / 588 | 100 % |
+
+† Spread `(q3 − q1) / median` above 10 %. This is not other load: measured again with 6 rounds
+(`results/mlups-Metal-D3Q19-6rounds-20261214-004857.json`), Metal D3Q19 128³ with `TwoGrid` again
+had spreads of 16–23 % (medians 465–528, best 569–585 MLUPS), while 120³ and `EsotericPull` at 128³,
+interleaved with it, stayed within 0.1–2.4 %. Within a round (one newly built simulation, 5
+samples) the speed either stays near 570, or starts near 440–480 and stays there or climbs back to
+570 within the round. The cause (perhaps where the two power-of-two arrays of `TwoGrid` lie relative
+to each other) has not been established. Use 120³, or `EsotericPull`, for stable timings of this size on Metal.
+
+With walls (`:walls`, solid first and last layers in every direction but `x`) the medians are within
+5 % of the periodic box in every case (same file), except Metal D3Q19 128³ `TwoGrid`, whose bimodal
+behaviour is described above.
+
+Readings:
+
+- **Metal is limited by memory bandwidth**: D2Q9 and D3Q19 reach 97–103 % of the copy bandwidth
+  (above 100 % is possible: the traffic is a nominal count, PROTOCOL.md section 1). The two streaming
+  patterns run at the same speed, and TRT costs nothing over BGK. D2Q9 / D3Q19 ≈ 2.1, the ratio of
+  the traffic per node.
+- **The CPU is not limited by memory bandwidth**: 18–32 % of the copy bandwidth, and a single
+  thread already copies at 75–78 GB/s. The kernel is limited by the work per node (vectorization,
+  address arithmetic); see "Earlier findings" below for what is known.
+- On the CPU, `EsotericPull` is slower than `TwoGrid` in 2D with BGK (0.73–0.84×) and with TRT in
+  Float32 (0.89–0.91×), and in 3D with BGK in Float64 (0.77–0.90×); it is faster with TRT in Float64
+  (1.06–1.35×) and with Float32 in 3D (1.00–1.31×). The CPU Float64 + BGK +
+  `EsotericPull` combination is the slowest relative to its traffic (see "Earlier findings").
+- The CPU padding against cache-set conflicts works: 1024² and 128³ run as fast as 1000² and 120³
+  (D3Q19 Float32 `TwoGrid` is even 8 % faster at 128³ than at 120³).
+
+### CPU thread scaling
+
+Periodic box, CPU only, each thread count in its own process (`run_baseline.jl`, part `threads`).
+Median MLUPS. Files: `results/mlups-CPU-t1-20261213-234557.json`,
+`results/mlups-CPU-t2-20261213-235918.json`, `results/mlups-CPU-t4-20261214-023149.json`.
+
+| Lattice | Size | Op | T | Streaming | 1 | 2 | 4 | 4 / 1 |
+|---|---|---|---|---|---|---|---|---|
+| D2Q9 | 1024² | BGK | Float32 | TwoGrid | 99 | 188 | 336 | 3.38 |
+| D2Q9 | 1024² | BGK | Float32 | EsotericPull | 85 | 160 | 281 | 3.31 |
+| D2Q9 | 1024² | BGK | Float64 | TwoGrid | 52 | 97 | 170 | 3.29 |
+| D2Q9 | 1024² | BGK | Float64 | EsotericPull | 38 | 72 | 126 | 3.29 |
+| D2Q9 | 1024² | TRT | Float32 | TwoGrid | 87 | 164 | 290 | 3.33 |
+| D2Q9 | 1024² | TRT | Float64 | TwoGrid | 46 | 87 | 155 | 3.37 |
+| D3Q19 | 128³ | BGK | Float32 | TwoGrid | 35 | 66 | 108 | 3.09 |
+| D3Q19 | 128³ | BGK | Float32 | EsotericPull | 38 | 72 | 108 | 2.86 |
+| D3Q19 | 128³ | BGK | Float64 | TwoGrid | 24 | 44 | 70 | 2.98 |
+| D3Q19 | 128³ | BGK | Float64 | EsotericPull | 17 | 33 | 54 | 3.08 |
+| D3Q19 | 120³ | BGK | Float32 | TwoGrid | 34 | 65 | 98 | 2.89 |
+| D3Q19 | 120³ | BGK | Float32 | EsotericPull | 38 | 73 | 127 | 3.30 |
+| D3Q19 | 120³ | TRT | Float32 | TwoGrid | 31 | 59 | 91 | 2.93 |
+| D3Q19 | 120³ | TRT | Float64 | EsotericPull | 24 | 45 | 77 | 3.28 |
+
+(Every other case is in the files; all lie between 2.86 and 3.38 at 4 threads.) From 1 to 2 threads
+the speed nearly doubles (1.87–1.91×); from 2 to 4 it grows by 1.50–1.80×. Since a single thread
+already reaches the copy bandwidth, the loss is not the shared memory bandwidth; where it goes
+(the kernel launch and synchronization of POCL per step, or the cache shared by the cores) has not
+been measured. A first 4-thread run (not used) was slowed in its third round by Spotlight indexing
+(two cases above 10 % spread) and was repeated.
+
+### Memory per node
+
+From the same speed file (`allocated_bytes_per_node`; the largest grid is the device memory, or for
+Metal its recommended working set of 17.8 GiB, divided by it):
+
+| Backend | Lattice | T | TwoGrid B/node | largest edge | EsotericPull B/node | largest edge |
+|---|---|---|---|---|---|---|
+| Metal | D2Q9 | Float32 | 85.0 | 14978² | 49.0 | 19727² |
+| Metal | D3Q19 | Float32 | 169.0 | 483³ | 93.0 | 589³ |
+| CPU | D3Q19 | Float32 | 171.4 | 531³ | 94.2 | 649³ |
+| CPU | D3Q19 | Float64 | 344.2 | 421³ | 188.6 | 515³ |
+
+The CPU figures include the padding of the distribution arrays. The confirmation that PROTOCOL.md
+section 3 asks for (build and step the largest cube on the GPU) was **not done**: the estimate needs
+about 18 GB, and with the other programs on this Mac only about 9 GB of memory was free, so the
+attempt would have measured swapping rather than the limit.
+
+### Cost per accuracy: Schäfer–Turek 2D-1
+
+Reference C_D = 5.57953523384 (FEATFLOW page listing Nabh's spectral results; status "official
+data"). Error is the relative error of C_D; every run met the stopping rule (change of C_D below 10⁻⁴
+over one flow-through). Time is the time in `step!`.
+Files: `results/cylinder2d1-CPU-Float64-A-20261214-005534.json`,
+`results/cylinder2d1-Metal-Float32-A-20261214-010035.json`,
+`results/cylinder2d1-Metal-Float32-B-20261214-010316.json`,
+`results/cylinder2d1-Metal-Float32-B-N80-20261214-010408.json`.
+
+| Series | N | nodes | umax | τ | steps | C_D error | C_L error | Metal Float32 time | CPU Float64 time |
+|---|---|---|---|---|---|---|---|---|---|
+| A | 10 | 9 503 | 0.06 | 0.56 | 33 150 | +1.89 % | +11 % | 0.60 s | 3.1 s |
+| A | 20 | 37 044 | 0.06 | 0.62 | 66 150 | +1.45 % | +2.4 % | 2.9 s | 27.5 s |
+| A | 40 | 146 246 | 0.06 | 0.74 | 132 150 | +1.30 % | +0.3 % | 17.7 s | 264 s |
+| A | 80 | 581 130 | 0.06 | 0.98 | 264 150 | +1.28 % | +0.7 % | 139 s | |
+| B | 20 | 37 044 | 0.03 | 0.56 | 88 200 | +0.52 % | +1.5 % | 3.8 s | |
+| B | 40 | 146 246 | 0.015 | 0.56 | 264 300 | +0.116 % | −0.9 % | 35.5 s | |
+| B | 80 | 581 130 | 0.0075 | 0.56 | 1 408 800 | +0.027 % | +0.3 % | 743 s | |
+
+(Series B at N = 10 is the same run as series A.) The CPU in Float64 and Metal in Float32 give the
+same C_D to five digits. In series A the error stops at about +1.3 % from N = 40 on (the
+compressibility error of `umax = 0.06`, as PROTOCOL.md says), so N = 80 costs 8× the time of N = 40
+for nothing. Series B converges at about second order (the error falls by 3.6×, 4.5× and 4.3× per
+doubling of N), but the time grows by about 6×, 9× and 21× per doubling (steps ∝ N², nodes ∝ N²):
+on Metal, 0.5 % costs 4 s, 0.1 % 35 s and 0.03 % 12 minutes. Metal runs these grids at 510–530 MLUPS at
+N = 10 (too small to fill the GPU) and 860–1100 MLUPS from N = 20 on; the CPU at 73–103 MLUPS in
+Float64.
+
+### Cost per accuracy: 3D Taylor–Green vortex, Re = 1600
+
+D3Q27, `U = 0.05`, run to t = 20 (units L/U). Error is the largest absolute difference of the
+dissipation rate ε from the reference at the seven tabulated times, divided by the peak 0.012858
+(HiOCFD `spectral_Re1600_512.gdiag`; status "official data, checked on copies"). All runs used
+`TwoGrid` (everything fit).
+Files: `results/tgv1600-Metal-Float32-N64-192-20261214-011647.json`,
+`results/tgv1600-Metal-Float32-N256-BGK-20261214-012924.json`,
+`results/tgv1600-Metal-Float32-N256-Cumulant-20261214-014609.json`,
+`results/tgv1600-CPU-Float64-N64-20261214-020328.json`,
+`results/tgv1600-CPU-Float64-N128-20261214-020434.json`.
+
+| N | Op | max \|Δε\| / peak | peak ε (ref. 0.012858) | at t (ref. 8.97) | E(10)/E(0) (ref. 0.596) | Metal Float32 time | CPU Float64 time |
+|---|---|---|---|---|---|---|---|
+| 64 | BGK | diverged at t = 14.25 | | | | (2.0 s) | (21.4 s) |
+| 64 | Cumulant | 14.6 % | 0.01232 | 8.38 | 0.544 | 3.6 s | 31.1 s |
+| 128 | BGK | 4.1 % | 0.01285 | 8.87 | 0.589 | 61.6 s | 426 s |
+| 128 | Cumulant | 12.2 % | 0.01186 | 8.62 | 0.597 | 57.3 s | 477 s |
+| 192 | BGK | 2.4 % | 0.01313 | 8.87 | 0.592 | 296 s | |
+| 192 | Cumulant | 1.7 % | 0.01299 | 8.87 | 0.594 | 291 s | |
+| 256 | BGK | 1.1 % | 0.01300 | 8.87 | 0.594 | 979 s | |
+| 256 | Cumulant | 1.4 % | 0.01310 | 8.87 | 0.593 | 999 s | |
+
+- Metal Float32 and CPU Float64 give the same errors to the digits shown, at N = 64 and 128.
+- BGK diverges at N = 64 (both backends, at the same step), as PROTOCOL.md says; Cumulant runs but
+  is 15 % off. At N = 128 Cumulant is less accurate than BGK (it under-predicts the peak), from 192
+  on both are within 2.5 %, and at 256 within 1.5 % of the peak. The peak time 8.87 is the nearest
+  sample of the Δt = 0.25 grid to the reference 8.97.
+- Cost: about 1 % of the peak takes 16 minutes on Metal (N = 256) and 2.5 % about 5 minutes
+  (N = 192). Metal runs D3Q27 at 274–298 MLUPS (about 70 % of the copy bandwidth with 217 bytes per
+  update); the CPU at 34–40 MLUPS in Float64, 7–8× longer than Metal at N = 128.
+
+## CUDA
+
+### How to run on an NVIDIA GPU machine
+
+What is needed: Julia 1.10 or later, an NVIDIA driver that CUDA.jl supports, and a Julia environment
+with LatticeBoltzmann (this checkout), CUDA, KernelAbstractions and **JSON**. The environment
+`test/gpu` that was set up for issue #23 (`] dev .`, `] add CUDA KernelAbstractions BenchmarkTools
+Test`) has everything except JSON; add it once:
+
+```sh
+git pull                                   # a checkout of main that contains benchmark/run_baseline.jl
+julia --project=test/gpu -e 'using Pkg; Pkg.add("JSON")'
+```
+
+Then, from the repository root, first a smoke test (about 5 minutes, files in a temporary
+directory; it checks that the CUDA paths work, which have never run):
+
+```sh
+LBM_BENCH_QUICK=1 julia --project=test/gpu -t auto benchmark/run_baseline.jl
+```
+
+and then the baseline, on a quiet machine (other programs closed, mains power, high-performance power
+mode; under WSL2 the load average does not see programs running on the Windows side):
+
+```sh
+LBM_BENCH_NOTE="RTX A2000 Laptop, WSL2, mains power, other programs closed" \
+  julia --project=test/gpu -t auto benchmark/run_baseline.jl 2>&1 | tee baseline-cuda.log
+```
+
+It writes to `benchmark/results/`:
+
+- `mlups-<stamp>.json`: CPU and CUDA (Float32 and Float64), both streaming patterns, periodic and walls;
+- `mlups-CPU-t1-…`, `-t2-…`, `-t4-…`, `-t8-…`: the CPU thread sweep (powers of two up to the logical
+  cores, plus the `-t auto` count);
+- `cylinder2d1-CPU-Float64-A-…`, `cylinder2d1-CUDA-Float64-A-…`, `cylinder2d1-CUDA-Float64-B-…`;
+- `tgv1600-CPU-Float64-…`, `tgv1600-CUDA-Float32-…`, `tgv1600-CUDA-Float64-…`.
+
+Time, estimated from the M2 runs and the earlier CUDA numbers below (not measured): `mlups` and
+`threads` about 1–1.5 hours, `cylinder` about 1.5–2 hours (series B at N = 80 in Float64 alone about
+an hour), `tgv` about 2 hours (mostly Float64 with Cumulant, which this GPU runs slowly). In total
+5–6 hours; the parts can be run one at a time with `LBM_BASELINE_PARTS=mlups,threads`, then
+`=cylinder`, then `=tgv`. On a 4 GiB GPU the Taylor–Green N = 256 runs in Float32 with
+`EsotericPull`, and Float64 N = 256 is skipped (it does not fit); the choice depends on the free
+memory at the start of the study and is recorded per row.
+
+If a run fails, the error is recorded as a row of the result file and the other runs go on; please
+send the log as well.
+
+### Earlier CUDA measurements (for reference only)
+
+These were measured by the user before PROTOCOL.md and its result files existed, on an NVIDIA GPU
+machine: RTX A2000 Laptop GPU (sm_86, 4 GiB) under WSL2, Intel Tiger Lake (8 threads), Julia 1.13.3,
+CUDA.jl 6.6.0, KernelAbstractions 0.10.9. They are reported in issue #23 and in the comments of
+issue #129. **They are not PROTOCOL results** (no result file, no recorded spread), and are shown
+for reference until the baseline above has been run on that machine. Units MLUPS, BGK, periodic box.
+
+main e490bac (after PR #70), 2026-12-13, `-t auto`:
+
+| Backend | Lattice | Size | T | TwoGrid | EsotericPull |
 |---|---|---|---|---|---|
 | CUDA | D2Q9 | 1000² | Float32 | 2249 | 2234 |
 | CUDA | D2Q9 | 1000² | Float64 | 282 | 278 |
@@ -70,138 +313,47 @@ CUDA.jl 6.6.0、KernelAbstractions 0.10.9。main e490bac(PR #70 の修正を含�
 | CPU | D2Q9 | 1024² | Float32 | 186 | 159 |
 | CPU | D3Q19 | 120³ | Float32 | 83 | 73 |
 
-- TRT は BGK とほぼ同じ(D3Q19 120³ Float32 TwoGrid で 1072)。
-- Float32 の D2Q9 と D3Q19 の比は約 2.1 で、1 節点あたりの分布の数の比(19/9)に近い。メモリ帯域で
-  頭打ちになっている形と矛盾しないが、帯域は実測していない。Float64 は演算性能で頭打ちとみられる
-  (このGPUは倍精度が遅い)。
-- 修正前(993ec93)の D3Q19 Float32 は 7.7 MLUPS だった。do ブロックが別関数として節点ごとに
-  呼ばれていたため。修正後の PTX には別関数の呼び出し(`call.uni`)もローカルメモリも無い。
-- 原因の調査と計測の要約は issue #23 のコメントにある。
+- In-device copy bandwidth 165.7 GB/s; BGK in Float32 reaches about 162–164 GB/s (98–99 %) on
+  D2Q9, D3Q19 and D3Q27 (v0.2.0, main 5f99955). Float64 is limited by arithmetic: this GPU's double
+  precision is slow.
+- Collision operators, Float32, TwoGrid, after the `@inline` of the closures in the kernels
+  (PR #132, main f6070dc; medians of 7 runs): D2Q9 1024² BGK 2230, Cumulant 2240,
+  RecursiveRegularized 2231; D3Q19 RecursiveRegularized 1066; D3Q27 96³ BGK 758,
+  RecursiveRegularized 751, Cumulant 635 (83 % of the bandwidth; 350 before the change).
 
-### CUDA、v0.2.0 の衝突演算子(issue #23 の最後のコメント)
+## Earlier findings (before PROTOCOL.md)
 
-同じ GPU(RTX A2000 Laptop、WSL2)、CUDA.jl 6.6.0、KernelAbstractions 0.10.9、LatticeBoltzmann v0.2.0
-(main 5f99955)、利用者による計測。Float32、壁なしの周期領域、単位は MLUPS。デバイス内のコピーの
-帯域は 165.7 GB/s で、BGK の実効帯域は D2Q9・D3Q19・D3Q27 とも約 162〜164 GB/s(98〜99%)。
+These come from `scripts/13_cpu_performance.jl` (issue #59). **The numbers were measured before
+PROTOCOL.md, partly while other computations ran on the same Mac, and do not meet its conditions**;
+they are kept for the comparisons between variants, which were measured alternately in the same
+session. The old tables of operators with turbulence models (issue #37) and of the closure
+`@inline` change (issue #129) were removed for the same reason; see `notebooks/19_turbulence_models.md`
+and `notebooks/38_gpu_inline_closures.md` for those measurements.
 
-| 格子 | 寸法 | BGK | RecursiveRegularized | Cumulant |
-|---|---|---|---|---|
-| D2Q9 | 1024² | 2245 | 1706 | 1394 |
-| D3Q27 | 96³ | 757 | 628 | 290 |
+### Array size and CPU speed
 
-- D3Q27 の Cumulant は帯域の 38%。このときの PTX には、`to_moments`(Cumulant)、
-  `higher_coefficients`(D3Q19 の RecursiveRegularized)、`open_boundary`(開境界)の無名関数の
-  呼び出し(`call.uni`)とローカルメモリが残っていた(issue #129)。
-- 二相流 D2Q9 の `:invariant` は `:force` の 1/5(115 対 616 MLUPS、1 回の計測)。
+The distributions are stored as `f[node..., q]`, and the kernel advances the read and write streams of
+all directions at once (2Q streams with `TwoGrid`). The planes of two directions `q` are
+"nodes × element size" bytes apart. When this is a multiple of 16 KiB (one way of the M2's L1 data
+cache), all Q write streams fall into the same cache set and evict each other (8 ways). When the
+plane is also a multiple of 1 MiB it gets slower still (a structure indexed by the page number,
+probably the data TLB; not confirmed). This also happens at sizes that are not powers of two, such as
+96³ and 1000×1024.
 
-### 無名関数の inline(issue #129)
+D2Q9, Float32, `TwoGrid`, arrays allocated as they are; "sets" is the number of streams that fall into
+the same L1 set:
 
-カーネルの経路の `ntuple(q -> …, Val(Q))`、`map(x -> …, t)` の無名関数を `@inline(q -> …)` にした
-(`scripts/38_gpu_inline_closures.jl`)。Metal(Apple M2、Julia 1.12.5、Metal 1.13.0)では、変更前でも
-最適化後の LLVM IR に関数の呼び出しは残っておらず(Julia の IR には D3Q27 Cumulant で 27 個の
-`invoke` が残っていたが、LLVM が inline していた)、速さは変わらない。変更前と変更後を別の
-セッションで 1 ラウンドずつ交互に測った値(Float32、`TwoGrid`、周期領域、各 20〜25 サンプル、
-2026-12-13。ほかの計算が同じマシンで走っていた):
-
-| 格子 | 寸法 | 演算子 | 変更前 中央値 / 最良 | 変更後 中央値 / 最良 |
-|---|---|---|---|---|
-| D2Q9 | 1024² | Cumulant | 1064 / 1211 | 1121 / 1203 |
-| D3Q27 | 96³ | Cumulant | 296 / 309 | 292 / 309 |
-| D3Q19 | 96³ | RecursiveRegularized | 524 / 567 | 529 / 570 |
-| D3Q27 | 96³ | BGK | 366 / 395 | 357 / 396 |
-
-CUDA での変更前後の比較はまだ測っていない。
-
-### 衝突演算子と乱流モデル(issue #37)
-
-`scripts/19_turbulence_models.jl` の `turbulence_cost_report` で測った値(10ステップのウォームアップの
-あと50ステップを5回計った最良値。BenchmarkTools は使っていない)。Apple M2(4スレッド)、Float32、
-`TwoGrid`、壁なしの周期領域、2026-12-12 計測。単位は MLUPS、括弧内は同じ格子・同じバックエンドの
-BGK(乱流モデルなし)との比。**同じマシンで他の計算が走っている状態で1回ずつ測った値で、
-CPU は上の表の BGK(1024² で 336)の半分程度しか出ていない。** 比も2〜3割ぶれる。
-`CentralMoment` と `Cumulant` は D3Q19 では使えない。
-
-CPU:
-
-| 格子 | 寸法 | 演算子 | モデルなし | Smagorinsky | WALE |
-|---|---|---|---|---|---|
-| D2Q9 | 1024² | BGK | 176 (1.00) | 130 (0.74) | 99 (0.56) |
-| D2Q9 | 1024² | TRT | 164 (0.93) | 125 (0.71) | 90 (0.51) |
-| D2Q9 | 1024² | Regularized | 157 (0.90) | 119 (0.68) | 90 (0.51) |
-| D2Q9 | 1024² | RecursiveRegularized | 146 (0.83) | 107 (0.61) | 82 (0.46) |
-| D2Q9 | 1024² | CentralMoment | 182 (1.04) | 124 (0.71) | 91 (0.52) |
-| D2Q9 | 1024² | Cumulant | 152 (0.86) | 114 (0.65) | 89 (0.51) |
-| D3Q19 | 96³ | BGK | 81 (1.00) | 64 (0.79) | 47 (0.58) |
-| D3Q19 | 96³ | TRT | 72 (0.89) | 60 (0.74) | 44 (0.55) |
-| D3Q19 | 96³ | Regularized | 68 (0.83) | 55 (0.68) | 40 (0.50) |
-| D3Q19 | 96³ | RecursiveRegularized | 58 (0.72) | 49 (0.60) | 37 (0.46) |
-| D3Q27 | 96³ | BGK | 48 (1.00) | 40 (0.83) | 31 (0.64) |
-| D3Q27 | 96³ | TRT | 45 (0.92) | 37 (0.77) | 29 (0.60) |
-| D3Q27 | 96³ | Regularized | 44 (0.91) | 39 (0.80) | 28 (0.59) |
-| D3Q27 | 96³ | RecursiveRegularized | 34 (0.71) | 30 (0.63) | 24 (0.50) |
-| D3Q27 | 96³ | CentralMoment | 49 (1.02) | 65 (1.33) | 35 (0.73) |
-| D3Q27 | 96³ | Cumulant | 52 (1.06) | 46 (0.94) | 34 (0.70) |
-
-Metal:
-
-| 格子 | 寸法 | 演算子 | モデルなし | Smagorinsky | WALE |
-|---|---|---|---|---|---|
-| D2Q9 | 1024² | BGK | 1154 (1.00) | 1096 (0.95) | 614 (0.53) |
-| D2Q9 | 1024² | TRT | 1125 (0.98) | 1087 (0.94) | 609 (0.53) |
-| D2Q9 | 1024² | Regularized | 1097 (0.95) | 1099 (0.95) | 611 (0.53) |
-| D2Q9 | 1024² | RecursiveRegularized | 1112 (0.96) | 1086 (0.94) | 610 (0.53) |
-| D2Q9 | 1024² | CentralMoment | 1095 (0.95) | 991 (0.86) | 577 (0.50) |
-| D2Q9 | 1024² | Cumulant | 1107 (0.96) | 1023 (0.89) | 587 (0.51) |
-| D3Q19 | 128³ | BGK | 545 (1.00) | 528 (0.97) | 198 (0.36) |
-| D3Q19 | 128³ | TRT | 560 (1.03) | 496 (0.91) | 190 (0.35) |
-| D3Q19 | 128³ | Regularized | 555 (1.02) | 507 (0.93) | 286 (0.53) |
-| D3Q19 | 128³ | RecursiveRegularized | 556 (1.02) | 478 (0.88) | 278 (0.51) |
-| D3Q27 | 128³ | BGK | 279 (1.00) | 322 (1.15) | 115 (0.41) |
-| D3Q27 | 128³ | TRT | 318 (1.14) | 316 (1.13) | 112 (0.40) |
-| D3Q27 | 128³ | Regularized | 332 (1.19) | 316 (1.13) | 152 (0.55) |
-| D3Q27 | 128³ | RecursiveRegularized | 299 (1.07) | 280 (1.00) | 96 (0.34) |
-| D3Q27 | 128³ | CentralMoment | 267 (0.96) | 210 (0.75) | 123 (0.44) |
-| D3Q27 | 128³ | Cumulant | 301 (1.08) | 162 (0.58) | 93 (0.33) |
-
-読み取れること:
-
-- 乱流モデルなしの6つの演算子は、Metal ではどれも BGK の 0.95〜1.2 倍で、差は測定のぶれの程度。
-  CPU では `RecursiveRegularized` が BGK の 0.7〜0.8 倍で、ほかは 0.85〜1.05 倍。
-- `Smagorinsky` は節点の中で閉じていて(平方根と割り算が増えるだけ)、Metal の D2Q9・D3Q19 では
-  15% 以内の低下。CPU では 1〜3割遅い。Metal の D3Q27 の `CentralMoment`・`Cumulant` では 2〜5割遅い。
-- `WALE` は毎ステップ速度を計算するカーネルを1回余分に走らせ、節点更新で隣の速度を読むので、
-  同じ演算子のモデルなしの 0.3〜0.7 倍。
-- CPU の D3Q27 `CentralMoment` で Smagorinsky の方が速い(1.33)のは測定のぶれとみている。
-  Metal の3次元の WALE が演算子によって 0.35 と 0.53 に分かれているのも、ほかの計算が同じ GPU を
-  使っていたためのぶれとみている: 別の時刻の測定(`notebooks/19_turbulence_models.md`)では
-  D3Q19 の BGK・TRT・`Regularized` の WALE が 0.42〜0.51 にそろった一方、D3Q27 のモデルなしが
-  BGK 137、TRT 310 とぶれた。D3Q27 の値は空いたマシンで測り直す必要がある。
-
-## 分かっていること
-
-調べた内容と計測は `scripts/13_cpu_performance.jl`(issue #59)。
-
-### 寸法と CPU の速度
-
-分布の配列は `f[節点..., q]` の並びで、カーネルは方向ごとの読む流れと書く流れ(`TwoGrid` で
-合計 2Q 本)を同時に進める。方向 `q` の面どうしは「節点数 × 要素のバイト数」だけ離れているので、
-これが 16 KiB(M2 の L1 データキャッシュの1ウェイ)の倍数だと、Q 本の書き込みの流れが全部同じ
-セットに入り、8ウェイに収まらずに追い出し合う。面が 1 MiB の倍数でもあると、さらに遅くなる
-(ページ番号で引く構造、おそらくデータTLBが溢れている。確かめてはいない)。2の冪に限らず、
-96³ や 1000×1024 でも起こる。
-
-配列をそのまま確保した場合の D2Q9、Float32、`TwoGrid`。「セット」は L1 の同じセットに入る流れの数:
-
-| 寸法 | 1000² | 1016² | 1024² | 1032² | 1000×1024 | 1024×1001 | 2040² | 2048² |
+| Size | 1000² | 1016² | 1024² | 1032² | 1000×1024 | 1024×1001 | 2040² | 2048² |
 |---|---|---|---|---|---|---|---|---|
 | MLUPS | 345 | 313 | 158 | 298 | 256 | 316 | 318 | 187 |
-| セット | 2 | 2 | 12 | 2 | 12 | 6 | 2 | 12 |
+| sets | 2 | 2 | 12 | 2 | 12 | 6 | 2 | 12 |
 
-そこで CPU では、分布の配列の空間方向に 0〜4 要素の余白を付けて、面の大きさをずらしている
-(`src/simulation.jl` の `_storage_padding`。重なりが小さい寸法には付けない)。余白は読まれも
-書かれもしないので、結果は1ビットも変わらない。余白の有無を交互に測った値(BGK):
+On the CPU the library therefore pads the spatial dimensions of the distribution arrays by 0–4
+elements to shift the plane size (`_storage_padding` in `src/simulation.jl`; sizes with little
+overlap get none). The padding is never read or written, so results are bit-for-bit the same.
+With and without padding, measured alternately (BGK):
 
-| 格子 | 寸法 | 精度 | streaming | 余白 | 余白なし | 余白あり |
+| Lattice | Size | T | Streaming | Padding | Without | With |
 |---|---|---|---|---|---|---|
 | D2Q9 | 1024² | Float32 | TwoGrid | 4,1 | 169 | 238 |
 | D2Q9 | 1024² | Float64 | TwoGrid | 2,2 | 104 | 134 |
@@ -213,35 +365,42 @@ Metal:
 | D3Q19 | 128³ | Float64 | EsotericPull | 1,1,1 | 39 | 57 |
 | D3Q19 | 96³ | Float32 | TwoGrid | 1,1,0 | 65 | 109 |
 
-(2次元の行はマシンが混んでいる時間に測った。同じ時間の 1000² は余白の有無によらず 238。)
+(The 2D rows were measured while the machine was busy; 1000² gave 238 at the same time with and
+without padding.) The constants of the padding rule are tuned to the M2's caches and have not been
+measured on other CPUs. Putting the direction first (`f[q, node...]`) runs at 1/3 of the speed
+regardless of the size, so it is not used.
 
-余白の選び方の定数は M2 のキャッシュに合わせてある。ほかの CPU では測っていない。
-方向を先頭の次元にする並び(`f[q, 節点...]`)は、寸法によらず 1/3 の速度になるので採らない。
+### Float64 with `EsotericPull` on the CPU
 
-### CPU の倍精度の EsotericPull
+On the CPU with Float64 and BGK, `EsotericPull` is slower than `TwoGrid` (confirmed by the baseline
+above). `EsotericPull` discards the writes of solid nodes by choosing the write address from the
+node's flag, and vectorizing the node loop then needs a scatter. Changing only the form of the
+write in an experimental kernel (D2Q9 1000², no walls):
 
-CPU の Float64 + BGK では `EsotericPull` が `TwoGrid` より遅い(上の表の 1000²、120³)。
-`EsotericPull` は固体節点の書き込みを捨てるために、書き込み先のアドレスを節点のフラグから選ぶ。
-この形は、節点のループをベクトル化するのに scatter が要る。実験用のカーネルで書き込みの形だけを
-変えると(D2Q9 1000²、壁なし):
-
-| 精度 | 衝突 | アドレスを選ぶ(今の形) | 分岐で飛ばす | 同じ場所に値を選んで書く |
+| Precision | Collision | choose the address (current) | skip with a branch | write a selected value to the same place |
 |---|---|---|---|---|
-| Float32 | BGK | 245〜284 | 117 | 261〜323 |
-| Float32 | TRT | 242〜263 | 118 | 281 |
-| Float64 | BGK | 127〜131 | 131 | 218〜222 |
-| Float64 | TRT | 153〜176 | 113 | 178〜195 |
+| Float32 | BGK | 245–284 | 117 | 261–323 |
+| Float32 | TRT | 242–263 | 118 | 281 |
+| Float64 | BGK | 127–131 | 131 | 218–222 |
+| Float64 | TRT | 153–176 | 113 | 178–195 |
 
-Float64 + BGK のときだけ、今の形が「分岐で飛ばす」形(ベクトル化されない)と同じ速度になる。
-この組み合わせでは PoCL が今の形をベクトル化していないと考えられる(生成されたコードは
-見ていない。なぜこの組み合わせだけなのかは分かっていない)。
+Only for Float64 + BGK does the current form run at the speed of the branching form (which is not
+vectorized), so POCL apparently does not vectorize the current form in that combination (the
+generated code was not inspected; why only this combination is not known).
 
-「同じ場所に値を選んで書く」形(固体節点は、書く場所にいまある値を読んで書き戻す)なら
-Float64 + BGK で 1.7 倍になるが、入れていない。Metal で 3 次元が 5〜8% 遅くなることと、
-固体節点が書き戻す場所を隣の流体節点が同じステップで読む(値は変わらないが、形式上はデータ競合で、
-読み書きが節点間で重ならないという今の保証を崩す)ことが理由。
+Writing a selected value to the same place (a solid node reads the value currently at its write
+location and writes it back) would be 1.7× faster for Float64 + BGK, but it is not used: on Metal it
+makes 3D 5–8 % slower, and the location a solid node writes back to is read by a neighbouring fluid
+node in the same step (the value does not change, but it is formally a data race and breaks the
+current guarantee that reads and writes of different nodes do not overlap).
 
-### そのほか
+### Other
 
-- 動く壁のある計算は、CPU では分岐が入るためベクトル化されず、静止壁の計算より遅い。
-- 他のコードとの比較値は載せていない。引用するなら原典と照合してからにする。
+- Simulations with moving walls are slower than those with static walls on the CPU, because the
+  branch prevents vectorization.
+- Turbulence models (issue #37, `scripts/19_turbulence_models.jl`, measured on a busy machine):
+  `Smagorinsky` stays within the node and cost 0–15 % on Metal in D2Q9 and D3Q19 and 10–30 % on the
+  CPU; `WALE` runs the velocity kernel once more every step and reads the neighbours' velocities, and
+  ran at 0.3–0.7 times the speed of the same operator without a model.
+- No numbers of other codes are given here; they will be added under the rules of PROTOCOL.md
+  section 5.

@@ -1,0 +1,173 @@
+{
+  "environment": {
+    "arch": "aarch64",
+    "cpu": "Apple M2",
+    "cpu_cores": {
+      "efficiency": 4,
+      "performance": 4,
+      "physical": 8
+    },
+    "cpu_threads_logical": 4,
+    "date_utc": "2026-12-14T01:00:35.388",
+    "git_commit": "0118a306024a0f24b72847cebbb2a0a4280b972d",
+    "git_dirty": false,
+    "gpu": {
+      "metal": {
+        "Metal.jl": "1.13.0",
+        "device": "Apple M2",
+        "working_set_bytes": 19069665280
+      }
+    },
+    "julia": "1.12.5",
+    "julia_threads_default": 4,
+    "julia_threads_interactive": 1,
+    "ka_cpu_backend": "POCLBackend",
+    "ka_cpu_workers": 4,
+    "loadavg_end": [
+      1.37890625,
+      2.92333984375,
+      2.88525390625
+    ],
+    "loadavg_start": [
+      5.6044921875,
+      4.19482421875,
+      3.251953125
+    ],
+    "machine": "arm64-apple-darwin24.0.0",
+    "memory_bytes": 25769803776,
+    "note": "Mac mini M2 (Mac14,3), AC power, low power mode off. Background: Parallels Desktop VM (about 10 % of one core), idle Julia REPL sessions of other agents. Settings of benchmark/run_baseline.jl (baseline_plan), run from a Julia session part by part. Issue #112.",
+    "os": "Darwin 27.0.0",
+    "packages": {
+      "JSON": "1.13.4",
+      "KernelAbstractions": "0.10.9",
+      "LatticeBoltzmann": "0.2.0"
+    },
+    "python": null
+  },
+  "kind": "cylinder2d1",
+  "protocol": "benchmark/PROTOCOL.md",
+  "results": [
+    {
+      "N": 10,
+      "T": "Float32",
+      "backend": "MetalBackend",
+      "cd": 5.6848754251177525,
+      "cd_error": 0.01887974300061092,
+      "cl": 0.011781815288713915,
+      "cl_error": 0.10950869396155304,
+      "collision": "TRT",
+      "collision_parameters": "TRT{Float32}(1.7857143f0, 0.27586207f0)",
+      "converged": true,
+      "diagnostics_s": 0.004323248,
+      "flowthroughs": 6,
+      "fluid_nodes": 8983,
+      "last_change": 9.630066110631379e-5,
+      "loadavg_1min_start_end": [
+        5.6044921875,
+        5.6044921875
+      ],
+      "mlups": 525.1359308874734,
+      "nodes": 9503,
+      "nx": 221,
+      "ny": 43,
+      "step_s": 0.59989125,
+      "steps": 33150,
+      "tau": 0.56,
+      "umax": 0.06
+    },
+    {
+      "N": 20,
+      "T": "Float32",
+      "backend": "MetalBackend",
+      "cd": 5.660424210333304,
+      "cd_error": 0.014497439858917008,
+      "cl": 0.010874590856246868,
+      "cl_error": 0.024074202711232322,
+      "collision": "TRT",
+      "collision_parameters": "TRT{Float32}(1.6129032f0, 0.4848485f0)",
+      "converged": true,
+      "diagnostics_s": 0.003922625,
+      "flowthroughs": 6,
+      "fluid_nodes": 35850,
+      "last_change": 7.249576121077989e-5,
+      "loadavg_1min_start_end": [
+        5.6044921875,
+        5.1552734375
+      ],
+      "mlups": 857.6963903472669,
+      "nodes": 37044,
+      "nx": 441,
+      "ny": 84,
+      "step_s": 2.857025665,
+      "steps": 66150,
+      "tau": 0.62,
+      "umax": 0.06
+    },
+    {
+      "N": 40,
+      "T": "Float32",
+      "backend": "MetalBackend",
+      "cd": 5.65232511247693,
+      "cd_error": 0.013045867726662675,
+      "cl": 0.010653925302861467,
+      "cl_error": 0.00329384383279451,
+      "collision": "TRT",
+      "collision_parameters": "TRT{Float32}(1.3513514f0, 0.7804878f0)",
+      "converged": true,
+      "diagnostics_s": 0.071436207,
+      "flowthroughs": 6,
+      "fluid_nodes": 143232,
+      "last_change": 4.491057879399602e-5,
+      "loadavg_1min_start_end": [
+        5.1552734375,
+        4.16015625
+      ],
+      "mlups": 1090.6053924671114,
+      "nodes": 146246,
+      "nx": 881,
+      "ny": 166,
+      "step_s": 17.720808124999998,
+      "steps": 132150,
+      "tau": 0.74,
+      "umax": 0.06
+    },
+    {
+      "N": 80,
+      "T": "Float32",
+      "backend": "MetalBackend",
+      "cd": 5.651197587142054,
+      "cd_error": 0.012843785422739241,
+      "cl": 0.010688736705954938,
+      "cl_error": 0.006572078420142402,
+      "collision": "TRT",
+      "collision_parameters": "TRT{Float32}(1.0204082f0, 1.122807f0)",
+      "converged": true,
+      "diagnostics_s": 0.219626249,
+      "flowthroughs": 6,
+      "fluid_nodes": 572592,
+      "last_change": 2.9094524156704524e-5,
+      "loadavg_1min_start_end": [
+        4.16015625,
+        1.37890625
+      ],
+      "mlups": 1101.7298656413398,
+      "nodes": 581130,
+      "nx": 1761,
+      "ny": 330,
+      "step_s": 139.33133183299998,
+      "steps": 264150,
+      "tau": 0.98,
+      "umax": 0.06
+    }
+  ],
+  "schema": "LatticeBoltzmann.jl benchmark v1",
+  "settings": {
+    "case": "Schäfer–Turek 2D-1",
+    "max_flowthroughs": 40,
+    "min_flowthroughs": 3,
+    "reference_cd": 5.57953523384,
+    "reference_cl": 0.010618948146,
+    "reference_status": "official data",
+    "tol": 0.0001
+  }
+}

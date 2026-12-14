@@ -119,6 +119,7 @@ end
                  tol = 1e-4, output = default_result_path("cylinder2d1"), note = "")
 
 Run 2D-1 at each resolution, print a table and write a JSON file (`output = nothing` writes none).
+The 1-minute load average before and after each run is recorded with the row.
 `umax` is a number (the same inflow speed at every resolution: fixed Mach number) or a function of
 `N` (for example `N -> 0.6 / N`, which keeps τ fixed and makes the compressibility error vanish with
 the resolution). `collision`, if given, is a function of the viscosity returning the operator.
@@ -135,7 +136,19 @@ function run_cylinder(; io = stdout, Ns = (10, 20, 40), umax = 0.06, T = Float64
     rows = Dict{String,Any}[]
     for N in Ns
         u = umax isa Function ? umax(N) : umax
-        r = measure_cylinder(N; umax = u, T, backend, collision, tol, min_flowthroughs, max_flowthroughs)
+        load_start = Sys.loadavg()[1]
+        r = try
+            measure_cylinder(N; umax = u, T, backend, collision, tol, min_flowthroughs, max_flowthroughs)
+        catch err
+            ## keep the rows already measured; record the failure as a row (PROTOCOL.md, section 0.8)
+            msg = sprint(showerror, err)
+            println(io, @sprintf("%4d failed: %s", N, first(msg, 300)))
+            push!(rows, Dict{String,Any}("N" => N, "umax" => u, "T" => string(T), "backend" => backend_name(backend),
+                                         "error" => first(msg, 2000), "converged" => false,
+                                         "loadavg_1min_start_end" => [load_start, Sys.loadavg()[1]]))
+            GC.gc()
+            continue
+        end
         @printf(io, "%4d %10d %7.4f %7.4f %9.5f %9.6f %+9.3f%% %+9.2f%% %6d %8d %9.2f %8.1f %s\n", N, r.nodes, u, r.tau,
                 r.cd, r.cl, 100r.cd_error, 100r.cl_error, r.flowthroughs, r.steps, r.step_s, r.mlups,
                 r.converged ? "" : "(not converged)")
@@ -144,6 +157,7 @@ function run_cylinder(; io = stdout, Ns = (10, 20, 40), umax = 0.06, T = Float64
         row["T"] = string(T)
         row["backend"] = backend_name(backend)
         row["collision"] = first(split(r.collision_parameters, '{'))
+        row["loadavg_1min_start_end"] = [load_start, Sys.loadavg()[1]]
         push!(rows, row)
         GC.gc()
     end
@@ -251,6 +265,9 @@ end
 
 Run the Taylor–Green vortex for every resolution and operator, print a table and write a JSON
 file (`output = nothing` writes none). Diverged runs are kept as rows with `completed = false`.
+`streaming` is a streaming pattern or a function of `N` returning one (for example to use
+`EsotericPull` only where `TwoGrid` does not fit in the device memory); every row records the
+pattern used. The 1-minute load average before and after each run is recorded with the row.
 """
 function run_tgv(; io = stdout, Ns = (64, 128), collisions = (("BGK", ν -> BGK(; ν)), ("Cumulant", ν -> Cumulant(; ν))),
                  lattice = D3Q27(), T = Float64, backend = CPU(), streaming = TwoGrid(), U = 0.05, tmax = 20,
@@ -258,26 +275,41 @@ function run_tgv(; io = stdout, Ns = (64, 128), collisions = (("BGK", ν -> BGK(
                  output = default_result_path("tgv1600"), note = get(ENV, "LBM_BENCH_NOTE", ""))
     env = environment(; note)
     print_environment(io, env)
-    @printf(io, "\n3D Taylor–Green vortex Re = 1600, %s, %s, %s, %s, U = %g (reference peak ε = %.5f at t = %.2f)\n",
-            nameof(typeof(lattice)), T, backend_name(backend), nameof(typeof(streaming)), U, TGV_EPSILON_MAX,
-            TGV_T_MAX)
-    @printf(io, "%4s %-10s %8s %11s %9s %9s %8s %9s %8s\n", "N", "operator", "max|Δε|", "/peak ε", "peak ε",
-            "at t", "E(10)", "step [s]", "MLUPS")
+    @printf(io, "\n3D Taylor–Green vortex Re = 1600, %s, %s, %s, U = %g (reference peak ε = %.5f at t = %.2f)\n",
+            nameof(typeof(lattice)), T, backend_name(backend), U, TGV_EPSILON_MAX, TGV_T_MAX)
+    @printf(io, "%4s %-10s %8s %11s %9s %9s %8s %9s %8s %s\n", "N", "operator", "max|Δε|", "/peak ε", "peak ε",
+            "at t", "E(10)", "step [s]", "MLUPS", "streaming")
     rows = Dict{String,Any}[]
     for N in Ns, (name, make) in collisions
-        r = measure_tgv(N; collision = make, U, tmax, dt, lattice, T, backend, streaming)
+        load_start = Sys.loadavg()[1]
+        r = try
+            measure_tgv(N; collision = make, U, tmax, dt, lattice, T, backend,
+                        streaming = streaming isa Function ? streaming(N) : streaming)
+        catch err
+            ## keep the rows already measured; record the failure as a row (PROTOCOL.md, section 0.8)
+            msg = sprint(showerror, err)
+            println(io, @sprintf("%4d %-10s failed: %s", N, name, first(msg, 300)))
+            push!(rows, Dict{String,Any}("N" => N, "operator" => name, "T" => string(T),
+                                         "backend" => backend_name(backend), "error" => first(msg, 2000),
+                                         "completed" => false,
+                                         "loadavg_1min_start_end" => [load_start, Sys.loadavg()[1]]))
+            GC.gc()
+            continue
+        end
         if r.completed
-            @printf(io, "%4d %-10s %8.5f %10.1f%% %9.5f %9.2f %8.3f %9.1f %8.1f\n", N, name, r.max_abs_error,
-                    100r.max_abs_error_rel_peak, r.epsilon_max, r.t_epsilon_max, r.E10, r.step_s, r.mlups)
+            @printf(io, "%4d %-10s %8.5f %10.1f%% %9.5f %9.2f %8.3f %9.1f %8.1f %s\n", N, name, r.max_abs_error,
+                    100r.max_abs_error_rel_peak, r.epsilon_max, r.t_epsilon_max, r.E10, r.step_s, r.mlups,
+                    r.streaming)
         else
-            @printf(io, "%4d %-10s diverged after t = %.2f (%d steps, %.1f s)\n", N, name, r.t_reached, r.steps,
-                    r.step_s)
+            @printf(io, "%4d %-10s diverged after t = %.2f (%d steps, %.1f s) %s\n", N, name, r.t_reached, r.steps,
+                    r.step_s, r.streaming)
         end
         row = Dict{String,Any}(string(k) => v for (k, v) in pairs(r))
         row["operator"] = name
         row["T"] = string(T)
         row["backend"] = backend_name(backend)
         row["U"] = U
+        row["loadavg_1min_start_end"] = [load_start, Sys.loadavg()[1]]
         push!(rows, row)
         GC.gc()
     end
@@ -287,7 +319,7 @@ function run_tgv(; io = stdout, Ns = (64, 128), collisions = (("BGK", ν -> BGK(
                                     "reference_epsilon" => collect(TGV_EPSILON),
                                     "reference_epsilon_max" => TGV_EPSILON_MAX, "reference_t_max" => TGV_T_MAX,
                                     "reference_E10" => TGV_E10,
-                                    "reference_status" => "official data, checked on three copies")
+                                    "reference_status" => "official data, checked on copies")
         write_results(output, "tgv1600", env, rows; settings)
         println(io, "wrote ", output)
     end

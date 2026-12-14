@@ -1,0 +1,145 @@
+{
+  "environment": {
+    "arch": "aarch64",
+    "cpu": "Apple M2",
+    "cpu_cores": {
+      "efficiency": 4,
+      "performance": 4,
+      "physical": 8
+    },
+    "cpu_threads_logical": 4,
+    "date_utc": "2026-12-14T01:03:16.918",
+    "git_commit": "0118a306024a0f24b72847cebbb2a0a4280b972d",
+    "git_dirty": false,
+    "gpu": {
+      "metal": {
+        "Metal.jl": "1.13.0",
+        "device": "Apple M2",
+        "working_set_bytes": 19069665280
+      }
+    },
+    "julia": "1.12.5",
+    "julia_threads_default": 4,
+    "julia_threads_interactive": 1,
+    "ka_cpu_backend": "POCLBackend",
+    "ka_cpu_workers": 4,
+    "loadavg_end": [
+      1.71875,
+      2.82080078125,
+      2.84814453125
+    ],
+    "loadavg_start": [
+      1.37890625,
+      2.92333984375,
+      2.88525390625
+    ],
+    "machine": "arm64-apple-darwin24.0.0",
+    "memory_bytes": 25769803776,
+    "note": "Mac mini M2 (Mac14,3), AC power, low power mode off. Background: Parallels Desktop VM (about 10 % of one core), idle Julia REPL sessions of other agents. Settings of benchmark/run_baseline.jl (baseline_plan), run from a Julia session part by part. Issue #112.",
+    "os": "Darwin 27.0.0",
+    "packages": {
+      "JSON": "1.13.4",
+      "KernelAbstractions": "0.10.9",
+      "LatticeBoltzmann": "0.2.0"
+    },
+    "python": null
+  },
+  "kind": "cylinder2d1",
+  "protocol": "benchmark/PROTOCOL.md",
+  "results": [
+    {
+      "N": 10,
+      "T": "Float32",
+      "backend": "MetalBackend",
+      "cd": 5.6848754251177525,
+      "cd_error": 0.01887974300061092,
+      "cl": 0.011781815288713915,
+      "cl_error": 0.10950869396155304,
+      "collision": "TRT",
+      "collision_parameters": "TRT{Float32}(1.7857143f0, 0.27586207f0)",
+      "converged": true,
+      "diagnostics_s": 0.0010701670000000001,
+      "flowthroughs": 6,
+      "fluid_nodes": 8983,
+      "last_change": 9.630066110631379e-5,
+      "loadavg_1min_start_end": [
+        1.37890625,
+        1.37890625
+      ],
+      "mlups": 509.8440675065441,
+      "nodes": 9503,
+      "nx": 221,
+      "ny": 43,
+      "step_s": 0.6178839180000001,
+      "steps": 33150,
+      "tau": 0.56,
+      "umax": 0.06
+    },
+    {
+      "N": 20,
+      "T": "Float32",
+      "backend": "MetalBackend",
+      "cd": 5.6085117698785325,
+      "cd_error": 0.005193360167848655,
+      "cl": 0.010782514266338694,
+      "cl_error": 0.01540323185402381,
+      "collision": "TRT",
+      "collision_parameters": "TRT{Float32}(1.7857143f0, 0.27586207f0)",
+      "converged": true,
+      "diagnostics_s": 0.002713707,
+      "flowthroughs": 4,
+      "fluid_nodes": 35850,
+      "last_change": 1.8569001228187516e-5,
+      "loadavg_1min_start_end": [
+        1.37890625,
+        1.34814453125
+      ],
+      "mlups": 861.7871776983266,
+      "nodes": 37044,
+      "nx": 441,
+      "ny": 84,
+      "step_s": 3.791285,
+      "steps": 88200,
+      "tau": 0.56,
+      "umax": 0.03
+    },
+    {
+      "N": 40,
+      "T": "Float32",
+      "backend": "MetalBackend",
+      "cd": 5.586034143796326,
+      "cd_error": 0.0011647762195155491,
+      "cl": 0.010528735181480897,
+      "cl_error": -0.008495470858202146,
+      "collision": "TRT",
+      "collision_parameters": "TRT{Float32}(1.7857143f0, 0.27586207f0)",
+      "converged": true,
+      "diagnostics_s": 0.033793832999999995,
+      "flowthroughs": 3,
+      "fluid_nodes": 143232,
+      "last_change": 4.389229572082392e-5,
+      "loadavg_1min_start_end": [
+        1.34814453125,
+        1.71875
+      ],
+      "mlups": 1090.0701078094392,
+      "nodes": 146246,
+      "nx": 881,
+      "ny": 166,
+      "step_s": 35.459020042,
+      "steps": 264300,
+      "tau": 0.56,
+      "umax": 0.015
+    }
+  ],
+  "schema": "LatticeBoltzmann.jl benchmark v1",
+  "settings": {
+    "case": "Schäfer–Turek 2D-1",
+    "max_flowthroughs": 40,
+    "min_flowthroughs": 3,
+    "reference_cd": 5.57953523384,
+    "reference_cl": 0.010618948146,
+    "reference_status": "official data",
+    "tol": 0.0001
+  }
+}

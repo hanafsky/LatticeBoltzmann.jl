@@ -25,17 +25,25 @@ cuda_backend() =
     HAS_CUDA && Base.invokelatest(CUDA.functional) ? Base.invokelatest(CUDA.CUDABackend) : nothing
 
 """
-    available_backends(; cpu_types = (Float32, Float64))
+    available_backends(; cpu_types = (Float32, Float64), only = get(ENV, "LBM_BENCH_BACKENDS", ""))
 
 `(name, backend, element types)` for every backend that works in this session: always the CPU,
 plus Metal (Float32 only) and CUDA (Float32 and Float64) when they are installed and functional.
+`only` restricts the list to the comma-separated names it contains (`"CPU"`, `"Metal"`, `"CUDA"`,
+case ignored); an empty string keeps every backend.
 """
-function available_backends(; cpu_types = (Float32, Float64))
+function available_backends(; cpu_types = (Float32, Float64), only = get(ENV, "LBM_BENCH_BACKENDS", ""))
     list = Any[("CPU", CPU(), cpu_types)]
     mb = metal_backend()
     mb === nothing || push!(list, ("Metal", mb, (Float32,)))   # Metal has no Float64
     cb = cuda_backend()
     cb === nothing || push!(list, ("CUDA", cb, (Float32, Float64)))
+    wanted = [lowercase(strip(s)) for s in split(only, ',') if !isempty(strip(s))]
+    for w in wanted
+        w in ("cpu", "metal", "cuda") || throw(ArgumentError("unknown backend $(repr(w)); use CPU, Metal or CUDA"))
+    end
+    isempty(wanted) || filter!(b -> lowercase(b[1]) in wanted, list)
+    isempty(list) && @warn "none of the backends $(repr(only)) works in this session"
     return list
 end
 
@@ -109,6 +117,22 @@ function device_memory(b)
         return Int(Base.invokelatest(() -> CUDA.totalmem(CUDA.device())))
     end
     return nothing
+end
+
+"""
+    free_device_memory(backend)
+
+Memory that can still be allocated on the device, in bytes: the free memory reported by CUDA after
+a garbage collection, and [`device_memory`](@ref) otherwise (Metal and the CPU have no comparable
+query).
+"""
+function free_device_memory(b)
+    if backend_name(b) == "CUDABackend"
+        GC.gc()
+        ## `CUDA.free_memory` is public since CUDA.jl 6 (checked in v6.6.0); fall back to the total
+        return _try(() -> Int(Base.invokelatest(() -> (CUDA.reclaim(); CUDA.free_memory()))), device_memory(b))
+    end
+    return device_memory(b)
 end
 
 @kernel inbounds = true function _copy_kernel!(dst, @Const(src))
@@ -252,8 +276,15 @@ function write_results(path, kind, env, rows; settings = Dict{String,Any}())
     return path
 end
 
-default_result_path(kind; dir = joinpath(@__DIR__, "results")) =
-    joinpath(dir, string(kind, "-", Dates.format(now(UTC), "yyyymmdd-HHMMSS"), ".json"))
+"""
+    default_result_path(kind; tag = "", dir = get(ENV, "LBM_BENCH_OUTDIR", joinpath(@__DIR__, "results")))
+
+`dir/kind[-tag]-yyyymmdd-HHMMSS.json` with the current UTC time. The directory can be changed with
+the `LBM_BENCH_OUTDIR` environment variable.
+"""
+default_result_path(kind; tag = "", dir = get(ENV, "LBM_BENCH_OUTDIR", joinpath(@__DIR__, "results"))) =
+    joinpath(dir, string(kind, isempty(tag) ? "" : "-" * tag, "-", Dates.format(now(UTC), "yyyymmdd-HHMMSS"),
+                         ".json"))
 
 function print_environment(io, env)
     println(io, "Julia ", env["julia"], " / ", env["cpu"], " / ", env["machine"])

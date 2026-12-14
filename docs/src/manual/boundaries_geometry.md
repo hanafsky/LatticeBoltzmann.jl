@@ -121,7 +121,9 @@ maximum sits at the corners where the opening meets a wall, as at the corners of
 outlet); the flow rate is delivered to within 0.3–1 % with 8 nodes across. A pressure opening on
 links (anti-bounce-back) was tried and is not provided as a feature (an experimental, unexported
 `LatticeBoltzmann.PressureOpening` is kept): its error near the opening does not decrease with
-refinement.
+refinement. The corrections compared in scripts/50_pressure_openings.jl did not fix this on inclined
+openings (they diverge there, fail to converge, or converge more slowly than first order), so give the outlet as a face
+normal to a coordinate axis with `density_bc`.
 
 ```@autodocs
 Modules = [LatticeBoltzmann]

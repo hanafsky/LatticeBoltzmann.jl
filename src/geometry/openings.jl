@@ -69,7 +69,12 @@ Experimental and not exported: the anti-bounce-back below is not accurate enough
 pressure-driven Poiseuille flow its error near the openings does not decrease with refinement (about 5 %
 of the flow speed even with an opening aligned with the lattice and halfway between nodes;
 scripts/49_inclined_openings.jl), which is the known defect of plain anti-bounce-back (Ginzburg et al.
-2008; Dubois, Lallemand & Tekitek, arXiv:1812.04305). Kept for the follow-up (issue #153).
+2008; Dubois, Lallemand & Tekitek, arXiv:1812.04305): its closure sets the shear stress at the opening to
+zero, for any TRT magic parameter. The corrections compared in scripts/50_pressure_openings.jl (the
+post-collision correction of Ginzburg et al., gradient-based variants, a mixed pressure and
+tangential-velocity scheme, non-equilibrium extrapolation) either diverge on inclined openings, fail to
+converge there, or converge more slowly than first order. Kept for the follow-up (issue #153). For an outlet, use a face normal
+to a coordinate axis with `density_bc`.
 
 A pressure opening, for the `openings` keyword of [`Simulation`](@ref): the density at the opening is `ρ`
 (the pressure is `p = (ρ - 1) / 3` in lattice units). `ρ` is a number, or a function that takes the point

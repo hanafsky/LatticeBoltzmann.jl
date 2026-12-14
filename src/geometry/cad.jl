@@ -54,10 +54,18 @@ _need(obj, key, where) = haskey(obj, key) ? obj[key] :
 Read `geom.json` and the per-region STL files in `dir`. It is an error if the mesh of all regions
 together is not watertight. An unknown `format_version` or region kind is also an error (unknown keys
 are ignored).
+
+The directory is written by `python/lbm_export.py`: `export` from a build123d or STEP shape, or
+`import` from STL files of another tool (one STL per patch, or a multi-solid ASCII STL whose solid
+names become the region names), which welds vertices that nearly coincide and reports where the
+surface is not closed.
 """
 function read_geometry(dir::AbstractString; T::Type{<:AbstractFloat} = Float64)
     path = joinpath(dir, "geom.json")
-    isfile(path) || throw(ArgumentError("geom.json not found: $path"))
+    isfile(path) || throw(ArgumentError(
+        "geom.json not found: $path. Write it with python/lbm_export.py: `export` for a build123d / " *
+        "STEP shape, `import` for STL files of another tool (one file per patch, or a multi-solid " *
+        "ASCII STL whose solid names are the region names)"))
     meta = JSON.parsefile(path)
     _need(meta, "format", "the top level") == "lbm-geom" ||
         throw(ArgumentError("geom.json: format is not \"lbm-geom\""))
@@ -94,7 +102,10 @@ function read_geometry(dir::AbstractString; T::Type{<:AbstractFloat} = Float64)
         throw(ArgumentError("geom.json: duplicate region names"))
     whole = TriangleMesh(triangles)
     iswatertight(whole) ||
-        throw(ArgumentError("the mesh of all regions together is not watertight: $dir"))
+        throw(ArgumentError("the mesh of all regions together is not watertight: $dir. " *
+                            "`uv run python/lbm_export.py check DIR` lists the holes with their position and " *
+                            "size; for STL files of another tool, make the directory with " *
+                            "`uv run python/lbm_export.py import`, which welds nearly coincident vertices"))
     lo, hi = bounding_box(whole)
     return CADGeometry{T}(String(get(meta, "name", "")), String(_need(meta, "unit", "the top level")),
                           Float64(_need(meta, "unit_to_m", "the top level")), Symbol(interior), regions,

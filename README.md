@@ -44,6 +44,8 @@ three dimensions, on the CPU and on GPUs.
   `∪`, `∩`, `\` and `!`), from STL files (`read_stl`; meshes are 3D only), and from CAD models made with
   [build123d](https://github.com/gumyr/build123d): `python/lbm_export.py` writes one STL per region
   plus a `geom.json` file, which `read_geometry` reads (format: [docs/geom_json.md](docs/geom_json.md)).
+  `lbm_export.py import` makes the same from STL files of other tools (Gmsh, multi-solid STL for
+  snappyHexMesh, one STL per patch), welding nearly coincident vertices and reporting holes.
 - Output: forces on bodies (`wall_force`) and ParaView files (`write_vti`, `write_pvd`).
 
 **GPU**

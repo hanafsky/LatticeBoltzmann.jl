@@ -377,6 +377,7 @@ if ingroup("physics")
     include("force_field.jl")
     include("reference.jl")
     include("kolmogorov.jl")
+    include("openings.jl")
 end
 if ingroup("adjoint_mpi")
     include("adjoint.jl")

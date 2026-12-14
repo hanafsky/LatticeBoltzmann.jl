@@ -40,6 +40,20 @@ Usage (CLI, from a STEP / BREP file)::
         --unit mm --tolerance 0.05 --region inlet=xmin --region outlet=xmax
     uv run python/lbm_export.py check out/part
 
+The SELECTOR of ``--region NAME[:KIND]=SELECTOR`` is one of
+
+* ``xmin``, ``xmax``, ``ymin``, ``ymax``, ``zmin``, ``zmax``: the planar faces on that side
+  of the bounding box;
+* ``plane:PX,PY,PZ:NX,NY,NZ``: the planar faces lying in the plane through the point P with
+  normal N, in any orientation (e.g. an inclined inlet: ``inlet=plane:0,0,0:-0.87,0,0.5``).
+  The sign of N is ignored, and N may be rounded (it must be parallel to the face within 1
+  degree). P must lie on the plane within 1e-4 times the largest side of the bounding box;
+* ``near:X,Y,Z``: the single face whose centre is nearest to the point X (e.g. the cap of a
+  side branch). It is an error if two face centres are equally near (within 1e-4 times the
+  largest side of the bounding box).
+
+A selector that matches no face is an error.
+
 Design points:
 
 * The whole shape is tessellated only once, and its triangles are then assigned to regions
@@ -116,10 +130,11 @@ class Region:
               faces of the shape being exported, or
             * a function that takes the ``ShapeList`` of all faces of the shape and returns
               a ``Face`` or an iterable of ``Face``. build123d selectors can be written
-              directly: ``lambda faces: faces.filter_by(Axis.X).sort_by(Axis.X)[-1]``
+              directly: ``lambda faces: faces.filter_by(Axis.X).sort_by(Axis.X)[-1]``.
+              ``nearest_face`` builds such a function.
 
         where: per-face predicate ``Face -> bool``. Faces for which it returns true are
-            selected. ``on_plane`` and ``normal_along`` build predicates.
+            selected. ``on_plane``, ``in_plane`` and ``normal_along`` build predicates.
 
     If both are given, the region is the union of the selected faces.
     """
@@ -163,16 +178,22 @@ def on_plane(
     return predicate
 
 
+def _vec3(values: Iterable[float], what: str, *, nonzero: bool = False) -> np.ndarray:
+    v = np.asarray(tuple(values), dtype=float)
+    if v.shape != (3,) or not np.isfinite(v).all():
+        raise ValueError(f"{what} must be a vector of 3 finite numbers")
+    if nonzero and not np.linalg.norm(v) > 0:
+        raise ValueError(f"{what} must be a nonzero vector")
+    return v
+
+
 def normal_along(
     direction: Iterable[float], *, tol_deg: float = 1.0
 ) -> Callable[[Any], bool]:
     """Predicate selecting the planar faces whose outward normal points along ``direction``
     (the sign matters)."""
-    d = np.asarray(tuple(direction), dtype=float)
-    norm = np.linalg.norm(d)
-    if d.shape != (3,) or norm == 0:
-        raise ValueError("direction must be a nonzero vector with 3 components")
-    d = d / norm
+    d = _vec3(direction, "direction", nonzero=True)
+    d = d / np.linalg.norm(d)
     cos_tol = np.cos(np.deg2rad(tol_deg))
 
     def predicate(face: Any) -> bool:
@@ -182,6 +203,74 @@ def normal_along(
         return float(n @ d) >= cos_tol
 
     return predicate
+
+
+def in_plane(
+    point: Iterable[float], normal: Iterable[float], *,
+    tol: float = 1e-6, tol_deg: float = 1.0,
+) -> Callable[[Any], bool]:
+    """Predicate selecting the planar faces that lie in the plane through ``point`` with
+    normal ``normal``, in any orientation (an inclined inlet, the cap of a side branch, ...).
+
+    The orientation of ``normal`` is ignored: a face matches whether its outward normal is
+    ``normal`` or ``-normal``. ``normal`` need not be a unit vector, and may be rounded (as
+    read off a CAD program): it only has to be parallel to the normal of the face within
+    ``tol_deg`` degrees. The distance from ``point`` to the plane of the face is then
+    measured with the exact normal of the face and must be at most ``tol`` (absolute, in
+    model units), so ``point`` must lie on the plane to within ``tol``. Any point of the
+    plane will do, also one outside the face (e.g. a vertex or the origin).
+
+    For axis-aligned planes, ``on_plane`` does the same with a single coordinate.
+    """
+    p = _vec3(point, "point")
+    d = _vec3(normal, "normal", nonzero=True)
+    d = d / np.linalg.norm(d)
+    cos_tol = np.cos(np.deg2rad(tol_deg))
+
+    def predicate(face: Any) -> bool:
+        if not face.is_planar:
+            return False
+        center = face.center()
+        n = np.asarray(tuple(face.normal_at(center)), dtype=float)
+        if abs(float(n @ d)) < cos_tol:
+            return False
+        c = np.asarray(tuple(center), dtype=float)
+        return abs(float((p - c) @ n)) <= tol
+
+    return predicate
+
+
+def nearest_face(point: Iterable[float], *, tol: float = 1e-6) -> Callable[[Any], Any]:
+    """Selector (for ``Region(select=...)``) choosing the single face whose centre is
+    nearest to ``point``, e.g. a point picked on the face in a CAD program.
+
+    The centre is ``Face.center()`` (the centre of mass of the face; for a curved face it
+    can lie off the surface). If two faces have centres whose distances to ``point`` differ
+    by at most ``tol`` (absolute, in model units), the choice is ambiguous and
+    ``RegionError`` is raised; give a point closer to the centre of the intended face.
+    """
+    p = _vec3(point, "point")
+
+    def select(faces: Any) -> Any:
+        faces = list(faces)
+        if not faces:
+            raise RegionError("the shape has no faces")
+        centers = [np.asarray(tuple(f.center()), dtype=float) for f in faces]
+        distance = np.array([np.linalg.norm(c - p) for c in centers])
+        order = np.argsort(distance, kind="stable")
+        best = int(order[0])
+        tied = [int(k) for k in order if distance[k] - distance[best] <= tol]
+        if len(tied) > 1:
+            listed = "; ".join(
+                f"face {k} centre {tuple(round(float(x), 6) for x in centers[k])}" for k in tied
+            )
+            raise RegionError(
+                f"the point {tuple(float(x) for x in p)} is equally near to the centres of "
+                f"{len(tied)} faces ({listed}); give a point closer to the centre of one face"
+            )
+        return faces[best]
+
+    return select
 
 
 # ---------------------------------------------------------------------------
@@ -512,7 +601,10 @@ def assign_faces(
         if region.select is not None:
             selected = region.select
             if callable(selected) and not _is_face(selected):
-                selected = selected(ShapeList(faces))
+                try:
+                    selected = selected(ShapeList(faces))
+                except RegionError as error:
+                    raise RegionError(f"region {name!r}: {error}") from None
             for face in _as_faces(selected, f"select of region {name!r}"):
                 chosen.add(index_of(face, name))
         if region.where is not None:
@@ -825,9 +917,73 @@ def check_geometry_dir(directory: str | Path) -> dict[str, Any]:
 
 _BBOX_SELECTOR = re.compile(r"^([xyz])(min|max)$")
 
+#: Tolerance of the CLI selectors, relative to the largest side of the bounding box: the
+#: distance of P from the plane for ``plane:``, the tie margin for ``near:``.
+_CLI_REL_TOL = 1e-4
 
-def _parse_region(spec: str) -> tuple[str, str, str]:
-    """Split ``NAME[:KIND]=SELECTOR``. If KIND is omitted, it is inferred from NAME."""
+_SELECTOR_FORMS = (
+    "xmin, xmax, ymin, ymax, zmin, zmax, plane:PX,PY,PZ:NX,NY,NZ or near:X,Y,Z"
+)
+
+
+def _parse_vec3(text: str, what: str, spec: str, *, nonzero: bool = False) -> tuple[float, ...]:
+    parts = text.split(",")
+    try:
+        values = tuple(float(p) for p in parts)
+    except ValueError:
+        values = ()
+    if len(parts) != 3 or len(values) != 3 or not all(np.isfinite(values)):
+        raise argparse.ArgumentTypeError(
+            f"{spec!r}: {what} must be 3 finite numbers separated by commas (got {text!r})"
+        )
+    if nonzero and not any(values):
+        raise argparse.ArgumentTypeError(f"{spec!r}: {what} must not be zero")
+    return values
+
+
+def _parse_selector(selector: str, spec: str) -> tuple:
+    """Parse SELECTOR into ``("bbox", axis, side)``, ``("plane", point, normal)`` or
+    ``("near", point)``."""
+    match = _BBOX_SELECTOR.match(selector)
+    if match:
+        return ("bbox", *match.groups())
+    form, _, rest = selector.partition(":")
+    if form == "plane":
+        point, sep, normal = rest.partition(":")
+        if not sep:
+            raise argparse.ArgumentTypeError(
+                f"{spec!r}: write a plane as plane:PX,PY,PZ:NX,NY,NZ "
+                "(a point on the plane and its normal)"
+            )
+        return (
+            "plane",
+            _parse_vec3(point, "the point of plane:", spec),
+            _parse_vec3(normal, "the normal of plane:", spec, nonzero=True),
+        )
+    if form == "near":
+        return ("near", _parse_vec3(rest, "the point of near:", spec))
+    raise argparse.ArgumentTypeError(f"{spec!r}: SELECTOR must be one of {_SELECTOR_FORMS}")
+
+
+def _selector_region(kind: str, selector: tuple, box: Any) -> Region:
+    """Turn a parsed CLI selector into a ``Region``, with tolerances relative to the size of
+    the bounding box ``box``."""
+    size = max(tuple(box.max - box.min))
+    if selector[0] == "bbox":
+        _, axis, side = selector
+        corner = box.min if side == "min" else box.max
+        value = tuple(corner)["xyz".index(axis)]
+        return Region(kind, where=on_plane(**{axis: value}, tol=1e-6 * size))
+    if selector[0] == "plane":
+        _, point, normal = selector
+        return Region(kind, where=in_plane(point, normal, tol=_CLI_REL_TOL * size))
+    _, point = selector
+    return Region(kind, select=nearest_face(point, tol=_CLI_REL_TOL * size))
+
+
+def _parse_region(spec: str) -> tuple[str, str, tuple]:
+    """Split ``NAME[:KIND]=SELECTOR`` into ``(name, kind, parsed selector)``. If KIND is
+    omitted, it is inferred from NAME."""
     try:
         left, selector = spec.split("=", 1)
     except ValueError:
@@ -843,11 +999,7 @@ def _parse_region(spec: str) -> tuple[str, str, str]:
             )
     if kind not in REGION_KINDS:
         raise argparse.ArgumentTypeError(f"{spec!r}: unknown kind {kind!r}")
-    if not _BBOX_SELECTOR.match(selector):
-        raise argparse.ArgumentTypeError(
-            f"{spec!r}: SELECTOR must be one of xmin, xmax, ymin, ymax, zmin, zmax"
-        )
-    return name, kind, selector
+    return name, kind, _parse_selector(selector, spec)
 
 
 def _load_shape(path: Path) -> Any:
@@ -888,8 +1040,13 @@ def main(argv: list[str] | None = None) -> int:
     export.add_argument(
         "--region", action="append", default=[], type=_parse_region,
         metavar="NAME[:KIND]=SELECTOR",
-        help="make the planar faces that lie on a side of the bounding box a region. "
-             "SELECTOR is xmin, xmax, ymin, ymax, zmin or zmax. Example: --region inlet=xmin",
+        help="make a region of the faces chosen by SELECTOR (repeatable; faces not chosen go "
+             "to wall). SELECTOR is one of: xmin, xmax, ymin, ymax, zmin, zmax (the planar "
+             "faces on that side of the bounding box); plane:PX,PY,PZ:NX,NY,NZ (the planar "
+             "faces in the plane through point P with normal N; the sign of N is ignored and "
+             "N may be rounded to within 1 degree); near:X,Y,Z (the one face whose centre is "
+             "nearest to the point X). Examples: --region inlet=xmin, "
+             "--region inlet=plane:0,0,0:-0.87,0,0.5, --region outlet=near:2.75,1,2.8",
     )
 
     check = sub.add_parser("check", help="read an output directory back and check it")
@@ -908,13 +1065,10 @@ def main(argv: list[str] | None = None) -> int:
 
         shape = _load_shape(args.input)
         box = shape.bounding_box()
-        size = max(tuple(box.max - box.min))
-        regions = {}
-        for region_name, kind, selector in args.region:
-            axis, side = _BBOX_SELECTOR.match(selector).groups()
-            corner = box.min if side == "min" else box.max
-            value = tuple(corner)["xyz".index(axis)]
-            regions[region_name] = Region(kind, where=on_plane(**{axis: value}, tol=1e-6 * size))
+        regions = {
+            region_name: _selector_region(kind, selector, box)
+            for region_name, kind, selector in args.region
+        }
         geom = export_geometry(
             shape, args.out_dir, regions,
             tolerance=args.tolerance, angular_tolerance=args.angular_tolerance,
@@ -927,8 +1081,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"{args.out_dir / GEOM_JSON}: {geom['mesh']['n_triangles']} triangles, "
           f"unit {geom['unit']}")
     for region in geom["regions"]:
-        print(f"  {region['name']:<12} {region['kind']:<7} {region['n_triangles']:>7} triangles, "
-              f"area {region['area']['mesh']:.6g}")
+        print(f"  {region['name']:<12} {region['kind']:<7} {region['n_faces']:>4} faces, "
+              f"{region['n_triangles']:>7} triangles, area {region['area']['mesh']:.6g}")
     return 0
 
 

@@ -1,0 +1,109 @@
+{
+  "format": "lbm-geom",
+  "format_version": 1,
+  "name": "branch_duct",
+  "unit": "m",
+  "unit_to_m": 1.0,
+  "interior": "fluid",
+  "bbox": {
+    "min": [0.0, 0.0, 0.0],
+    "max": [4.0, 1.0, 1.7424622]
+  },
+  "volume": {
+    "cad": 4.15707962990264,
+    "mesh": 4.15665712971476
+  },
+  "area": {
+    "cad": 19.175306383024473,
+    "mesh": 19.174282897625037
+  },
+  "mesh": {
+    "n_vertices": 105,
+    "n_triangles": 206,
+    "watertight": true
+  },
+  "tessellation": {
+    "linear_tolerance": 0.01,
+    "angular_tolerance": 0.3,
+    "relative": false
+  },
+  "regions": [
+    {
+      "name": "inlet",
+      "kind": "inlet",
+      "file": "inlet.stl",
+      "n_faces": 1,
+      "n_triangles": 2,
+      "area": {
+        "cad": 1.0,
+        "mesh": 1.0
+      },
+      "bbox": {
+        "min": [0.0, 0.0, 0.0],
+        "max": [0.0, 1.0, 1.0]
+      },
+      "plane": {
+        "point": [0.0, 0.0, 0.0],
+        "normal": [-1.0, 0.0, 0.0]
+      }
+    },
+    {
+      "name": "branch",
+      "kind": "inlet",
+      "file": "branch.stl",
+      "n_faces": 1,
+      "n_triangles": 40,
+      "area": {
+        "cad": 0.19634954084936201,
+        "mesh": 0.19561798105324535
+      },
+      "bbox": {
+        "min": [0.7575379, 0.25069904, 1.3889087],
+        "max": [1.1110913, 0.74930096, 1.7424622]
+      },
+      "plane": {
+        "point": [-0.31568545, 0.0, 0.31568545],
+        "normal": [-0.7071067665248641, 0.0, 0.7071067958482307]
+      }
+    },
+    {
+      "name": "outlet",
+      "kind": "outlet",
+      "file": "outlet.stl",
+      "n_faces": 1,
+      "n_triangles": 2,
+      "area": {
+        "cad": 1.0,
+        "mesh": 1.0
+      },
+      "bbox": {
+        "min": [4.0, 0.0, 0.0],
+        "max": [4.0, 1.0, 1.0]
+      },
+      "plane": {
+        "point": [4.0, 0.0, 0.0],
+        "normal": [1.0, 0.0, 0.0]
+      }
+    },
+    {
+      "name": "wall",
+      "kind": "wall",
+      "file": "wall.stl",
+      "n_faces": 5,
+      "n_triangles": 162,
+      "area": {
+        "cad": 16.978956842175112,
+        "mesh": 16.978664916571795
+      },
+      "bbox": {
+        "min": [0.0, 0.0, 0.0],
+        "max": [4.0, 1.0, 1.7424622]
+      }
+    }
+  ],
+  "generator": {
+    "name": "lbm_export.py",
+    "build123d": "0.14.0",
+    "ocp": "8.0.1.1.0"
+  }
+}

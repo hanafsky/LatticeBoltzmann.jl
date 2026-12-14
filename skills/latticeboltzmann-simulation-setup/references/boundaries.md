@@ -61,6 +61,12 @@ sim = Simulation(D2Q9(), (nx, ny); collision = TRT(ν = 0.04), grid, shape,
   Read them in Julia with `geom = read_geometry(dir)`. `grid = Grid(geom; spacing = h)` gives a lattice that covers the shape,
   `solid_mask(geom, grid)` gives the solid nodes, and `region_nodes(geom, grid, "inlet")` gives the nodes for an open boundary
   (only planar regions whose normal is along a coordinate axis). The full workflow is in scripts/09_build123d_to_flow.jl.
+- Inclined, curved or partial inlets (a side branch, a hole in a wall): give the region by name with
+  `openings = ("inlet" => VelocityOpening(u),)` (needs `shape`; `u` is a tuple or a function of the point in CAD units).
+  The links that cross the region get the bounce-back of a wall moving at `u`, so no flat axis-aligned face is needed.
+  Keep a `density_bc` outlet on an axis-aligned face: velocity openings alone leave the mean density drifting.
+  For SDF shapes the key is a function of the point where a link crosses the surface, returning whether it is on the opening
+  (scripts/49_inclined_openings.jl).
 - The force on a named `wall` region (export each body as a region of its own, e.g. `"cylinder": Region("wall", select=...)`):
   `cylinder = wall_links(sim, geom, grid, "cylinder")` once, then `wall_force(sim, cylinder)`. A link from a fluid node to a solid node
   belongs to the region of the triangle it crosses first, so a body touching a wall is still separated (scripts/48_wall_force_by_region.jl).

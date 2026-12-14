@@ -305,6 +305,7 @@ end
 # with parameters `p`.
 function _check_layout(design::ShapeDesign, p, sim::Simulation)
     isempty(sim.qw) && throw(ArgumentError("sim must be a simulation with interpolated bounce-back (shape)"))
+    sim.openings === nothing || throw(ArgumentError("shape optimization does not support openings (openings)"))
     size(sim) == size(design) || throw(ArgumentError(
         "the domain $(size(sim)) does not match the design domain $(size(design))"))
     flags = Array(sim.flags)

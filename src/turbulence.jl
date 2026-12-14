@@ -371,7 +371,7 @@ end
 
 function _eddy_viscosity(::Smagorinsky, sim::Simulation{D,Q,T}, flags::Array{UInt8,D},
                          u::Array{T}) where {D,Q,T}
-    incoming = _incoming(sim, Array(sim.f), flags, u, Array(sim.qw))
+    incoming = _incoming(sim, Array(sim.f), flags, u, Array(sim.qw), _host_openings(sim.openings))
     op = Adapt.adapt(Array, sim.collision)
     ## The eddy viscosity of the next step: the force of the next step (`sim.force`), on the host
     return _smagorinsky_field(op, incoming, flags, Array(sim.ρ), u, sim.lattice, _host_copy(sim.force))
@@ -392,14 +392,15 @@ function _smagorinsky_field(op, incoming::F, flags::Array{UInt8,D}, ρ::Array{T,
 end
 
 # A function that returns the distributions entering a node at the next step. It picks the same wall treatment as `step!`.
-function _incoming(sim::Simulation{D,Q,T,L,C,TwoGrid}, f, flags, u, qw) where {D,Q,T,L,C}
+function _incoming(sim::Simulation{D,Q,T,L,C,TwoGrid}, f, flags, u, qw, openings) where {D,Q,T,L,C}
     lat = sim.lattice
-    isempty(qw) || return I -> pull_interpolated(f, flags, qw, lat, I)
+    F = _host_copy(sim.force)
+    isempty(qw) || return I -> _pull_host(f, flags, qw, openings, lat, F, I)
     return sim.open_boundaries || sim.moving_walls ? (I -> pull(f, flags, u, lat, I)) :
            (I -> pull(f, flags, lat, I))
 end
 
-function _incoming(sim::Simulation{D,Q,T,L,C,EsotericPull}, f, flags, u, qw) where {D,Q,T,L,C}
+function _incoming(sim::Simulation{D,Q,T,L,C,EsotericPull}, f, flags, u, qw, openings) where {D,Q,T,L,C}
     lat = sim.lattice
     walls = sim.open_boundaries || sim.moving_walls ? MovingWalls() : StaticWalls()
     par = Val(isodd(sim.nsteps))

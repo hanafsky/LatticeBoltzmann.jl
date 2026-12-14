@@ -554,6 +554,166 @@ def test_cli_export_and_check(tmp_path, capsys):
     assert not (tmp_path / "bad").exists()
 
 
+# Prism with an inclined face: the trapezoid (x, z) = (0, 0), (4, 0), (4, 2), (1, 2) extruded
+# 2 along y. The face from (0, 0) to (1, 2) has the outward normal (-2, 0, 1) / sqrt(5) and is
+# not on the bounding box.
+INCLINED_NORMAL = (-2 / math.sqrt(5), 0.0, 1 / math.sqrt(5))
+INCLINED_AREA = math.sqrt(5) * 2
+
+
+def inclined_prism():
+    from build123d import Plane, Polygon, extrude
+
+    return extrude(Plane.XZ * Polygon((0, 0), (4, 0), (4, 2), (1, 2), align=None), amount=-2)
+
+
+# Box with a side branch: a cylinder of radius 0.5 tilted by 30 degrees about y, whose top cap
+# (centre (2.75, 1, 1.5 + 1.5 cos 30°), normal (sin 30°, 0, cos 30°)) is not on the bounding
+# box.
+STUB_CAP_CENTER = (2.75, 1.0, 1.5 + 1.5 * math.cos(math.radians(30)))
+STUB_CAP_NORMAL = (0.5, 0.0, math.cos(math.radians(30)))
+
+
+def box_with_stub():
+    from build123d import Cylinder, Rot
+
+    stub = Pos(2, 1, 1.5) * Rot(0, 30, 0) * Cylinder(
+        0.5, 1.5, align=(Align.CENTER, Align.CENTER, Align.MIN)
+    )
+    return Box(4, 2, 2, align=Align.MIN) + stub
+
+
+def test_in_plane_and_nearest_face(tmp_path):
+    from lbm_export import in_plane, nearest_face
+
+    prism = inclined_prism()
+    # A rounded normal of either sign and a point of the plane outside the face
+    for k, normal in enumerate([(-0.89, 0, 0.45), (0.89, 0, -0.45), INCLINED_NORMAL]):
+        geom = export_geometry(
+            prism, tmp_path / f"plane{k}",
+            {"inlet": Region("inlet", where=in_plane((0, 0, 0), normal))}, tolerance=0.01,
+        )
+        inlet = geom["regions"][0]
+        assert (inlet["name"], inlet["n_faces"]) == ("inlet", 1)
+        assert inlet["area"]["cad"] == pytest.approx(INCLINED_AREA, rel=1e-9)
+        assert inlet["plane"]["normal"] == pytest.approx(INCLINED_NORMAL, abs=1e-6)
+    # A point off the plane, or a normal more than tol_deg off, selects nothing
+    assert not any(in_plane((0, 0, 0.01), INCLINED_NORMAL)(f) for f in prism.faces())
+    assert not any(in_plane((0, 0, 0), (-0.8, 0, 0.6))(f) for f in prism.faces())
+    # Axis-aligned planes work too, with any point of the plane (here outside the shape)
+    assert sum(in_plane((7, -3, 0), (0, 0, 1))(f) for f in prism.faces()) == 1
+    with pytest.raises(ValueError, match="nonzero"):
+        in_plane((0, 0, 0), (0, 0, 0))
+    with pytest.raises(ValueError, match="3 finite numbers"):
+        in_plane((0, 0), (0, 0, 1))
+
+    stub = box_with_stub()
+    geom = export_geometry(
+        stub, tmp_path / "near",
+        {"outlet": Region("outlet", select=nearest_face((2.7, 1.1, 2.9)))}, tolerance=0.01,
+    )
+    outlet = geom["regions"][0]
+    assert outlet["n_faces"] == 1
+    assert outlet["area"]["cad"] == pytest.approx(math.pi * 0.5**2, rel=1e-9)
+    assert outlet["plane"]["normal"] == pytest.approx(STUB_CAP_NORMAL, abs=1e-6)
+    with pytest.raises(RegionError, match=r"region 'inlet': .* equally near .* 4 faces"):
+        export_geometry(Box(4, 2, 2, align=Align.MIN), tmp_path / "tie",
+                        {"inlet": Region("inlet", select=nearest_face((2, 1, 1)))},
+                        tolerance=0.01)
+    assert not (tmp_path / "tie").exists()
+
+
+def test_cli_inclined_selectors(tmp_path, capsys):
+    from build123d import export_step
+
+    prism_step = tmp_path / "prism.step"
+    export_step(inclined_prism(), prism_step)
+    stub_step = tmp_path / "stub.step"
+    export_step(box_with_stub(), stub_step)
+
+    # plane: with a rounded normal, given in either orientation
+    for k, normal in enumerate(["-0.89,0,0.45", "0.89,0,-0.45"]):
+        out = tmp_path / f"prism{k}"
+        code = lbm_export.main([
+            "export", str(prism_step), str(out), "--tolerance", "0.05",
+            "--region", f"inlet=plane:0,0,0:{normal}", "--region", "outlet=xmax",
+        ])
+        assert code == 0, capsys.readouterr().err
+        geom = json.loads((out / "geom.json").read_text(encoding="utf-8"))
+        assert_conforms(geom, out)
+        assert [(r["name"], r["kind"], r["n_faces"]) for r in geom["regions"]] == [
+            ("inlet", "inlet", 1), ("outlet", "outlet", 1), ("wall", "wall", 4),
+        ]
+        inlet = geom["regions"][0]
+        assert inlet["area"]["cad"] == pytest.approx(INCLINED_AREA, rel=1e-9)
+        assert inlet["plane"]["normal"] == pytest.approx(INCLINED_NORMAL, abs=1e-6)
+        assert lbm_export.main(["check", str(out)]) == 0
+
+    # near: picks the cap of the tilted branch; plane: through its centre picks the same face
+    for k, selector in enumerate([
+        "near:2.75,1,2.8",
+        "plane:{:.4f},{:.4f},{:.4f}:0.5,0,0.87".format(*STUB_CAP_CENTER),
+    ]):
+        out = tmp_path / f"stub{k}"
+        code = lbm_export.main([
+            "export", str(stub_step), str(out), "--tolerance", "0.02",
+            "--region", "inlet=xmin", "--region", f"outlet={selector}",
+        ])
+        assert code == 0, capsys.readouterr().err
+        geom = json.loads((out / "geom.json").read_text(encoding="utf-8"))
+        assert_conforms(geom, out)
+        outlet = geom["regions"][1]
+        assert (outlet["name"], outlet["kind"], outlet["n_faces"]) == ("outlet", "outlet", 1)
+        assert outlet["area"]["cad"] == pytest.approx(math.pi * 0.5**2, rel=1e-9)
+        assert outlet["plane"]["normal"] == pytest.approx(STUB_CAP_NORMAL, abs=1e-6)
+    assert "1 faces" in capsys.readouterr().out
+
+    # A plane that contains no face, and a point equally near to several face centres
+    box_step = tmp_path / "box.step"
+    export_step(Box(4, 2, 2, align=Align.MIN), box_step)
+    for step, selector, message in [
+        (prism_step, "plane:0,0,1:-0.89,0,0.45", "region 'inlet': no face was selected"),
+        (box_step, "near:2,1,1", "region 'inlet': the point (2.0, 1.0, 1.0) is equally near"),
+    ]:
+        code = lbm_export.main([
+            "export", str(step), str(tmp_path / "bad"), "--tolerance", "0.05",
+            "--region", f"inlet={selector}",
+        ])
+        assert code == 1
+        assert message in capsys.readouterr().err
+        assert not (tmp_path / "bad").exists()
+
+
+@pytest.mark.parametrize(
+    "spec, message",
+    [
+        ("inlet=plane:0,0,0", "plane:PX,PY,PZ:NX,NY,NZ"),
+        ("inlet=plane:0,0:1,0,0", "the point of plane: must be 3 finite numbers"),
+        ("inlet=plane:0,0,0:1,0", "the normal of plane: must be 3 finite numbers"),
+        ("inlet=plane:0,0,0:0,0,0", "the normal of plane: must not be zero"),
+        ("inlet=plane:0,0,nan:1,0,0", "must be 3 finite numbers"),
+        ("inlet=near:1,2", "the point of near: must be 3 finite numbers"),
+        ("inlet=near:a,b,c", "the point of near: must be 3 finite numbers"),
+        ("inlet=xmid", "SELECTOR must be one of"),
+        ("inlet=sphere:0,0,0", "SELECTOR must be one of"),
+    ],
+)
+def test_cli_selector_parse_errors(spec, message, capsys):
+    with pytest.raises(SystemExit) as error:
+        lbm_export.main(["export", "part.step", "out", "--tolerance", "0.05", "--region", spec])
+    assert error.value.code == 2
+    assert message in capsys.readouterr().err
+
+
+def test_cli_selector_parsing():
+    parse = lbm_export._parse_region
+    assert parse("inlet=xmin") == ("inlet", "inlet", ("bbox", "x", "min"))
+    assert parse("in:inlet=plane:1,2,3:-0.87,0,0.5") == (
+        "in", "inlet", ("plane", (1.0, 2.0, 3.0), (-0.87, 0.0, 0.5)),
+    )
+    assert parse("outlet=near:1e-3,-2,3.5") == ("outlet", "outlet", ("near", (1e-3, -2.0, 3.5)))
+
+
 def test_inline_dependencies_are_pinned_identically():
     """The PEP 723 blocks of the three scripts pin the same versions."""
 

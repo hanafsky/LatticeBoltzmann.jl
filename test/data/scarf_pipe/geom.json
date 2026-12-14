@@ -1,0 +1,90 @@
+{
+  "format": "lbm-geom",
+  "format_version": 1,
+  "name": "scarf_pipe",
+  "unit": "m",
+  "unit_to_m": 1.0,
+  "interior": "fluid",
+  "bbox": {
+    "min": [-0.28867513, -0.49983773, -0.5],
+    "max": [4.0, 0.49975994, 0.5]
+  },
+  "volume": {
+    "cad": 3.1415926522266573,
+    "mesh": 3.1337156182772667
+  },
+  "area": {
+    "cad": 14.258668450816582,
+    "mesh": 14.244195548136435
+  },
+  "mesh": {
+    "n_vertices": 96,
+    "n_triangles": 188,
+    "watertight": true
+  },
+  "tessellation": {
+    "linear_tolerance": 0.01,
+    "angular_tolerance": 0.3,
+    "relative": false
+  },
+  "regions": [
+    {
+      "name": "inlet",
+      "kind": "inlet",
+      "file": "inlet.stl",
+      "n_faces": 1,
+      "n_triangles": 52,
+      "area": {
+        "cad": 0.9068996821171088,
+        "mesh": 0.9048109502534091
+      },
+      "bbox": {
+        "min": [-0.28867513, -0.49983773, -0.5],
+        "max": [0.28821504, 0.49975994, 0.4992031]
+      },
+      "plane": {
+        "point": [-1.2345243e-10, -1.2454075e-19, 7.127529e-11],
+        "normal": [-0.8660254043636947, -8.736600804857979e-10, 0.49999999899669917]
+      }
+    },
+    {
+      "name": "outlet",
+      "kind": "outlet",
+      "file": "outlet.stl",
+      "n_faces": 1,
+      "n_triangles": 40,
+      "area": {
+        "cad": 0.7853981633974481,
+        "mesh": 0.7824718899489516
+      },
+      "bbox": {
+        "min": [4.0, -0.4986019, -0.5],
+        "max": [4.0, 0.4986019, 0.5]
+      },
+      "plane": {
+        "point": [4.0, 0.0, 0.0],
+        "normal": [1.0, 0.0, 0.0]
+      }
+    },
+    {
+      "name": "wall",
+      "kind": "wall",
+      "file": "wall.stl",
+      "n_faces": 1,
+      "n_triangles": 96,
+      "area": {
+        "cad": 12.566370605302026,
+        "mesh": 12.556912707934073
+      },
+      "bbox": {
+        "min": [-0.28867513, -0.49983773, -0.5],
+        "max": [4.0, 0.49975994, 0.5]
+      }
+    }
+  ],
+  "generator": {
+    "name": "lbm_export.py",
+    "build123d": "0.14.0",
+    "ocp": "8.0.1.1.0"
+  }
+}

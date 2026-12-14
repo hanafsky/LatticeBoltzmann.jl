@@ -46,7 +46,7 @@ data/kolmogorov/
   test/seed011, seed012
   gen_re500/seed021          generalization: Re = 500
   gen_re2000/seed022         generalization: Re = 2000 (reference on 2048², recorded for physical time 5)
-  gen_shear/thin_shear       generalization: doubly periodic shear layer (no body force, no friction)
+  gen_shear/thin_shear       generalization: double periodic shear layer (no body force, no friction)
   cache/                     intermediate results of the analysis (Julia's Serialization; not part of the dataset)
 ```
 

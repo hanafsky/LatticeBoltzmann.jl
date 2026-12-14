@@ -1270,6 +1270,7 @@ function _check_adjoint(sim::Simulation)
     sim.streaming isa TwoGrid ||
         throw(ArgumentError("the adjoint is only available with streaming = TwoGrid()"))
     sim.moving_walls && throw(ArgumentError("the adjoint does not support moving walls"))
+    sim.openings === nothing || throw(ArgumentError("the adjoint does not support openings (openings)"))
     has_sponge(sim.collision) && throw(ArgumentError("the adjoint does not support sponge layers (sponge)"))
     _check_adjoint_collision(base_collision(sim.collision))
     sim.f isa Array || throw(ArgumentError("the adjoint is only available on CPU Arrays (GPU is not supported)"))

@@ -71,6 +71,9 @@ struct MovingWalls end
 struct OpenBoundaries end
 # Interpolated bounce-back using the wall distances. Walls are stationary. Also handles open boundaries.
 struct InterpolatedWalls end
+# Interpolated bounce-back with openings: links that cross an opening of the shape (`openings` of
+# `Simulation`) get the momentum term of a moving wall. Also handles open boundaries.
+struct InterpolatedOpenings end
 
 """
     pull(f, flags, lattice, I)
@@ -195,6 +198,94 @@ subtracted as well.
     end
 end
 
+# Kinds of the links in `LinkOpenings`
+const WALL_LINK = 0x00       # a wall (or not a link into a solid node)
+const VELOCITY_LINK = 0x01   # crosses a velocity opening. The value is `6 w_q (c_q · u)`
+const PRESSURE_LINK = 0x02   # crosses a pressure opening. The value is the density deviation `ρ - 1`
+
+"""
+    LinkOpenings(value, kind)
+
+The openings of a simulation (`openings` of `Simulation`), per link. `kind[I, q]` tells whether the link
+from node `I` to its upstream node in direction `q` crosses an opening (`VELOCITY_LINK`,
+`PRESSURE_LINK`) or not (`WALL_LINK`), and `value[I, q]` holds the value given there. Both arrays have the
+shape of the wall distances `qw`.
+"""
+struct LinkOpenings{P,A,K}
+    value::A
+    kind::K
+end
+## `P`: whether there are pressure links (the velocity of the node is computed only then; a type parameter,
+## so that simulations with velocity openings only do not carry that code)
+LinkOpenings{P}(value::A, kind::K) where {P,A,K} = LinkOpenings{P,A,K}(value, kind)
+LinkOpenings(value, kind) = LinkOpenings{any(==(PRESSURE_LINK), kind)}(value, kind)
+Adapt.adapt_structure(to, o::LinkOpenings{P}) where {P} =
+    LinkOpenings{P}(Adapt.adapt(to, o.value), Adapt.adapt(to, o.kind))
+
+"""
+    pull_openings(f, flags, qw, openings, lattice, F, I)
+
+Gather the distributions entering node `I`, with interpolated bounce-back at walls and at openings
+(`openings` is a [`LinkOpenings`](@ref)). Let `q` be the incoming direction of a link into a solid node,
+`o` its opposite, `d = qw[I, q]` the wall distance and `K = I + c_q` the neighbour on the side away from
+the wall. With the post-collision distributions `f`,
+
+- `d < 1/2`: `s (2d f[I, o] + (1 - 2d) f[K, o]) + B` (`s f[I, o] + B` if `K` is solid)
+- `d ≥ 1/2`: `(s f[I, o] + (2d - 1) f[I, q] + B) / 2d`
+
+Walls have `s = 1` and `B = 0` (as [`pull_interpolated`](@ref)). Velocity openings have `s = 1` and the
+momentum term of a moving wall, `B = 6 w_q (c_q · u)` (linear interpolated bounce-back of a moving wall:
+Bouzidi, Firdaouss & Lallemand, Phys. Fluids 13, 3452 (2001); Lallemand & Luo, J. Comput. Phys. 184, 406
+(2003)). Pressure openings have `s = -1` and
+`B = 2 w_q (δρ + ρ (9/2 (c_q · u)² - 3/2 u²))` with the given density `ρ = 1 + δρ` and the velocity `u`
+of node `I` (anti-bounce-back, Ginzburg, Verhaeghe & d'Humières, Commun. Comput. Phys. 3, 427 (2008);
+Krüger et al., The Lattice Boltzmann Method (2017), sec. 5.3.4, with the linear interpolation of
+Bouzidi). The forms are those of the distributions with the weights included, rewritten for the stored
+form (weights subtracted).
+
+The velocity of `I` is computed from its own post-collision distributions, and only if `I` has a link
+into a pressure opening.
+"""
+@inline function pull_openings(f::AbstractArray{T}, flags, qw, op::LinkOpenings{P}, lat::AbstractLattice{D,Q},
+                               F, I::CartesianIndex{D}) where {T,D,Q,P}
+    c = velocities(lat)
+    w = weights(lat, T)
+    sz = size(flags)
+    ## The velocity of the node (at the time of `f`), for the anti-bounce-back of pressure openings
+    pressure = P && tuplesum(ntuple(@inline(q -> Int(@inbounds(op.kind[I, q]) == PRESSURE_LINK)), Val(Q))) > 0
+    uI = if pressure
+        moments(ntuple(@inline(q -> @inbounds(f[I, q])), Val(Q)), lat, -node_force(F, I))[2]
+    else
+        zero(SVector{D,T})
+    end
+    return ntuple(Val(Q)) do q
+        @inline
+        J = upstream(I, c[q], sz)
+        @inbounds if flags[J] != SOLID
+            f[J, q]
+        else
+            o = opposite(q)
+            d = qw[I, q]
+            k = op.kind[I, q]
+            b = op.value[I, q]
+            ispressure = P && k == PRESSURE_LINK
+            s = ifelse(ispressure, -one(T), one(T))
+            B = if ispressure
+                cu = sdot(c[q], uI)
+                2 * w[q] * (b + (1 + b) * (9 * cu * cu / 2 - 3 * sdot(uI, uI) / 2))
+            else
+                ifelse(k == VELOCITY_LINK, b, zero(T))
+            end
+            if d < T(0.5)
+                K = upstream(I, -c[q], sz)
+                s * (flags[K] != SOLID ? 2d * f[I, o] + (1 - 2d) * f[K, o] : f[I, o]) + B
+            else
+                (s * f[I, o] + (2d - 1) * f[I, q] + B) / (2d)
+            end
+        end
+    end
+end
+
 """
     open_boundary(fl, t, ub, δρb, lattice)
 
@@ -304,6 +395,18 @@ end
     return nothing
 end
 
+# One step with interpolated bounce-back and openings. Only non-solid nodes are updated.
+@inline function stream_collide_openings!(fnew, f, flags, ρ, u, qw, ops, lat::AbstractLattice{D,Q},
+                                          op, F, I::CartesianIndex{D}) where {D,Q}
+    t = @inbounds flags[I]
+    if t != SOLID
+        FI = node_force(F, I)
+        fl, δρ, v = node_state(pull_openings(f, flags, qw, ops, lat, F, I), t, ρ, u, lat, FI, I)
+        store!(fnew, I, collide(local_collision(op, I), fl, δρ, v, lat, FI))
+    end
+    return nothing
+end
+
 # Write out the density and velocity of the fluid nodes. `u` at solid nodes (the wall velocity) is left
 # untouched. At open-boundary nodes the given values (`u` of a velocity boundary, `ρ` of a density boundary)
 # are not overwritten.
@@ -347,4 +450,11 @@ end
                                                                      lat, op, F)
     I = @index(Global, Cartesian)
     stream_collide_interpolated!(fnew, f, flags, ρ, u, qw, lat, op, F, I)
+end
+
+@kernel inbounds = true function stream_collide_openings_kernel!(fnew, @Const(f), @Const(flags),
+                                                                 @Const(ρ), @Const(u), @Const(qw),
+                                                                 ops, lat, op, F)
+    I = @index(Global, Cartesian)
+    stream_collide_openings!(fnew, f, flags, ρ, u, qw, ops, lat, op, F, I)
 end

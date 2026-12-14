@@ -180,13 +180,19 @@ it, split the face in CAD).
   Julia side, `wall_force(sim, geometry, grid, name)` (or `wall_links` once, then
   `wall_force(sim, links)`) returns the force on a region of kind `wall`: each link from a fluid node
   to a solid node belongs to the region of the triangle it crosses first. `region_nodes(geometry,
-  grid, name)` returns the nodes of a planar `inlet` or `outlet`, to which the boundary values are
-  given. To evaluate the force on a body separately, export it as a `wall` region of its own.
+  grid, name)` returns the nodes of an `inlet` or `outlet` whose plane is normal to a coordinate
+  axis, to which the boundary values are given (`velocity_bc`, `density_bc`). An `inlet` of any
+  orientation or shape (inclined, curved, part of a face) is given a velocity by name with
+  `Simulation(...; openings = (name => VelocityOpening(u),))`, which uses the links that cross the
+  region (each link belongs to the region of the triangle it crosses first). To evaluate the force
+  on a body separately, export it as a `wall` region of its own.
 - Boundary values (such as the inflow velocity) are not part of this format.
 - For a shape whose `interior` is `"solid"`, all regions are usually `wall`.
 - A version 1 writer guarantees neither that `inlet` and `outlet` are planar nor that they are
-  parallel to the coordinate axes. Shapes that the reader cannot handle (such as an oblique inflow
-  face) are rejected by the reader, based on whether `plane` is present and on `normal`.
+  parallel to the coordinate axes. `read_geometry` accepts them all. `region_nodes` (node layers
+  for `velocity_bc` and `density_bc`) rejects a region without `plane` or whose `normal` is not
+  along a coordinate axis; openings (`openings`) use the triangles of the region and do not need
+  `plane`.
 
 **Future extensions**: `symmetry` (free-slip wall, symmetry plane), `periodic` (with the paired
 region specified), `moving_wall`, `pressure` and others are envisaged. Adding a kind raises
@@ -334,6 +340,11 @@ uv run python/examples/channel_cylinder.py test/data/channel_cylinder
 # From a STEP / BREP file (faces on the bounding box become the inflow and outflow)
 uv run python/lbm_export.py export part.step out/part \
     --unit mm --tolerance 0.05 --region inlet=xmin --region outlet=xmax
+
+# Faces off the bounding box: plane:P:N takes the planar faces in the plane through the point P
+# with normal N (sign ignored, may be rounded), near:X takes the one face whose centre is nearest to X
+uv run python/lbm_export.py export part.step out/part --unit mm --tolerance 0.05 \
+    --region inlet=plane:0,0,0:-0.87,0,0.5 --region outlet=near:2.75,1,2.8
 
 # Read the output directory back and check watertightness and consistency with geom.json
 uv run python/lbm_export.py check test/data/channel_cylinder

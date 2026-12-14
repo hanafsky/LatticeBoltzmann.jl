@@ -100,6 +100,15 @@ function kernel_call_cases(backend)
                       (D3Q19(), Regularized(ν = 0.05)), (D3Q27(), Cumulant(ν = 0.05)), (D3Q27(), CentralMoment(ν = 0.05)))
         push!(cases, ("$(name(lat)) $(name(op)) open + interpolated", interp, () -> run!(open_channel(lat, op))))
     end
+    ## Openings (velocity openings and the experimental pressure openings) on the surface of the sphere
+    openings_k = ["stream_collide_openings_kernel!", "macroscopic_kernel!"]
+    for (lat, op) in ((D2Q9(), TRT(ν = 0.05)), (D3Q19(), Regularized(ν = 0.05)), (D3Q27(), Cumulant(ν = 0.05)))
+        D = spacedim(lat)
+        openings = ((x -> x[1] < 8.3) => VelocityOpening(ntuple(d -> d == 1 ? -0.01 : 0.0, D)),
+                    (x -> x[1] >= 8.3) => LatticeBoltzmann.PressureOpening(1.0))
+        push!(cases, ("$(name(lat)) $(name(op)) open + openings", openings_k,
+                      () -> run!(open_channel(lat, op; openings))))
+    end
     for (lat, op) in ((D2Q9(), BGK(ν = 0.004)), (D3Q19(), Regularized(ν = 0.004)), (D2Q9(), Cumulant(ν = 0.004)))
         push!(cases, ("$(name(lat)) $(name(op)) sponge", interp,
                       () -> run!(open_channel(lat, op; sponge = sponge_layer(24, 6, 5)))))

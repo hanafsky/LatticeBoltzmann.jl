@@ -315,8 +315,11 @@ coordinate axis. The open-boundary nodes must form a flat layer with exactly one
 fluid neighbour along the axis (the inward direction), and nothing fluid outside it;
 otherwise `Simulation` throws an `ArgumentError` that names the offending node. In this example
 the inlet and the outlet cover whole sides of the bounding box with straight channel behind
-them, which satisfies these rules. A partial opening in a side, or an obstacle right behind
-the boundary, may not; check the placement when you build your own geometry.
+them, which satisfies these rules. An inlet that is inclined, curved, or only part of a side
+(a branch, a hole in a wall) is given instead by name with the `openings` keyword,
+`openings = ("inlet" => VelocityOpening((ū, 0, 0)),)`, which works on the links that cross the
+region and has none of these rules; see [Openings: inclined inlets and partial openings](@ref).
+The outlet still needs a density boundary on a face normal to an axis.
 Open boundaries also have stability limits; see
 [Complex geometries: troubleshooting](@ref).
 

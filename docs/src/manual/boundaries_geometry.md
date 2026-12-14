@@ -57,6 +57,78 @@ Pages = ["geometry/cad.jl", "geometry/wall_links.jl"]
 Private = false
 ```
 
+## Openings: inclined inlets and partial openings
+
+`velocity_bc` and `density_bc` rebuild the distributions of a flat layer of nodes, so the face must
+be normal to a coordinate axis. An inlet that is inclined, curved, or only part of a face (a side
+branch, a hole in a wall) is given instead with the `openings` keyword: an opening is the set of
+links from fluid nodes to solid nodes that cross it, and each such link is the interpolated
+bounce-back of a wall moving at the inflow velocity. The rim of an opening may touch the walls.
+Openings need interpolated bounce-back (`shape`).
+
+In build123d, export the inflow face as a region of kind `inlet`, whatever its orientation. Here a
+square duct with a side branch at 45° (the fixture `test/data/branch_duct` is built the same way by
+`python/examples/inclined_openings.py`):
+
+```python
+import math
+from build123d import Align, Box, Cylinder, Pos, Rot
+from lbm_export import Region, export_geometry, normal_along, on_plane
+
+a = (-math.cos(math.pi / 4), 0.0, math.sin(math.pi / 4))    # along the branch, outwards
+duct = Box(4.0, 1.0, 1.0, align=Align.MIN)
+branch = Pos(1.85, 0.5, 0.65) * Rot(0, -45, 0) * Cylinder(0.25, 1.3, align=(Align.CENTER, Align.CENTER, Align.MIN))
+export_geometry(
+    duct + branch, "branch_duct",
+    regions={
+        "inlet": Region("inlet", where=on_plane(x=0.0)),
+        "branch": Region("inlet", where=normal_along(a)),     # the inclined end cap of the branch
+        "outlet": Region("outlet", where=on_plane(x=4.0)),
+    },
+    unit="m", tolerance=0.01,
+)
+```
+
+In Julia, give each inlet by name with a [`VelocityOpening`](@ref): a velocity tuple, or a function of
+the point of the opening (in the units of the CAD file) for a profile. Keep a density boundary on an
+outlet face normal to an axis: velocity openings fix the velocity, not the pressure.
+
+```julia
+geom = read_geometry("branch_duct")
+grid = Grid(geom; spacing = 0.05)
+outlet = region_nodes(geom, grid, "outlet")
+U = 0.02
+a = (-cos(π / 4), 0.0, sin(π / 4))
+sim = Simulation(D3Q19(), size(grid); collision = TRT(ν = 0.05), shape = geom, grid,
+                 openings = ("inlet" => VelocityOpening((U, 0.0, 0.0)),
+                             "branch" => VelocityOpening(.-U .* a)),
+                 density_bc = (I...) -> outlet[I...] ? 1.0 : nothing)
+steady_state!(sim; tol = 1e-8)
+```
+
+For shapes other than CAD geometries (SDF shapes, 2D), the key of an opening is a function of the
+point where a link crosses the surface, returning whether that point belongs to the opening:
+
+```julia
+cut = HalfSpace((0.6, 0.5), (-1.0, tan(π / 6)))     # an inlet cut at 30°
+oncut(x) = abs(sdf(cut, x)) < 1e-9
+openings = (oncut => VelocityOpening(x -> (6U * x[2] * (1 - x[2]), 0.0)),)
+```
+
+Accuracy (scripts/49_inclined_openings.jl): for Poiseuille flow through an inlet inclined at 30°, the
+velocity error converges at second order in the L2 norm and at first order in the maximum norm (the
+maximum sits at the corners where the opening meets a wall, as at the corners of the regularized
+outlet); the flow rate is delivered to within 0.3–1 % with 8 nodes across. A pressure opening on
+links (anti-bounce-back) was tried and is not provided as a feature (an experimental, unexported
+`LatticeBoltzmann.PressureOpening` is kept): its error near the opening does not decrease with
+refinement.
+
+```@autodocs
+Modules = [LatticeBoltzmann]
+Pages = ["geometry/openings.jl"]
+Private = false
+```
+
 ## Body forces
 
 The keyword `force` of [`Simulation`](@ref) sets a body force density. A tuple such as

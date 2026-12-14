@@ -456,6 +456,32 @@ gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompil
         @test maximum(abs, Fc .- Fg) < 1e-4 * maximum(abs, Fc)
     end
 
+    @testset "openings (CAD regions by name)" begin
+        ## the inclined inlet of the scarf pipe and the inclined branch of the duct (python/examples/inclined_openings.py);
+        ## the opening arrays are built on the host and moved to the GPU. The experimental pressure opening
+        ## is run on the outlet to cover its kernel path
+        geom = read_geometry(joinpath(@__DIR__, "..", "data", "branch_duct"))
+        grid = Grid(geom; spacing = 0.1)
+        a = (-cos(π / 4), 0.0, sin(π / 4))
+        U = 0.02
+        cpu, gpu = both(D3Q19(), size(grid); nsteps = 300, collision = TRT(ν = 0.05), shape = geom, grid,
+                        openings = ("inlet" => VelocityOpening((U, 0.0, 0.0)), "branch" => VelocityOpening(.-U .* a),
+                                    "outlet" => LatticeBoltzmann.PressureOpening(1.0)))
+        @test gpu.openings !== nothing && !(gpu.openings.kind isa Array)
+        du, dρ = compare(cpu, gpu)
+        @test du < RTOL
+        @test dρ < RTOL
+        geom = read_geometry(joinpath(@__DIR__, "..", "data", "scarf_pipe"))
+        grid = Grid(geom; spacing = 0.1)
+        outlet = region_nodes(geom, grid, "outlet")
+        cpu, gpu = both(D3Q19(), size(grid); nsteps = 300, collision = TRT(ν = 0.05), shape = geom, grid,
+                        openings = ("inlet" => VelocityOpening(x -> (2U * max(0.0, 1 - 4 * (x[2]^2 + x[3]^2)), 0.0, 0.0)),),
+                        density_bc = (I...) -> outlet[I...] ? 1.0 : nothing)
+        du, dρ = compare(cpu, gpu)
+        @test du < RTOL
+        @test dρ < RTOL
+    end
+
     @testset "changing the wall velocity $(nameof(typeof(streaming)))" for streaming in (TwoGrid(), EsotericPull())
         ## advance with stationary walls, then move them, reverse the direction and stop
         n, U = 18, 0.05f0

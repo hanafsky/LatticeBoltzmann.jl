@@ -66,6 +66,14 @@ types and converted internally to concrete types of precision `T`.
 - `interpolated`: whether to use interpolated bounce-back (linear Bouzidi) with the distance to the wall.
   Defaults to `true` when `shape` is given. Curved and inclined walls are then no longer restricted to
   halfway between nodes
+- `openings`: openings of the shape, as pairs `key => VelocityOpening(u)`. Each opening is a set of links:
+  the links from a fluid node to a solid node that cross the opening. `key` is the name of a region of
+  kind `inlet` or `outlet` of a CAD geometry (a link belongs to the region of the triangle it crosses
+  first, as in [`wall_links`](@ref)), or, for any shape, a function that takes the point where the link
+  crosses the surface (an `SVector` in the coordinates of `shape`) and returns whether it belongs to the
+  opening. The links of an opening are bounce-back links of a wall moving at the given velocity, so the
+  opening may be inclined, curved, or only part of a face, and its rim may touch the walls. Requires
+  interpolated bounce-back (`shape`, with `interpolated = true`). See [`VelocityOpening`](@ref)
 - `density = 1`: initial density. A number, or a function of the indices
 - `velocity`: initial velocity. A function that takes the indices and returns a tuple of length `D`
 - `nonequilibrium = true`: whether to set the non-equilibrium part of the distributions from the gradient
@@ -79,6 +87,10 @@ steps they return the fields at time `n`. With `nonequilibrium = true` (the defa
 part of the distributions is also set from the gradient of the initial velocity (central differences), so
 the initial shear stress is consistent with the initial velocity field. With `false` the simulation starts
 from the equilibrium distribution only.
+
+Openings (`openings`) are sets of links instead of layers of nodes, so they need neither a flat face nor
+an axis-aligned normal; the rules below are for `velocity_bc` and `density_bc`. An opening must not touch
+open-boundary nodes, and cannot be combined with the adjoint or shape optimization.
 
 Open-boundary nodes (`velocity_bc`, `density_bc`) are treated as fluid, and at every step their
 distributions are rebuilt to match the given values (regularized boundary condition). Place the
@@ -104,7 +116,7 @@ runs a kernel that does not read the wall velocity).
 mutable struct Simulation{D,Q,T<:AbstractFloat,L<:AbstractLattice{D,Q},C<:AbstractCollision,
                           S<:AbstractStreaming,B,
                           AF<:AbstractArray{T},AG<:AbstractArray{UInt8,D},AR<:AbstractArray{T,D},
-                          FF<:Union{SVector{D,T},NodeForce{D,T}}}
+                          FF<:Union{SVector{D,T},NodeForce{D,T}},O<:Union{Nothing,LinkOpenings}}
     const lattice::L
     const collision::C
     const streaming::S
@@ -125,6 +137,9 @@ mutable struct Simulation{D,Q,T<:AbstractFloat,L<:AbstractLattice{D,Q},C<:Abstra
     ## Wall distances (for interpolated bounce-back). `qw[I, q]` is the distance from `I` to the wall,
     ## divided by the link length, when the upstream node in direction `q` is solid. Length 0 when unused
     const qw::AF
+    ## The openings (`openings`) per link, a `LinkOpenings` with arrays of the shape of `qw`; `nothing`
+    ## when there are none
+    const openings::O
     ## Whether there are moving walls. Set from the wall velocity; selects the kernel variant (kernels.jl).
     ## Changed by `set_wall_velocity!`.
     moving_walls::Bool
@@ -144,10 +159,10 @@ function Simulation(lattice::AbstractLattice{D,Q}, dims; collision::AbstractColl
                     density = 1, velocity = nothing, nonequilibrium::Bool = true,
                     velocity_bc = nothing, density_bc = nothing, sponge = nothing,
                     brinkman = nothing, shape = nothing, grid = nothing,
-                    interpolated::Bool = shape !== nothing) where {D,Q}
+                    interpolated::Bool = shape !== nothing, openings = nothing) where {D,Q}
     return build_simulation(lattice, dims, nothing; collision, T, backend, streaming, force, solid,
                             wall_velocity, density, velocity, nonequilibrium, velocity_bc, density_bc,
-                            sponge, brinkman, shape, grid, interpolated)
+                            sponge, brinkman, shape, grid, interpolated, openings)
 end
 
 # The body of `Simulation`. `owned` is the range of nodes where the open-boundary layout is checked
@@ -161,7 +176,7 @@ function build_simulation(lattice::AbstractLattice{D,Q}, dims, owned; collision:
                           density = 1, velocity = nothing, nonequilibrium::Bool = true,
                           velocity_bc = nothing, density_bc = nothing, sponge = nothing,
                           brinkman = nothing, shape = nothing, grid = nothing,
-                          interpolated::Bool = shape !== nothing) where {D,Q}
+                          interpolated::Bool = shape !== nothing, openings = nothing) where {D,Q}
     length(dims) == D || throw(ArgumentError("the length of dims must equal the lattice dimension $D"))
     check_collision(collision, lattice)
     sz = ntuple(d -> Int(dims[d]), Val(D))
@@ -231,13 +246,22 @@ function build_simulation(lattice::AbstractLattice{D,Q}, dims, owned; collision:
         _check_open_neighbors(flags, u, lattice, owned)
     end
 
+    ## With openings, the crossings found for the wall distances are kept, unrounded, to classify the links
+    hits = Dict{Tuple{CartesianIndex{D},Int},Float64}()
     qw = if interpolated
         moving_walls && throw(ArgumentError("interpolated bounce-back (shape) cannot be combined with moving walls"))
         streaming isa TwoGrid || throw(ArgumentError(
             "interpolated bounce-back (shape) is only available with streaming = TwoGrid()"))
-        _wall_distances(T, shape, grid, flags, usersolid, lattice)
+        _wall_distances(T, shape, grid, flags, usersolid, lattice; hits = openings === nothing ? nothing : hits)
     else
         Array{T}(undef, ntuple(_ -> 0, Val(D + 1)))
+    end
+    oph = if openings === nothing
+        nothing
+    else
+        interpolated || throw(ArgumentError(
+            "openings require interpolated bounce-back (shape, with interpolated = true)"))
+        _link_openings(T, openings, shape, grid, flags, usersolid, hits, lattice)
     end
 
     op = with_precision(T, collision)
@@ -257,7 +281,7 @@ function build_simulation(lattice::AbstractLattice{D,Q}, dims, owned; collision:
         "brinkman cannot be combined with WALE (Smagorinsky can)"))
     α === nothing || (op = Brinkman(op, α))
     _to_postcollision!(f, u, flags, lattice, op, Fh, nonequilibrium && velocity !== nothing)
-    return _simulation(lattice, op, streaming, Fh, backend, f, flags, ρ, u, qw, moving_walls,
+    return _simulation(lattice, op, streaming, Fh, backend, f, flags, ρ, u, qw, oph, moving_walls,
                        open_boundaries)
 end
 
@@ -314,8 +338,10 @@ _shape_mask(shape, grid::Grid) = solid_mask(shape, grid)
 # solid, find the distance travelled backwards to the surface of the shape. Links where no surface is found
 # (walls given by `solid`, links crossing the periodic edge of the domain) get 1/2, i.e. halfway
 # bounce-back. If the node at the end of the link is also a wall given by `solid`, take the nearer wall.
+# If `hits` is a `Dict`, the distance of every link that crosses the surface is also stored there, in double
+# precision and before the comparison with the walls of `solid` (used to classify the links of openings).
 function _wall_distances(::Type{T}, shape, grid, flags::Array{UInt8,D}, usersolid,
-                         lattice::AbstractLattice{D,Q}) where {T,D,Q}
+                         lattice::AbstractLattice{D,Q}; hits = nothing) where {T,D,Q}
     c = velocities(lattice)
     sz = size(flags)
     qw = fill(T(0.5), sz..., Q)
@@ -329,6 +355,7 @@ function _wall_distances(::Type{T}, shape, grid, flags::Array{UInt8,D}, usersoli
             ## Links with no intersection on the mesh keep the halfway wall (0.5)
             d = distance(I, x, -c[q])
             d <= 1 || continue
+            hits === nothing || (hits[(I, q)] = Float64(d))
             qw[I, q] = usersolid !== nothing && usersolid[J] ? T(min(d, 0.5)) : T(d)
         end
     end
@@ -524,7 +551,7 @@ end
 # Function barrier: from here on, the types are concrete.
 function _simulation(lattice::L, collision::C, streaming::S, forceh, backend::B,
                      fh::Array{T}, flagsh::Array{UInt8,D}, ρh::Array{T,D},
-                     uh::Array{T}, qwh::Array{T}, moving_walls::Bool,
+                     uh::Array{T}, qwh::Array{T}, oph, moving_walls::Bool,
                      open_boundaries::Bool) where {D,Q,T,L<:AbstractLattice{D,Q},C,S,B}
     collision = _to_backend(backend, collision)
     flags = KA.allocate(backend, UInt8, size(flagsh))
@@ -542,12 +569,23 @@ function _simulation(lattice::L, collision::C, streaming::S, forceh, backend::B,
     copyto!(u, uh)
     qw = KA.allocate(backend, T, size(qwh))
     isempty(qwh) || copyto!(qw, qwh)
+    openings = _openings_to_backend(backend, oph)
     ## Give the arrays to operators that read the velocity array (WALE). A no-op for other operators (turbulence.jl)
     collision = attach_fields(collision, flags, u)
     force, last_force = _force_to_backend(backend, forceh), _force_to_backend(backend, forceh)
-    return Simulation{D,Q,T,L,typeof(collision),S,B,typeof(f),typeof(flags),typeof(ρ),typeof(force)}(
-        lattice, collision, streaming, force, last_force, false, backend, f, ftmp, flags, ρ, u, qw,
+    return Simulation{D,Q,T,L,typeof(collision),S,B,typeof(f),typeof(flags),typeof(ρ),typeof(force),
+                      typeof(openings)}(
+        lattice, collision, streaming, force, last_force, false, backend, f, ftmp, flags, ρ, u, qw, openings,
         moving_walls, open_boundaries, 0)
+end
+
+_openings_to_backend(backend, ::Nothing) = nothing
+function _openings_to_backend(backend, o::LinkOpenings{P}) where {P}
+    value = KA.allocate(backend, eltype(o.value), size(o.value))
+    kind = KA.allocate(backend, UInt8, size(o.kind))
+    copyto!(value, o.value)
+    copyto!(kind, o.kind)
+    return LinkOpenings{P}(value, kind)
 end
 
 _force_to_backend(backend, F::SVector) = F
@@ -584,6 +622,7 @@ function Base.show(io::IO, sim::Simulation{D,Q,T}) where {D,Q,T}
           ", ", nameof(typeof(base_collision(sim.collision))),
           has_sponge(sim.collision) ? " + sponge" : "",
           sim.collision isa Brinkman ? " + brinkman" : "", sim.force isa NodeForce ? " + force field" : "",
+          sim.openings === nothing ? "" : " + openings",
           ", ", nameof(typeof(sim.backend)),
           ", ", sim.nsteps, " steps)")
 end
@@ -599,7 +638,9 @@ exports, so loading both packages does not make `step!` ambiguous.
 function step!(sim::Simulation, n::Integer = 1)
     n >= 0 || throw(ArgumentError("the number of steps must be non-negative: $n"))
     ## The wall treatment is chosen by type. Branching here makes the types concrete from here on.
-    if !isempty(sim.qw)
+    if sim.openings !== nothing
+        _step!(sim, InterpolatedOpenings(), Int(n))
+    elseif !isempty(sim.qw)
         _step!(sim, InterpolatedWalls(), Int(n))
     elseif sim.open_boundaries
         _step!(sim, OpenBoundaries(), Int(n))
@@ -853,6 +894,21 @@ function _step!(sim::Simulation{D,Q,T,L,C,TwoGrid}, ::InterpolatedWalls, n::Int)
     return nothing
 end
 
+function _step!(sim::Simulation{D,Q,T,L,C,TwoGrid}, ::InterpolatedOpenings, n::Int) where {D,Q,T,L,C}
+    kernel! = stream_collide_openings_kernel!(sim.backend)
+    nd = size(sim.flags)
+    for _ in 1:n
+        _before_kernel!(sim, sim.nsteps)
+        kernel!(sim.ftmp, sim.f, sim.flags, sim.ρ, sim.u, sim.qw, sim.openings, sim.lattice, sim.collision,
+                sim.force;
+                ndrange = nd)
+        sim.f, sim.ftmp = sim.ftmp, sim.f
+    end
+    KA.synchronize(sim.backend)
+    sim.nsteps += n
+    return nothing
+end
+
 function _step!(sim::Simulation{D,Q,T,L,C,TwoGrid}, walls, n::Int) where {D,Q,T,L,C}
     kernel! = stream_collide_kernel!(sim.backend)
     nd = size(sim.flags)
@@ -986,7 +1042,8 @@ selection that is not closed (a wall on one side only, a body touching other sol
 reference pressure (density 1) subtracted.
 
 Links leaving open-boundary nodes are not counted (the distribution coming back from the wall is not used
-there). Choose bodies away from the open boundaries.
+there). Choose bodies away from the open boundaries. Links that cross an opening (`openings`) are counted
+like wall links, with the momentum term of the opening, if `body` contains the solid node behind them.
 
 Only available for simulations with stationary walls and `streaming = TwoGrid()`. The distributions are
 copied to the host for the computation.
@@ -996,18 +1053,32 @@ function wall_force(sim::Simulation, body)
         throw(ArgumentError("wall_force is only available with streaming = TwoGrid()"))
     sim.moving_walls && throw(ArgumentError("wall_force is only available when the walls are stationary"))
     f, flags, qw = Array(sim.f), Array(sim.flags), Array(sim.qw)
+    openings = _host_openings(sim.openings)
     if body isa AbstractArray
         size(body) == size(flags) ||
             throw(ArgumentError("the size of body $(size(body)) does not match the domain $(size(flags))"))
         body = Array(body)
     end
-    return _wall_force(f, flags, qw, sim.lattice, body)
+    return _wall_force(f, flags, qw, sim.lattice, body; openings, force = _host_copy(sim.force))
+end
+
+_host_openings(::Nothing) = nothing
+_host_openings(o::LinkOpenings{P}) where {P} = LinkOpenings{P}(Array(o.value), Array(o.kind))
+
+# The distributions entering node `I` at the next step, with the wall treatment of `step!` for a simulation
+# with stationary walls (on the host). `qw` is empty and `openings` is `nothing` when unused; `F` is the
+# force (used by pressure openings).
+@inline function _pull_host(f, flags, qw, openings, lat, F, I)
+    isempty(qw) && return pull(f, flags, lat, I)
+    return openings === nothing ? pull_interpolated(f, flags, qw, lat, I) :
+           pull_openings(f, flags, qw, openings, lat, F, I)
 end
 
 # `nodes` is the range of fluid nodes to sum over (in the distributed run, the interior without the halo).
 function _wall_force(f::Array{T}, flags::Array{UInt8,D}, qw::Array{T},
                      lat::AbstractLattice{D,Q}, body,
-                     nodes::CartesianIndices{D} = CartesianIndices(flags)) where {T,D,Q}
+                     nodes::CartesianIndices{D} = CartesianIndices(flags); openings = nothing,
+                     force = zero(SVector{D,T})) where {T,D,Q}
     c = velocities(lat)
     sz = size(flags)
     ## Sum in double precision
@@ -1020,7 +1091,7 @@ function _wall_force(f::Array{T}, flags::Array{UInt8,D}, qw::Array{T},
             hit |= flags[J] == SOLID && _at(body, J)
         end
         hit || continue
-        fl = isempty(qw) ? pull(f, flags, lat, I) : pull_interpolated(f, flags, qw, lat, I)
+        fl = _pull_host(f, flags, qw, openings, lat, force, I)
         for q in 2:Q
             J = upstream(I, c[q], sz)
             (flags[J] == SOLID && _at(body, J)) || continue

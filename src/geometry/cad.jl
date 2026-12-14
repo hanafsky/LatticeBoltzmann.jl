@@ -145,7 +145,9 @@ end
     region_nodes(geometry, grid, name)
 
 A `Bool` array of the fluid nodes next to a planar region (inlet or outlet). Use it to choose the open
-boundary nodes for `velocity_bc` or `density_bc` of `Simulation`.
+boundary nodes for `velocity_bc` or `density_bc` of `Simulation`. For an inlet that is inclined, curved
+or only part of a face, give it to the `openings` keyword of `Simulation` instead
+([`VelocityOpening`](@ref)), which works on the links that cross the region and needs no axis-aligned plane.
 
 It selects the non-solid nodes within one lattice spacing inward from the plane of the region (nodes
 lie at cell centers, so the open boundary is at most one spacing inside the plane, or half a spacing
@@ -158,11 +160,14 @@ function region_nodes(g::CADGeometry{T}, grid::Grid{3}, name::AbstractString;
     g.interior === :fluid ||
         throw(ArgumentError("region_nodes is only available for a geometry whose inside is fluid (interior = \"fluid\")"))
     r = region(g, name)
-    r.plane === nothing && throw(ArgumentError("region \"$name\" is not planar"))
+    r.plane === nothing && throw(ArgumentError(
+        "region \"$name\" is not planar; for a velocity inlet use the openings keyword of Simulation " *
+        "(\"$name\" => VelocityOpening(u)), which handles any shape of opening"))
     p, n = r.plane
     axis = findfirst(d -> abs(abs(n[d]) - 1) < 1e-6, 1:3)
     axis === nothing && throw(ArgumentError(
-        "the normal $(Tuple(n)) of region \"$name\" is not along a coordinate axis"))
+        "the normal $(Tuple(n)) of region \"$name\" is not along a coordinate axis; for a velocity inlet use " *
+        "the openings keyword of Simulation (\"$name\" => VelocityOpening(u)), which handles inclined openings"))
     h = grid.spacing
     nodes = falses(size(grid))
     for I in CartesianIndices(size(grid))

@@ -319,7 +319,7 @@ function run_tgv(; io = stdout, Ns = (64, 128), collisions = (("BGK", ν -> BGK(
                                     "reference_epsilon" => collect(TGV_EPSILON),
                                     "reference_epsilon_max" => TGV_EPSILON_MAX, "reference_t_max" => TGV_T_MAX,
                                     "reference_E10" => TGV_E10,
-                                    "reference_status" => "official data, checked on three copies")
+                                    "reference_status" => "official data, checked on copies")
         write_results(output, "tgv1600", env, rows; settings)
         println(io, "wrote ", output)
     end

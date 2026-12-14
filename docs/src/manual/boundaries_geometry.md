@@ -68,6 +68,74 @@ Pages = ["geometry/cad.jl", "geometry/wall_links.jl"]
 Private = false
 ```
 
+## Open boundaries that change in time
+
+The values of the open boundaries can be replaced between steps, for a pulsating inflow, an
+oscillating pressure or a smooth start. The set of boundary nodes is fixed when the
+`Simulation` is built; only the values change.
+
+- [`set_velocity_bc!(sim, f)`](@ref set_velocity_bc!) and [`set_density_bc!(sim, f)`](@ref set_density_bc!)
+  take a function as at construction (a value at every boundary node of that kind, `nothing`
+  elsewhere). Its values become the *base* values. The function is evaluated on the host at
+  every non-solid node, and the values of the boundary nodes are copied to the backend in one copy.
+- `set_velocity_bc!(sim; scale = s)` and `set_density_bc!(sim; scale = s)` multiply the base
+  values by `s` (for the density, the deviation `ρ - 1`, i.e. the pressure). Nothing is evaluated
+  on the host and nothing is transferred: on a GPU this is one small kernel over the boundary
+  nodes, cheap enough for every step (scripts/51_time_dependent_open_bc.jl, a 192×48×48 D3Q19
+  channel on an Apple M2 GPU: +0.02 ms on a step of 1.62 ms. Stepping one step at a time already
+  costs 1.62 ms against 1.39 ms per step for `step!(sim, n)`, from the synchronization at the end
+  of each `step!`).
+- `set_openings!(sim; scale = s)` multiplies the velocities of all velocity openings.
+
+The value given before the step from time `n` to `n + 1` is the value at time `n + 1` (the
+boundary node is rebuilt at the new time). Openings, like moving walls, act during streaming:
+give them the value at the midpoint `n + 1/2` (by analogy with moving walls; not yet checked
+against an analytic solution).
+
+A pulsating inflow with a smooth start from rest (`Tr` steps). The `Simulation` is built with zero
+velocities on the inlet, so that the distributions of time 0 are at rest there too (only the given
+values change later, not the distributions of the current time); the profile then becomes the base
+with `scale = 0`:
+
+```julia
+nx, ny, U, ω, Tr = 200, 42, 0.05, 2π / 4000, 2000
+wall(i, j) = j == 1 || j == ny
+inflow(i, j) = i == 1 && !wall(i, j) ? (6U * (j - 1.5) * (ny - 0.5 - j) / (ny - 2)^2, 0.0) : nothing
+rest(i, j) = inflow(i, j) === nothing ? nothing : (0.0, 0.0)
+outflow(i, j) = i == nx && !wall(i, j) ? 1.0 : nothing
+sim = Simulation(D2Q9(), (nx, ny); collision = TRT(ν = 0.02), solid = wall,
+                 velocity_bc = rest, density_bc = outflow, sponge = sponge_layer(nx, 30, 4))
+set_velocity_bc!(sim, inflow; scale = 0)
+for n in 0:19_999
+    t = n + 1                                       # the time at the end of this step
+    ramp = t < Tr ? (1 - cos(π * t / Tr)) / 2 : 1.0
+    set_velocity_bc!(sim; scale = ramp * (1 + 0.3 * sin(ω * t)))
+    step!(sim)
+end
+```
+
+Womersley flow (scripts/51_time_dependent_open_bc.jl): a channel driven by a pressure difference
+`cos(ωt)` between two density boundaries (`set_density_bc!(sim; scale = cos(ω * t))`, Womersley
+number 4) matches the analytic solution with a relative L2 error of 3.2e-3, 6.5e-4, 1.5e-4 and
+3.7e-5 at 8, 16, 32 and 64 nodes across the half width (second order in diffusive scaling).
+Giving the values of time `n + 1/2` or `n` instead of `n + 1` raises the error at 16 nodes to
+9.1e-4 and 1.4e-3. With the Womersley profile given at a velocity inlet every step (a function,
+since the shape of the profile changes in time), the pressure gradient in the channel matches the
+analytic one to 1.2e-4 at 32 nodes. Flow that reverses through a velocity boundary has not been
+checked for stability, and the stability warning of construction is not repeated when the values
+change: keep the largest velocity of the run within the limits of [`Simulation`](@ref).
+
+The adjoint ([`steady_adjoint`](@ref), [`adjoint_gradient`](@ref), also with `checkpoints`) uses
+the values held while it runs, constant in time; the history of the values is not recorded. A
+[`DistributedSimulation`](@ref) supports both forms (functions of the global indices, called on
+every rank; the scale path adds one collective call).
+
+```@autodocs
+Modules = [LatticeBoltzmann]
+Pages = ["open_values.jl"]
+Private = false
+```
+
 ## Openings: inclined inlets and partial openings
 
 `velocity_bc` and `density_bc` rebuild the distributions of a flat layer of nodes, so the face must

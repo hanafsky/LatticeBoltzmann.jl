@@ -500,6 +500,56 @@ gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompil
         @test dρ < RTOL
     end
 
+    @testset "time-dependent open boundaries $(nameof(typeof(lat))) $(nameof(typeof(streaming)))" for
+        lat in (D2Q9(), D3Q19()), streaming in (TwoGrid(), EsotericPull())
+        ## a pulsating inflow (scale every step), a new profile now and then (function), an oscillating
+        ## outlet pressure
+        D = spacedim(lat)
+        dims = D == 2 ? (24, 12) : (16, 8, 8)
+        wall(I...) = any(d -> I[d] == 1 || I[d] == dims[d], 2:D)
+        ## every component nonzero and varying from node to node (the strides of the components)
+        inflow(s) = (I...) -> I[1] == 1 && !wall(I...) ?
+                              ntuple(d -> s * (d == 1 ? 0.03f0 : 0.001f0 * (I[d] - 3)), D) : nothing
+        outflow(I...) = I[1] == dims[1] && !wall(I...) ? 1.002 : nothing
+        sims = map((CPU(), GPU)) do backend
+            Simulation(lat, dims; T = Float32, backend, collision = TRT(ν = 0.05), streaming, solid = wall,
+                       velocity_bc = inflow(1), density_bc = outflow)
+        end
+        for n in 1:120
+            s = 1 + 0.5f0 * sin(0.1f0 * n)
+            if n % 40 == 0
+                foreach(sim -> set_velocity_bc!(sim, inflow(0.8f0); scale = s), sims)
+            else
+                foreach(sim -> set_velocity_bc!(sim; scale = s), sims)
+            end
+            foreach(sim -> set_density_bc!(sim; scale = cos(0.05f0 * n)), sims)
+            foreach(step!, sims)
+        end
+        @test !(sims[2].open_values.vbase isa Array)
+        du, dρ = compare(sims...)
+        @test du < RTOL
+        @test dρ < RTOL
+    end
+
+    @testset "scaling the openings" begin
+        geom = read_geometry(joinpath(@__DIR__, "..", "data", "branch_duct"))
+        grid = Grid(geom; spacing = 0.1)
+        U = 0.02
+        outlet = region_nodes(geom, grid, "outlet")
+        sims = map((CPU(), GPU)) do backend
+            Simulation(D3Q19(), size(grid); T = Float32, backend, collision = TRT(ν = 0.05), shape = geom, grid,
+                       openings = ("inlet" => VelocityOpening((U, 0.0, 0.0)),),
+                       density_bc = (I...) -> outlet[I...] ? 1.0 : nothing)
+        end
+        for n in 1:100
+            foreach(sim -> set_openings!(sim; scale = 1 - cos(0.05 * n)), sims)
+            foreach(step!, sims)
+        end
+        du, dρ = compare(sims...)
+        @test du < RTOL
+        @test dρ < RTOL
+    end
+
     @testset "scalar advection-diffusion $(nameof(typeof(lat))) Λ = $Λ" for lat in (D2Q5(), D3Q7()),
         Λ in (nothing, 1 / 4)
 

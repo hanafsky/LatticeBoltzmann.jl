@@ -36,7 +36,8 @@ three dimensions, on the CPU and on GPUs.
 - Periodic edges by default. Walls are solid nodes with halfway bounce-back, and they can move
   (`wall_velocity`, `set_wall_velocity!`).
 - Curved walls at their true position by interpolated (linear Bouzidi) bounce-back.
-- Open boundaries: velocity inlets (`velocity_bc`) and density/pressure outlets (`density_bc`).
+- Open boundaries: velocity inlets (`velocity_bc`) and density/pressure outlets (`density_bc`),
+  changeable between steps for pulsating flow or a ramped start (`set_velocity_bc!`, `set_density_bc!`).
   Sponge layers (`sponge`, `sponge_layer`) stabilize outflows when the relaxation time is close to 1/2.
 - Porous media by a Brinkman drag `-α ρ u` with a per-node inverse permeability (`brinkman`).
 - Shapes from signed distance functions (`Sphere`, `Box`, `HalfSpace`, `Cylinder`, combined with

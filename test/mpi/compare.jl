@@ -122,12 +122,69 @@ function collective_failures()
     return ok
 end
 
+# Open boundaries changed between steps (set_velocity_bc!, set_density_bc!, issue #152), split along the flow
+# so that the ranks in the middle have no boundary node. A function that is wrong only at an interior node of
+# the last rank makes every rank throw, and nothing changes.
+function time_dependent_open()
+    dims = distributed_dims(D2Q9())
+    nx, n = dims
+    wall = (i, j) -> j == 1 || j == n
+    vbc(s) = (i, j) -> i == 1 && !wall(i, j) ? (s * 0.002 * (j - 1.5) * (n - 0.5 - j), 0.0) : nothing
+    dbc(s) = (i, j) -> i == nx && !wall(i, j) ? 1 + s * 1e-3 : nothing
+    ok = true
+    for streaming in (TwoGrid(), EsotericPull())
+        kw = (; collision = TRT(ν = 0.05), streaming, T = Float64, solid = wall, velocity_bc = vbc(1),
+              density_bc = dbc(1))
+        dsim = DistributedSimulation(D2Q9(), dims; procs = (nranks, 1), kw...)
+        ref = rank == 0 ? Simulation(D2Q9(), dims; kw...) : nothing
+        for k in 1:5
+            s = 1 + 0.5 * sin(0.4k)
+            if isodd(k)
+                set_velocity_bc!(dsim, vbc(s)); set_density_bc!(dsim; scale = s)
+                rank == 0 && (set_velocity_bc!(ref, vbc(s)); set_density_bc!(ref; scale = s))
+            else
+                set_velocity_bc!(dsim; scale = s); set_density_bc!(dsim, dbc(s))
+                rank == 0 && (set_velocity_bc!(ref; scale = s); set_density_bc!(ref, dbc(s)))
+            end
+            step!(dsim)
+            rank == 0 && step!(ref)
+        end
+        u, ρ = gather(velocity, dsim), gather(density, dsim)
+        if rank == 0
+            same = bit_equal(u, velocity(ref)) && bit_equal(ρ, density(ref))
+            same || println("mismatch: time-dependent open boundaries ", nameof(typeof(streaming)))
+            ok &= same
+        end
+        before = local_field(velocity, dsim)
+        threw = try
+            set_velocity_bc!(dsim, (i, j) -> (i, j) == (nx - 2, 3) ? (0.0, 0.0) : vbc(1)(i, j))
+            false
+        catch e
+            e isa ArgumentError
+        end
+        ## a scale that is invalid on one rank only (here infinite, on the last rank)
+        threw2 = try
+            set_velocity_bc!(dsim; scale = rank == nranks - 1 ? Inf : 0.5)
+            false
+        catch e
+            e isa ArgumentError
+        end
+        good = MPI.Allreduce(threw && threw2 && local_field(velocity, dsim) == before, &, comm)
+        good || (rank == 0 && println("mismatch: a wrong velocity_bc on one rank only"))
+        ok = MPI.Allreduce(ok, &, comm) && good
+    end
+    return ok
+end
+
 let total = 0, failed = 0
     t0 = time()
     ok = collective_failures()
     total += 1
     failed += !ok
     rank == 0 && !ok && println("mismatch: a failed check on one rank only does not make every rank throw")
+    ok = time_dependent_open()
+    total += 1
+    failed += !ok
     for lat in (D2Q9(), D3Q19(), D3Q27()), streaming in (TwoGrid(), EsotericPull()),
         (k, case) in applicable_cases(lat, streaming)
 

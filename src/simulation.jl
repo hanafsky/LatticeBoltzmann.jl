@@ -48,9 +48,11 @@ types and converted internally to concrete types of precision `T`.
   length `D`. The wall correction uses the reference density 1, so keep the fluid density close to 1 (for a
   fluid of density ρ0 it acts as a wall moving at `U/ρ0`)
 - `velocity_bc`: velocity boundary (open boundary). A function that takes the indices and returns a velocity
-  tuple on boundary nodes and `nothing` elsewhere
+  tuple on boundary nodes and `nothing` elsewhere. Change the values between steps with
+  [`set_velocity_bc!`](@ref)
 - `density_bc`: density boundary (open boundary). A function that takes the indices and returns the density on
-  boundary nodes and `nothing` elsewhere. The pressure is `p = (ρ - 1) / 3`
+  boundary nodes and `nothing` elsewhere. The pressure is `p = (ρ - 1) / 3`. Change the values between steps
+  with [`set_density_bc!`](@ref)
 - `sponge`: sponge layer. A function that takes the indices and returns the factor applied to the kinematic
   viscosity at that node (a positive number; `nothing` means 1), or an array of factors. [`sponge_layer`](@ref)
   builds a layer in front of the outflow
@@ -73,7 +75,8 @@ types and converted internally to concrete types of precision `T`.
   crosses the surface (an `SVector` in the coordinates of `shape`) and returns whether it belongs to the
   opening. The links of an opening are bounce-back links of a wall moving at the given velocity, so the
   opening may be inclined, curved, or only part of a face, and its rim may touch the walls. Requires
-  interpolated bounce-back (`shape`, with `interpolated = true`). See [`VelocityOpening`](@ref)
+  interpolated bounce-back (`shape`, with `interpolated = true`). See [`VelocityOpening`](@ref); scale the
+  velocities between steps with [`set_openings!`](@ref)
 - `density = 1`: initial density. A number, or a function of the indices
 - `velocity`: initial velocity. A function that takes the indices and returns a tuple of length `D`
 - `nonequilibrium = true`: whether to set the non-equilibrium part of the distributions from the gradient
@@ -109,6 +112,8 @@ as far as can be seen at construction. In simulations with a relaxation time clo
 increased viscosity near the open boundaries (`sponge`). The viscosity changes inside the layer, so keep
 the region you measure (bodies, control surfaces) outside it.
 
+To change the values of the open boundaries after construction (a pulsating inflow, a ramp), use
+[`set_velocity_bc!`](@ref) and [`set_density_bc!`](@ref); the set of open-boundary nodes stays as built.
 To change the wall velocity after construction, use [`set_wall_velocity!`](@ref). Writing to `sim.u`
 directly skips the kernel reselection and the open-boundary checks (a simulation with only stationary walls
 runs a kernel that does not read the wall velocity).
@@ -116,7 +121,7 @@ runs a kernel that does not read the wall velocity).
 mutable struct Simulation{D,Q,T<:AbstractFloat,L<:AbstractLattice{D,Q},C<:AbstractCollision,
                           S<:AbstractStreaming,B,
                           AF<:AbstractArray{T},AG<:AbstractArray{UInt8,D},AR<:AbstractArray{T,D},
-                          FF<:Union{SVector{D,T},NodeForce{D,T}},O<:Union{Nothing,LinkOpenings}}
+                          FF<:Union{SVector{D,T},NodeForce{D,T}},O<:Union{Nothing,LinkOpenings},V}
     const lattice::L
     const collision::C
     const streaming::S
@@ -138,13 +143,16 @@ mutable struct Simulation{D,Q,T<:AbstractFloat,L<:AbstractLattice{D,Q},C<:Abstra
     ## divided by the link length, when the upstream node in direction `q` is solid. Length 0 when unused
     const qw::AF
     ## The openings (`openings`) per link, a `LinkOpenings` with arrays of the shape of `qw`; `nothing`
-    ## when there are none
-    const openings::O
+    ## when there are none. Replaced (with the same arrays) by `set_openings!`, which changes its scale
+    openings::O
     ## Whether there are moving walls. Set from the wall velocity; selects the kernel variant (kernels.jl).
     ## Changed by `set_wall_velocity!`.
     moving_walls::Bool
     ## Whether there are open-boundary nodes. If so, the general kernel is used
     const open_boundaries::Bool
+    ## The open-boundary nodes and their base values, for `set_velocity_bc!` and `set_density_bc!`
+    ## (`OpenValues`, open_values.jl); `nothing` when this Simulation has no open-boundary node
+    const open_values::V
     nsteps::Int
 end
 
@@ -573,10 +581,11 @@ function _simulation(lattice::L, collision::C, streaming::S, forceh, backend::B,
     ## Give the arrays to operators that read the velocity array (WALE). A no-op for other operators (turbulence.jl)
     collision = attach_fields(collision, flags, u)
     force, last_force = _force_to_backend(backend, forceh), _force_to_backend(backend, forceh)
+    ov = open_boundaries ? OpenValues(backend, flagsh, ρh, uh) : nothing
     return Simulation{D,Q,T,L,typeof(collision),S,B,typeof(f),typeof(flags),typeof(ρ),typeof(force),
-                      typeof(openings)}(
+                      typeof(openings),typeof(ov)}(
         lattice, collision, streaming, force, last_force, false, backend, f, ftmp, flags, ρ, u, qw, openings,
-        moving_walls, open_boundaries, 0)
+        moving_walls, open_boundaries, ov, 0)
 end
 
 _openings_to_backend(backend, ::Nothing) = nothing
@@ -585,7 +594,7 @@ function _openings_to_backend(backend, o::LinkOpenings{P}) where {P}
     kind = KA.allocate(backend, UInt8, size(o.kind))
     copyto!(value, o.value)
     copyto!(kind, o.kind)
-    return LinkOpenings{P}(value, kind)
+    return LinkOpenings{P}(value, kind, o.scale)
 end
 
 _force_to_backend(backend, F::SVector) = F
@@ -774,6 +783,8 @@ _host_copy(F::NodeForce{D,T}) where {D,T} = NodeForce{D,T}(Array(F.F))
 function _wall_velocity_field(sim::Simulation{D,Q,T}, wall_velocity, owned::CartesianIndices{D}) where {D,Q,T}
     isempty(sim.qw) || throw(ArgumentError("walls with interpolated bounce-back (shape) cannot be moved"))
     flags = Array(sim.flags)
+    ## `set_velocity_bc!(sim; scale)` writes `u` without waiting for the kernel (open_values.jl)
+    KA.synchronize(sim.backend)
     u = Array(sim.u)
     moving = false
     for I in CartesianIndices(flags)
@@ -1063,7 +1074,7 @@ function wall_force(sim::Simulation, body)
 end
 
 _host_openings(::Nothing) = nothing
-_host_openings(o::LinkOpenings{P}) where {P} = LinkOpenings{P}(Array(o.value), Array(o.kind))
+_host_openings(o::LinkOpenings{P}) where {P} = LinkOpenings{P}(Array(o.value), Array(o.kind), o.scale)
 
 # The distributions entering node `I` at the next step, with the wall treatment of `step!` for a simulation
 # with stationary walls (on the host). `qw` is empty and `openings` is `nothing` when unused; `F` is the

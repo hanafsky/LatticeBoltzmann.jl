@@ -24,7 +24,9 @@ not been re-run on CUDA yet. Metal does not support `Float64`, so keep the defau
 
 Changing a per-node body force between steps with [`set_force!`](@ref) does not need a
 transfer through the host when the new force is a device array of the simulation's own type
-(`similar(sim.u)`); see [Body forces](@ref).
+(`similar(sim.u)`); see [Body forces](@ref). Scaling the open boundaries between steps
+(`set_velocity_bc!(sim; scale)`, `set_density_bc!(sim; scale)`, `set_openings!(sim; scale)`)
+needs no transfer either; see [Open boundaries that change in time](@ref).
 
 Two streaming schemes are available: `TwoGrid()` (two arrays, the default) and
 `EsotericPull()`, which updates a single array in place and halves the memory used by

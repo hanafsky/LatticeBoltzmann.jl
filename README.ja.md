@@ -39,6 +39,7 @@ Julia で書いた格子ボルツマン法(LBM)の流体ソルバーです。
   (`wall_velocity`、`set_wall_velocity!`)。
 - 曲がった壁を正しい位置に置く補間 bounce-back(線形 Bouzidi)。
 - 開境界: 速度を与える流入(`velocity_bc`)と、密度(圧力)を与える流出(`density_bc`)。
+  ステップの合間に値を差し替えられる(脈動流、立ち上げのランプ: `set_velocity_bc!`、`set_density_bc!`)。
   スポンジ層(`sponge`、`sponge_layer`)は、緩和時間が 1/2 に近い計算の流出を安定にする。
 - 多孔質: 節点ごとの逆透過率による Brinkman の抵抗 `-α ρ u`(`brinkman`)。
 - 形状: 符号付き距離関数(`Sphere`、`Box`、`HalfSpace`、`Cylinder` と、`∪`、`∩`、`\`、`!` による合成)、

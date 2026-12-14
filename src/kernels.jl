@@ -209,18 +209,21 @@ const PRESSURE_LINK = 0x02   # crosses a pressure opening. The value is the dens
 The openings of a simulation (`openings` of `Simulation`), per link. `kind[I, q]` tells whether the link
 from node `I` to its upstream node in direction `q` crosses an opening (`VELOCITY_LINK`,
 `PRESSURE_LINK`) or not (`WALL_LINK`), and `value[I, q]` holds the value given there. Both arrays have the
-shape of the wall distances `qw`.
+shape of the wall distances `qw`. The values of the velocity links are multiplied by `scale` (1 unless
+changed by [`set_openings!`](@ref)), which is passed to the kernel by value.
 """
-struct LinkOpenings{P,A,K}
+struct LinkOpenings{P,A,K,T}
     value::A
     kind::K
+    scale::T
 end
 ## `P`: whether there are pressure links (the velocity of the node is computed only then; a type parameter,
 ## so that simulations with velocity openings only do not carry that code)
-LinkOpenings{P}(value::A, kind::K) where {P,A,K} = LinkOpenings{P,A,K}(value, kind)
+LinkOpenings{P}(value::A, kind::K, scale::T = one(eltype(value))) where {P,A,K,T} =
+    LinkOpenings{P,A,K,T}(value, kind, scale)
 LinkOpenings(value, kind) = LinkOpenings{any(==(PRESSURE_LINK), kind)}(value, kind)
 Adapt.adapt_structure(to, o::LinkOpenings{P}) where {P} =
-    LinkOpenings{P}(Adapt.adapt(to, o.value), Adapt.adapt(to, o.kind))
+    LinkOpenings{P}(Adapt.adapt(to, o.value), Adapt.adapt(to, o.kind), o.scale)
 
 """
     pull_openings(f, flags, qw, openings, lattice, F, I)
@@ -234,7 +237,7 @@ the wall. With the post-collision distributions `f`,
 - `d ≥ 1/2`: `(s f[I, o] + (2d - 1) f[I, q] + B) / 2d`
 
 Walls have `s = 1` and `B = 0` (as [`pull_interpolated`](@ref)). Velocity openings have `s = 1` and the
-momentum term of a moving wall, `B = 6 w_q (c_q · u)` (linear interpolated bounce-back of a moving wall:
+momentum term of a moving wall, `B = 6 w_q (c_q · u)` times the scale of `openings` (linear interpolated bounce-back of a moving wall:
 Bouzidi, Firdaouss & Lallemand, Phys. Fluids 13, 3452 (2001); Lallemand & Luo, J. Comput. Phys. 184, 406
 (2003)). Pressure openings have `s = -1` and
 `B = 2 w_q (δρ + ρ (9/2 (c_q · u)² - 3/2 u²))` with the given density `ρ = 1 + δρ` and the velocity `u`
@@ -274,7 +277,7 @@ into a pressure opening.
                 cu = sdot(c[q], uI)
                 2 * w[q] * (b + (1 + b) * (9 * cu * cu / 2 - 3 * sdot(uI, uI) / 2))
             else
-                ifelse(k == VELOCITY_LINK, b, zero(T))
+                ifelse(k == VELOCITY_LINK, op.scale * b, zero(T))
             end
             if d < T(0.5)
                 K = upstream(I, -c[q], sz)

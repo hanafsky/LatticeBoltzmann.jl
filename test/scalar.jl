@@ -140,7 +140,7 @@ end
         step!(uniform, 30)
         φ = scalar(uniform)
         @test maximum(abs, φ[fluid] .- 1) > 0.05
-        ## In single precision without a reference value, the rounding error of the sum is larger by that much
+        ## In single precision without a reference value, the rounding error of the sum is correspondingly larger
         @test abs(sum(Float64, φ[fluid]) / sum(fluid) - 1) < (T == Float64 ? 1e-13 : 1e-5)
     end
 

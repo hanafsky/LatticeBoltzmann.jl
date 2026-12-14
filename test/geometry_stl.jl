@@ -175,7 +175,7 @@ end
         @test_throws ArgumentError bounding_box(TriangleMesh(SVector{3,Float64}[], NTuple{3,Int}[]))
     end
 
-    @testset "Watertightness" begin
+    @testset "watertightness" begin
         for mesh in (cube, sphere, torus, lshape, stl_octahedron((0, 0, 0), (1, 1, 1)))
             @test iswatertight(mesh)
             ## Still closed with every face flipped
@@ -303,7 +303,7 @@ end
     end
 end
 
-@testset "Voxelization" begin
+@testset "voxelization" begin
     @testset "argument checks" begin
         cube = stl_box((2, 2, 2), (6, 6, 6))
         grid = Grid((8, 8, 8))

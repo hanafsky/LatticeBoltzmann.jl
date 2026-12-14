@@ -531,7 +531,7 @@ end
             u = final(Op(; ν))
             @test all(isfinite, u)
             ## Most of the kinetic energy is gone (including numerical dissipation on the coarse lattice. The
-            ## range is a regression guide, not a bound)
+            ## range is a rough guide against regressions, not derived)
             @test range[1] < sum(abs2, u) / e0 < range[2]
         end
     end

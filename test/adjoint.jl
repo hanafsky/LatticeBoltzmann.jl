@@ -62,7 +62,7 @@ function to_steady!(sim; tol = 1e-15, chunk = 499, maxsteps = 200_000)
     error("did not converge to a steady state")
 end
 
-@testset "Adjoint" begin
+@testset "adjoint" begin
     @testset "gradient_check" begin
         J(θ) = sin(θ[1]) * θ[2]^2 + exp(θ[3])
         θ = [0.3, -1.2, 0.5]
@@ -303,7 +303,7 @@ end
         end
     end
 
-    @testset "Objectives" begin
+    @testset "objectives" begin
         sim, block = unsteady_case(TRT(ν = 0.05))
         step!(sim, 20)
         ## The force on the wall matches wall_force

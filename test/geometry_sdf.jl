@@ -91,7 +91,7 @@ end
         @test_throws ArgumentError Cylinder((0.0, 0.0, 0.0), 1.0; axis = 4)
     end
 
-    @testset "Composition" begin
+    @testset "composition" begin
         a = Sphere((0.0, 0.0), 1.0)
         b = Sphere((1.0, 0.0), 1.0)
         pts = (SVector(-0.5, 0.0), SVector(0.5, 0.0), SVector(1.5, 0.0), SVector(3.0, 0.0),

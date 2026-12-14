@@ -237,8 +237,8 @@ struct NoScaleCollision <: LatticeBoltzmann.AbstractCollision end
 
     @testset "finite-difference velocity gradient $T" for T in (Float32, Float64)
         ## For a quadratic velocity field it agrees to rounding error, including the one-sided formula next to
-        ## walls. The walls are halfway to the solid nodes j = 1 and j = ny (y = 0 and y = H), and the solid
-        ## nodes hold the wall velocity
+        ## walls. The walls are halfway between the solid nodes j = 1, j = ny and their fluid neighbours
+        ## (y = 0 and y = H), and the solid nodes hold the wall velocity
         nx, ny = 6, 9
         H = ny - 2
         flags = zeros(UInt8, nx, ny)

@@ -196,7 +196,7 @@ def weld_vertices(
 
     Returns:
         ``(vertices, triangles, keep)``. ``keep`` is a boolean array marking the input
-        triangles that were kept (triangles with two or more vertices merged are dropped).
+        triangles that were kept (triangles in which two or more vertices coincide after merging are dropped).
     """
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components

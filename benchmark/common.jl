@@ -39,7 +39,11 @@ function available_backends(; cpu_types = (Float32, Float64), only = get(ENV, "L
     cb = cuda_backend()
     cb === nothing || push!(list, ("CUDA", cb, (Float32, Float64)))
     wanted = [lowercase(strip(s)) for s in split(only, ',') if !isempty(strip(s))]
+    for w in wanted
+        w in ("cpu", "metal", "cuda") || throw(ArgumentError("unknown backend $(repr(w)); use CPU, Metal or CUDA"))
+    end
     isempty(wanted) || filter!(b -> lowercase(b[1]) in wanted, list)
+    isempty(list) && @warn "none of the backends $(repr(only)) works in this session"
     return list
 end
 
@@ -113,6 +117,21 @@ function device_memory(b)
         return Int(Base.invokelatest(() -> CUDA.totalmem(CUDA.device())))
     end
     return nothing
+end
+
+"""
+    free_device_memory(backend)
+
+Memory that can still be allocated on the device, in bytes: the free memory reported by CUDA after
+a garbage collection, and [`device_memory`](@ref) otherwise (Metal and the CPU have no comparable
+query).
+"""
+function free_device_memory(b)
+    if backend_name(b) == "CUDABackend"
+        GC.gc()
+        return Int(Base.invokelatest(() -> (CUDA.reclaim(); CUDA.free_memory())))
+    end
+    return device_memory(b)
 end
 
 @kernel inbounds = true function _copy_kernel!(dst, @Const(src))

@@ -137,7 +137,18 @@ function run_cylinder(; io = stdout, Ns = (10, 20, 40), umax = 0.06, T = Float64
     for N in Ns
         u = umax isa Function ? umax(N) : umax
         load_start = Sys.loadavg()[1]
-        r = measure_cylinder(N; umax = u, T, backend, collision, tol, min_flowthroughs, max_flowthroughs)
+        r = try
+            measure_cylinder(N; umax = u, T, backend, collision, tol, min_flowthroughs, max_flowthroughs)
+        catch err
+            ## keep the rows already measured; record the failure as a row (PROTOCOL.md, section 0.8)
+            msg = sprint(showerror, err)
+            println(io, @sprintf("%4d failed: %s", N, first(msg, 300)))
+            push!(rows, Dict{String,Any}("N" => N, "umax" => u, "T" => string(T), "backend" => backend_name(backend),
+                                         "error" => first(msg, 2000), "converged" => false,
+                                         "loadavg_1min_start_end" => [load_start, Sys.loadavg()[1]]))
+            GC.gc()
+            continue
+        end
         @printf(io, "%4d %10d %7.4f %7.4f %9.5f %9.6f %+9.3f%% %+9.2f%% %6d %8d %9.2f %8.1f %s\n", N, r.nodes, u, r.tau,
                 r.cd, r.cl, 100r.cd_error, 100r.cl_error, r.flowthroughs, r.steps, r.step_s, r.mlups,
                 r.converged ? "" : "(not converged)")
@@ -271,15 +282,27 @@ function run_tgv(; io = stdout, Ns = (64, 128), collisions = (("BGK", ν -> BGK(
     rows = Dict{String,Any}[]
     for N in Ns, (name, make) in collisions
         load_start = Sys.loadavg()[1]
-        r = measure_tgv(N; collision = make, U, tmax, dt, lattice, T, backend,
+        r = try
+            measure_tgv(N; collision = make, U, tmax, dt, lattice, T, backend,
                         streaming = streaming isa Function ? streaming(N) : streaming)
+        catch err
+            ## keep the rows already measured; record the failure as a row (PROTOCOL.md, section 0.8)
+            msg = sprint(showerror, err)
+            println(io, @sprintf("%4d %-10s failed: %s", N, name, first(msg, 300)))
+            push!(rows, Dict{String,Any}("N" => N, "operator" => name, "T" => string(T),
+                                         "backend" => backend_name(backend), "error" => first(msg, 2000),
+                                         "completed" => false,
+                                         "loadavg_1min_start_end" => [load_start, Sys.loadavg()[1]]))
+            GC.gc()
+            continue
+        end
         if r.completed
             @printf(io, "%4d %-10s %8.5f %10.1f%% %9.5f %9.2f %8.3f %9.1f %8.1f %s\n", N, name, r.max_abs_error,
                     100r.max_abs_error_rel_peak, r.epsilon_max, r.t_epsilon_max, r.E10, r.step_s, r.mlups,
                     r.streaming)
         else
-            @printf(io, "%4d %-10s diverged after t = %.2f (%d steps, %.1f s)\n", N, name, r.t_reached, r.steps,
-                    r.step_s)
+            @printf(io, "%4d %-10s diverged after t = %.2f (%d steps, %.1f s) %s\n", N, name, r.t_reached, r.steps,
+                    r.step_s, r.streaming)
         end
         row = Dict{String,Any}(string(k) => v for (k, v) in pairs(r))
         row["operator"] = name

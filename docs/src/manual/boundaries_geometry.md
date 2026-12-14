@@ -49,7 +49,18 @@ Private = false
 ## CAD geometry
 
 The exchange format written by `python/lbm_export.py` is specified in `docs/geom_json.md`
-in the repository.
+in the repository. `lbm_export.py export` writes it from a build123d or STEP shape, and
+`lbm_export.py import` from STL files of another tool (Gmsh, a multi-solid ASCII STL as written
+for snappyHexMesh, or one STL file per patch): the solid names (or, for a file with a single
+solid, the file name) become the region names,
+vertices that nearly coincide are welded, T-junctions on the borders between patches are closed,
+and a surface that is still not closed is reported with the position, size and width of each
+hole.
+
+```sh
+uv run python/lbm_export.py import model.stl -o model --unit mm \
+    --kind inlet=inlet --kind outlet=outlet
+```
 
 ```@autodocs
 Modules = [LatticeBoltzmann]

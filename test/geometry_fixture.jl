@@ -79,7 +79,8 @@ using LatticeBoltzmann: SVector
 
     @testset "broken input" begin
         mktempdir() do tmp
-            @test_throws ArgumentError read_geometry(tmp)
+            ## The message points to lbm_export.py (export / import)
+            @test_throws r"geom.json not found.*`import` for STL files of another tool" read_geometry(tmp)
             for f in readdir(dir)
                 cp(joinpath(dir, f), joinpath(tmp, f))
             end
@@ -92,6 +93,7 @@ using LatticeBoltzmann: SVector
             write(joinpath(tmp, "geom.json"), text)
             cp(joinpath(tmp, "inlet.stl"), joinpath(tmp, "outlet.stl"); force = true)
             @test_throws ArgumentError read_geometry(tmp)
+            @test_throws r"not watertight.*lbm_export.py check.*lbm_export.py import" read_geometry(tmp)
         end
     end
 end

@@ -1,193 +1,206 @@
-# `geom.json`: CAD 形状の受け渡し形式(形式バージョン 1)
+# `geom.json`: exchange format for CAD geometry (format version 1)
 
-CAD(build123d)で作った形状を LatticeBoltzmann.jl に渡すための形式を定める。
-書く側は `python/lbm_export.py`、読む側は Julia のボクセル化である。Julia 側は
-この文書に書かれたファイルだけに依存し、build123d の API には依存しない。
+This document specifies the format used to hand geometry made in CAD (build123d) over to
+LatticeBoltzmann.jl. The writer is `python/lbm_export.py`; the reader is the voxelization on the
+Julia side. The Julia side depends only on the files described in this document, not on the
+build123d API.
 
-## 概要
+## Overview
 
-1 つの形状は 1 つのディレクトリで表す。
+One shape is one directory.
 
 ```
 channel_cylinder/
-├── geom.json     メタデータ(この文書で定める)
-├── inlet.stl     領域ごとのバイナリ STL
+├── geom.json     metadata (specified in this document)
+├── inlet.stl     one binary STL per region
 ├── outlet.stl
 └── wall.stl
 ```
 
-形状は**閉じた曲面**で、その内側は流体が流れる領域そのものか、流体中の障害物の
-どちらかである(`interior`)。曲面は重なりのない**領域**に分かれ、領域ごとに
-境界の種別(`wall`、`inlet`、`outlet`)を持つ。build123d は STL に面ごとの名前を
-書けないので、領域ごとに別の STL ファイルにし、名前と種別を `geom.json` に書く。
+The shape is a **closed surface**. Its inside is either the region where the fluid flows or an
+obstacle in the fluid (`interior`). The surface is split into non-overlapping **regions**, and each
+region has a boundary kind (`wall`, `inlet`, `outlet`). build123d cannot write a name for each face
+into an STL, so each region goes into its own STL file, and the names and kinds are written in
+`geom.json`.
 
-## 座標系と単位
+## Coordinates and units
 
-- 右手系の直交座標。座標は CAD のモデル座標のままで、回転・平行移動・拡大縮小は
-  していない(build123d は Z が上)。どの軸を流れ方向とみなすかは決めていない。
-- STL は単位を持たない。座標の単位は `unit` に書く。`unit_to_m` はその単位 1 つが
-  何メートルかで、物理座標 [m] = STL の座標 × `unit_to_m`。
-- `geom.json` の中の長さ・面積・体積は、すべて `unit` とその 2 乗・3 乗で表す
-  (`unit_to_m` は掛けていない)。
-- 角度はラジアン。
-- 格子への対応(原点と格子間隔)はこの形式に含めない。読む側が決める。
+- Right-handed Cartesian coordinates. The coordinates are the CAD model coordinates as they are,
+  without rotation, translation or scaling (in build123d, Z is up). Which axis is taken as the flow
+  direction is not specified.
+- STL has no units. The unit of the coordinates is given in `unit`. `unit_to_m` is the number of
+  metres in one such unit: physical coordinate [m] = STL coordinate × `unit_to_m`.
+- All lengths, areas and volumes in `geom.json` are in `unit` and its square and cube
+  (not multiplied by `unit_to_m`).
+- Angles are in radians.
+- The mapping onto the lattice (origin and lattice spacing) is not part of this format. The reader
+  decides it.
 
-## STL ファイルの約束
+## STL file conventions
 
-- **バイナリ STL**(80 バイトのヘッダ、`UInt32` の三角形数、三角形ごとに 50 バイト、
-  リトルエンディアン)。ファイルの大きさはちょうど `84 + 50 n` バイト。
-- ヘッダは ASCII の説明文(`lbm-geom v1 region=<名前> unit=<単位>` を空白で 80 バイトに
-  埋めたもの)。`solid` では始まらない。読む側はヘッダの内容に依存してはならない。
-- 属性バイト数は 0。
-- 座標は `Float32`。NaN、無限大、`-0.0` は含まない。
-- **向き**: 三角形の頂点は閉曲面の外から見て反時計回りに並ぶ。法線(右ねじ)は
-  **閉曲面の外向き**である。`interior` が `"fluid"` なら流体から壁の側へ、`"solid"` なら
-  障害物から流体の側へ向く。流入面では、流れが入ってくる向きと逆を向く。
-- ファイルの法線の欄には、`Float32` の頂点から計算した単位法線が入っている。面積が 0 の
-  三角形では `(0, 0, 0)`。読む側は法線の欄を使わず、頂点の順序から向きを決めてよい。
-- **全領域を合わせると水密**: `regions` に並んだ全ファイルの三角形を合わせ、座標が
-  ビット単位で一致する頂点を同一点とみなすと、次が成り立つ。
-  - どの辺も、ちょうど 2 枚の三角形に、互いに逆向きで共有される(穴、裏返った面、
-    3 枚以上が集まる辺、同じ三角形の重複が無い)。
-  - 3 頂点のうち 2 つ以上が一致する三角形は無い。
-  - 囲む体積(符号つき)は正。
-- 領域ごとのファイルは、単独では一般に閉じていない。領域の境界では、隣り合う領域の
-  三角形が同じ頂点(同じ `Float32` の値)を共有する。これは 1 回の tessellation の結果を
-  領域へ振り分けることで保証している。
-- 自己交差が無いことは検査していない。妥当な CAD の立体から作れば起こらない。
-- 閉曲面は連結とは限らない(離れた複数の立体、空洞を持つ立体も表せる)。
+- **Binary STL** (an 80-byte header, the triangle count as `UInt32`, 50 bytes per triangle,
+  little-endian). The file size is exactly `84 + 50 n` bytes.
+- The header is an ASCII description (`lbm-geom v1 region=<name> unit=<unit>` padded with spaces
+  to 80 bytes). It does not start with `solid`. The reader must not depend on the contents of the
+  header.
+- The attribute byte count is 0.
+- Coordinates are `Float32`. They contain no NaN, no infinities and no `-0.0`.
+- **Orientation**: the vertices of a triangle are ordered counter-clockwise when seen from outside
+  the closed surface. The normal (right-hand rule) points **outward from the closed surface**. If
+  `interior` is `"fluid"`, it points from the fluid towards the wall; if `"solid"`, from the
+  obstacle towards the fluid. On an inflow face it points against the direction in which the flow
+  comes in.
+- The normal field of the file holds the unit normal computed from the `Float32` vertices, or
+  `(0, 0, 0)` for a triangle of zero area. The reader may ignore the normal field and take the
+  orientation from the vertex order.
+- **All regions together are watertight**: taking the triangles of all files listed in `regions`
+  together, and treating vertices whose coordinates match bit for bit as the same point, the
+  following hold.
+  - Every edge is shared by exactly 2 triangles, in opposite directions (no holes, no flipped
+    faces, no edges where 3 or more triangles meet, no duplicated triangles).
+  - No triangle has 2 or more of its 3 vertices coinciding.
+  - The enclosed (signed) volume is positive.
+- The file of a single region is in general not closed on its own. On the border between regions,
+  the triangles of neighbouring regions share the same vertices (the same `Float32` values). This
+  is guaranteed by distributing the result of a single tessellation among the regions.
+- The absence of self-intersections is not checked. It does not happen for a mesh made from a
+  valid CAD solid.
+- The closed surface need not be connected (several separate solids, or a solid with cavities, can
+  be represented).
 
-## `geom.json` のフィールド
+## Fields of `geom.json`
 
-UTF-8 の JSON オブジェクト 1 つ。「必須」の欄が「任意」のものは、キーそのものが
-無いことがある。読む側は、この文書に無いキーを無視しなければならない。
+A single JSON object in UTF-8. Keys marked "optional" in the "Required" column may be absent
+altogether. The reader must ignore keys that are not in this document.
 
-### 最上位
+### Top level
 
-| キー | 型 | 必須 | 内容 |
+| Key | Type | Required | Content |
 |---|---|---|---|
-| `format` | 文字列 | 必須 | 常に `"lbm-geom"` |
-| `format_version` | 整数 | 必須 | 形式のバージョン。この文書は `1` |
-| `name` | 文字列 | 任意 | 形状の名前。表示用で、意味は持たない |
-| `unit` | 文字列 | 必須 | 座標の単位。`"um"`、`"mm"`、`"cm"`、`"m"`、`"in"`、`"ft"` のいずれか |
-| `unit_to_m` | 数値 | 必須 | 1 単位が何メートルか(`mm` なら `0.001`)。`unit` と矛盾しない値 |
-| `interior` | 文字列 | 必須 | 閉曲面の内側が何か。`"fluid"`(流体が流れる領域)か `"solid"`(障害物) |
-| `bbox` | bbox | 必須 | 全領域の頂点のバウンディングボックス |
-| `volume` | オブジェクト | 必須 | 閉曲面が囲む体積。`cad` と `mesh`(下記) |
-| `area` | オブジェクト | 必須 | 全領域の面積の合計。`cad` と `mesh` |
-| `mesh` | オブジェクト | 必須 | 全領域を合わせたメッシュの情報(下記) |
-| `tessellation` | オブジェクト | 必須 | 三角形分割の公差(下記) |
-| `regions` | 配列 | 必須 | 領域の一覧。1 つ以上。順序に意味がある(下記) |
-| `generator` | オブジェクト | 任意 | 出力したプログラムの情報。読む側は依存しない |
+| `format` | string | required | Always `"lbm-geom"` |
+| `format_version` | integer | required | Version of the format. `1` for this document |
+| `name` | string | optional | Name of the shape. For display only; it carries no meaning |
+| `unit` | string | required | Unit of the coordinates. One of `"um"`, `"mm"`, `"cm"`, `"m"`, `"in"`, `"ft"` |
+| `unit_to_m` | number | required | Number of metres in one unit (`0.001` for `mm`). Consistent with `unit` |
+| `interior` | string | required | What is inside the closed surface: `"fluid"` (the region where the fluid flows) or `"solid"` (an obstacle) |
+| `bbox` | bbox | required | Bounding box of the vertices of all regions |
+| `volume` | object | required | Volume enclosed by the closed surface. `cad` and `mesh` (below) |
+| `area` | object | required | Total area of all regions. `cad` and `mesh` |
+| `mesh` | object | required | Information on the mesh of all regions together (below) |
+| `tessellation` | object | required | Tolerances of the triangulation (below) |
+| `regions` | array | required | List of regions. At least one. The order is significant (below) |
+| `generator` | object | optional | Information on the program that wrote the files. The reader does not depend on it |
 
 ### bbox
 
-| キー | 型 | 内容 |
+| Key | Type | Content |
 |---|---|---|
-| `min` | 数値 3 つの配列 | `[x, y, z]` の最小値 |
-| `max` | 数値 3 つの配列 | `[x, y, z]` の最大値 |
+| `min` | array of 3 numbers | Minimum of `[x, y, z]` |
+| `max` | array of 3 numbers | Maximum of `[x, y, z]` |
 
-値は STL の頂点(`Float32`)の最小・最大で、その `Float32` の値に戻る最短の 10 進表記で
-書く。`Float32` に変換すれば STL の値と厳密に一致する。CAD 上の厳密な寸法ではないが、
-座標平面に平行な平面の面なら `Float32` の丸めの範囲で一致する。
+The values are the minimum and maximum of the STL vertices (`Float32`), written in the shortest
+decimal form that converts back to that `Float32` value. Converted to `Float32`, they match the STL
+values exactly. They are not the exact CAD dimensions, but for a planar face parallel to a
+coordinate plane they agree to within `Float32` rounding.
 
-### `volume` と `area`(`cad` と `mesh`)
+### `volume` and `area` (`cad` and `mesh`)
 
-| キー | 型 | 内容 |
+| Key | Type | Content |
 |---|---|---|
-| `cad` | 数値または `null` | CAD の厳密な値(build123d の `solid.volume`、`face.area`) |
-| `mesh` | 数値 | STL の `Float32` の頂点から倍精度で計算した値 |
+| `cad` | number or `null` | Exact CAD value (build123d's `solid.volume`, `face.area`) |
+| `mesh` | number | Value computed in double precision from the `Float32` vertices of the STL |
 
-`volume.cad` は、形状が立体を含まないとき `null` になる。それ以外は数値。
-`mesh` と `cad` の差が tessellation の誤差で、ボクセル化の回帰テストでは `cad` を
-参照値にできる。曲面を内接する三角形で近似するので、差の符号は形状で決まる
-(流体領域から円柱をくり抜いた形では `mesh` のほうが大きい)。
+`volume.cad` is `null` when the shape contains no solid; otherwise it is a number. The difference
+between `mesh` and `cad` is the tessellation error, so regression tests of the voxelization can use
+`cad` as the reference value. Curved surfaces are approximated by inscribed triangles, so the sign
+of the difference depends on the shape (for a fluid region with a cylinder cut out of it, `mesh` is
+larger).
 
 ### `mesh`
 
-| キー | 型 | 内容 |
+| Key | Type | Content |
 |---|---|---|
-| `n_vertices` | 整数 | 全領域を合わせ、座標が一致する頂点をまとめたときの頂点数 |
-| `n_triangles` | 整数 | 全領域の三角形数の合計 |
-| `watertight` | 真偽値 | 常に `true`。書く側が上の水密の条件を検査した印 |
+| `n_vertices` | integer | Number of vertices of all regions together, after merging vertices with matching coordinates |
+| `n_triangles` | integer | Total number of triangles of all regions |
+| `watertight` | boolean | Always `true`. A mark that the writer has checked the watertightness conditions above |
 
 ### `tessellation`
 
-| キー | 型 | 内容 |
+| Key | Type | Content |
 |---|---|---|
-| `linear_tolerance` | 数値 | 線形公差。曲面と三角形の最大距離(`unit` での絶対値) |
-| `angular_tolerance` | 数値 | 角度公差 [rad] |
-| `relative` | 真偽値 | 線形公差が辺の長さに対する相対値か。バージョン 1 では常に `false` |
+| `linear_tolerance` | number | Linear tolerance: maximum distance between the surface and the triangles (absolute value in `unit`) |
+| `angular_tolerance` | number | Angular tolerance [rad] |
+| `relative` | boolean | Whether the linear tolerance is relative to the edge length. Always `false` in version 1 |
 
-読む側は `linear_tolerance` を格子間隔と比べ、粗すぎるとき(目安は 0.1 Δx 超)に
-警告できる。
+The reader can compare `linear_tolerance` with the lattice spacing and warn when it is too coarse
+(as a guide, above 0.1 Δx).
 
-### `regions` の要素
+### Elements of `regions`
 
-| キー | 型 | 必須 | 内容 |
+| Key | Type | Required | Content |
 |---|---|---|---|
-| `name` | 文字列 | 必須 | 領域の名前。`[A-Za-z0-9_][A-Za-z0-9_-]*`。大文字小文字を無視しても一意 |
-| `kind` | 文字列 | 必須 | 境界の種別(次節) |
-| `file` | 文字列 | 必須 | STL ファイル名。`geom.json` と同じディレクトリからの相対パスで、`<name>.stl` |
-| `n_faces` | 整数 | 必須 | この領域に入った CAD の面の数(1 以上) |
-| `n_triangles` | 整数 | 必須 | このファイルの三角形数(1 以上) |
-| `area` | オブジェクト | 必須 | この領域の面積。`cad` と `mesh`(どちらも数値) |
-| `bbox` | bbox | 必須 | この領域の頂点のバウンディングボックス |
-| `plane` | オブジェクト | 任意 | 領域全体が 1 枚の平面に載っているときだけ存在する |
+| `name` | string | required | Name of the region. `[A-Za-z0-9_][A-Za-z0-9_-]*`. Unique even when case is ignored |
+| `kind` | string | required | Boundary kind (next section) |
+| `file` | string | required | STL file name, relative to the directory of `geom.json`: `<name>.stl` |
+| `n_faces` | integer | required | Number of CAD faces in this region (at least 1) |
+| `n_triangles` | integer | required | Number of triangles in this file (at least 1) |
+| `area` | object | required | Area of this region. `cad` and `mesh` (both numbers) |
+| `bbox` | bbox | required | Bounding box of the vertices of this region |
+| `plane` | object | optional | Present only when the whole region lies in one plane |
 
-`plane` のフィールド:
+Fields of `plane`:
 
-| キー | 型 | 内容 |
+| Key | Type | Content |
 |---|---|---|
-| `point` | 数値 3 つの配列 | 平面上の 1 点(原点から平面へ下ろした垂線の足) |
-| `normal` | 数値 3 つの配列 | 単位法線。閉曲面の外向き |
+| `point` | array of 3 numbers | A point on the plane (the foot of the perpendicular from the origin to the plane) |
+| `normal` | array of 3 numbers | Unit normal, pointing outward from the closed surface |
 
-`plane` は、領域の全三角形の法線が同じ向きで、全頂点が 1 枚の平面から
-バウンディングボックスの対角線の 1e-6 倍以内にあるときに書かれる。座標平面に平行な
-流入面・流出面を、メッシュを調べずに見分けるために使える。
+`plane` is written when the normals of all triangles of the region point the same way and all
+vertices lie within 1e-6 times the diagonal of the bounding box from one plane. It can be used to
+recognize inflow and outflow faces parallel to a coordinate plane without inspecting the mesh.
 
-**領域の順序**: `regions` の並びは書く側が指定した順で、どの領域にも選ばれなかった面が
-入る既定の領域(`wall`)は、面が残ったときだけ最後に置かれる。読む側が領域に番号を
-振るときは、この並びの順(1 始まり)を使う。
+**Order of the regions**: `regions` is in the order given by the writer. The default region
+(`wall`), which receives the faces not selected by any region, is placed last, and only if faces
+are left over. When the reader numbers the regions, it uses this order (starting from 1).
 
-どの三角形もちょうど 1 つの領域に属する。CAD の 1 枚の面が 2 つの領域にまたがることは
-ない(面を分けたいときは CAD 側で面を分割する)。
+Every triangle belongs to exactly one region. A single CAD face never spans two regions (to split
+it, split the face in CAD).
 
-## 領域の種別(`kind`)
+## Region kinds (`kind`)
 
-| `kind` | 意味 | 読む側の扱い(想定) |
+| `kind` | Meaning | Handling by the reader (intended) |
 |---|---|---|
-| `wall` | 滑りなしの固体壁 | bounce-back(halfway、または Bouzidi) |
-| `inlet` | 流体が入ってくる開境界 | 速度や圧力の値は Julia 側で与える |
-| `outlet` | 流体が出ていく開境界 | 同上 |
+| `wall` | No-slip solid wall | bounce-back (halfway, or Bouzidi) |
+| `inlet` | Open boundary where the fluid comes in | Values of velocity or pressure are given on the Julia side |
+| `outlet` | Open boundary where the fluid goes out | As above |
 
-- 種別と名前は別である。`cylinder` という名前の `wall` や、`inlet_a` と `inlet_b` という
-  2 つの `inlet` を作れる。力の評価や境界条件の値の指定は名前で行う。
-- 境界条件の値(流入速度など)はこの形式に含めない。
-- `interior` が `"solid"` の形状では、ふつう全領域が `wall` である。
-- バージョン 1 の書き手は、`inlet` と `outlet` が平面であることも、座標軸に平行である
-  ことも保証しない。読む側が対応できない形(斜めの流入面など)は、`plane` の有無と
-  `normal` を見て読む側で拒否する。
+- Kind and name are separate. A `wall` named `cylinder`, or two `inlet`s named `inlet_a` and
+  `inlet_b`, are possible. Forces are evaluated and boundary values are assigned by name.
+- Boundary values (such as the inflow velocity) are not part of this format.
+- For a shape whose `interior` is `"solid"`, all regions are usually `wall`.
+- A version 1 writer guarantees neither that `inlet` and `outlet` are planar nor that they are
+  parallel to the coordinate axes. Shapes that the reader cannot handle (such as an oblique inflow
+  face) are rejected by the reader, based on whether `plane` is present and on `normal`.
 
-**将来の拡張**: `symmetry`(滑り壁・対称面)、`periodic`(対になる領域を指定)、
-`moving_wall`、`pressure` などを想定している。種別を追加するときは `format_version` を
-上げる。読む側は、知らない `kind` をエラーにしなければならない(黙って `wall` として
-扱わない)。
+**Future extensions**: `symmetry` (free-slip wall, symmetry plane), `periodic` (with the paired
+region specified), `moving_wall`, `pressure` and others are envisaged. Adding a kind raises
+`format_version`. The reader must raise an error for a `kind` it does not know (not silently
+treat it as `wall`).
 
-## バージョン
+## Versions
 
-- `format_version` は整数で、この文書は `1`。
-- 読む側は、`format` が `"lbm-geom"` でないとき、または `format_version` が対応して
-  いない値のとき、エラーにする。
-- 任意のキーの追加ではバージョンを上げない(読む側は知らないキーを無視する)。
-- 既存のキーの意味や型の変更、必須キーの追加・削除、`kind` や `unit` の値の追加、
-  STL の約束の変更では、バージョンを上げる。
+- `format_version` is an integer; `1` for this document.
+- The reader raises an error when `format` is not `"lbm-geom"` or when `format_version` is a value
+  it does not support.
+- Adding optional keys does not raise the version (the reader ignores keys it does not know).
+- Changing the meaning or type of an existing key, adding or removing a required key, adding values
+  of `kind` or `unit`, or changing the STL conventions raises the version.
 
-## 具体例
+## Example
 
-`python/examples/channel_cylinder.py` の出力(`test/data/channel_cylinder/geom.json`)。
-チャネル 2.2 × 0.41 × 0.2 から直径 0.1 の円柱(中心 (0.2, 0.2)、軸は z)をくり抜いた
-流体領域で、数値は m として与えている。
+Output of `python/examples/channel_cylinder.py` (`test/data/channel_cylinder/geom.json`). It is a
+fluid region: a 2.2 × 0.41 × 0.2 channel with a cylinder of diameter 0.1 (center (0.2, 0.2), axis
+along z) cut out of it. The numbers are given in m.
 
 ```json
 {
@@ -282,47 +295,49 @@ UTF-8 の JSON オブジェクト 1 つ。「必須」の欄が「任意」の�
 }
 ```
 
-この例では `mesh` の体積が `cad` より 2.6e-6 大きい。円(63 分割の内接多角形)の面積が
-0.17 % 小さくなるぶんで、流体の体積に対しては 1.5e-5 である。流入面の `area.mesh` が
-`0.082` からわずかにずれるのは、`0.41` と `0.2` を `Float32` に丸めた値で計算するため
-である。
+In this example the `mesh` volume is 2.6e-6 larger than the `cad` volume. This is the amount by
+which the area of the circle (an inscribed polygon with 63 sides) is 0.17 % smaller, and it is
+1.5e-5 of the fluid volume. The `area.mesh` of the inflow face differs slightly from `0.082`
+because it is computed from `0.41` and `0.2` rounded to `Float32`.
 
-## 書き方と検査
+## Writing and checking
 
-依存はスクリプト先頭の PEP 723 のメタデータで固定してあり、`uv` があれば動く。
+The dependencies are pinned by the PEP 723 metadata at the top of the script, so it runs wherever
+`uv` is available.
 
 ```sh
-# 例の形状を書き出す(test/data/channel_cylinder のフィクスチャを作り直す)
+# Export the example shape (regenerates the test/data/channel_cylinder fixture)
 uv run python/examples/channel_cylinder.py test/data/channel_cylinder
 
-# STEP / BREP ファイルから(バウンディングボックスの面を流入・流出にする)
+# From a STEP / BREP file (faces on the bounding box become the inflow and outflow)
 uv run python/lbm_export.py export part.step out/part \
     --unit mm --tolerance 0.05 --region inlet=xmin --region outlet=xmax
 
-# 出力ディレクトリを読み直して、水密性と geom.json との整合を検査する
+# Read the output directory back and check watertightness and consistency with geom.json
 uv run python/lbm_export.py check test/data/channel_cylinder
 
-# エクスポートのテスト
+# Tests of the exporter
 uv run python/test_lbm_export.py
 ```
 
-build123d のスクリプトからは `export_geometry` を呼ぶ。
+From a build123d script, call `export_geometry`.
 
 ```python
 from build123d import Axis
 from lbm_export import Region, export_geometry, on_plane
 
 export_geometry(
-    fluid,                      # 閉じた形状(Solid、Part など)
+    fluid,                      # a closed shape (Solid, Part, ...)
     "out/part",
     regions={
         "inlet": Region("inlet", where=on_plane(x=0.0)),
         "outlet": Region("outlet", select=lambda faces: faces.sort_by(Axis.X)[-1]),
-    },                          # 選ばれなかった面は wall に入る
+    },                          # faces not selected go into wall
     unit="mm",
-    tolerance=0.05,             # 線形公差。格子間隔の 0.05〜0.1 倍を目安にする
+    tolerance=0.05,             # linear tolerance; 0.05 to 0.1 times the lattice spacing as a guide
 )
 ```
 
-書く側は、全領域を合わせたメッシュが水密でないとき、同じ面が 2 つの領域に選ばれたとき、
-領域に面が 1 枚も選ばれなかったときに、何も書かずにエラーにする。
+The writer writes nothing and raises an error (a subclass of `ExportError`) when the mesh of all
+regions together is not watertight (`NotWatertightError`), or when the same face is selected by two
+regions or a region has no face selected (`RegionError`).

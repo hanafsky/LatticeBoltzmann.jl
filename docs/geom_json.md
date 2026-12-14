@@ -1,8 +1,9 @@
 # `geom.json`: exchange format for CAD geometry (format version 1)
 
 This document specifies the format used to hand geometry made in CAD (build123d) over to
-LatticeBoltzmann.jl. The writer is `python/lbm_export.py`; the reader is the voxelization on the
-Julia side. The Julia side depends only on the files described in this document, not on the
+LatticeBoltzmann.jl. The writer is `python/lbm_export.py` (`export` from a CAD shape, `import`
+from STL files of other tools; see [Geometry imported from STL](#geometry-imported-from-stl)); the
+reader is the voxelization on the Julia side. The Julia side depends only on the files described in this document, not on the
 build123d API.
 
 ## Overview
@@ -143,7 +144,7 @@ The reader can compare `linear_tolerance` with the lattice spacing and warn when
 | `name` | string | required | Name of the region. `[A-Za-z0-9_][A-Za-z0-9_-]*`. Unique even when case is ignored |
 | `kind` | string | required | Boundary kind (next section) |
 | `file` | string | required | STL file name, relative to the directory of `geom.json`: `<name>.stl` |
-| `n_faces` | integer | required | Number of CAD faces in this region (at least 1) |
+| `n_faces` | integer | required | Number of CAD faces in this region (at least 1); for an imported geometry, the number of patches |
 | `n_triangles` | integer | required | Number of triangles in this file (at least 1) |
 | `area` | object | required | Area of this region. `cad` and `mesh` (both numbers) |
 | `bbox` | bbox | required | Bounding box of the vertices of this region |
@@ -198,6 +199,29 @@ it, split the face in CAD).
 region specified), `moving_wall`, `pressure` and others are envisaged. Adding a kind raises
 `format_version`. The reader must raise an error for a `kind` it does not know (not silently
 treat it as `wall`).
+
+## Geometry imported from STL
+
+`lbm_export.py import` writes the same files from STL files made by another tool (Gmsh, a
+multi-solid ASCII STL as written for snappyHexMesh, one STL file per patch). There is no CAD model
+behind such a mesh, so some fields are filled as follows; their types are those of the tables
+above, and a reader needs no special case.
+
+- `volume.cad` and `area.cad` (also per region) are computed in double precision from the
+  triangles of the input files (after `--scale` and `--flip`), before welding and rounding to
+  `Float32`. The difference to `mesh` is what welding and rounding changed.
+- `tessellation.linear_tolerance` is the weld tolerance: no vertex was moved farther than this
+  from where it was in the input. `angular_tolerance` is `π` (no angular limit) and `relative` is
+  `false`. The tessellation error of the input itself is unknown.
+- `n_faces` of a region is the number of patches (solids or files) merged into it.
+- `generator` has `"command": "import"`, the names of the input files (without directories),
+  the patches of each region, the scale, the weld tolerance, the number of vertices welded, the
+  largest distance a vertex moved, the number of triangles split at T-junctions, the regions
+  flipped by `--flip`, and whether all triangles were flipped because the normals pointed
+  inwards.
+
+The STL files follow the conventions above (binary, `Float32`, outward normals, all regions
+together watertight with bit-identical shared vertices).
 
 ## Versions
 
@@ -349,6 +373,14 @@ uv run python/lbm_export.py export part.step out/part --unit mm --tolerance 0.05
 # Read the output directory back and check watertightness and consistency with geom.json
 uv run python/lbm_export.py check test/data/channel_cylinder
 
+# From STL files of another tool: a multi-solid ASCII STL (solid names are region names) or one
+# file per patch (file names are region names). Regions without --kind are walls; --rename merges
+# patches into one region; --unit is required because STL has no units
+uv run python/lbm_export.py import channel.stl -o out/channel --unit m \
+    --kind inlet=inlet --kind outlet=outlet
+uv run python/lbm_export.py import inlet.stl outlet.stl top.stl bottom.stl -o out/duct --unit mm \
+    --kind inlet=inlet --kind outlet=outlet --rename top=wall --rename bottom=wall
+
 # Tests of the exporter
 uv run python/test_lbm_export.py
 ```
@@ -373,4 +405,15 @@ export_geometry(
 
 The writer writes nothing and raises an error (a subclass of `ExportError`) when the mesh of all
 regions together is not watertight (`NotWatertightError`), or when the same face is selected by two
-regions or a region has no face selected (`RegionError`).
+regions or a region has no face selected (`RegionError`). The message of `NotWatertightError`
+lists the holes (loops of edges that belong to only one triangle) with their centre, size,
+perimeter, width and neighbouring regions, and names regions whose triangles run the wrong way.
+
+`import` (also `import_stl` from Python) merges vertices closer than the weld tolerance (`--weld-tol`;
+by default 1e-6 times the larger of the largest absolute coordinate and the diagonal of the bounding
+box, enough for ASCII STL written with 7 significant digits), splits triangles at T-junctions on the
+borders between patches (a vertex of one patch within the tolerance of an edge of the other), rounds
+to `Float32`, and flips every triangle if all normals point inwards. It refuses a tolerance so large
+that vertices would move farther than it (chains of nearby vertices), and in the error for a narrow
+hole it says whether a larger tolerance can close it: only if the edges along the hole are longer
+than its width.

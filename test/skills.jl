@@ -445,6 +445,16 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                                              collision = TRT(ν = 0.1))
                 @test_throws r"not available for DistributedSimulation" NernstPlanckPoisson(dsim, (), nothing)
             end,
+            "Openings (`openings`" => function ()
+                op = ((x -> x[1] < 7) => VelocityOpening((0.01, 0.0)),)
+                @test_throws r"require interpolated" flow(; solid = wall, openings = op)
+                sim = adjoint_sim(; solid = wall, shape = circle, openings = op)
+                @test_throws r"does not support openings" adjoint_gradient(sim, KineticEnergy(), 1)
+                @test_throws r"does not support the arguments openings" DistributedSimulation(
+                    D2Q9(), (16, 8); comm = LocalExchange(), halo = :all, collision = TRT(ν = 0.1), openings = op)
+                ## with interpolated bounce-back it works (velocity openings are a "Yes")
+                @test step!(flow(; solid = wall, shape = circle, openings = op)) isa Simulation
+            end,
             "`AnalyticVJP()`" => function ()
                 sim = adjoint_sim(; collision = Regularized(ν = 0.1), solid = wall)
                 @test_throws r"AnalyticVJP is only available for BGK and TRT" adjoint_gradient(sim, KineticEnergy(), 1; vjp = AnalyticVJP())

@@ -579,8 +579,38 @@ end
 
 ````
 
-どちらも `steady_state!` で定常に収束する(出口が圧力の開口なら平均密度はずれない。第1段階の 2 節も
-参照)。流量は速度の入口で決まるので、ここでの流量の誤差は圧力の開口の試験にはならない。運動量の誤差は、
+平均密度: 流体節点で平均した ρ と ρexact の差。両端とも速度の開口にした場合と比べる。
+
+````julia
+function mean_density(N; steps = 20_000, kwargs...)
+    c = inclined_channel(N; θ = π / 6, inlet = :velocity, kwargs...)
+    step!(c.sim, steps)
+    ρ = density(c.sim)
+    flags = Array(c.sim.flags)
+    idx = [I for I in CartesianIndices(flags) if flags[I] == FLUID]
+    ρm = sum(ρ[I] for I in idx) / length(idx)
+    ρe = sum(c.ρexact(SVector(position(c.grid, Tuple(I))...)) for I in idx) / length(idx)
+    return ρm - ρe
+end
+
+for (label, kw) in (("出口が圧力の開口(方式 7)", (; outlet = :pressure, scheme = 7)),
+                    ("出口が速度の開口", (; outlet = :velocity)))
+    @printf("%-28s N = 16: 平均の ρ - ρexact = % .2e(20000 ステップ)、% .2e(40000 ステップ)\n", label,
+            mean_density(16; kw...), mean_density(16; steps = 40_000, kw...))
+end
+````
+
+````
+出口が圧力の開口(方式 7)     N = 16: 平均の ρ - ρexact = -2.79e-05(20000 ステップ)、-2.79e-05(40000 ステップ)
+出口が速度の開口             N = 16: 平均の ρ - ρexact =  1.50e-02(20000 ステップ)、 3.01e-02(40000 ステップ)
+
+````
+
+両端とも速度の開口にすると平均密度はステップ数に比例してずれ続ける(開口のリンクの質量の出入りが
+釣り合わない)。出口を圧力の開口にすると平均密度は一定で、ρexact との差は流路の両端の密度の差
+(N = 16 で約 5 × 10⁻³)の 1 % より小さい。
+
+上の収束の試験では、どちらの方式も `steady_state!` で定常に収束した。流量は速度の入口で決まるので、ここでの流量の誤差は圧力の開口の試験にはならない。運動量の誤差は、
 方式 0 では減らない(最大 23〜28 %)が、方式 7 では運動量の L2 誤差が1次で減る(最大誤差は 0.6 次程度)。
 
 片側だけ斜めの開口(入口が斜め、出口が軸に垂直)は、この流路の作り方(両端とも流路の軸に垂直な面)では

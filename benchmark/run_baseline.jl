@@ -26,7 +26,7 @@
 #   (`mlups-CPU-t<n>-<stamp>.json`). This process's count is measured again here, CPU only, so that
 #   all points of the sweep have the same settings.
 # - `cylinder`: Schäfer–Turek 2D-1. Series A (`umax = 0.06`) on every backend; series B
-#   (`umax = 0.6 / N`, fixed τ) on GPUs (`cylinder2d1-<backend>-<T>-<series>-<stamp>.json`).
+#   (`umax = 0.6 / N`, fixed τ) on GPUs only (`cylinder2d1-<backend>-<T>-<series>-<stamp>.json`).
 # - `tgv`: Taylor–Green vortex at Re = 1600, D3Q27, BGK and Cumulant (`tgv1600-<backend>-<T>-<stamp>.json`).
 #   `EsotericPull` is used for the sizes at which `TwoGrid` would not fit in the device memory (the
 #   free memory on CUDA), and sizes at which neither fits are skipped (printed and written to the
@@ -49,8 +49,8 @@ baseline_quick() = get(ENV, "LBM_BENCH_QUICK", "") in ("1", "true", "yes")
     baseline_plan(name; quick = baseline_quick())
 
 Settings of the accuracy studies for backend `name` (`"CPU"`, `"Metal"` or `"CUDA"`): element
-types and resolutions, those of PROTOCOL.md section 2, except that series B of 2D-1 (fixed τ, whose
-steps per flow-through grow as N²) runs only on GPUs and up to N = 40.
+types and resolutions, those of PROTOCOL.md section 2. Series B of 2D-1 (fixed τ, whose steps per
+flow-through grow as N²) runs only on GPUs.
 """
 function baseline_plan(name; quick = baseline_quick())
     if quick
@@ -61,10 +61,10 @@ function baseline_plan(name; quick = baseline_quick())
     if name == "CPU"
         return (; full..., cylinder = [(Float64, "A", (10, 20, 40))], tgv = [(Float64, (64, 128))])
     elseif name == "Metal"                                  # Metal has no Float64
-        return (; full..., cylinder = [(Float32, "A", (10, 20, 40, 80)), (Float32, "B", (10, 20, 40))],
+        return (; full..., cylinder = [(Float32, "A", (10, 20, 40, 80)), (Float32, "B", (10, 20, 40, 80))],
                 tgv = [(Float32, (64, 128, 192, 256))])
     else                                                    # CUDA
-        return (; full..., cylinder = [(Float64, "A", (10, 20, 40, 80)), (Float64, "B", (10, 20, 40))],
+        return (; full..., cylinder = [(Float64, "A", (10, 20, 40, 80)), (Float64, "B", (10, 20, 40, 80))],
                 tgv = [(Float32, (64, 128, 192, 256)), (Float64, (64, 128, 192, 256))])
     end
 end

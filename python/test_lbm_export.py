@@ -1172,6 +1172,9 @@ def test_inverted_parts_rejects_flat_parts():
     triangles = np.concatenate([faces, faces + 4])
     wrong = lbm_export.inverted_parts(vertices, triangles)
     assert len(wrong) == 1 and wrong[0].tolist() == [4, 5, 6, 7]
+    # A tiny part far from a large one is not flat
+    tiny = 1e-5 * tetra + np.array([5.0, 0, 0])
+    assert lbm_export.inverted_parts(np.concatenate([1e3 * tetra, tiny]), triangles) == []
 
 
 def test_read_stl_patches_edge_cases(tmp_path):

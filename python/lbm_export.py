@@ -731,9 +731,10 @@ def inverted_parts(vertices: np.ndarray, triangles: np.ndarray) -> list[np.ndarr
     a, b, c = (v[triangles[:, k]] for k in range(3))
     volume = np.bincount(label, weights=np.einsum("ij,ij->i", a, np.cross(b, c)) / 6,
                          minlength=n_parts)
-    extent = float(np.linalg.norm(v.max(axis=0) - v.min(axis=0)))
     wrong = []
     for part in range(n_parts):
+        own = v[triangles[label == part]].reshape(-1, 3)
+        extent = float(np.linalg.norm(own.max(axis=0) - own.min(axis=0)))
         if abs(volume[part]) <= 1e-12 * extent**3:
             wrong.append(np.flatnonzero(label == part))  # encloses no volume (flat)
             continue

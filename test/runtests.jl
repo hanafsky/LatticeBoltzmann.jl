@@ -379,6 +379,8 @@ if ingroup("physics")
     include("reference.jl")
     include("kolmogorov.jl")
     include("openings.jl")
+    include("visualization.jl")
+    include("makie.jl")           # loads Makie (in a module of its own); keep it last in the group
 end
 if ingroup("adjoint_mpi")
     include("adjoint.jl")

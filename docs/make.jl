@@ -29,6 +29,7 @@ makedocs(;
             "Lattices and collision operators" => "manual/lattices_collision.md",
             "Choosing a collision operator" => "manual/choosing_collision.md",
             "Boundaries and geometry" => "manual/boundaries_geometry.md",
+            "Visualization" => "manual/visualization.md",
             "GPU backends" => "manual/gpu.md",
             "MPI" => "manual/mpi.md",
             "Two-phase flow" => "manual/twophase.md",

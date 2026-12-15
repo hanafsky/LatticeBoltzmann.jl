@@ -49,6 +49,16 @@ Pages = ["vtk.jl"]
 Private = false
 ```
 
+## Plots and derived fields
+
+The plotting functions are defined by the Makie extension; see [Visualization](@ref).
+
+```@autodocs
+Modules = [LatticeBoltzmann]
+Pages = ["visualization.jl"]
+Private = false
+```
+
 ## Reference data and coarse-graining
 
 ```@autodocs

@@ -81,7 +81,21 @@ F = wall_force(c.sim, c.body)
 
 [`wall_force`](@ref) computes the force on the given solid nodes by momentum exchange.
 
-![Speed around the cylinder, 2D-1 with N = 20](../assets/tutorials/cylinder_2d1_speed.svg)
+The flow can be drawn with Makie ([Visualization](@ref)). The simulation does not keep its
+grid and shape, so they are passed again for the axes and the outline of the cylinder:
+
+```@example cylinder
+using CairoMakie
+using LatticeBoltzmann: Sphere          # Makie exports a Sphere too
+CairoMakie.activate!(type = "png")      # hide
+grid = Grid(size(c.sim); origin = (-0.5, -1.0))
+fig = Figure(size = (800, 230))
+ax = Axis(fig[1, 1]; aspect = DataAspect(), xlabel = "x / cell", ylabel = "y / cell",
+          title = "speed, 2D-1 with N = 10")
+p = fieldplot!(ax, c.sim, :speed; grid, shape = Sphere((20.0, 20.0), 5.0))
+Colorbar(fig[1, 2], p)
+fig
+```
 
 ### Where the remaining error comes from
 

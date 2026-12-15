@@ -106,9 +106,13 @@ end
 # Names that appear in the skill texts but are not from LatticeBoltzmann (other packages, symbols, variables)
 const KNOWN_NAMES = Set(Symbol.([
     "MetalBackend", "CUDABackend", "Metal", "CUDA", "Enzyme", "MPI", "Revise", "Pkg", "JSON",
+    "Makie", "CairoMakie", "GLMakie", "Observable", "save", "heatmap", "contour", "contourf", "mesh",
     "T", "D", "Q", "N", "H", "L", "U", "F", "I", "Re", "Pe", "Ma", "Sc", "W", "M", "C", "C_D", "Fx", "Fy",
     "Λ", "ν", "τ", "κ", "φ", "ρ", "ū", "ω", "ωb", "ωh", "Π",
 ]))
+# Functions declared in LatticeBoltzmann whose methods all come from a package extension (the plotting
+# functions of the Makie extension): their keyword arguments cannot be checked here
+extension_function(f) = all(m -> m.module !== LatticeBoltzmann, methods(f))
 resolvable(s::Symbol) = isdefined(LatticeBoltzmann, s) || isdefined(Base, s) || isdefined(Core, s) ||
                         s in KNOWN_NAMES ||
                         # broadcast operators such as `.-` and `./`
@@ -195,6 +199,7 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
         for (f, k) in kws
             isdefined(LatticeBoltzmann, f) && parentmodule(getfield(LatticeBoltzmann, f)) === LatticeBoltzmann ||
                 continue
+            extension_function(getfield(LatticeBoltzmann, f)) && continue
             ok = k in accepted_keywords(getfield(LatticeBoltzmann, f))
             ok || @info "keyword argument not accepted" f k path
             @test ok
@@ -212,6 +217,7 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                 for (f, k) in kws
                     isdefined(LatticeBoltzmann, f) && parentmodule(getfield(LatticeBoltzmann, f)) === LatticeBoltzmann ||
                         continue
+                    extension_function(getfield(LatticeBoltzmann, f)) && continue
                     ok = k in accepted_keywords(getfield(LatticeBoltzmann, f))
                     ok || @info "keyword argument not accepted" code path
                     @test ok

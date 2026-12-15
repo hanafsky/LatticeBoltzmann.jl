@@ -47,6 +47,9 @@ Julia で書いた格子ボルツマン法(LBM)の流体ソルバーです。
   作った CAD の形状(`python/lbm_export.py` が領域ごとの STL と `geom.json` を書き出し、
   `read_geometry` で読む。形式は英語の [docs/geom_json.md](docs/geom_json.md))。
 - 出力: 物体にかかる力(`wall_force`)と ParaView のファイル(`write_vti`、`write_pvd`)。
+- Makie での描画(パッケージ拡張。`using CairoMakie` か `GLMakie` で読み込まれる): 壁と形状の輪郭を重ねた場
+  (`fieldplot`、`heatmap(sim, :vorticity)`)、3次元の流れの断面、CAD のメッシュ、計算しながらのライブ表示と動画
+  (`animate!`)。
 
 **GPU**
 

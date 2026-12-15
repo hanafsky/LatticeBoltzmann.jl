@@ -343,6 +343,21 @@ overlay the STL files of `test/data/branching_pipe/`. A `Slice` normal to y thro
 tee; `Threshold` on `solid` (keep 0) and a `Stream Tracer` seeded near the inlet show the paths
 into the two legs.
 
+For a quick look without leaving Julia, draw the same slice with Makie (see
+[Visualization](@ref)). The outline is where the triangles of the geometry cross the plane:
+
+```@example branch
+using CairoMakie
+CairoMakie.activate!(type = "png")   # hide
+jy = argmin(abs.(LatticeBoltzmann.node_coordinates(grid)[2]))   # the plane y = 0
+fig = Figure(size = (800, 360))
+ax = Axis(fig[1, 1]; aspect = DataAspect(), xlabel = "x (mm)", ylabel = "z (mm)",
+          title = "speed in the plane y = 0 at t = $(sim.nsteps / P) P")
+p = fieldplot!(ax, sim, :speed; grid, shape = geom, slice = (:y, jy))
+Colorbar(fig[1, 2], p; label = "speed (lattice units)")
+fig
+```
+
 ## [Results on finer grids](@id branching-finer-grids)
 
 The run above uses the coarsest grid tested. `scripts/53_branching_pipe.jl` repeats it with
@@ -360,10 +375,29 @@ flow rates are fractions of the nominal mean inflow; the forces are in units of
 | 1 | 122 × 22 × 53 | 14 | 0.556 | 0.461 / 0.525 / 0.986 | 0.173 / 0.155 | +20° / −26° | −1.591 ± 0.767 | 2.204 ± 0.729 |
 | 0.5 | 242 × 42 × 103 | 28 | 0.612 | 0.459 / 0.538 / 0.997 | 0.173 / 0.159 | +20° / −25° | −1.623 ± 0.784 | 2.290 ± 0.761 |
 
-![Flow rates and forces for h = 1 mm](../assets/tutorials/branching_pipe_history.svg)
+The history recorded by the run above (`h = 2 mm`) over the whole run:
 
-The figure shows the whole run for `h = 1 mm`. After the ramp, the flow settles into a
-periodic state within about one period.
+```@example branch
+t = [r.t / P for r in history]
+fig = Figure(size = (800, 600))
+ax1 = Axis(fig[1, 1]; ylabel = "flow rate / mean inflow")
+lines!(ax1, t, [r.inflow for r in history]; color = :gray40, linestyle = :dash,
+       label = "inflow (prescribed)")
+lines!(ax1, t, [r.left for r in history]; label = "left leg")
+lines!(ax1, t, [r.right for r in history]; label = "right leg")
+axislegend(ax1; position = :rb)
+ax2 = Axis(fig[2, 1]; xlabel = "time t / P (P: period of the pulsation)",
+           ylabel = "force / (ρ U² A_in)")
+lines!(ax2, t, [r.tee[3] for r in history]; label = "tee, z")
+lines!(ax2, t, [r.branch[1] for r in history]; label = "branch, x")
+lines!(ax2, t, [r.branch[3] for r in history]; label = "branch, z")
+axislegend(ax2; position = :rc)
+linkxaxes!(ax1, ax2)
+fig
+```
+
+After the ramp, the flow settles into a periodic state within about one period. The finer
+grids of the table give the same picture.
 
 **What can be trusted, and how far:**
 

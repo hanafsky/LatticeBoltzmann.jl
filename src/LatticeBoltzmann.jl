@@ -52,6 +52,7 @@ export MMA, mma_update!, steady_state!, topology_optimize!
 export UnitConverter, to_lattice, to_physical, scalar_parameters
 export AbstractPoissonSolver, PoissonSolver, solve_poisson!, electric_field!
 export NernstPlanckPoisson, potential, electric_field, charge_density
+export q_criterion, field_values, fieldplot, fieldplot!, animate!
 
 include("lattices.jl")
 include("collision.jl")
@@ -86,6 +87,7 @@ include("open_values.jl")
 include("poisson.jl")
 include("electrokinetics.jl")
 include("vtk.jl")
+include("visualization.jl")
 include("skills.jl")
 
 end

@@ -43,6 +43,22 @@ You can also use the parts alone: `physical_density`, `inverse_permeability(desi
 `design_gradient(design, γ, r.brinkman_field)`, `volume_fraction`, `volume_gradient`,
 `MMA(n; move = 0.2)` and `mma_update!`.
 
+### Taking the result to CAD (STL) and checking it with sharp walls (notebooks/54)
+
+- `mesh = isosurface(design, γ, sim; grid = Grid(size(sim); spacing = h), extrude = (zmin, zmax))` gives a closed
+  `TriangleMesh` of the fluid (`phase = :solid` for the solid). It contours `filtered_density` at `design.η` (same nodes as
+  `physical_density` at the projection threshold, smoother surface). Nodes outside the design domain follow `sim`: solid nodes
+  are solid, open-boundary nodes are fluid. Do not contour `physical_density` alone: it returns `γ` unchanged outside the
+  design domain (the starting value, e.g. 1/3 on the walls).
+- 2D designs need `extrude`; 3D designs must not pass it. Coordinates are those of `grid` (cell centres, box from `origin` to
+  `origin + dims * spacing`). `write_stl(path, mesh)`; then `python/examples/optimized_to_cad.py` reads it into build123d as a
+  solid (sewing one face per triangle; about 1.7 s for 11k triangles, 32 s for 74k).
+- For `read_geometry`, split the triangles into inlet / outlet / wall STLs by plane and run `lbm_export.py import`
+  (scripts/54_optimized_shape_to_stl.jl, `split_patches`). Rebuild the 3D grid with the original origin and spacing
+  (not `Grid(geometry; spacing)`), and for a 2D design extrude 2 spacings beyond a periodic z range.
+- The porous objective is optimistic. Double pipe 90×60: pressure drop 5.74e-3 porous, 9.71e-3 with interpolated bounce-back
+  on the exported shape (+69%), 1.03e-2 with staircase walls (+80%). Evaluate the final design with sharp walls.
+
 ### Continuation and local optima (notebooks/20)
 
 - `design.q` and `design.β` can be changed during the iterations (inside `callback`). notebooks/20

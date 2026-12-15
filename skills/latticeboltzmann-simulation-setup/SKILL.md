@@ -30,7 +30,8 @@ hanafsky/LatticeBoltzmann.jl on GitHub).
    [references/two-phase.md](references/two-phase.md) first.
    For gradients (optimization, sensitivity analysis), see [references/adjoint.md](references/adjoint.md)
    (`checkpoints = :auto` if memory runs short for long rollouts or 3D).
-   Porous media (`brinkman`) and topology optimization: [references/topology.md](references/topology.md).
+   Porous media (`brinkman`) and topology optimization, and taking an optimized design to CAD as STL
+   (`isosurface`): [references/topology.md](references/topology.md).
    Shape optimization of a body defined by a few parameters (`FourierShape`, `ShapeDesign`):
    [references/shape-optimization.md](references/shape-optimization.md).
    To split the run across several processes (MPI), see [references/distributed.md](references/distributed.md).

@@ -46,6 +46,17 @@ Pages = ["geometry/stl.jl"]
 Private = false
 ```
 
+### Meshes from node fields
+
+[`isosurface`](@ref) goes the other way: it turns a node field (an optimized design, a sampled
+shape) into a closed mesh to write as STL. See [From an optimized design back to CAD](@ref).
+
+```@autodocs
+Modules = [LatticeBoltzmann]
+Pages = ["geometry/isosurface.jl"]
+Private = false
+```
+
 ## CAD geometry
 
 The exchange format written by `python/lbm_export.py` is specified in `docs/geom_json.md`

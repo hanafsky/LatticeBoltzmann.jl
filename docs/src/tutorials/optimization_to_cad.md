@@ -183,6 +183,4 @@ the same pressure drop as the path above, to within 3e-16. The whole script take
 - **The objective.** The porous model of the optimization and the sharp walls give different
   numbers (section 2). Check the exported shape with sharp walls.
 
-```@docs
-isosurface
-```
+The full reference of `isosurface` is in [Boundaries and geometry](@ref).

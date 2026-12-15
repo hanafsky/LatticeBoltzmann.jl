@@ -25,7 +25,9 @@ three dimensions, on the CPU and on GPUs.
   (cascaded) and `Cumulant`. `CentralMoment` and `Cumulant` work on D2Q9 and D3Q27 and stay stable at
   low viscosity where BGK diverges.
 - Eddy-viscosity models `Smagorinsky(op)` and `WALE(op)`, which wrap any of the six operators.
-- Uniform body force (Guo forcing).
+- `LearnedCumulant`: the higher-order relaxation rates of the D2Q9 cumulant operator set by a small
+  per-node network that reads Lux.jl parameters, trainable through the discrete adjoint.
+- Body force (Guo forcing), uniform or per node, and changeable between steps (`set_force!`).
 - Two streaming schemes: `TwoGrid()` (two arrays, the default) and `EsotericPull()` (one array
   updated in place, half the memory).
 - `Float32` by default, `Float64` on request. The distributions are stored as deviations from the
@@ -39,6 +41,8 @@ three dimensions, on the CPU and on GPUs.
 - Open boundaries: velocity inlets (`velocity_bc`) and density/pressure outlets (`density_bc`),
   changeable between steps for pulsating flow or a ramped start (`set_velocity_bc!`, `set_density_bc!`).
   Sponge layers (`sponge`, `sponge_layer`) stabilize outflows when the relaxation time is close to 1/2.
+- Velocity openings as sets of links (`openings`, `VelocityOpening`) for inclined inlets and openings
+  that cover only part of a face.
 - Porous media by a Brinkman drag `-α ρ u` with a per-node inverse permeability (`brinkman`).
 - Shapes from signed distance functions (`Sphere`, `Box`, `HalfSpace`, `Cylinder`, combined with
   `∪`, `∩`, `\` and `!`), from STL files (`read_stl`; meshes are 3D only), and from CAD models made with
@@ -46,7 +50,10 @@ three dimensions, on the CPU and on GPUs.
   plus a `geom.json` file, which `read_geometry` reads (format: [docs/geom_json.md](docs/geom_json.md)).
   `lbm_export.py import` makes the same from STL files of other tools (Gmsh, multi-solid STL for
   snappyHexMesh, one STL per patch), welding nearly coincident vertices and reporting holes.
-- Output: forces on bodies (`wall_force`) and ParaView files (`write_vti`, `write_pvd`).
+- Output: forces on bodies (`wall_force`, also on a named CAD region with `wall_links`) and ParaView
+  files (`write_vti`, `write_pvd`).
+- Physical units: `UnitConverter`, `to_lattice` and `to_physical` convert between SI and lattice
+  units; with `using Unitful` they also take and return Unitful quantities.
 
 **GPU**
 
@@ -64,7 +71,9 @@ three dimensions, on the CPU and on GPUs.
 **Scalars and two-phase flow**
 
 - `ScalarField`: advection–diffusion of a temperature or a concentration, driven one way by the
-  velocity of the flow.
+  velocity of the flow, with fixed values, fluxes, inflow and outflow on its boundaries and a source term.
+- `PoissonSolver` for the electric potential, and `NernstPlanckPoisson`, which couples ion
+  concentrations, the potential and the flow (electric double layers, electroosmotic flow).
 - `PhaseField`: interface transport by the conservative Allen–Cahn equation (D2Q9 / D3Q19 by default).
 - `TwoPhase` (**experimental**): a phase field coupled with a pressure- and velocity-based flow
   solver, with surface tension, gravity, and density ratios up to 1000 tested.
@@ -90,15 +99,14 @@ three dimensions, on the CPU and on GPUs.
 
 ## Installation
 
-LatticeBoltzmann.jl requires Julia 1.10 or later. Once the package is registered in the General
-registry:
+LatticeBoltzmann.jl requires Julia 1.10 or later. It is registered in the General registry:
 
 ```julia
 using Pkg
 Pkg.add("LatticeBoltzmann")
 ```
 
-Until then, install it from GitHub:
+For the development version, install it from GitHub:
 
 ```julia
 using Pkg

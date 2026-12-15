@@ -8,10 +8,10 @@ LatticeBoltzmann.jl is a lattice Boltzmann solver for fluid flow written in Juli
 The same [KernelAbstractions.jl](https://github.com/JuliaGPU/KernelAbstractions.jl)
 kernels run in two and three dimensions, on the CPU and on GPUs.
 
-!!! warning "Work in progress"
-    Version 0.2 is a complete rewrite and this documentation is a skeleton. The API may
-    still change between 0.x releases. The legacy implementation is kept at the git tag
-    `v0.1.0`.
+!!! note "Version 0.x"
+    Version 0.2 was a complete rewrite; the legacy implementation is kept at the git tag
+    `v0.1.0`. The API may still change between 0.x releases; see the
+    [changelog](https://github.com/hanafsky/LatticeBoltzmann.jl/blob/main/CHANGELOG.md).
 
 ## Features
 
@@ -19,10 +19,13 @@ kernels run in two and three dimensions, on the CPU and on GPUs.
 - Collision operators: BGK, TRT, regularized and recursive regularized BGK,
   central-moment and cumulant, with Smagorinsky and WALE eddy-viscosity models
 - Walls by halfway bounce-back, curved walls by interpolated bounce-back,
-  velocity inlets, pressure outlets and sponge layers
+  velocity inlets, pressure outlets, inclined and partial velocity openings and sponge
+  layers; open-boundary values and body forces that change between steps
 - Geometry from signed distance functions, STL files and CAD exports
 - Advection–diffusion of scalars, a conservative phase field and two-phase flow
   (experimental)
+- A Poisson solver and Nernst–Planck–Poisson coupling (electrokinetics)
+- Conversion between physical and lattice units, with a Unitful.jl extension
 - Discrete adjoint gradients, topology optimization and shape optimization
 - Domain decomposition with MPI (package extension)
 - Output of forces and of ParaView `.vti` / `.pvd` files

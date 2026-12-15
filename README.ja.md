@@ -27,7 +27,9 @@ Julia で書いた格子ボルツマン法(LBM)の流体ソルバーです。
 - 衝突演算子は `BGK`、`TRT`、`Regularized`、`RecursiveRegularized`、`CentralMoment`(cascaded)、
   `Cumulant`。`CentralMoment` と `Cumulant` は D2Q9 と D3Q27 で使え、BGK が発散する低粘性の条件でも走る。
 - 渦粘性モデル `Smagorinsky(op)` と `WALE(op)`。6つの衝突演算子のどれでも包める。
-- 一様な体積力(Guo の方法)。
+- `LearnedCumulant`: D2Q9 の cumulant 演算子の高次の緩和率を、Lux.jl のパラメータを読む節点ごとの小さな
+  ネットワークで決める。離散随伴で学習できる。
+- 体積力(Guo の方法)。一様でも節点ごとでもよく、ステップの合間に差し替えられる(`set_force!`)。
 - streaming は2通り: `TwoGrid()`(配列2本、既定)と `EsotericPull()`(配列1本をその場で書き換える。
   メモリが半分)。
 - 既定は `Float32`、`Float64` も指定できる。分布を格子の重みからの偏差として持ち、単精度での丸め誤差を
@@ -41,12 +43,16 @@ Julia で書いた格子ボルツマン法(LBM)の流体ソルバーです。
 - 開境界: 速度を与える流入(`velocity_bc`)と、密度(圧力)を与える流出(`density_bc`)。
   ステップの合間に値を差し替えられる(脈動流、立ち上げのランプ: `set_velocity_bc!`、`set_density_bc!`)。
   スポンジ層(`sponge`、`sponge_layer`)は、緩和時間が 1/2 に近い計算の流出を安定にする。
+- リンクの集合としての速度の開口(`openings`、`VelocityOpening`)。斜めの流入口や、面の一部だけの開口。
 - 多孔質: 節点ごとの逆透過率による Brinkman の抵抗 `-α ρ u`(`brinkman`)。
 - 形状: 符号付き距離関数(`Sphere`、`Box`、`HalfSpace`、`Cylinder` と、`∪`、`∩`、`\`、`!` による合成)、
   STL ファイル(`read_stl`。メッシュは3次元だけ)、[build123d](https://github.com/gumyr/build123d) で
   作った CAD の形状(`python/lbm_export.py` が領域ごとの STL と `geom.json` を書き出し、
   `read_geometry` で読む。形式は英語の [docs/geom_json.md](docs/geom_json.md))。
-- 出力: 物体にかかる力(`wall_force`)と ParaView のファイル(`write_vti`、`write_pvd`)。
+- 出力: 物体にかかる力(`wall_force`。`wall_links` で CAD の領域名ごとにも)と ParaView のファイル
+  (`write_vti`、`write_pvd`)。
+- 物理単位: `UnitConverter`、`to_lattice`、`to_physical` で SI と格子単位を換算する。`using Unitful` で
+  Unitful の量も受け渡しできる。
 
 **GPU**
 
@@ -63,7 +69,10 @@ Julia で書いた格子ボルツマン法(LBM)の流体ソルバーです。
 
 **スカラーと気液二相流**
 
-- `ScalarField`: 温度や濃度の移流拡散。流体の速度を受け取る一方向の連成。
+- `ScalarField`: 温度や濃度の移流拡散。流体の速度を受け取る一方向の連成。境界での値の固定、流束、
+  流入・流出と、生成項。
+- 電位の `PoissonSolver` と、イオンの濃度・電位・流れを連成する `NernstPlanckPoisson`(電気二重層、
+  電気浸透流)。
 - `PhaseField`: conservative Allen–Cahn 方程式による界面の輸送(既定の格子は D2Q9 / D3Q19)。
 - `TwoPhase`(**実験的**): phase field と圧力・速度ベースの流体ソルバーの連成。表面張力、重力。
   密度比は 1000 まで確かめてある。
@@ -85,14 +94,14 @@ Julia で書いた格子ボルツマン法(LBM)の流体ソルバーです。
 
 ## インストール
 
-Julia 1.10 以降が必要です。General レジストリへの登録後は次のとおりです。
+Julia 1.10 以降が必要です。General レジストリに登録されています。
 
 ```julia
 using Pkg
 Pkg.add("LatticeBoltzmann")
 ```
 
-登録までは GitHub から入れてください。
+開発版は GitHub から入れてください。
 
 ```julia
 using Pkg

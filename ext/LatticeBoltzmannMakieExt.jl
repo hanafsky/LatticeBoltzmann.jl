@@ -40,8 +40,11 @@ function _convert_2d(P, obj::PlotObject, name::Symbol)
     _ndims(obj) == 2 || throw(ArgumentError(
         "$(lowercase(string(Makie.plotsym(P))))(obj, name) needs a 2D object; for a 3D one use fieldplot(obj, name; slice), " *
         "volume(obj, name) or contour(obj, name; levels)"))
+    A = field_values(obj, name)
+    ## an image takes the edges of the domain, (0, n), instead of the cell centres
+    P <: Image && return Makie.convert_arguments(P, map(n -> (0.0, Float64(n)), size(obj))..., A)
     xs, ys = node_coordinates(Grid(size(obj)))
-    return Makie.convert_arguments(P, xs, ys, field_values(obj, name))
+    return Makie.convert_arguments(P, xs, ys, A)
 end
 
 # 3D fields as (x, y, z, values), where x, y, z are the edges of the domain of `Grid(dims)`, `(0, n)`:

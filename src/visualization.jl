@@ -130,34 +130,35 @@ end
 
 _component(name::Symbol) = name === :ux ? 1 : name === :uy ? 2 : 3
 
-function _velocity_field(obj, name::Symbol, D::Int)
+function _velocity_field(obj, name::Symbol, D::Int, solid)
     u = velocity(obj)
     T = float(eltype(u))
     if name === :speed
         return T[sqrt(sum(abs2, view(u, I, :))) for I in CartesianIndices(size(u)[1:D])]
     elseif name === :vorticity
-        ω = _vorticity(u, issolid(obj))
+        ω = _vorticity(u, solid)
         D == 2 && return ω
         return T[sqrt(ω[I, 1]^2 + ω[I, 2]^2 + ω[I, 3]^2) for I in CartesianIndices(size(u)[1:3])]
     elseif name === :q_criterion
-        return _q_criterion(u, issolid(obj))
+        return _q_criterion(u, solid)
     else
         return T.(selectdim(u, D + 1, _component(name)))
     end
 end
 
-_raw_field(sim::Simulation{D}, name::Symbol) where {D} =
+# The field `name` of `obj` on the host; `solid` is `issolid(obj)`, copied from the device once
+_raw_field(sim::Simulation{D}, name::Symbol, solid) where {D} =
     name === :density ? density(sim) :
     name === :pressure ? (density(sim) .- 1) ./ 3 :
-    _velocity_field(sim, name, D)
+    _velocity_field(sim, name, D, solid)
 
-_raw_field(tp::TwoPhase{D}, name::Symbol) where {D} =
+_raw_field(tp::TwoPhase{D}, name::Symbol, solid) where {D} =
     name === :phase ? scalar(tp) :
     name === :density ? density(tp) :
     name === :pressure ? pressure(tp) :
-    _velocity_field(tp, name, D)
+    _velocity_field(tp, name, D, solid)
 
-_raw_field(field::Union{ScalarField,PhaseField}, ::Symbol) = scalar(field)
+_raw_field(field::Union{ScalarField,PhaseField}, ::Symbol, solid) = scalar(field)
 
 """
     field_values(obj, name = default_field(obj); solid = NaN)
@@ -181,11 +182,12 @@ GPU call it only at the steps that are drawn. This is the function behind the Ma
 """
 function field_values(obj, name::Symbol = default_field(obj); solid = NaN)
     _check_field_name(obj, name)
-    A = _raw_field(obj, name)
+    mask = issolid(obj)
+    A = _raw_field(obj, name, mask)
     solid === nothing && return A
     T = float(eltype(A))
     out = T.(A)
-    out[issolid(obj)] .= T(solid)
+    out[mask] .= T(solid)
     return out
 end
 
@@ -216,7 +218,7 @@ redraw (see [`animate!`](@ref)).
 
 # Keyword arguments
 - `grid`: the [`Grid`](@ref) of the simulation. The axes are then in physical coordinates
-  (otherwise in node indices)
+  (otherwise in lattice units, with node `i` at `i - 1/2`)
 - `shape`: a shape given to `Simulation` (an SDF, a `TriangleMesh` or a `CADGeometry`), drawn as
   an outline: the zero level of the SDF, or the cut of the triangles by the plane of the slice
 - `slice = (3, k)`: for a 3D object, the plane to draw: the axis normal to it (1, 2, 3 or `:x`,
@@ -266,7 +268,8 @@ function animate! end
 const _MAKIE_FUNCTIONS = (fieldplot, fieldplot!, animate!)
 
 function _makie_hint(io::IO, exc::MethodError, _argtypes, _kwargs)
-    exc.f in _MAKIE_FUNCTIONS || return nothing
+    ## `===`, not `in`: `exc.f` can be any callable object, and `==` with it may not return a Bool
+    any(f -> f === exc.f, _MAKIE_FUNCTIONS) || return nothing
     Base.get_extension(@__MODULE__, :LatticeBoltzmannMakieExt) === nothing || return nothing
     print(io, "\n$(nameof(exc.f)) is defined by the Makie extension of LatticeBoltzmann: load a Makie ",
           "backend first (using CairoMakie, or using GLMakie for a live window).")

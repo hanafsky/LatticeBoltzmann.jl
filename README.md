@@ -268,8 +268,14 @@ The skill texts are in English.
 
 ## Documentation
 
-- [Documentation (dev)](https://hanafsky.com/LatticeBoltzmann.jl/dev/): getting started, a manual
-  for each part of the package, and the API reference.
+- [Documentation (dev)](https://hanafsky.com/LatticeBoltzmann.jl/dev/): getting started, tutorials, a
+  manual for each part of the package, and the API reference. The tutorial
+  [A branching pipe](https://hanafsky.com/LatticeBoltzmann.jl/dev/tutorials/branching_pipe/) goes
+  from a build123d model with named regions (or STL files of another tool) to an inclined inlet,
+  a ramped and pulsating inflow, flow rates per leg and the force on the junction.
+  [Troubleshooting](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/troubleshooting/) and
+  [Choosing a collision operator](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/choosing_collision/)
+  help when a run diverges.
 - The validation runs are in [`scripts/`](scripts/), and their outputs with results in
   [`notebooks/`](notebooks/) (in Japanese). Literature values used in the validation and how they were
   checked: [docs/references.md](docs/references.md).

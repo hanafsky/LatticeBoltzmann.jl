@@ -32,10 +32,13 @@ kernels run in two and three dimensions, on the CPU and on GPUs.
 - [Getting started](@ref) runs a first simulation.
 - The Tutorials go through complete cases:
   [a geometry made with build123d](@ref "From build123d to a flow simulation"),
+  [a branching pipe with an inclined inlet, a pulsating inflow and the forces on the junction](@ref "A branching pipe: pulsating inflow and forces on the junction"),
   [the flow past a cylinder in a channel](@ref "Cylinder in a channel"),
   [three-dimensional flow on a GPU](@ref "Three dimensions and GPUs"), and
   [what to check when a complex geometry gives trouble](@ref "Complex geometries: troubleshooting").
-- The Manual explains each part of the package.
+- The Manual explains each part of the package, how to
+  [choose a collision operator](@ref "Choosing a collision operator"), and what to do when a
+  run diverges or a geometry does not load ([Troubleshooting](@ref)).
 - The [API reference](@ref) lists the docstrings that are not covered in the Manual,
   and [Internals](@ref) the docstrings of names that are not exported.
 

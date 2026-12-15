@@ -7,7 +7,10 @@ CurrentModule = LatticeBoltzmann
 Real geometries bring thin features, many walls, open boundaries in awkward places and
 flows that are faster than in textbook cases. This page collects what to check, in roughly
 the order it usually matters. The numbers come from the validation runs in the `scripts/`
-and `notebooks/` folders of the repository.
+and `notebooks/` folders of the repository. Problems that are not specific to geometries
+(divergence in general, `Float32` or `Float64`, a slow first run, the Julia version, a mesh
+that is not watertight) are collected by symptom in [Troubleshooting](@ref), and the choice of
+the collision operator in [Choosing a collision operator](@ref).
 
 ## Before anything else
 

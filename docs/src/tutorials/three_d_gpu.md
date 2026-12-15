@@ -131,9 +131,10 @@ The finest runs of the table in [From build123d to a flow simulation](@ref) (`h 
 1.6 million nodes) were run exactly like this, on the GPU of an Apple M2.
 
 The tested GPU backend is Metal. CUDA has been benchmarked by a user on an NVIDIA RTX A2000
-laptop GPU (about 1070 MLUPS for D3Q19 in single precision on a periodic 120³ box, against 83
-on the 8-thread CPU of the same machine); the numbers are in `benchmark/README.md`, and the
-GPU test suite in `test/gpu/` can be run with either backend. See also
+laptop GPU (about 1070 MLUPS for D3Q19 with BGK in single precision on a periodic 120³ box,
+against 66 on the 8-thread CPU of the same machine, and about 140 in double precision, which
+this GPU computes slowly); the numbers are in `benchmark/README.md`, and the GPU test suite in
+`test/gpu/` can be run with either backend. See also
 [GPU backends](@ref).
 
 ## Larger problems

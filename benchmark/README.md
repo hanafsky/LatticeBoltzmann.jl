@@ -23,7 +23,8 @@ Metal or CUDA to measure a GPU (the `scripts` environment has all of them on a M
 julia --project=scripts -t auto benchmark/run_baseline.jl
 ```
 
-This takes about 2–2.5 hours on an Apple M2. It writes one JSON file per study to `benchmark/results/`.
+This takes about 2–2.5 hours on an Apple M2 and about 5.3 hours on the NVIDIA GPU machine below.
+It writes one JSON file per study to `benchmark/results/`.
 Environment variables:
 
 | Variable | Effect |
@@ -242,7 +243,232 @@ Files: `results/tgv1600-Metal-Float32-N64-192-20261214-011647.json`,
   (N = 192). Metal runs D3Q27 at 274–298 MLUPS (about 70 % of the copy bandwidth with 217 bytes per
   update); the CPU at 34–40 MLUPS in Float64, 7–8× longer than Metal at N = 128.
 
-## CUDA
+## Baseline on an NVIDIA GPU (issue #112)
+
+NVIDIA GPU machine: RTX A2000 Laptop GPU (compute capability 8.6, 4 GiB), Intel Core i7-11370H
+(4 cores, 8 threads), 15.5 GiB of memory visible to Linux, Windows with WSL2 (Linux
+5.15.167.4-microsoft-standard-WSL2). Julia 1.13.3 (`-t auto` gives 8 threads), KernelAbstractions
+0.10.9 (CPU backend POCL, 8 workers), CUDA.jl 6.6.0, which reports CUDA driver API 13.2 and runtime
+13.5; LatticeBoltzmann 0.2.0 at main cde155c with no local changes (`git_dirty = false` in every
+file). Measured by the user with `run_baseline.jl` on 2026-12-14; every file has the note
+"RTX A2000 Laptop, WSL2, mains power, other programs closed" (the CUDA Float64 Taylor–Green file
+adds the size it skipped). Start times (UTC, `date_utc`) and
+durations: `mlups` 05:37 (about 34 minutes), `threads` 06:11 (about 51 minutes), `cylinder` 11:59
+(about 1 hour 45 minutes), `tgv` CPU Float64 and CUDA Float32 13:44 (about 1 hour 5 minutes).
+The CUDA Float64 Taylor–Green file comes from a separate run started at 22:51 (about 64 minutes): the
+first run of the `tgv` part was stopped by a restart of the computer during N = 192 in Float64, so
+the same procedure (`baseline_tgv`) was run again for CUDA Float64 alone, from N = 64. Its N = 64
+and 128 errors agreed with the stopped run to the digits shown (as reported by the user; the stopped
+run is not included here). The `cylinder` part was also stopped once early on and run again from the
+start; only the complete run is here. The 1-minute load average was 0.22 at the start of the
+headline speed run; the other files start at 0.3–9.7 (`loadavg_start`), the high values (8.9 and
+9.7) in files started right after a CPU run of the benchmark, whose own threads were still in the
+average. Under WSL2 the load average does not see programs running on the Windows side.
+
+### Speed
+
+Units are MLUPS, median / best of 15 samples (3 interleaved rounds × 5), periodic box, at 8 CPU
+threads. Result file: `results/mlups-20261214-053717.json`. The copy bandwidth measured just before
+(best of a KernelAbstractions kernel and `copyto!`, 256 MiB) was **156.9 GB/s on CUDA** and
+**37.5 GB/s on the CPU**; "% copy" is the median effective bandwidth (nominal traffic `2Qs + 1`
+bytes per update, PROTOCOL.md section 1) divided by it. † marks a spread `(q3 − q1) / median` above
+10 %.
+
+CUDA:
+
+| Lattice | Size | Op | T | TwoGrid | % copy | EsotericPull | % copy |
+|---|---|---|---|---|---|---|---|
+| D2Q9 | 1024² | BGK | Float32 | 2249 / 2254 | 105 % | 2216 / 2247 | 103 % |
+| D2Q9 | 1024² | TRT | Float32 | 2227 / 2251 | 104 % | 2232 / 2238 | 104 % |
+| D2Q9 | 1000² | BGK | Float32 | 2248 / 2254 | 105 % | 2214 / 2239 | 103 % |
+| D2Q9 | 1000² | TRT | Float32 | 2249 / 2254 | 105 % | 2233 / 2239 | 104 % |
+| D3Q19 | 128³ | BGK | Float32 | 1073 / 1074 | 105 % | 1059 / 1061 | 103 % |
+| D3Q19 | 128³ | TRT | Float32 | 1068 / 1070 | 104 % | 1057 / 1059 | 103 % |
+| D3Q19 | 120³ | BGK | Float32 | 1073 / 1074 | 105 % | 1069 / 1071 | 104 % |
+| D3Q19 | 120³ | TRT | Float32 | 1069 / 1070 | 104 % | 1070 / 1072 | 104 % |
+| D2Q9 | 1024² | BGK | Float64 | 325 / 326 | 30 % | 317 / 318 | 29 % |
+| D2Q9 | 1024² | TRT | Float64 | 222 / 222 | 21 % | 225 / 225 † | 21 % |
+| D2Q9 | 1000² | BGK | Float64 | 314 / 318 † | 29 % | 312 / 313 | 29 % |
+| D2Q9 | 1000² | TRT | Float64 | 218 / 218 | 20 % | 220 / 220 | 20 % |
+| D3Q19 | 128³ | BGK | Float64 | 143 / 143 | 28 % | 145 / 145 | 28 % |
+| D3Q19 | 128³ | TRT | Float64 | 104 / 104 | 20 % | 106 / 106 | 21 % |
+| D3Q19 | 120³ | BGK | Float64 | 141 / 141 | 27 % | 145 / 145 | 28 % |
+| D3Q19 | 120³ | TRT | Float64 | 102 / 103 | 20 % | 106 / 106 | 21 % |
+
+CPU, 8 threads:
+
+| Lattice | Size | Op | T | TwoGrid | % copy | EsotericPull | % copy |
+|---|---|---|---|---|---|---|---|
+| D2Q9 | 1024² | BGK | Float32 | 152 / 177 † | 29 % | 128 / 161 † | 25 % |
+| D2Q9 | 1024² | BGK | Float64 | 91 / 99 † | 35 % | 96 / 111 † | 37 % |
+| D2Q9 | 1024² | TRT | Float32 | 142 / 164 † | 28 % | 128 / 149 | 25 % |
+| D2Q9 | 1024² | TRT | Float64 | 88 / 94 | 34 % | 88 / 102 | 34 % |
+| D2Q9 | 1000² | BGK | Float32 | 163 / 194 † | 32 % | 137 / 153 | 27 % |
+| D2Q9 | 1000² | BGK | Float64 | 108 / 116 † | 42 % | 100 / 110 † | 39 % |
+| D2Q9 | 1000² | TRT | Float32 | 144 / 166 † | 28 % | 135 / 146 | 26 % |
+| D2Q9 | 1000² | TRT | Float64 | 93 / 104 | 36 % | 81 / 99 † | 31 % |
+| D3Q19 | 128³ | BGK | Float32 | 69 / 75 † | 28 % | 71 / 78 † | 29 % |
+| D3Q19 | 128³ | BGK | Float64 | 42 / 44 | 34 % | 49 / 54 | 40 % |
+| D3Q19 | 128³ | TRT | Float32 | 64 / 69 | 26 % | 66 / 70 | 27 % |
+| D3Q19 | 128³ | TRT | Float64 | 38 / 45 † | 31 % | 45 / 49 | 37 % |
+| D3Q19 | 120³ | BGK | Float32 | 66 / 77 † | 27 % | 66 / 74 | 27 % |
+| D3Q19 | 120³ | BGK | Float64 | 41 / 44 | 33 % | 50 / 53 | 40 % |
+| D3Q19 | 120³ | TRT | Float32 | 63 / 76 | 26 % | 62 / 69 † | 25 % |
+| D3Q19 | 120³ | TRT | Float64 | 38 / 41 † | 31 % | 43 / 47 † | 35 % |
+
+With walls (`:walls`, same file) the CUDA medians are within 1.6 % of the periodic box in every
+case (0.99–1.02×). The CPU medians are within 0.91–1.10× of the periodic box, which is within the
+noise of the CPU on this machine (17 of the 32 periodic CPU cases above have spreads above 10 %).
+
+Readings:
+
+- **CUDA Float32 is limited by memory bandwidth**: D2Q9 and D3Q19 reach 103–105 % of the copy
+  bandwidth (above 100 % is possible: the traffic is a nominal count, PROTOCOL.md section 1). The
+  two streaming patterns run at the same speed (`EsotericPull` / `TwoGrid` = 0.98–1.00), TRT costs
+  nothing over BGK, and D2Q9 / D3Q19 ≈ 2.1, the ratio of the traffic per node.
+- **CUDA Float64 uses only 20–30 % of the copy bandwidth**, and TRT is about 30 % slower than BGK
+  (TRT / BGK = 0.68–0.73), whereas in Float32 the two run at the same speed. Float64 runs at
+  0.13–0.14 of the Float32 speed with BGK. This GPU (GA10x Ampere, compute capability 8.6) has a
+  ratio of FP32 to FP64 throughput of 64:1 (CUDA Programming Guide, "Compute Capabilities"
+  appendix, checked), so the Float64 kernels are probably limited by double-precision
+  arithmetic rather than by memory; this has not been confirmed with a profiler. Use Float32 on
+  this GPU unless the problem needs Float64.
+- **The CPU is not limited by memory bandwidth** (25–42 % of the copy bandwidth), and its timings
+  are noisy: the spreads reach 34 % in the periodic box. The 1-minute load average during the
+  rounds rose to 7–8, which is the benchmark's own 8 threads. `EsotericPull` / `TwoGrid` is 0.84–1.04 in Float32 and 0.87–1.21 in
+  Float64.
+
+### CPU thread scaling
+
+Periodic box, CPU only, each thread count in its own process (`run_baseline.jl`, part `threads`).
+Median MLUPS. Files: `results/mlups-CPU-t1-20261214-061127.json`,
+`results/mlups-CPU-t2-20261214-063130.json`, `results/mlups-CPU-t4-20261214-064356.json`,
+`results/mlups-CPU-t8-20261214-065307.json`.
+
+| Lattice | Size | Op | T | Streaming | 1 | 2 | 4 | 8 | 4 / 1 | 8 / 4 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| D2Q9 | 1024² | BGK | Float32 | TwoGrid | 60 | 111 | 144 | 138 | 2.41 | 0.96 |
+| D2Q9 | 1024² | BGK | Float32 | EsotericPull | 49 | 96 | 134 | 123 | 2.74 | 0.92 |
+| D2Q9 | 1024² | BGK | Float64 | TwoGrid | 31 | 58 | 69 | 84 | 2.24 | 1.21 |
+| D2Q9 | 1024² | BGK | Float64 | EsotericPull | 31 | 61 | 89 | 98 | 2.89 | 1.09 |
+| D2Q9 | 1024² | TRT | Float32 | TwoGrid | 53 | 102 | 141 | 137 | 2.65 | 0.97 |
+| D2Q9 | 1024² | TRT | Float64 | TwoGrid | 30 | 52 | 75 | 65 | 2.53 | 0.87 |
+| D3Q19 | 128³ | BGK | Float32 | TwoGrid | 24 | 45 | 66 | 55 | 2.73 | 0.84 |
+| D3Q19 | 128³ | BGK | Float32 | EsotericPull | 21 | 43 | 64 | 64 | 3.03 | 1.00 |
+| D3Q19 | 128³ | BGK | Float64 | TwoGrid | 13 | 23 | 33 | 40 | 2.54 | 1.22 |
+| D3Q19 | 128³ | BGK | Float64 | EsotericPull | 14 | 28 | 42 | 47 | 2.94 | 1.11 |
+| D3Q19 | 120³ | BGK | Float32 | TwoGrid | 24 | 44 | 68 | 61 | 2.82 | 0.90 |
+| D3Q19 | 120³ | BGK | Float32 | EsotericPull | 23 | 41 | 63 | 64 | 2.75 | 1.02 |
+| D3Q19 | 120³ | TRT | Float32 | TwoGrid | 24 | 39 | 65 | 62 | 2.75 | 0.95 |
+| D3Q19 | 120³ | TRT | Float64 | EsotericPull | 13 | 22 | 40 | 41 | 3.01 | 1.03 |
+
+(The same rows as the M2 table; every case is in the files.) Over all 32 cases, from 1 to 2 threads
+the speed grows by 1.60–2.07×, from 2 to 4 by 1.20–1.83× (4 / 1 = 2.24–3.16), and from 4 to 8
+threads, which adds the second hardware thread of each core, by 0.84–1.22×: the 8 threads of
+`-t auto` do not reliably help over 4. A single thread copies at 39.2 GB/s with `copyto!`
+(37–40 GB/s in every file), but the KernelAbstractions copy kernel reaches only 17.8 GB/s with 1
+worker, 28.9 with 2 and 39.9 with 4 (on the M2 one worker already reached 76 GB/s, file
+`mlups-CPU-t1-20261213-234557.json`). The 8-thread medians of this sweep are 0.74–1.03× those of
+the headline file (for example 138 against 152 for D2Q9 1024² BGK Float32 `TwoGrid`), another
+sign of the noise of this CPU.
+
+### Memory per node
+
+From the same speed file, D2Q9 1024² and D3Q19 128³ (`allocated_bytes_per_node`; the largest grid
+is the device memory, 4 GiB on CUDA and the 15.5 GiB visible to WSL2 on the CPU, divided by it):
+
+| Backend | Lattice | T | TwoGrid B/node | largest edge | EsotericPull B/node | largest edge |
+|---|---|---|---|---|---|---|
+| CUDA | D2Q9 | Float32 | 85.0 | 7107² | 49.0 | 9361² |
+| CUDA | D2Q9 | Float64 | 169.0 | 5040² | 97.0 | 6653² |
+| CUDA | D3Q19 | Float32 | 169.0 | 293³ | 93.0 | 358³ |
+| CUDA | D3Q19 | Float64 | 337.0 | 233³ | 185.0 | 285³ |
+| CPU | D3Q19 | Float32 | 171.4 | 459³ | 94.2 | 561³ |
+| CPU | D3Q19 | Float64 | 344.2 | 364³ | 188.6 | 445³ |
+
+The estimate uses the whole device memory; the free memory is smaller (the Taylor–Green study
+below chooses the streaming pattern from 80 % of the free memory). The confirmation by building
+and stepping the largest cube (PROTOCOL.md section 3) was not done.
+
+### Cost per accuracy: Schäfer–Turek 2D-1
+
+Same reference and stopping rule as on the M2 (every run met it). Float64 on both backends, TRT.
+Time is the time in `step!`. Files: `results/cylinder2d1-CPU-Float64-A-20261214-115941.json`,
+`results/cylinder2d1-CUDA-Float64-A-20261214-121137.json`,
+`results/cylinder2d1-CUDA-Float64-B-20261214-122632.json`.
+
+| Series | N | nodes | umax | τ | steps | C_D error | C_L error | CUDA Float64 time | MLUPS | CPU Float64 time | MLUPS |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| A | 10 | 9 503 | 0.06 | 0.56 | 33 150 | +1.89 % | +10.9 % | 3.0 s | 105 | 13.2 s | 24 |
+| A | 20 | 37 044 | 0.06 | 0.62 | 66 150 | +1.45 % | +2.5 % | 15.7 s | 156 | 94.4 s | 26 |
+| A | 40 | 146 246 | 0.06 | 0.74 | 132 150 | +1.30 % | +0.3 % | 99.2 s | 195 | 598 s | 32 |
+| A | 80 | 581 130 | 0.06 | 0.98 | 264 150 | +1.28 % | +0.6 % | 771 s | 199 | | |
+| B | 20 | 37 044 | 0.03 | 0.56 | 88 200 | +0.52 % | +1.8 % | 24.1 s | 136 | | |
+| B | 40 | 146 246 | 0.015 | 0.56 | 264 300 | +0.117 % | −0.4 % | 229 s | 169 | | |
+| B | 80 | 581 130 | 0.0075 | 0.56 | 1 408 800 | +0.030 % | +0.1 % | 4408 s | 186 | | |
+
+(Series B at N = 10 is the same case as series A; its run in the B file took 3.3 s.) The CPU and
+CUDA in Float64 give the same C_D and C_L (relative differences below 2 × 10⁻¹³). The C_D errors
+are those of the M2 runs (series A to the digits shown; series B within 0.003 percentage points,
+the M2 GPU ran Float32). Series B
+converges at about second order (the error falls by 3.6×, 4.4× and 3.9× per doubling of N), and
+the time grows by 7.3×, 9.5× and 19× per doubling: on this GPU in Float64, 0.5 % costs 24 s, 0.1 %
+4 minutes and 0.03 % 73 minutes. CUDA runs these grids at 95–105 MLUPS at N = 10 and 136–199 MLUPS
+from N = 20 on, near the 218–225 MLUPS of the D2Q9 TRT Float64 speed cases. The CPU runs them at
+only 24–32 MLUPS, 0.26–0.40 of its 81–93 MLUPS for D2Q9 TRT Float64 in the periodic box (on the
+M2 the same ratio was 0.42–0.71: 73–103 against 145–174 MLUPS); the cause has not been investigated.
+
+### Cost per accuracy: 3D Taylor–Green vortex, Re = 1600
+
+Same case and reference as on the M2. The error columns are those of CUDA Float32; CUDA Float64 and
+the CPU (Float64) give the same values to the digits shown. ‡ `EsotericPull` (`TwoGrid` did not fit in 80 % of the free device memory);
+every other run used `TwoGrid`. Float64 at N = 256 does not fit even with `EsotericPull` and was
+skipped (written to the note of its file). Files: `results/tgv1600-CPU-Float64-20261214-134420.json`,
+`results/tgv1600-CUDA-Float32-20261214-141239.json`,
+`results/tgv1600-CUDA-Float64-20261214-225059.json`.
+
+| N | Op | max \|Δε\| / peak | peak ε (ref. 0.012858) | at t (ref. 8.97) | E(10)/E(0) (ref. 0.596) | CUDA Float32 time | CUDA Float64 time | CPU Float64 time |
+|---|---|---|---|---|---|---|---|---|
+| 64 | BGK | diverged at t = 14.25 | | | | (1.5 s) | (7.6 s) | (68.5 s) |
+| 64 | Cumulant | 14.6 % | 0.01232 | 8.38 | 0.544 | 2.0 s | 23.7 s | 66.6 s |
+| 128 | BGK | 4.1 % | 0.01285 | 8.87 | 0.589 | 23.4 s | 164 s | 641 s |
+| 128 | Cumulant | 12.2 % | 0.01186 | 8.62 | 0.597 | 28.3 s | 371 s | 887 s |
+| 192 | BGK | 2.4 % | 0.01313 | 8.87 | 0.592 | 240 s | 898 s ‡ | |
+| 192 | Cumulant | 1.7 % | 0.01299 | 8.87 | 0.594 | 172 s | 2239 s ‡ | |
+| 256 | BGK | 1.1 % | 0.01300 | 8.87 | 0.594 | 454 s ‡ | skipped | |
+| 256 | Cumulant | 1.4 % | 0.01310 | 8.87 | 0.593 | 574 s ‡ | skipped | |
+
+- The errors are those of the M2 table: BGK diverges at N = 64 on all three (at the same step,
+  2954), Cumulant is 15 % off there, and from N = 192 on both operators are within 2.5 % of the peak.
+- Cost: about 1 % of the peak takes 8 minutes in Float32 (N = 256, BGK), 2.5 % 3–4 minutes
+  (N = 192). In Float64 the GPU is slow: at N = 192, 2.4 % takes 15 minutes with BGK and
+  1.7 % 37 minutes with Cumulant.
+- Speed: CUDA Float32 runs D3Q27 at 514–534 MLUPS at N = 64, 730 (BGK, 101 % of the copy bandwidth
+  with 217 bytes per update) and 603 (Cumulant) at N = 128, and 477–602 at N = 256 with
+  `EsotericPull`. At N = 192, Float32 BGK ran at only 361 MLUPS, slower than Cumulant at the same
+  size (503) and than BGK at N = 128 and 256; the cause has not been established. CUDA Float64 runs
+  BGK at 96–104 MLUPS (27–29 % of the copy bandwidth with 433 bytes per update) and Cumulant at only
+  39–46 MLUPS (11–13 %), as expected if double-precision arithmetic is the limit (Cumulant does
+  much more arithmetic per node). The CPU runs at 11–27 MLUPS in Float64, against 38–50 for its D3Q19
+  Float64 speed cases (on the M2 34–40 against 54–76; D3Q27 has more work per node; not
+  investigated).
+
+### Compared with the Apple M2
+
+The same tasks and the same scripts (main cde155c here; the M2 runs used commits 4d967c1 to 1b337c3,
+see above):
+
+- **Speed in Float32**: CUDA is 1.82–1.90× Metal in every D2Q9 and D3Q19 case (2.16× for D3Q19 128³
+  TRT `TwoGrid`, where Metal is bimodal, see above), close to the ratio of the copy bandwidths
+  156.9 / 89.4 = 1.76. Both GPUs are limited by memory bandwidth.
+- **Float64** (Metal has none): CUDA Float64 runs at 0.17–0.27 of the M2's Metal Float32 speed.
+  For 2D-1, CUDA Float64 takes 5.0–6.4× as long as Metal Float32 (both give the same C_D to
+  4 digits); for the Taylor–Green vortex at N = 128 it takes 2.7× (BGK) and 6.5× (Cumulant) as long.
+- **Taylor–Green in Float32**: CUDA takes 0.4–0.8× the time of Metal at N = 128–256 (for example
+  454 s against 979 s for BGK at N = 256, with `EsotericPull` on CUDA and `TwoGrid` on Metal).
+- **CPU**: the i7-11370H at 8 threads runs the speed cases at 0.45–0.90× the M2 at 4 threads
+  (0.45–0.70× in Float32), and the accuracy studies 1.5–4.3× slower (for example 2D-1 N = 40 in
+  598 s against 264 s).
 
 ### How to run on an NVIDIA GPU machine
 
@@ -257,7 +483,7 @@ julia --project=test/gpu -e 'using Pkg; Pkg.add("JSON")'
 ```
 
 Then, from the repository root, first a smoke test (about 5 minutes, files in a temporary
-directory; it checks that the CUDA paths work, which have never run):
+directory; it checks that the CUDA paths work):
 
 ```sh
 LBM_BENCH_QUICK=1 julia --project=test/gpu -t auto benchmark/run_baseline.jl
@@ -279,47 +505,30 @@ It writes to `benchmark/results/`:
 - `cylinder2d1-CPU-Float64-A-…`, `cylinder2d1-CUDA-Float64-A-…`, `cylinder2d1-CUDA-Float64-B-…`;
 - `tgv1600-CPU-Float64-…`, `tgv1600-CUDA-Float32-…`, `tgv1600-CUDA-Float64-…`.
 
-Time, estimated from the M2 runs and the earlier CUDA numbers below (not measured): `mlups` and
-`threads` about 1–1.5 hours, `cylinder` about 1.5–2 hours (series B at N = 80 in Float64 alone about
-an hour), `tgv` about 2 hours (mostly Float64 with Cumulant, which this GPU runs slowly). In total
-5–6 hours; the parts can be run one at a time with `LBM_BASELINE_PARTS=mlups,threads`, then
-`=cylinder`, then `=tgv`. On a 4 GiB GPU the Taylor–Green N = 256 runs in Float32 with
-`EsotericPull`, and Float64 N = 256 is skipped (it does not fit); the choice depends on the free
-memory at the start of the study and is recorded per row.
+Time measured on the RTX A2000 Laptop machine above: `mlups` about 34 minutes, `threads` about
+51 minutes, `cylinder` about 1 hour 45 minutes (series B at N = 80 in Float64 alone 73 minutes),
+`tgv` about 2 hours 10 minutes (CPU Float64 and CUDA Float32 about 1 hour 5 minutes, CUDA Float64
+about 64 minutes). In total about 5.3 hours; the parts can be run one at a time with
+`LBM_BASELINE_PARTS=mlups,threads`, then `=cylinder`, then `=tgv`. On a 4 GiB GPU the
+Taylor–Green N = 256 runs in Float32 with `EsotericPull`, Float64 N = 192 also with `EsotericPull`,
+and Float64 N = 256 is skipped (it does not fit); the choice depends on the free memory at the
+start of the study and is recorded per row.
 
 If a run fails, the error is recorded as a row of the result file and the other runs go on; please
 send the log as well.
 
 ### Earlier CUDA measurements (for reference only)
 
-These were measured by the user before PROTOCOL.md and its result files existed, on an NVIDIA GPU
-machine: RTX A2000 Laptop GPU (sm_86, 4 GiB) under WSL2, Intel Tiger Lake (8 threads), Julia 1.13.3,
-CUDA.jl 6.6.0, KernelAbstractions 0.10.9. They are reported in issue #23 and in the comments of
-issue #129. **They are not PROTOCOL results** (no result file, no recorded spread), and are shown
-for reference until the baseline above has been run on that machine. Units MLUPS, BGK, periodic box.
-
-main e490bac (after PR #70), 2026-12-13, `-t auto`:
-
-| Backend | Lattice | Size | T | TwoGrid | EsotericPull |
-|---|---|---|---|---|---|
-| CUDA | D2Q9 | 1000² | Float32 | 2249 | 2234 |
-| CUDA | D2Q9 | 1000² | Float64 | 282 | 278 |
-| CUDA | D2Q9 | 1024² | Float32 | 2246 | 2242 |
-| CUDA | D2Q9 | 1024² | Float64 | 289 | 283 |
-| CUDA | D3Q19 | 120³ | Float32 | 1075 | 1071 |
-| CUDA | D3Q19 | 120³ | Float64 | 131 | 134 |
-| CUDA | D3Q19 | 128³ | Float32 | 1073 | 1060 |
-| CUDA | D3Q19 | 128³ | Float64 | 132 | 134 |
-| CPU | D2Q9 | 1024² | Float32 | 186 | 159 |
-| CPU | D3Q19 | 120³ | Float32 | 83 | 73 |
-
-- In-device copy bandwidth 165.7 GB/s; BGK in Float32 reaches about 162–164 GB/s (98–99 %) on
-  D2Q9, D3Q19 and D3Q27 (v0.2.0, main 5f99955). Float64 is limited by arithmetic: this GPU's double
-  precision is slow.
-- Collision operators, Float32, TwoGrid, after the `@inline` of the closures in the kernels
-  (PR #132, main f6070dc; medians of 7 runs): D2Q9 1024² BGK 2230, Cumulant 2240,
-  RecursiveRegularized 2231; D3Q19 RecursiveRegularized 1066; D3Q27 96³ BGK 758,
-  RecursiveRegularized 751, Cumulant 635 (83 % of the bandwidth; 350 before the change).
+Before PROTOCOL.md, the user measured this machine by hand (issue #23 and the comments of issue
+#129; no result files, no recorded spread, **not PROTOCOL results**). The baseline above reproduces
+the CUDA Float32 speeds of main e490bac (2026-12-13, BGK, periodic) within 1.2 % and replaces them.
+Its CUDA Float64 speeds are 8–12 % higher than those earlier ones, and its 8-thread CPU speeds
+9–21 % lower; the copy bandwidth was 165.7 GB/s then and 156.9 GB/s now. The other collision
+operators have not been measured under PROTOCOL.md on CUDA; the earlier numbers, Float32, `TwoGrid`, after
+the `@inline` of the closures in the kernels (PR #132, main f6070dc; medians of 7 runs), were:
+D2Q9 1024² BGK 2230, Cumulant 2240, RecursiveRegularized 2231 MLUPS; D3Q19 RecursiveRegularized
+1066; D3Q27 96³ BGK 758, RecursiveRegularized 751, Cumulant 635 (83 % of the bandwidth; 350 before
+the change).
 
 ## Earlier findings (before PROTOCOL.md)
 

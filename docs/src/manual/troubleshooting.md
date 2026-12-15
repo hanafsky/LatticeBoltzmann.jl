@@ -144,10 +144,10 @@ On GPUs:
 - Metal has no `Float64`.
 - Many NVIDIA GPUs for desktops and laptops run double-precision arithmetic at 1/64 of the
   single-precision rate. The kernels are then limited by arithmetic instead of memory traffic,
-  and `Float64` is much more than twice as slow: in earlier measurements on an NVIDIA RTX A2000
-  Laptop GPU (made before the benchmark protocol of the repository, see `benchmark/README.md`),
-  D2Q9 ran at about 2250 MLUPS in `Float32` and 280 in `Float64`, and D3Q19 at about 1075 and
-  131. Use `Float32` on such GPUs.
+  and `Float64` is much more than twice as slow: on an NVIDIA RTX A2000 Laptop GPU (BGK, periodic,
+  `benchmark/README.md`), D2Q9 ran at about 2250 MLUPS in `Float32` and 314–325 in `Float64`, and
+  D3Q19 at about 1070 and 141–143; `TRT` in `Float64` is about 30 % slower than `BGK`. Use
+  `Float32` on such GPUs.
 - `Float64` also doubles the memory of the distributions.
 
 ## The first run is slow

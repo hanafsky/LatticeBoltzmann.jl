@@ -1,0 +1,139 @@
+{
+  "format": "lbm-geom",
+  "format_version": 1,
+  "name": "branching_pipe",
+  "unit": "mm",
+  "unit_to_m": 0.001,
+  "interior": "fluid",
+  "bbox": {
+    "min": [-2.2176858e-15, -9.996892, -10.0],
+    "max": [120.0, 9.996892, 40.305088]
+  },
+  "volume": {
+    "cad": 43359.457257464725,
+    "mesh": 43296.51623624963
+  },
+  "area": {
+    "cad": 9749.090607640608,
+    "mesh": 9745.392020484744
+  },
+  "mesh": {
+    "n_vertices": 403,
+    "n_triangles": 802,
+    "watertight": true
+  },
+  "tessellation": {
+    "linear_tolerance": 0.05,
+    "angular_tolerance": 0.2,
+    "relative": false
+  },
+  "regions": [
+    {
+      "name": "inlet",
+      "kind": "inlet",
+      "file": "inlet.stl",
+      "n_faces": 1,
+      "n_triangles": 61,
+      "area": {
+        "cad": 153.93804002589985,
+        "mesh": 153.68296492685354
+      },
+      "bbox": {
+        "min": [9.701066, -6.997824, 30.411745],
+        "max": [19.594408, 6.997824, 40.305088]
+      },
+      "plane": {
+        "point": [-10.35534, 0.0, 10.355341],
+        "normal": [-0.7071067408339402, 0.0, 0.7071068215391525]
+      }
+    },
+    {
+      "name": "outlet_left",
+      "kind": "outlet",
+      "file": "outlet_left.stl",
+      "n_faces": 1,
+      "n_triangles": 61,
+      "area": {
+        "cad": 314.1592653589793,
+        "mesh": 313.6387158927962
+      },
+      "bbox": {
+        "min": [-2.2176858e-15, -9.996892, -10.0],
+        "max": [2.220446e-15, 9.996892, 9.987569]
+      },
+      "plane": {
+        "point": [0.0, 0.0, 0.0],
+        "normal": [-1.0, 0.0, 0.0]
+      }
+    },
+    {
+      "name": "outlet_right",
+      "kind": "outlet",
+      "file": "outlet_right.stl",
+      "n_faces": 1,
+      "n_triangles": 61,
+      "area": {
+        "cad": 314.1592653589793,
+        "mesh": 313.6387158927962
+      },
+      "bbox": {
+        "min": [120.0, -9.996892, -10.0],
+        "max": [120.0, 9.996892, 9.987569]
+      },
+      "plane": {
+        "point": [120.0, 0.0, 0.0],
+        "normal": [1.0, 0.0, 0.0]
+      }
+    },
+    {
+      "name": "branch",
+      "kind": "wall",
+      "file": "branch.stl",
+      "n_faces": 1,
+      "n_triangles": 151,
+      "area": {
+        "cad": 1661.9526391231707,
+        "mesh": 1661.691988647314
+      },
+      "bbox": {
+        "min": [9.701066, -6.997824, 7.144661],
+        "max": [49.899494, 6.997824, 40.305088]
+      }
+    },
+    {
+      "name": "tee",
+      "kind": "wall",
+      "file": "tee.stl",
+      "n_faces": 1,
+      "n_triangles": 216,
+      "area": {
+        "cad": 2278.333152029909,
+        "mesh": 2278.2743676074897
+      },
+      "bbox": {
+        "min": [25.0, -9.996892, -10.0],
+        "max": [65.0, 9.996892, 10.0]
+      }
+    },
+    {
+      "name": "wall",
+      "kind": "wall",
+      "file": "wall.stl",
+      "n_faces": 2,
+      "n_triangles": 252,
+      "area": {
+        "cad": 5026.54824574367,
+        "mesh": 5024.465267517495
+      },
+      "bbox": {
+        "min": [-2.2176858e-15, -9.996892, -10.0],
+        "max": [120.0, 9.996892, 9.987569]
+      }
+    }
+  ],
+  "generator": {
+    "name": "lbm_export.py",
+    "build123d": "0.14.0",
+    "ocp": "8.0.1.1.0"
+  }
+}

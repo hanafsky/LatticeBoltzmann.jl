@@ -255,8 +255,11 @@ LatticeBoltzmann.install_skills(joinpath(pwd(), ".agents", "skills"))  # Codex a
 
 ## ドキュメント
 
-- [ドキュメント(dev)](https://hanafsky.com/LatticeBoltzmann.jl/dev/)(英語): 入門、機能ごとの説明、
-  API リファレンス。
+- [ドキュメント(dev)](https://hanafsky.com/LatticeBoltzmann.jl/dev/)(英語): 入門、チュートリアル、
+  機能ごとの説明、API リファレンス。3次元の通しの例はチュートリアル
+  [A branching pipe](https://hanafsky.com/LatticeBoltzmann.jl/dev/tutorials/branching_pipe/)
+  (build123d の領域、斜めの入口、脈動する流入、流量と力)、計算が発散したときは
+  [Troubleshooting](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/troubleshooting/) を見てください。
 - 検証の計算は [`scripts/`](scripts/)、実行結果つきの出力は [`notebooks/`](notebooks/) にあります。
   検証に使った文献の値と照合の状態は [docs/references.md](docs/references.md)(英語)。
 - 速さの記録(CPU、Metal、CUDA の MLUPS): [benchmark/README.md](benchmark/README.md)(英語)。

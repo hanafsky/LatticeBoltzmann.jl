@@ -318,7 +318,8 @@ the inlet and the outlet cover whole sides of the bounding box with straight cha
 them, which satisfies these rules. An inlet that is inclined, curved, or only part of a side
 (a branch, a hole in a wall) is given instead by name with the `openings` keyword,
 `openings = ("inlet" => VelocityOpening((ū, 0, 0)),)`, which works on the links that cross the
-region and has none of these rules; see [Openings: inclined inlets and partial openings](@ref).
+region and has none of these rules; see [Openings: inclined inlets and partial openings](@ref)
+and the tutorial [A branching pipe: pulsating inflow and forces on the junction](@ref).
 The outlet still needs a density boundary on a face normal to an axis.
 Open boundaries also have stability limits; see
 [Complex geometries: troubleshooting](@ref).

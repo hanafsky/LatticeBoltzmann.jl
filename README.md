@@ -47,6 +47,9 @@ three dimensions, on the CPU and on GPUs.
   `lbm_export.py import` makes the same from STL files of other tools (Gmsh, multi-solid STL for
   snappyHexMesh, one STL per patch), welding nearly coincident vertices and reporting holes.
 - Output: forces on bodies (`wall_force`) and ParaView files (`write_vti`, `write_pvd`).
+- Plots with Makie (package extension, loaded with `using CairoMakie` or `GLMakie`): fields with
+  walls and body outlines (`fieldplot`, `heatmap(sim, :vorticity)`), slices of 3D flows, CAD meshes,
+  and live drawing or videos while the simulation runs (`animate!`); Plots.jl draws the same fields.
 
 **GPU**
 

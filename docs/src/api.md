@@ -51,9 +51,12 @@ Private = false
 
 ## Fields for plotting
 
+The plotting functions are defined by the package extensions for Makie
+([Visualization with Makie](@ref)) and Plots.jl ([Visualization with Plots.jl](@ref)).
+
 ```@autodocs
 Modules = [LatticeBoltzmann]
-Pages = ["fields2d.jl"]
+Pages = ["fields2d.jl", "visualization.jl"]
 Private = false
 ```
 

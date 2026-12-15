@@ -1,6 +1,6 @@
 # Two-dimensional fields ready to be drawn (issue #172). Nothing here draws: the plotting extensions
-# (LatticeBoltzmannPlotsExt for Plots.jl) call `field2d` and only turn its result into series, so
-# every backend shows the same quantities on the same axes.
+# (LatticeBoltzmannPlotsExt for Plots.jl, LatticeBoltzmannMakieExt for Makie) call `field2d` and only
+# turn its result into series, so every backend shows the same quantities on the same axes.
 
 # Sources that `field2d` accepts, and the quantity drawn when no name is given
 const _FieldSource = Union{Simulation,ScalarField,PhaseField,TwoPhase}
@@ -16,7 +16,7 @@ _field_names(::TwoPhase) = (:scalar, :speed, :ux, :uy, :uz, :vorticity, :density
 
 A two-dimensional field of `source` as plain arrays, ready to be drawn with any plotting package.
 The plotting extensions (Plots.jl: `heatmap(sim, :vorticity)`, see the manual page
-"Visualization with Plots.jl") draw exactly what this returns.
+"Visualization with Plots.jl"; Makie: [`fieldplot`](@ref)) draw exactly what this returns.
 
 `source` is a `Simulation`, a `ScalarField`, a `PhaseField` or a `TwoPhase`. `name` is one of
 
@@ -59,8 +59,7 @@ become `x` and `y` in increasing order. 2D sources take no `slice`.
 """
 function field2d(src::_FieldSource, name::Symbol = _default_field(src);
                  coordinates = nothing, slice = nothing, outline = true)
-    name in _field_names(src) || throw(ArgumentError(
-        "unknown field $(repr(name)) for $(nameof(typeof(src))); use one of $(join(repr.(_field_names(src)), ", "))"))
+    _check_field(src, name)
     solid3 = issolid(src)
     dims = size(solid3)
     D = length(dims)
@@ -81,6 +80,14 @@ function field2d(src::_FieldSource, name::Symbol = _default_field(src);
     contour = _outline(outline, solid, x, y, coordinates, dims, a, b, axis, index)
     return (; x, y, xlims, ylims, values, solid, outline = contour, label = _field_label(name, D, axis),
             xlabel, ylabel)
+end
+
+# Also used by the Makie extension, to check the name before the plot is built
+function _check_field(src::_FieldSource, name::Symbol)
+    name in _field_names(src) || throw(ArgumentError(
+        "unknown field $(repr(name)) for $(nameof(typeof(src))); use one of $(join(repr.(_field_names(src)), ", "))"))
+    name === :uz && _spacedim(src) == 2 && throw(ArgumentError(":uz needs a 3D source"))
+    return nothing
 end
 
 field2d(src, name::Symbol = :speed; kwargs...) = throw(ArgumentError(

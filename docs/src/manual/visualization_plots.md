@@ -5,7 +5,8 @@ extension `LatticeBoltzmannPlotsExt`. It draws 2D fields (and planes of 3D field
 outlines the bodies, and writes GIFs while the simulation runs. Plots is not a dependency of the
 package: add it to your own environment (`] add Plots`).
 
-The examples on this page are not run when the documentation is built.
+The examples on this page are not run when the documentation is built. The Makie extension draws
+the same quantities with the same keywords ([Visualization with Makie](@ref)).
 
 ## A field as a heatmap
 

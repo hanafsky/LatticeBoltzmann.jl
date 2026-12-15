@@ -49,6 +49,14 @@ Pages = ["vtk.jl"]
 Private = false
 ```
 
+## Fields for plotting
+
+```@autodocs
+Modules = [LatticeBoltzmann]
+Pages = ["fields2d.jl"]
+Private = false
+```
+
 ## Reference data and coarse-graining
 
 ```@autodocs

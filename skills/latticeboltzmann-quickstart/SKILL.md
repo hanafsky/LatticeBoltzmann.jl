@@ -77,8 +77,8 @@ A version checked against the analytical solution is
   For a CAD geometry, `wall_force(sim, wall_links(sim, geom, grid, "cylinder"))` gives the force on the `wall` region of that name.
 - `write_vti("out.vti", sim)`: a `.vti` file for ParaView. For a time series, call `write_vti` repeatedly
   and write the index with `write_pvd("out.pvd", files, times)`.
-- Plots in Julia (with `using CairoMakie` or `GLMakie`): `fieldplot(sim, :vorticity; grid, shape)` and
-  videos with `animate!`; see [references/visualization.md](references/visualization.md).
+- Plots in Julia (with `using CairoMakie` or `GLMakie`): `fieldplot(sim, :vorticity; coordinates = grid,
+  outline = shape)` and videos with `animate!`; see [references/visualization.md](references/visualization.md).
 
 ```julia
 files, times = String[], Int[]

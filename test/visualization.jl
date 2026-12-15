@@ -1,94 +1,65 @@
-# Fields for plotting without a plotting package (src/visualization.jl): vorticity and Q-criterion
-# of a simulation, fields by name with the solid nodes masked, node coordinates.
+# What the Makie extension needs beyond `field2d`, without a plotting package (src/visualization.jl):
+# the Q-criterion, whole 3D fields for volumes and isosurfaces, and the hint when Makie is missing.
 using LatticeBoltzmann, Test
-using LatticeBoltzmann: node_coordinates, default_field
+using LatticeBoltzmann: _field3d
 
-@testset "fields for plotting" begin
-    @testset "vorticity and Q of linear velocity fields, 2D" begin
-        ## solid-body rotation u = Ω(-y, x): ω = 2Ω and Q = Ω² everywhere, also at the edges (the
-        ## one-sided differences of a linear field are exact)
-        Ω = 1e-3
-        sim = Simulation(D2Q9(), (12, 10); collision = BGK(ν = 0.1), T = Float64,
-                         velocity = (i, j) -> (-Ω * j, Ω * i))
-        @test vorticity(sim) ≈ fill(2Ω, 12, 10)
-        @test q_criterion(sim) ≈ fill(Ω^2, 12, 10)
-        ## simple shear u = (γ y, 0): ω = -γ, Q = 0
-        γ = 2e-3
-        sim = Simulation(D2Q9(), (8, 9); collision = BGK(ν = 0.1), T = Float64,
-                         velocity = (i, j) -> (γ * j, 0.0))
-        @test vorticity(sim) ≈ fill(-γ, 8, 9)
-        @test maximum(abs, q_criterion(sim)) < 1e-15
+@testset "Q-criterion and 3D fields" begin
+    @testset "Q of linear velocity fields" begin
+        nx, ny = 12, 10
+        inner(A) = A[2:end-1, 2:end-1, (ndims(A) == 3 ? (2:size(A, 3)-1,) : ())...]
+        ## periodic edges: the differences wrap around, so only the interior sees the linear field.
+        ## Solid-body rotation u = Ω(-y, x): Q = Ω²; simple shear u = (γ y, 0): Q = 0;
+        ## pure strain u = γ(x, -y): Q = -γ²
+        Ω, γ = 1e-3, 2e-3
+        flow(u) = Simulation(D2Q9(), (nx, ny); collision = BGK(ν = 0.1), T = Float64, velocity = u)
+        Q = q_criterion(flow((i, j) -> (-Ω * j, Ω * i)))
+        @test Q isa Matrix{Float64} && size(Q) == (nx, ny)
+        @test inner(Q) ≈ fill(Ω^2, nx - 2, ny - 2)
+        @test maximum(abs, inner(q_criterion(flow((i, j) -> (γ * j, 0.0))))) < 1e-15
+        @test inner(q_criterion(flow((i, j) -> (γ * i, -γ * j)))) ≈ fill(-γ^2, nx - 2, ny - 2)
+
+        ## open boundaries on the end faces of the first axis cut its periodic connection: one-sided
+        ## differences there, exact for a linear field. u = (γ x, 0): Q = -γ²/2 on every node
+        sim = Simulation(D2Q9(), (nx, ny); collision = BGK(ν = 0.1), T = Float64,
+                         velocity = (i, j) -> (γ * i, 0.0), density_bc = (i, j) -> i in (1, nx) ? 1.0 : nothing)
+        @test q_criterion(sim) ≈ fill(-γ^2 / 2, nx, ny)
+
+        ## 3D: rotation about x, u = Ω(0, -z, y): Q = Ω², |∇ × u| = 2Ω
+        n = (6, 7, 8)
+        sim3 = Simulation(D3Q19(), n; collision = BGK(ν = 0.1), T = Float64,
+                          velocity = (i, j, k) -> (0.0, -Ω * k, Ω * j))
+        @test inner(q_criterion(sim3)) ≈ fill(Ω^2, n .- 2)
+        @test inner(_field3d(sim3, :vorticity)) ≈ fill(2Ω, n .- 2)
+        @test _field3d(sim3, :q_criterion) == q_criterion(sim3)
+        ## the vorticity of field2d on a slice is the component normal to it
+        @test inner(field2d(sim3, :vorticity; slice = 1 => 3).values) ≈ fill(2Ω, n[2] - 2, n[3] - 2)
+        sim3 = Simulation(D3Q19(), n; collision = BGK(ν = 0.1), T = Float64,
+                          velocity = (i, j, k) -> (γ * i, 0.0, 0.0),
+                          density_bc = (i, j, k) -> i in (1, n[1]) ? 1.0 : nothing)
+        @test q_criterion(sim3) ≈ fill(-γ^2 / 2, n)
     end
 
-    @testset "vorticity and Q of linear velocity fields, 3D" begin
-        Ω = 1e-3
-        sim = Simulation(D3Q19(), (6, 7, 5); collision = BGK(ν = 0.1), T = Float64,
-                         velocity = (i, j, k) -> (-Ω * j, Ω * i, 0.0))
-        ω = vorticity(sim)
-        @test size(ω) == (6, 7, 5, 3)
-        @test maximum(abs, ω[:, :, :, 1:2]) < 1e-15
-        @test ω[:, :, :, 3] ≈ fill(2Ω, 6, 7, 5)
-        @test q_criterion(sim) ≈ fill(Ω^2, 6, 7, 5)
-        ## rotation about x: u = Ω(0, -z, y)
-        sim = Simulation(D3Q19(), (5, 5, 5); collision = BGK(ν = 0.1), T = Float64,
-                         velocity = (i, j, k) -> (0.0, -Ω * k, Ω * j))
-        @test vorticity(sim)[:, :, :, 1] ≈ fill(2Ω, 5, 5, 5)
-    end
-
-    @testset "derivatives next to walls are one-sided" begin
-        ## u_x = y (H - y) between walls at j = 1 and j = n: at the first fluid node the difference
-        ## skips the solid node (whose velocity is the wall velocity, half a cell behind the wall)
-        n = 10
-        prof(j) = j in (1, n) ? 0.0 : 1e-4 * (j - 1.5) * (n - 1.5 - j)
-        sim = Simulation(D2Q9(), (4, n); collision = BGK(ν = 0.1), T = Float64,
-                         solid = (i, j) -> j == 1 || j == n, velocity = (i, j) -> (prof(j), 0.0))
-        ω = vorticity(sim)
-        @test ω[2, 2] ≈ -(prof(3) - prof(2))
-        @test ω[2, 4] ≈ -(prof(5) - prof(3)) / 2
-        @test ω[2, n-1] ≈ -(prof(n - 1) - prof(n - 2))
-        @test all(iszero, ω[:, 1]) && all(iszero, ω[:, n])
-    end
-
-    @testset "field_values" begin
-        sim = Simulation(D2Q9(), (8, 6); collision = BGK(ν = 0.1), T = Float64,
-                         solid = (i, j) -> j == 1, density = (i, j) -> 1 + 0.01i,
-                         velocity = (i, j) -> (0.01, 0.02))
+    @testset "whole 3D fields" begin
+        sph = Sphere((4.0, 4.0, 3.0), 1.5)
+        sim = Simulation(D3Q19(), (8, 8, 6); collision = BGK(ν = 0.1), shape = sph, grid = Grid((8, 8, 6)),
+                         force = (1e-5, 0, 0))
+        step!(sim, 5)
         solid = issolid(sim)
-        @test default_field(sim) === :speed
-        s = field_values(sim)
-        @test size(s) == (8, 6) && eltype(s) == Float64
-        @test all(isnan, s[solid])
-        @test s[.!solid] ≈ fill(sqrt(0.01^2 + 0.02^2), count(!, solid))
-        @test field_values(sim, :ux)[.!solid] ≈ fill(0.01, count(!, solid))
-        @test field_values(sim, :uy)[.!solid] ≈ fill(0.02, count(!, solid))
-        @test field_values(sim, :density)[.!solid] ≈ density(sim)[.!solid]
-        @test field_values(sim, :pressure)[.!solid] ≈ (density(sim)[.!solid] .- 1) ./ 3
-        @test field_values(sim, :vorticity; solid = nothing) == vorticity(sim)
-        @test field_values(sim, :q_criterion; solid = 0)[solid] == zeros(count(solid))
-        @test_throws ArgumentError field_values(sim, :uz)
-        @test_throws r"unknown field :foo.*:speed" field_values(sim, :foo)
-
-        ## 3D: :uz, and the magnitude of the vorticity
-        sim3 = Simulation(D3Q19(), (5, 5, 5); collision = BGK(ν = 0.1), T = Float64,
-                          velocity = (i, j, k) -> (-1e-3 * j, 1e-3 * i, 0.0))
-        @test maximum(abs, field_values(sim3, :uz)) < 1e-12
-        @test field_values(sim3, :vorticity) ≈ fill(2e-3, 5, 5, 5)
-
-        ## a scalar field and a phase field
-        field = ScalarField(sim; κ = 0.1, initial = (i, j) -> i)
-        @test default_field(field) === :scalar
-        @test field_values(field)[.!solid] ≈ scalar(field)[.!solid]
-        @test all(isnan, field_values(field)[solid])
-        @test_throws ArgumentError field_values(field, :speed)
-        phase = PhaseField(sim; mobility = 0.1, width = 4, initial = (i, j) -> i < 4 ? 1.0 : 0.0)
-        @test default_field(phase) === :phase
-        @test field_values(phase)[.!solid] ≈ scalar(phase)[.!solid]
-    end
-
-    @testset "node coordinates" begin
-        x, y = node_coordinates(Grid((4, 3); origin = (1.0, -1.0), spacing = 0.5))
-        @test x ≈ [1.25, 1.75, 2.25, 2.75] && y ≈ [-0.75, -0.25, 0.25]
-        @test collect(node_coordinates(Grid((3,)))[1]) ≈ [0.5, 1.5, 2.5]
+        @test any(solid)
+        for name in (:speed, :ux, :uy, :uz, :density, :pressure)
+            V = _field3d(sim, name)
+            @test V isa Array{Float64,3} && size(V) == (8, 8, 6)
+            @test all(iszero, V[solid])
+            ## the same values as the planes of field2d
+            @test isequal(field2d(sim, name; slice = 3 => 3).values, ifelse.(solid[:, :, 3], NaN, V[:, :, 3]))
+        end
+        @test all(isnan, _field3d(sim, :speed; solid = NaN)[solid])
+        @test_throws r"unknown field :foo" _field3d(sim, :foo)
+        field = ScalarField(sim; κ = 0.1, initial = (i, j, k) -> i)
+        @test _field3d(field, :scalar)[.!solid] ≈ scalar(field)[.!solid]
+        @test_throws r"unknown field :q_criterion" _field3d(field, :q_criterion)
+        sim2 = Simulation(D2Q9(), (6, 4); collision = BGK(ν = 0.1))
+        @test_throws r"needs a 3D source" _field3d(sim2, :speed)
     end
 
     @testset "plotting functions without Makie" begin
@@ -103,5 +74,11 @@ using LatticeBoltzmann: node_coordinates, default_field
             @test err isa MethodError
             @test occursin("using CairoMakie", sprint(showerror, err))
         end
+        ## the hint leaves other method errors alone, also those of callable objects that `==` cannot
+        ## compare (`missing == f` is `missing`)
+        io = IOBuffer()
+        @test LatticeBoltzmann._makie_hint(io, MethodError(missing, (3,)), Any[Int], Any[]) === nothing
+        @test LatticeBoltzmann._makie_hint(io, MethodError(sin, ("a",)), Any[String], Any[]) === nothing
+        @test isempty(take!(io))
     end
 end

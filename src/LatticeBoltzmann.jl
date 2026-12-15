@@ -24,7 +24,7 @@ export Simulation, step!, macroscopic!, density, velocity, issolid, wall_force, 
 export sponge_layer, distribution, set_distribution!
 export kolmogorov_force, cell_center, block_average, coarse_grain, fourier_resample
 export vorticity, vorticity_correlation, decorrelation_time, energy_spectrum, random_velocity_field
-export write_fields, read_fields
+export write_fields, read_fields, field2d
 export Smagorinsky, WALE, eddy_viscosity
 export TwoGrid, EsotericPull
 export DistributedSimulation, LocalExchange, gather, local_field
@@ -52,7 +52,7 @@ export MMA, mma_update!, steady_state!, topology_optimize!
 export UnitConverter, to_lattice, to_physical, scalar_parameters
 export AbstractPoissonSolver, PoissonSolver, solve_poisson!, electric_field!
 export NernstPlanckPoisson, potential, electric_field, charge_density
-export q_criterion, field_values, fieldplot, fieldplot!, animate!
+export q_criterion, fieldplot, fieldplot!, animate!
 
 include("lattices.jl")
 include("collision.jl")
@@ -88,7 +88,8 @@ include("open_values.jl")
 include("poisson.jl")
 include("electrokinetics.jl")
 include("vtk.jl")
-include("visualization.jl")
+include("fields2d.jl")
+include("visualization.jl")   # uses the helpers of fields2d.jl
 include("skills.jl")
 
 end

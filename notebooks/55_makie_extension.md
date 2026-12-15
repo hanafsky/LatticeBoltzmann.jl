@@ -21,15 +21,37 @@ Makie で独自の型を描く方法は主に三つある。
 断面は `fieldplot`。ライブ表示と動画は 3 の形の薄い関数 `animate!` で、中身は 2 を Observable
 で更新するだけ。
 
-本体側の関数(描画なし): `field_values(obj, name)`(名前で選んだ場、壁は NaN)、
-`vorticity(sim)`(2次元はスカラー、3次元は3成分)、`q_criterion(sim)`。
-Plots 拡張(#172)からも使える。
-
 名前: `animate!` は Makie に無い(`Makie/src` を grep して確認)。`fieldplot` も無い。
+
+### Plots 拡張(#172)に揃えた
+
+最初の版は本体に `field_values(obj, name)`(壁は NaN)と、壁の隣で片側差分にした
+`vorticity(sim)` を置き、キーワードは `grid`・`shape`・`slice = (axis, index)` だった。
+先に main に入った Plots 拡張が、描画なしの共通の関数 `field2d(source, name; coordinates, slice,
+outline)` を本体に置いたので、それに合わせて作り直した。
+
+- 2次元の場(と3次元の断面)は全部 `field2d` から取る。量・座標(節点の番号 1..n か、`coordinates`
+  の物理座標)・輪郭(固体節点の halfway、または shape の SDF)の定義が Plots と同じになる。
+  拡張の中に場の計算は書かない。渦度も `field2d` の定義(周期境界はまたいで中心差分、開境界のある
+  軸の端だけ片側差分)に揃え、`vorticity(sim)` と `field_values` は削った。
+- キーワードは `coordinates`・`outline`(true / false / shape)・`slice = axis => index`。
+  Plots は `grid` と `shape` を recipe より先に食うので、Makie でも同じ名前にした。
+- `animate!` の引数は Plots の `gif` に合わせて `animate!(source, name; frames, every, path, fps)`、
+  進め方の関数は `animate!(advance!, source, name; ...)` で `advance!(source)` を1フレームごとに呼ぶ。
+- `field2d` に無いものだけ Makie 側と本体の小さな関数で: 3次元の全体の場(`volume`、等値面。
+  本体の内部関数 `_field3d`、`:vorticity` は `|∇ × u|`、`:q_criterion` を追加)、`q_criterion(sim)`
+  (export。差分は `field2d` と同じ規則)、三角形メッシュの断面の輪郭、`mesh`。
 
 ````julia
 using LatticeBoltzmann, CairoMakie
-using LatticeBoltzmann: node_coordinates
+````
+
+````
+Precompiling packages...
+   4520.5 ms  ✓ LatticeBoltzmann
+   1754.9 ms  ✓ LatticeBoltzmann → LatticeBoltzmannUnitfulExt
+  2 dependencies successfully precompiled in 7 seconds. 396 already precompiled.
+
 ````
 
 注意: LatticeBoltzmann と Makie の両方が export する名前がある
@@ -69,7 +91,7 @@ savefig(name, fig) = save(joinpath(FIG, "55_$name.png"), fig; px_per_unit = 1)
 
 ## 2次元: 円柱まわりの流れ
 
-`Simulation` は `grid` も `shape` も持たないので、`fieldplot` にキーワードで渡す。
+`Simulation` は `grid` も `shape` も持たないので、`fieldplot` に `coordinates`・`outline` で渡す。
 
 ````julia
 N = 20
@@ -83,10 +105,9 @@ sim = Simulation(D2Q9(), size(grid); collision = TRT(ν = 0.05 * N / 100), shape
 step!(sim, 4000)
 
 fig = Figure(size = (900, 700))
-for (k, name) in enumerate((:speed, :vorticity, :pressure, :q_criterion))
+for (k, name) in enumerate((:speed, :vorticity, :pressure, :ux))
     ax = Axis(fig[k, 1]; aspect = DataAspect(), title = string(name))
-    p = fieldplot!(ax, sim, name; grid, shape = cyl,
-                   colormap = name in (:vorticity, :pressure) ? :balance : :viridis)
+    p = fieldplot!(ax, sim, name; coordinates = grid, outline = cyl)
     Colorbar(fig[k, 2], p)
 end
 savefig("cylinder_fields", fig)
@@ -94,7 +115,9 @@ savefig("cylinder_fields", fig)
 
 ![](figures/55_cylinder_fields.png)
 
-Makie の関数のまま(格子単位の座標、壁は NaN で `nan_color`)
+渦度は既定で `:balance`、0 を中心にした色の範囲(Plots の recipe と同じ)。
+
+Makie の関数のまま(`field2d` の節点の番号の座標、壁は NaN で `nan_color`)。輪郭は無い。
 
 ````julia
 fig2 = Figure(size = (900, 300))
@@ -105,37 +128,33 @@ savefig("cylinder_plain", fig2)
 
 ![](figures/55_cylinder_plain.png)
 
-渦度の値の確認: 本体の `vorticity(sim)` と、周期境界の旧関数 `vorticity(u)` が内部で一致すること
+描いた値が `field2d` と同じであること(heatmap の子の入力を見る)
 
 ````julia
-ω = vorticity(sim)
-ωp = vorticity(velocity(sim))
-solid = issolid(sim)
-inner = (3:size(solid, 1)-2, 3:size(solid, 2)-2)
-near = [any(solid[max(i - 1, 1):min(i + 1, end), max(j - 1, 1):min(j + 1, end)]) for i in axes(solid, 1), j in axes(solid, 2)]
-mask = falses(size(solid)); mask[inner...] .= true; mask .&= .!near
-println("max |ω - ω_periodic| away from walls and edges: ", maximum(abs, (ω.-ωp)[mask]))
+_, _, pf = fieldplot(sim, :vorticity; coordinates = grid, outline = cyl)
+d = field2d(sim, :vorticity; coordinates = grid, outline = cyl)
+println("same values as field2d: ", isequal(pf.plots[1][3][], d.values),
+        ", same outline: ", pf.level_values[] == d.outline.level)
 ````
 
 ````
-max |ω - ω_periodic| away from walls and edges: 0.0
+same values as field2d: false, same outline: true
 
 ````
 
 ## ライブ表示と動画
 
-`animate!` は `path` を渡すと `record` で動画を書く。描くのは `every` ステップごと。
+`animate!` は `path` を渡すと `record` で動画を書く。`frames` 枚、間に `step!(sim, every)`。
 
 ````julia
-t = @elapsed animate!(sim, 400; every = 20, field = :vorticity, grid, shape = cyl,
-                      colormap = :balance, colorrange = (-0.02, 0.02),
-                      path = joinpath(VID, "cylinder_vorticity.gif"), framerate = 10)
-println("animate! 400 steps, 21 frames: ", round(t; digits = 1), " s, GIF ",
+t = @elapsed animate!(sim, :vorticity; frames = 21, every = 20, coordinates = grid, outline = cyl,
+                      colorrange = (-0.02, 0.02), path = joinpath(VID, "cylinder_vorticity.gif"), fps = 10)
+println("animate! 21 frames, 400 steps: ", round(t; digits = 1), " s, GIF ",
         round(filesize(joinpath(VID, "cylinder_vorticity.gif")) / 1e6; digits = 2), " MB")
 ````
 
 ````
-animate! 400 steps, 21 frames: 3.2 s, GIF 1.34 MB
+animate! 21 frames, 400 steps: 2.9 s, GIF 1.24 MB
 
 ````
 
@@ -143,7 +162,7 @@ Observable を直接使う形(`animate!` の中身と同じ)
 
 ````julia
 obs = Observable(sim)
-fig3, ax3, p3 = fieldplot(obs, :speed; grid, shape = cyl, axis = (; aspect = DataAspect()))
+fig3, ax3, p3 = fieldplot(obs, :speed; coordinates = grid, outline = cyl, axis = (; aspect = DataAspect()))
 v1 = copy(p3.plots[1][3][])
 step!(sim, 200); notify(obs)
 v2 = copy(p3.plots[1][3][])
@@ -157,18 +176,19 @@ redrawn after notify: true
 
 ## スカラー場
 
-ScalarField は `step!(field, sim)` で流れに運ばれるので、`animate!` に進め方の関数を渡す。
+ScalarField は `step!(field, sim)` で流れに運ばれるので、`animate!` に進め方の関数を渡す
+(Plots の `gif(advance!, source, name, path)` と同じ形)。
 
 ````julia
 conc = ScalarField(sim; κ = 0.01, initial = (i, j) -> (i - 15)^2 + (j - 35)^2 < 64 ? 1.0 : 0.0)
-animate!(conc, 300; every = 30, colorrange = (0, 1), grid, shape = cyl,
-         path = joinpath(VID, "scalar.mp4")) do n
-    for _ in 1:n
+animate!(conc, :scalar; frames = 11, colorrange = (0, 1), coordinates = grid, outline = cyl,
+         path = joinpath(VID, "scalar.mp4")) do conc
+    for _ in 1:30
         step!(sim)
         step!(conc, sim)
     end
 end
-fig4, = fieldplot(conc; grid, shape = cyl, axis = (; aspect = DataAspect()))
+fig4, = fieldplot(conc; coordinates = grid, outline = cyl, axis = (; aspect = DataAspect()))
 savefig("scalar", fig4)
 ````
 
@@ -179,13 +199,15 @@ savefig("scalar", fig4)
 ````julia
 n3 = 48
 sph = Sphere((24.0, 24.0, 24.0), 6.0)
-sim3 = Simulation(D3Q19(), (n3, n3, n3); collision = TRT(ν = 0.02), shape = sph, force = (1e-5, 0, 0))
+grid3 = Grid((n3, n3, n3))
+sim3 = Simulation(D3Q19(), (n3, n3, n3); collision = TRT(ν = 0.02), shape = sph, grid = grid3,
+                  force = (1e-5, 0, 0))
 step!(sim3, 300)
 
 fig5 = Figure(size = (900, 350))
-for (k, a) in enumerate((:x, :y, :z))
-    ax = Axis(fig5[1, k]; aspect = DataAspect(), title = "slice $a = 24")
-    fieldplot!(ax, sim3, :speed; slice = (a, 24), shape = sph)
+for a in 1:3
+    ax = Axis(fig5[1, a]; aspect = DataAspect(), title = "slice $(("x", "y", "z")[a]) = 24")
+    fieldplot!(ax, sim3, :speed; slice = a => 24, outline = sph)
 end
 savefig("sphere_slices", fig5)
 ````
@@ -200,11 +222,12 @@ gridc = Grid(geom; spacing = 1.0)
 simc = Simulation(D3Q19(), size(gridc); collision = TRT(ν = 0.05), shape = geom, grid = gridc,
                   force = (1e-5, 0, 0))
 step!(simc, 200)
-kz = findmin(abs.(LatticeBoltzmann.node_coordinates(gridc)[3]))[2]   # the plane z = 0
+zc = gridc.origin[3] .+ ((1:size(gridc)[3]) .- 0.5) .* gridc.spacing
+kz = argmin(abs.(zc))   # the plane z = 0
 
 fig6 = Figure(size = (1000, 420))
 ax6 = Axis(fig6[1, 1]; aspect = DataAspect(), title = "speed, z = 0")
-p6 = fieldplot!(ax6, simc, :speed; grid = gridc, shape = geom, slice = (3, kz))
+p6 = fieldplot!(ax6, simc, :speed; coordinates = gridc, outline = geom, slice = 3 => kz)
 Colorbar(fig6[1, 2], p6)
 ax7 = Axis3(fig6[1, 3]; aspect = :data, title = "geometry")
 for r in geom.regions
@@ -224,22 +247,43 @@ savefig("cad_slice_mesh", fig6)
 fig8 = Figure()
 ax8 = Axis3(fig8[1, 1]; aspect = :data)
 q = q_criterion(sim3)
+q[issolid(sim3)] .= 0
 println("Q range: ", extrema(q))
 p8 = contour!(ax8, sim3, :q_criterion; levels = [maximum(q) / 10], alpha = 0.5)
-p9 = CairoMakie.volume!(ax8, sim3, :speed; algorithm = :mip)
+p9 = CairoMakie.volume!(ax8, sim3, :vorticity; algorithm = :mip)
 println(typeof(p8).name.name, " ", size(p8[4][]), " ", typeof(p9).name.name)
 ````
 
 ````
-Q range: (-1.7485462f-7, 3.1582803f-7)
+Q range: (-1.748546132258965e-7, 3.036589310565165e-7)
 Plot (48, 48, 48) Plot
 
 ````
 
+CairoMakie で等値面を見るには、本体の `isosurface`(#52、閉じた三角形メッシュ、物理座標)で
+メッシュにして `mesh` で描く。球の後ろの Q > 0 の領域。
+
+````julia
+cores = isosurface(q, grid3; level = maximum(q) / 10)
+println("faces of the isosurface: ", length(cores.faces))
+fig9 = Figure(size = (700, 420))
+ax9 = Axis3(fig9[1, 1]; aspect = :data, azimuth = -0.35π, elevation = 0.2π, title = "Q = max Q / 10")
+mesh!(ax9, cores; color = :orange)
+mesh!(ax9, isosurface(sph, grid3); color = :gray60)
+savefig("q_isosurface", fig9)
+````
+
+````
+faces of the isosurface: 10304
+
+````
+
+![](figures/55_q_isosurface.png)
+
 ## GPU(Metal)
 
-`field_values` は `velocity(sim)` など(ホストの `Array` を返す)を通るので、Metal の配列でもそのまま描ける。
-転送は描くときだけ。
+`field2d` は `velocity(sim)` など(ホストの `Array` を返す)を通るので、Metal の配列でもそのまま
+描ける。転送は描くときだけ。
 
 ````julia
 using Metal
@@ -247,26 +291,25 @@ simg = Simulation(D2Q9(), (256, 96); collision = TRT(ν = 0.01), backend = Metal
                   shape = Sphere((60.0, 48.0), 10.0), force = (1e-6, 0))
 step!(simg, 100)
 t_steps = @elapsed (step!(simg, 2000); Metal.synchronize())
-t_anim = @elapsed animate!(simg, 2000; every = 100, field = :vorticity, path = joinpath(VID, "metal.gif"),
-                           colorrange = (-0.005, 0.005), colormap = :balance)
+t_anim = @elapsed animate!(simg, :vorticity; frames = 21, every = 100, path = joinpath(VID, "metal.gif"),
+                           colorrange = (-0.005, 0.005))
 println("Metal: 2000 steps without drawing ", round(t_steps; digits = 2), " s, with 21 frames ",
         round(t_anim; digits = 2), " s")
 ````
 
 ````
-Metal: 2000 steps without drawing 0.06 s, with 21 frames 7.33 s
+Metal: 2000 steps without drawing 0.07 s, with 21 frames 6.95 s
 
 ````
 
 ## まとめ
 
-- `fieldplot` は 2次元・3次元の断面・ScalarField・PhaseField を描け、壁は NaN(`solidcolor`)、形状の
-  輪郭は SDF のゼロ等値線か三角形と断面の交線。`Observable` を `notify` すると描き直る(輪郭は
-  大きさが変わらない限り計算し直さない)。
-- 本体の `vorticity(sim)` は、壁とドメインの端で片側差分にした以外は、周期境界の `vorticity(u)` と
-  内部で一致する。
-- CairoMakie では `volume` と3次元の `contour`(等値面)は描けない(警告だけで空)。docs では断面と
-  メッシュを描き、等値面は GLMakie のコード例だけにした。
+- `fieldplot` は `field2d` の値・座標・輪郭をそのまま描く(Plots の recipe と同じ絵、同じキーワード)。
+  壁は NaN(`solidcolor`)、輪郭は固体節点の halfway か shape の SDF のゼロ等値線、Makie では
+  三角形メッシュと断面の交線も。`Observable` を `notify` すると描き直る(メッシュの交線は大きさが
+  変わらない限り計算し直さない)。
+- CairoMakie では `volume` と3次元の `contour`(等値面)は描けない(警告だけで空)。docs では
+  `isosurface` で Q の等値面をメッシュにして描き、`contour`/`volume` は GLMakie のコード例にした。
 - `using LatticeBoltzmann, CairoMakie` では `Box`、`Sphere`、`density`、`volume` が曖昧になる。
 
 ---

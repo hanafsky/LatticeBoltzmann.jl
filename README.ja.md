@@ -49,7 +49,7 @@ Julia で書いた格子ボルツマン法(LBM)の流体ソルバーです。
 - 出力: 物体にかかる力(`wall_force`)と ParaView のファイル(`write_vti`、`write_pvd`)。
 - Makie での描画(パッケージ拡張。`using CairoMakie` か `GLMakie` で読み込まれる): 壁と形状の輪郭を重ねた場
   (`fieldplot`、`heatmap(sim, :vorticity)`)、3次元の流れの断面、CAD のメッシュ、計算しながらのライブ表示と動画
-  (`animate!`)。
+  (`animate!`)。Plots.jl でも同じ場を描ける。
 
 **GPU**
 

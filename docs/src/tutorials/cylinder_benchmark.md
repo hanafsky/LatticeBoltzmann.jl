@@ -81,8 +81,9 @@ F = wall_force(c.sim, c.body)
 
 [`wall_force`](@ref) computes the force on the given solid nodes by momentum exchange.
 
-The flow can be drawn with Makie ([Visualization](@ref)). The simulation does not keep its
-grid and shape, so they are passed again for the axes and the outline of the cylinder:
+The flow can be drawn with Makie ([Visualization with Makie](@ref)). The simulation does not
+keep its grid and shape, so they are passed again for the axes and the outline of the
+cylinder:
 
 ```@example cylinder
 using CairoMakie
@@ -92,7 +93,7 @@ grid = Grid(size(c.sim); origin = (-0.5, -1.0))
 fig = Figure(size = (800, 230))
 ax = Axis(fig[1, 1]; aspect = DataAspect(), xlabel = "x / cell", ylabel = "y / cell",
           title = "speed, 2D-1 with N = 10")
-p = fieldplot!(ax, c.sim, :speed; grid, shape = Sphere((20.0, 20.0), 5.0))
+p = fieldplot!(ax, c.sim, :speed; coordinates = grid, outline = Sphere((20.0, 20.0), 5.0))
 Colorbar(fig[1, 2], p)
 fig
 ```

@@ -370,6 +370,7 @@ if ingroup("core")
     include("skills.jl")
     include("readme.jl")
     include("commonsolve.jl")
+    include("plots.jl")
 end
 if ingroup("physics")
     include("phasefield.jl")

@@ -343,19 +343,20 @@ overlay the STL files of `test/data/branching_pipe/`. A `Slice` normal to y thro
 tee; `Threshold` on `solid` (keep 0) and a `Stream Tracer` seeded near the inlet show the paths
 into the two legs.
 
-For a quick look without leaving Julia, draw a slice with Makie (see [Visualization](@ref)).
+For a quick look without leaving Julia, draw a slice with Makie (see
+[Visualization with Makie](@ref)).
 The nodes nearest to y = 0 lie 1 mm off the axis on this grid. The outline is where the
 triangles of the geometry cross the plane:
 
 ```@example branch
 using CairoMakie
 CairoMakie.activate!(type = "png")   # hide
-ys = LatticeBoltzmann.node_coordinates(grid)[2]
+ys = grid.origin[2] .+ ((1:size(grid)[2]) .- 0.5) .* grid.spacing
 jy = argmin(abs.(ys))                # the nodes closest to the plane y = 0
 fig = Figure(size = (800, 360))
 ax = Axis(fig[1, 1]; aspect = DataAspect(), xlabel = "x (mm)", ylabel = "z (mm)",
           title = "speed in the plane y = $(round(ys[jy]; digits = 2)) mm at t = $(sim.nsteps / P) P")
-p = fieldplot!(ax, sim, :speed; grid, shape = geom, slice = (:y, jy))
+p = fieldplot!(ax, sim, :speed; coordinates = grid, outline = geom, slice = 2 => jy)
 Colorbar(fig[1, 2], p; label = "speed (lattice units)")
 fig
 ```

@@ -6,9 +6,9 @@ CurrentModule = LatticeBoltzmann
 
 Loading [Makie](https://docs.makie.org) draws the fields of a simulation in a few lines,
 without leaving Julia. The plotting code lives in a package extension
-(`LatticeBoltzmannMakieExt`), so LatticeBoltzmann itself does not depend on Makie; it is
-loaded as soon as a Makie backend is: CairoMakie for files (PNG, SVG, PDF, GIF, MP4) and
-GLMakie for an interactive window. For ParaView, write the fields with
+(`LatticeBoltzmannMakieExt`), so LatticeBoltzmann itself does not depend on Makie; the
+extension is loaded as soon as a Makie backend is: CairoMakie for files (PNG, SVG, PDF, GIF,
+MP4) and GLMakie for an interactive window. For ParaView, write the fields with
 [`write_vti`](@ref) instead.
 
 ```@example viz

@@ -34,7 +34,7 @@ What there is:
 | [`animate!`](@ref) | run the simulation and draw it at each frame, live or into a video |
 
 The second argument names the quantity, as in [`field2d`](@ref): `:speed` (the default for
-a flow), `:ux`, `:uy`, `:uz`, `:vorticity`, `:density`, `:pressure` for a
+a `Simulation`), `:ux`, `:uy`, `:uz`, `:vorticity`, `:density`, `:pressure` for a
 [`Simulation`](@ref) or a [`TwoPhase`](@ref), and `:scalar` (the default for the others) for a
 [`ScalarField`](@ref), a [`PhaseField`](@ref) or the phase field of a `TwoPhase`. All are in
 lattice units.
@@ -95,10 +95,10 @@ fig
 
 ## Live drawing and videos
 
-[`animate!`](@ref) takes the arguments of `gif` of the Plots extension: `frames` frames, the
-first one the current state, with `step!(sim, every)` in between. With `path` it writes a
-video or a GIF (any backend); without `path` it draws live in the window of an interactive
-backend such as GLMakie. It returns the figure:
+[`animate!`](@ref) follows `gif` of the Plots extension: `frames` frames, the first one the
+current state, with `step!(sim, every)` in between. With `path` (a keyword, or the third
+argument as for `gif`) it writes a video or a GIF (any backend); without `path` it draws live
+in the window of an interactive backend such as GLMakie. It returns the figure:
 
 ```@example viz
 gif = joinpath(mktempdir(), "vorticity.gif")

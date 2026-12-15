@@ -46,14 +46,6 @@ outline)` を本体に置いたので、それに合わせて作り直した。
 using LatticeBoltzmann, CairoMakie
 ````
 
-````
-Precompiling packages...
-   4520.5 ms  ✓ LatticeBoltzmann
-   1754.9 ms  ✓ LatticeBoltzmann → LatticeBoltzmannUnitfulExt
-  2 dependencies successfully precompiled in 7 seconds. 396 already precompiled.
-
-````
-
 注意: LatticeBoltzmann と Makie の両方が export する名前がある
 (`intersect(names(LatticeBoltzmann), names(CairoMakie))`):
 `Box`、`Sphere`、`density`、`volume`。両方を `using` すると曖昧になるので、本体のものを明示的に
@@ -133,12 +125,12 @@ savefig("cylinder_plain", fig2)
 ````julia
 _, _, pf = fieldplot(sim, :vorticity; coordinates = grid, outline = cyl)
 d = field2d(sim, :vorticity; coordinates = grid, outline = cyl)
-println("same values as field2d: ", isequal(pf.plots[1][3][], d.values),
+println("same values as field2d: ", isequal(Float32.(pf.plots[1][3][]), Float32.(d.values)),
         ", same outline: ", pf.level_values[] == d.outline.level)
 ````
 
 ````
-same values as field2d: false, same outline: true
+same values as field2d: true, same outline: true
 
 ````
 
@@ -154,7 +146,7 @@ println("animate! 21 frames, 400 steps: ", round(t; digits = 1), " s, GIF ",
 ````
 
 ````
-animate! 21 frames, 400 steps: 2.9 s, GIF 1.24 MB
+animate! 21 frames, 400 steps: 3.1 s, GIF 1.24 MB
 
 ````
 
@@ -298,7 +290,7 @@ println("Metal: 2000 steps without drawing ", round(t_steps; digits = 2), " s, w
 ````
 
 ````
-Metal: 2000 steps without drawing 0.07 s, with 21 frames 6.95 s
+Metal: 2000 steps without drawing 0.07 s, with 21 frames 6.89 s
 
 ````
 

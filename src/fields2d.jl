@@ -59,8 +59,7 @@ become `x` and `y` in increasing order. 2D sources take no `slice`.
 """
 function field2d(src::_FieldSource, name::Symbol = _default_field(src);
                  coordinates = nothing, slice = nothing, outline = true)
-    name in _field_names(src) || throw(ArgumentError(
-        "unknown field $(repr(name)) for $(nameof(typeof(src))); use one of $(join(repr.(_field_names(src)), ", "))"))
+    _check_field(src, name)
     solid3 = issolid(src)
     dims = size(solid3)
     D = length(dims)
@@ -81,6 +80,14 @@ function field2d(src::_FieldSource, name::Symbol = _default_field(src);
     contour = _outline(outline, solid, x, y, coordinates, dims, a, b, axis, index)
     return (; x, y, xlims, ylims, values, solid, outline = contour, label = _field_label(name, D, axis),
             xlabel, ylabel)
+end
+
+# Also used by the Makie extension, to check the name before the plot is built
+function _check_field(src::_FieldSource, name::Symbol)
+    name in _field_names(src) || throw(ArgumentError(
+        "unknown field $(repr(name)) for $(nameof(typeof(src))); use one of $(join(repr.(_field_names(src)), ", "))"))
+    name === :uz && _spacedim(src) == 2 && throw(ArgumentError(":uz needs a 3D source"))
+    return nothing
 end
 
 field2d(src, name::Symbol = :speed; kwargs...) = throw(ArgumentError(

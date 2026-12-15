@@ -13,8 +13,8 @@
 module LatticeBoltzmannMakieExt
 
 using LatticeBoltzmann
-using LatticeBoltzmann: _FieldSource, _default_field, _field_names, _field_label, _spacedim, _field3d,
-                        _plane, _axis_label, Grid, TriangleMesh, CADGeometry, Region
+using LatticeBoltzmann: _FieldSource, _default_field, _check_field, _spacedim, _field3d, _plane, Grid,
+                        TriangleMesh, CADGeometry, Region
 import LatticeBoltzmann: fieldplot, fieldplot!, animate!
 using Makie
 using Makie: GeometryBasics, automatic
@@ -117,10 +117,7 @@ end
 # Check the name here, so that a wrong one is a plain `ArgumentError` rather than an error inside
 # the compute graph of the plot
 function Makie.convert_arguments(::Type{<:FieldPlot}, src::_FieldSource, name::Symbol)
-    names = _field_names(src)
-    name in names || throw(ArgumentError(
-        "unknown field $(repr(name)) for $(nameof(typeof(src))); use one of $(join(repr.(names), ", "))"))
-    name === :uz && _spacedim(src) == 2 && throw(ArgumentError(":uz needs a 3D source"))
+    _check_field(src, name)
     return (src, name)
 end
 Makie.convert_arguments(P::Type{<:FieldPlot}, src::_FieldSource) =
@@ -128,12 +125,16 @@ Makie.convert_arguments(P::Type{<:FieldPlot}, src::_FieldSource) =
 
 const NO_LEVELS = (Float64[], Float64[], zeros(Float64, 0, 0))
 
-# The heatmap and the zero level set of the outline, from `field2d`. A triangle mesh is not a shape of
-# `field2d`; it is drawn as segments instead (`_segments`).
+# The heatmap and the zero level set of the outline, from `field2d`. The heatmap gets the edges of the
+# cells, from the edges of the domain in `field2d` (Makie would guess them from the centres, wrongly
+# for an axis of one node). A triangle mesh is not a shape of `field2d`; it is drawn as segments
+# instead (`_segments`).
 function _field(src, name, coordinates, slice, outline)
     d = field2d(src, name; coordinates, slice, outline = outline isa MeshLike ? false : outline)
+    xs = range(d.xlims...; length = length(d.x) + 1)
+    ys = range(d.ylims...; length = length(d.y) + 1)
     o = d.outline
-    return d.x, d.y, d.values, o === nothing ? NO_LEVELS : (o.x, o.y, o.level)
+    return xs, ys, d.values, o === nothing ? NO_LEVELS : (o.x, o.y, o.level)
 end
 
 # The segments where the triangles of a mesh cross the plane drawn, in the coordinates of `field2d`:
@@ -165,11 +166,14 @@ function _segments(outline::MeshLike, dims, coordinates, slice)
     return segments
 end
 
+# The colour range of the vorticity is symmetric about zero. Always a tuple for it, also for a flow at
+# rest: the compute graph keeps the type of the first value.
 function _colorrange(name, values, colorrange)
     colorrange === automatic || return colorrange
     name === :vorticity || return automatic
     m = maximum(v -> isfinite(v) ? abs(v) : 0.0, values; init = 0.0)
-    return m > 0 ? (-m, m) : automatic
+    m = m > 0 ? m : 1.0
+    return (-m, m)
 end
 
 function Makie.plot!(p::FieldPlot)
@@ -199,23 +203,18 @@ Makie.extract_colormap(p::FieldPlot) = Makie.extract_colormap(p.plots[1])
 
 # ---- animation ----
 
-# The labels of the axes of the plane drawn, as in `field2d`
-function _axis_labels(src, coordinates, slice)
-    dims = size(src)
-    a, b = length(dims) == 2 ? (1, 2) : filter(!=(first(_plane(dims, slice))), (1, 2, 3))
-    return _axis_label(coordinates, a), _axis_label(coordinates, b)
-end
-
 function animate!(advance!, src::_FieldSource, name::Symbol = _default_field(src); frames::Integer = 50,
-                  path = nothing, fps::Real = 15, figure = (;), axis = (;), colorbar::Bool = true, kwargs...)
+                  path = nothing, fps::Real = 15, loop::Integer = 0, figure = (;), axis = (;),
+                  colorbar::Bool = true, kwargs...)
     frames >= 1 || throw(ArgumentError("frames must be at least 1: $frames"))
-    coordinates, slice = get(kwargs, :coordinates, nothing), get(kwargs, :slice, nothing)
-    label = _field_label(src, name, slice)
+    ## the labels of the quantity and of the axes, as field2d gives them
+    d = field2d(src, name; coordinates = get(kwargs, :coordinates, nothing), slice = get(kwargs, :slice, nothing),
+                outline = false)
+    label = d.label
     title = Observable("$label, step $(src.nsteps)")
     source = Observable(src)
     fig = Figure(; figure...)
-    xlabel, ylabel = _axis_labels(src, coordinates, slice)
-    ax = Axis(fig[1, 1]; aspect = DataAspect(), title, xlabel, ylabel, axis...)
+    ax = Axis(fig[1, 1]; aspect = DataAspect(), title, xlabel = d.xlabel, ylabel = d.ylabel, axis...)
     plt = fieldplot!(ax, source, name; kwargs...)
     colorbar && Colorbar(fig[1, 2], plt)
     ## the first frame is the current state
@@ -233,7 +232,9 @@ function animate!(advance!, src::_FieldSource, name::Symbol = _default_field(src
             sleep(1 / fps)
         end
     else
-        record(frame!, fig, path, 1:frames; framerate = round(Int, fps))
+        ## `loop` (0: forever, -1: once) exists for GIFs only
+        options = endswith(lowercase(string(path)), ".gif") ? (; loop) : (;)
+        record(frame!, fig, path, 1:frames; framerate = round(Int, fps), options...)
     end
     return fig
 end
@@ -242,5 +243,10 @@ function animate!(src::_FieldSource, name::Symbol = _default_field(src); every::
     every >= 1 || throw(ArgumentError("every must be at least 1: $every"))
     return animate!(s -> step!(s, every), src, name; kwargs...)
 end
+
+# The positional `path` of `gif` in the Plots extension
+animate!(src::_FieldSource, name::Symbol, path::AbstractString; kwargs...) = animate!(src, name; path, kwargs...)
+animate!(advance!, src::_FieldSource, name::Symbol, path::AbstractString; kwargs...) =
+    animate!(advance!, src, name; path, kwargs...)
 
 end

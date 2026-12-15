@@ -80,6 +80,25 @@ xcoords(p) = collect(p.plots[1][1][])
         Makie.notify(obs)
         @test !same(before, drawn(p))
         @test same(drawn(p), field2d(sim).values)
+
+        ## a flow starting from rest: the colour range of the vorticity keeps its type (a tuple)
+        rest = Simulation(D2Q9(), (16, 8); collision = BGK(ν = 0.1), solid = (i, j) -> j == 1 || j == 8)
+        obs2 = Makie.Observable(rest)
+        _, _, p = fieldplot(obs2, :vorticity)
+        @test p.heatmap_colorrange[] == (-1.0, 1.0)
+        moving = Simulation(D2Q9(), (16, 8); collision = BGK(ν = 0.1), force = (1e-5, 0),
+                            solid = (i, j) -> j == 1 || j == 8)
+        step!(moving, 50)
+        obs2[] = moving
+        m = maximum(v -> isnan(v) ? 0.0 : abs(v), field2d(moving, :vorticity).values)
+        @test m > 0 && p.heatmap_colorrange[] == (-m, m)
+    end
+
+    @testset "cell edges from field2d" begin
+        ## one node across: the edges come from the domain of field2d, not from the centres
+        thin = Simulation(D2Q9(), (1, 8); collision = BGK(ν = 0.1))
+        _, _, p = fieldplot(thin; coordinates = Grid((1, 8); origin = (2.0, 0.0), spacing = 0.1))
+        @test xcoords(p) ≈ [2.0, 2.1]
     end
 
     @testset "scalar field and phase field" begin
@@ -143,6 +162,8 @@ xcoords(p) = collect(p.plots[1][1][])
         ## writing a video needs a backend (FFMPEG through it); here only the argument checks
         @test_throws ArgumentError animate!(sim, :speed; frames = 0, path = "never.mp4")
         @test_throws ArgumentError animate!(sim; every = 0, path = "never.mp4")
+        @test_throws ArgumentError animate!(sim, :speed, "never.gif"; frames = 0)
+        @test_throws r"unknown field :foo" animate!(sim, :foo; path = "never.mp4")
     end
 end
 

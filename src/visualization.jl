@@ -60,9 +60,9 @@ function _field3d(src::_FieldSource, name::Symbol; solid::Real = 0.0)
     name in names || throw(ArgumentError(
         "unknown field $(repr(name)) for $(nameof(typeof(src))); use one of $(join(repr.(names), ", "))"))
     values = if name === :vorticity
-        _vorticity_magnitude(_velocity_gradient(src))
+        _vorticity_magnitude(_velocity_gradient(_velocity_source(src)))
     elseif name === :q_criterion
-        q_criterion(src)
+        q_criterion(_velocity_source(src))
     else
         Array{Float64,3}(_quantity(src, name, identity, 3, 1, 2, 3))
     end
@@ -80,7 +80,8 @@ Draw a field of a [`Simulation`](@ref), [`TwoPhase`](@ref), [`ScalarField`](@ref
 bodies on top. Requires Makie (`using CairoMakie`, or `using GLMakie` for a window); the methods are
 defined by the package extension `LatticeBoltzmannMakieExt`. The quantity, the axes and the outline
 are those of [`field2d`](@ref), so the plot shows what the Plots.jl recipe `heatmap(source, name)`
-shows. The default `name` is `:speed` for a flow and `:scalar` for the others.
+shows. The default `name` is `:speed` for a `Simulation` and `:scalar` for a `ScalarField`,
+`PhaseField` or `TwoPhase`.
 
 `source` can also be an `Observable` holding the object: after advancing the simulation, `notify` it
 to redraw (see [`animate!`](@ref)).
@@ -107,15 +108,16 @@ function fieldplot end
 function fieldplot! end
 
 """
-    animate!(source, name = :speed; frames = 50, every = 10, path = nothing, fps = 15, kwargs...)
-    animate!(advance!, source, name; frames = 50, path = nothing, fps = 15, kwargs...)
+    animate!(source, name = :speed[, path]; frames = 50, every = 10, path = nothing, fps = 15, kwargs...)
+    animate!(advance!, source, name[, path]; frames = 50, path = nothing, fps = 15, kwargs...)
 
 Run `source` (a `Simulation`, `ScalarField`, `PhaseField` or `TwoPhase`) and draw the field `name`
 with [`fieldplot`](@ref) at each of `frames` frames, live in the window of an interactive Makie
 backend (GLMakie) or into the video file `path` (`.mp4`, `.gif`, `.webm` or `.mkv`; this works with
 any backend, including CairoMakie). Requires Makie; the methods are defined by the package extension
-`LatticeBoltzmannMakieExt`. Returns the figure. The arguments are those of `gif` of the Plots.jl
-extension.
+`LatticeBoltzmannMakieExt`. Returns the figure. The arguments follow `gif` of the Plots.jl
+extension (`frames`, `every`, `fps`, `loop` for a GIF, `path` also as the third argument), except
+that `path` may be left out for live drawing.
 
 The first frame is the current state; between frames the simulation advances by
 `step!(source, every)`, or by `advance!(source)` in the second form, for example to carry a

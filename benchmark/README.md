@@ -365,9 +365,10 @@ Median MLUPS. Files: `results/mlups-CPU-t1-20261214-061127.json`,
 (The same rows as the M2 table; every case is in the files.) Over all 32 cases, from 1 to 2 threads
 the speed grows by 1.60–2.07×, from 2 to 4 by 1.20–1.83× (4 / 1 = 2.24–3.16), and from 4 to 8
 threads, which adds the second hardware thread of each core, by 0.84–1.22×: the 8 threads of
-`-t auto` give nothing over 4 on average. Unlike the M2, one thread does not reach the copy
-bandwidth here: the copy kernel reaches 17.8 GB/s with 1 thread, 28.9 with 2 and 39.9 with 4
-(`copyto!` 37–40 GB/s in every file). The 8-thread medians of this sweep are 0.74–1.03× those of
+`-t auto` do not reliably help over 4. A single thread copies at 39.2 GB/s with `copyto!`
+(37–40 GB/s in every file), but the KernelAbstractions copy kernel reaches only 17.8 GB/s with 1
+worker, 28.9 with 2 and 39.9 with 4 (on the M2 one worker already reached 76 GB/s, file
+`mlups-CPU-t1-20261213-234557.json`). The 8-thread medians of this sweep are 0.74–1.03× those of
 the headline file (for example 138 against 152 for D2Q9 1024² BGK Float32 `TwoGrid`), another
 sign of the noise of this CPU.
 
@@ -414,8 +415,8 @@ converges at about second order (the error falls by 3.6×, 4.4× and 3.9× per d
 the time grows by 7.3×, 9.5× and 19× per doubling: on this GPU in Float64, 0.5 % costs 24 s, 0.1 %
 4 minutes and 0.03 % 73 minutes. CUDA runs these grids at 95–105 MLUPS at N = 10 and 136–199 MLUPS
 from N = 20 on, near the 218–225 MLUPS of the D2Q9 TRT Float64 speed cases. The CPU runs them at
-only 24–32 MLUPS, a third of its 81–93 MLUPS for D2Q9 TRT Float64 in the periodic box (on the M2
-the two were close); the cause has not been investigated.
+only 24–32 MLUPS, 0.26–0.40 of its 81–93 MLUPS for D2Q9 TRT Float64 in the periodic box (on the
+M2 the same ratio was 0.42–0.71: 73–103 against 145–174 MLUPS); the cause has not been investigated.
 
 ### Cost per accuracy: 3D Taylor–Green vortex, Re = 1600
 
@@ -448,8 +449,9 @@ skipped (written to the note of its file). Files: `results/tgv1600-CPU-Float64-2
   size (503) and than BGK at N = 128 and 256; the cause has not been established. CUDA Float64 runs
   BGK at 96–104 MLUPS (27–29 % of the copy bandwidth with 433 bytes per update) and Cumulant at only
   39–46 MLUPS (11–13 %), as expected if double-precision arithmetic is the limit (Cumulant does
-  much more arithmetic per node). The CPU runs at 11–27 MLUPS in Float64, also below its D3Q19
-  speed cases (not investigated).
+  much more arithmetic per node). The CPU runs at 11–27 MLUPS in Float64, against 38–50 for its D3Q19
+  Float64 speed cases (on the M2 34–40 against 54–76; D3Q27 has more work per node; not
+  investigated).
 
 ### Compared with the Apple M2
 

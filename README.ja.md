@@ -282,18 +282,18 @@ LatticeBoltzmann.install_skills(joinpath(pwd(), ".agents", "skills"))  # Codex a
   `EsotericPull()`、開境界と体積力、開境界に接する動く壁、`brinkman` と `WALE`(Smagorinsky とは併用できる)、D3Q19 での
   `CentralMoment` と `Cumulant`、`EsotericPull()` か動く壁での `wall_force`。逆透過率 `brinkman` は
   `0 ≤ α < 2` で、開境界の節点では 0 にする。
-- **開境界**は平らな面に置きます。開境界の節点には、軸方向の隣にただの流体節点がちょうど1つ(その向きが
+- **開境界**(`velocity_bc`、`density_bc`)は平らな面に置きます。開境界の節点には、軸方向の隣にただの流体節点がちょうど1つ(その向きが
   内向きの法線)必要で、外側にただの流体節点があってはいけません。1つの節点に `velocity_bc` と
   `density_bc` の両方は指定できません。
 - **MPI**: GPU バックエンド、`WALE`、三角形メッシュと CAD の形状(`TriangleMesh`、`read_geometry`)には
   まだ対応していません。物体にかかる力(`wall_force`)はランクごとの和を足し合わせるので、1つの
   `Simulation` の計算とは丸め誤差の範囲で違います。
 - **随伴**: CPU の `Array`、`TwoGrid()`、静止壁、周期境界、開境界、`brinkman`、補間 bounce-back。
-  動く壁、`EsotericPull()`、スポンジ層、`WALE`、GPU には対応していません。与えた境界の速度と密度に
+  動く壁、`EsotericPull()`、スポンジ層、`WALE`、`openings`、GPU には対応していません。与えた境界の速度と密度に
   ついての勾配は求めません。`steady_adjoint` は、速度を与える境界にしかつながらない流体の領域を扱えず、
   補間 bounce-back ではすべての流体の領域が密度を与える境界につながっている必要があります。`brinkman`
   つきの計算の目的関数は `KineticEnergy`、`FlowRate`、`BrinkmanDissipation`、`BrinkmanForce`、
-  `LinearObjective` だけです。複数の時刻で観測した `VelocityMisfit` は
+  `LinearObjective`、`VelocityMisfit` だけです。複数の時刻で観測した `VelocityMisfit` は
   `steady_adjoint`、`objective_value`、`time = :mean` には使えません。
 - **気液二相流(`TwoPhase`)は実験的です。**
   - `TwoGrid` の streaming、周期境界、中立濡れ(接触角 90°)の halfway bounce-back の壁だけ。開境界、

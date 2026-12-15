@@ -297,7 +297,7 @@ The skill texts are in English.
   walls touching them; `brinkman` with `WALE` (Smagorinsky is allowed); `CentralMoment` and `Cumulant` on D3Q19;
   `wall_force` with `EsotericPull()` or moving walls. The inverse permeability `brinkman` must lie in
   `0 ≤ α < 2` and be zero on open-boundary nodes.
-- **Open boundaries** must lie on flat faces: each open-boundary node needs exactly one ordinary fluid
+- **Open boundaries** (`velocity_bc`, `density_bc`) must lie on flat faces: each open-boundary node needs exactly one ordinary fluid
   neighbour along an axis (the inward normal) and no ordinary fluid node on its outer side, and a node
   cannot have both `velocity_bc` and `density_bc`.
 - **MPI**: not supported yet are GPU backends, the `WALE` model, and triangle-mesh and CAD shapes
@@ -305,11 +305,11 @@ The skill texts are in English.
   matches a single `Simulation` only to rounding.
 - **Adjoint**: CPU `Array`s, `TwoGrid()`, static walls, periodic edges, open boundaries, `brinkman` and
   interpolated bounce-back. Not supported: moving walls, `EsotericPull()`, sponge layers, the `WALE`
-  model and GPU backends. Gradients with respect to the prescribed boundary velocity and density are
+  model, `openings` and GPU backends. Gradients with respect to the prescribed boundary velocity and density are
   not computed. `steady_adjoint` rejects fluid regions that touch only velocity boundaries, and with
   interpolated bounce-back every fluid region must connect to a density boundary. With `brinkman`, the
-  objective must be `KineticEnergy`, `FlowRate`, `BrinkmanDissipation`, `BrinkmanForce` or
-  `LinearObjective`. A `VelocityMisfit` observed at several times cannot be used with `steady_adjoint`,
+  objective must be `KineticEnergy`, `FlowRate`, `BrinkmanDissipation`, `BrinkmanForce`,
+  `LinearObjective` or `VelocityMisfit`. A `VelocityMisfit` observed at several times cannot be used with `steady_adjoint`,
   `objective_value` or `time = :mean`.
 - **Two-phase flow (`TwoPhase`) is experimental.**
   - Only `TwoGrid` streaming, periodic edges, and halfway bounce-back walls with neutral wetting

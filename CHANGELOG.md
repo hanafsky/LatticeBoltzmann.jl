@@ -17,14 +17,16 @@ Numbers in parentheses are GitHub issues and pull requests.
   makes `step!` ambiguous. Calls are unchanged, and `step!` is still exported. Methods that other
   code adds to `LatticeBoltzmann.step!` now extend `CommonSolve.step!`. CommonSolve.jl is a new
   dependency. (#156, #160)
-- `steady_state!` now takes the average of two consecutive steps before each convergence check, to
-  remove a period-2 mode that stuck to density outlets. Converged results differ slightly from 0.2,
-  and many open-boundary cases now converge where they stalled before. (#79, #139)
+- `steady_state!` now takes the average of two consecutive steps before each convergence check
+  (when `check ≥ 2`), to remove a period-2 mode that stuck to density outlets. Converged results
+  differ slightly from 0.2, and many open-boundary cases now converge where they stalled before.
+  (#79, #139)
 - Docstrings, error messages and warnings are now in English. Code that matches the text of an
   error or warning must be updated. (#93, #135, #138)
-- `Simulation` has three more type parameters (the kind of body force, the openings and the open
-  boundary values). Only code that spells out all the type parameters of `Simulation` is affected.
-  (#101, #123, #153, #162, #152, #165)
+- More type parameters, added at the end: `Simulation` has three more (the kind of body force, the
+  openings and the open-boundary values), `ScalarField` two more (boundary conditions and source)
+  and `AdjointWorkspace` one more (the kind of body force). Only code that spells out all the type
+  parameters is affected. (#101, #123, #102, #103, #127, #152, #165, #153, #162, #55, #134)
 
 ### Added
 
@@ -89,7 +91,7 @@ Numbers in parentheses are GitHub issues and pull requests.
 
 - The legacy `notebook/lbmpoi.jl` (the old implementation is kept at tag `v0.1.0`). (#96, #144)
 
-## [0.2.0] - unreleased
+## [0.2.0] - TBD
 
 First registered release: a complete rewrite of the package. The legacy implementation is kept at
 tag `v0.1.0`.

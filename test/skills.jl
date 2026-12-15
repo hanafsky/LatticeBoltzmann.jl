@@ -165,8 +165,8 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                 @test ok
             end
             ## repository records (including the number-only form such as notebooks/16), benchmark/, docs/,
-            ## python/
-            for m in eachmatch(r"\b((?:notebooks|benchmark|docs|python)/[A-Za-z0-9_.-]*[A-Za-z0-9_])", text)
+            ## python/ (also in subdirectories, such as python/examples/…)
+            for m in eachmatch(r"\b((?:notebooks|benchmark|docs|python)/[A-Za-z0-9_./-]*[A-Za-z0-9_])", text)
                 p = m[1]
                 dir, base = dirname(p), basename(p)
                 full = joinpath(@__DIR__, "..", dir)

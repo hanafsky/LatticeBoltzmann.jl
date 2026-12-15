@@ -1,0 +1,174 @@
+{
+  "environment": {
+    "arch": "x86_64",
+    "cpu": "11th Gen Intel(R) Core(TM) i7-11370H @ 3.30GHz",
+    "cpu_cores": {
+      "lscpu": "Thread(s) per core:                   2\nCore(s) per socket:                   4\nSocket(s):                            1"
+    },
+    "cpu_threads_logical": 8,
+    "date_utc": "2026-12-14T12:26:33.099",
+    "git_commit": "cde155cdcdb834c8d779c0d27b2a3ffdd4bb74bc",
+    "git_dirty": false,
+    "gpu": {
+      "cuda": {
+        "CUDA.jl": "6.6.0",
+        "capability": "8.6.0",
+        "device": "NVIDIA RTX A2000 Laptop GPU",
+        "driver": "13.2.0",
+        "memory_bytes": 4294508544,
+        "runtime": "13.5.0"
+      }
+    },
+    "julia": "1.13.3",
+    "julia_threads_default": 8,
+    "julia_threads_interactive": 1,
+    "ka_cpu_backend": "POCLBackend",
+    "ka_cpu_workers": 8,
+    "loadavg_end": [
+      1.04,
+      1.11,
+      1.09
+    ],
+    "loadavg_start": [
+      1.11,
+      1.5,
+      2.55
+    ],
+    "machine": "x86_64-linux-gnu",
+    "memory_bytes": 16676573184,
+    "note": "RTX A2000 Laptop, WSL2, mains power, other programs closed",
+    "os": "Linux 5.15.167.4-microsoft-standard-WSL2",
+    "packages": {
+      "JSON": "1.13.4",
+      "KernelAbstractions": "0.10.9",
+      "LatticeBoltzmann": "0.2.0"
+    },
+    "python": null
+  },
+  "kind": "cylinder2d1",
+  "protocol": "benchmark/PROTOCOL.md",
+  "results": [
+    {
+      "N": 10,
+      "T": "Float64",
+      "backend": "CUDABackend",
+      "cd": 5.684872647048872,
+      "cd_error": 0.018879245097333262,
+      "cl": 0.011771186036270982,
+      "cl_error": 0.10850772359266235,
+      "collision": "TRT",
+      "collision_parameters": "TRT{Float64}(1.7857142857142856, 0.27586206896551746)",
+      "converged": true,
+      "diagnostics_s": 0.019543093000000004,
+      "flowthroughs": 6,
+      "fluid_nodes": 8983,
+      "last_change": 9.538148055056307e-5,
+      "loadavg_1min_start_end": [
+        1.11,
+        1.11
+      ],
+      "mlups": 95.39243970428444,
+      "nodes": 9503,
+      "nx": 221,
+      "ny": 43,
+      "step_s": 3.302404792,
+      "steps": 33150,
+      "tau": 0.56,
+      "umax": 0.06
+    },
+    {
+      "N": 20,
+      "T": "Float64",
+      "backend": "CUDABackend",
+      "cd": 5.60853093172567,
+      "cd_error": 0.0051967944766816284,
+      "cl": 0.0108059090959852,
+      "cl_error": 0.017606353041249682,
+      "collision": "TRT",
+      "collision_parameters": "TRT{Float64}(1.7857142857142856, 0.27586206896551746)",
+      "converged": true,
+      "diagnostics_s": 0.029866501999999996,
+      "flowthroughs": 4,
+      "fluid_nodes": 35850,
+      "last_change": 1.4316695671459347e-5,
+      "loadavg_1min_start_end": [
+        1.11,
+        1.07
+      ],
+      "mlups": 135.7135036259938,
+      "nodes": 37044,
+      "nx": 441,
+      "ny": 84,
+      "step_s": 24.074839369,
+      "steps": 88200,
+      "tau": 0.56,
+      "umax": 0.03
+    },
+    {
+      "N": 40,
+      "T": "Float64",
+      "backend": "CUDABackend",
+      "cd": 5.586072245556719,
+      "cd_error": 0.0011716050607713396,
+      "cl": 0.010573010455597373,
+      "cl_error": -0.004326011368643027,
+      "collision": "TRT",
+      "collision_parameters": "TRT{Float64}(1.7857142857142856, 0.27586206896551746)",
+      "converged": true,
+      "diagnostics_s": 0.079020335,
+      "flowthroughs": 3,
+      "fluid_nodes": 143232,
+      "last_change": 5.514082781184129e-5,
+      "loadavg_1min_start_end": [
+        1.07,
+        1.32
+      ],
+      "mlups": 169.11562021911448,
+      "nodes": 146246,
+      "nx": 881,
+      "ny": 166,
+      "step_s": 228.558531435,
+      "steps": 264300,
+      "tau": 0.56,
+      "umax": 0.015
+    },
+    {
+      "N": 80,
+      "T": "Float64",
+      "backend": "CUDABackend",
+      "cd": 5.581204425654471,
+      "cd_error": 0.0002991632357383239,
+      "cl": 0.010625137281167754,
+      "cl_error": 0.0005828388162988889,
+      "collision": "TRT",
+      "collision_parameters": "TRT{Float64}(1.7857142857142856, 0.27586206896551746)",
+      "converged": true,
+      "diagnostics_s": 0.6724309849999999,
+      "flowthroughs": 4,
+      "fluid_nodes": 572592,
+      "last_change": 1.708758948065156e-6,
+      "loadavg_1min_start_end": [
+        1.32,
+        1.04
+      ],
+      "mlups": 185.73288613734817,
+      "nodes": 581130,
+      "nx": 1761,
+      "ny": 330,
+      "step_s": 4407.921295071999,
+      "steps": 1408800,
+      "tau": 0.56,
+      "umax": 0.0075
+    }
+  ],
+  "schema": "LatticeBoltzmann.jl benchmark v1",
+  "settings": {
+    "case": "Schäfer–Turek 2D-1",
+    "max_flowthroughs": 40,
+    "min_flowthroughs": 3,
+    "reference_cd": 5.57953523384,
+    "reference_cl": 0.010618948146,
+    "reference_status": "official data",
+    "tol": 0.0001
+  }
+}

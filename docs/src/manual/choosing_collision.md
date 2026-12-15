@@ -19,8 +19,8 @@ necessarily correct**.
    porous media, flows past bodies at moderate Reynolds numbers, and the tutorials.
 2. **Low viscosity, ``\tau`` close to 1/2** (high Reynolds numbers on a given grid, periodic
    turbulence): `Cumulant(ν = …)` on D2Q9 and D3Q27, or `RecursiveRegularized(ν = …)` on any
-   lattice, including D3Q19. Both ran to the end in all the stress tests below, where `BGK` and
-   `TRT` diverged.
+   lattice, including D3Q19. Both ran to the end in all the stress tests below, in which `BGK`
+   diverged in some cases and `TRT` in all.
 3. **Flows the grid cannot resolve** (turbulence beyond the grid scale): wrap the operator of
    step 2 in `Smagorinsky(op)` or `WALE(op)`. Do not use a turbulence model just to stop a
    divergence: `WALE(TRT)` did not stop it, and `Smagorinsky(TRT)` stopped it with a wrong
@@ -41,15 +41,17 @@ necessarily correct**.
 | `Cumulant(ν = …, ωb = 1, ωh = 1)` | D2Q9, D3Q27 | With the same uniform flow, 0.07 % (Galilean invariance correction); 1.4 % at ``U = (0.2, 0.1)`` against 7.8 % for BGK | Robust at low viscosity |
 | [`LearnedCumulant`](@ref) | D2Q9 | Cumulant with higher-order rates from a small trained network | See [Learned closures](@ref) |
 
-- `ωb` (bulk viscosity) and `ωh` (third and higher orders) must be between 0 and 2. Only the
-  default 1 has been tested.
-- In the decaying Taylor–Green vortex, all operators agree with the prescribed viscosity to
-  0.01 % at N = 64, and their errors fall with the square of the spacing.
+- `ωb` (the relaxation rate of the bulk viscosity) and `ωh` (the rate of the third and higher
+  orders) must be between 0 and 2. The validation runs above used the default 1 only.
+- In the decaying Taylor–Green vortex at N = 64, the effective viscosity is within 0.01 % of the
+  prescribed one for `BGK`, the regularized operators, `CentralMoment` and `Cumulant`, and within
+  0.05 % for `TRT`; the velocity errors fall with the square of the spacing.
 - Cost on the CPU (single precision, `notebooks/11` and `15`): `Regularized` runs at 0.8–0.9
   times the speed of `BGK`, `RecursiveRegularized` at about 0.7 times, `CentralMoment` and
-  `Cumulant` at 0.8–1.0 times. On GPUs, where the speed is limited by memory traffic, the
-  differences are small: on an NVIDIA GPU, D2Q9 1024² ran at 2230 MLUPS with `BGK`, 2240 with
-  `Cumulant` and 2231 with `RecursiveRegularized` (`benchmark/README.md`).
+  `Cumulant` at 0.8–1.0 times. On GPUs, where the speed is mostly limited by memory traffic, the
+  differences are smaller: on an NVIDIA GPU, D2Q9 1024² ran at 2230 MLUPS with `BGK`, 2240 with
+  `Cumulant` and 2231 with `RecursiveRegularized`, and D3Q27 96³ at 758 with `BGK`, 751 with
+  `RecursiveRegularized` and 635 with `Cumulant` (`benchmark/README.md`).
 
 ## Stability records
 
@@ -60,7 +62,7 @@ necessarily correct**.
 |---|---|
 | `BGK` | Diverges at N = 64 and 128 (both speeds); runs at N = 256 |
 | `TRT` (``\Lambda = 3/16``) | Diverges in all six cases |
-| `Regularized` | Runs at ``U = 0.04``; diverges at ``U = 0.1`` with N = 128 and 256 (where `BGK` runs) |
+| `Regularized` | Runs at ``U = 0.04``; diverges at ``U = 0.1`` with N = 128 and 256 (`BGK` runs the case N = 256) |
 | `RecursiveRegularized`, `CentralMoment`, `Cumulant` | Run in all six cases |
 
 Where they run to the end, the operators agree on the final kinetic energy (97–98 % of the
@@ -74,11 +76,14 @@ initial value with `CentralMoment` and 54–55 % with the other three: `CentralM
 most dissipative.
 
 **Open boundaries** (`notebooks/11`, `14`): changing the operator did not fix the divergence
-of a cylinder in a channel with an inflow and an outflow; the cause was the outflow
-boundary (its ``U/\nu`` limit), and a [`sponge_layer`](@ref) fixed it. The limits of each
-operator are in the table of [Complex geometries: troubleshooting](@ref): `TRT` tolerates the
-highest ``U/\nu`` at a density outflow (18–22 against 5–8 for `BGK` and the regularized
-operators). The limits of `CentralMoment` and `Cumulant` have not been measured, and no
+of a cylinder in a channel with an inflow and an outflow (10 nodes across the cylinder,
+``U/\nu = 15`` at the boundaries). The cause was the open boundaries: ``U/\nu`` was above the
+limit of the outflow for `BGK` and the regularized operators, and above the limit of the
+inflow for `TRT`. [`sponge_layer`](@ref)s fixed it: in front of the outflow, and with `TRT`
+also behind the inflow. The limits of each operator are in the table of
+[Complex geometries: troubleshooting](@ref): `TRT` tolerates the highest ``U/\nu`` at a density
+outflow (18–22 against 5–8 for `BGK` and the regularized operators), but the lowest at a
+velocity inflow (10–14, where the others showed no growth up to 30). The limits of `CentralMoment` and `Cumulant` have not been measured, and no
 warning is printed for them.
 
 ## Eddy-viscosity models: Smagorinsky and WALE
@@ -130,8 +135,8 @@ backends work with all six operators and with both turbulence models. Two-phase 
 - **Wall position.** With halfway walls (solid nodes) and an operator other than `TRT`, the
   effective wall moves slightly with ``\tau``; this matters on coarse grids and when ``\tau``
   is far from 1/2 (it shrinks on finer grids).
-- **Open boundaries.** Prefer `TRT` when the outflow ``U/\nu`` is high; otherwise add a
-  [`sponge_layer`](@ref). The construction warning about the limit is only printed for `BGK`,
+- **Open boundaries.** `TRT` tolerates a higher ``U/\nu`` at a density outflow and a lower one
+  at a velocity inflow than the other operators; above the limits, add a [`sponge_layer`](@ref). The construction warning about the limit is only printed for `BGK`,
   `TRT`, the regularized operators and the turbulence models wrapping them.
 - **Precision.** All operators run in `Float32` (the default) and `Float64`; the distributions
   are stored as deviations from the lattice weights, which keeps `Float32` accurate (see

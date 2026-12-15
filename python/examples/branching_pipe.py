@@ -14,8 +14,8 @@
 
 The main pipe (diameter 20 mm, length 120 mm) lies along x, with an outlet at each end
 (``outlet_left`` at x = 0 and ``outlet_right`` at x = 120). The fluid comes in through a
-branch of diameter 14 mm that joins the top of the main pipe at 45 degrees, leaning towards
-+x. Its end cap, an inclined circle, is the inlet (``inlet``). The walls are split into
+branch of diameter 14 mm that joins the top of the main pipe at 45 degrees; the branch rises
+towards -x, so the fluid coming down it moves towards +x. Its end cap, an inclined circle, is the inlet (``inlet``). The walls are split into
 three regions, so that the force on each can be evaluated by name:
 
 * ``branch``: the side of the branch,
@@ -51,7 +51,7 @@ BRANCH_ANGLE = math.radians(45)  # between the branch axis and the main axis
 BRANCH_FOOT = 50.0  # where the branch axis meets the main axis (x)
 BRANCH_LENGTH = 50.0  # from the foot to the centre of the inlet cap
 
-TOLERANCE = 0.05  # 0.05 of the finest spacing used in the tutorial (1 mm)
+TOLERANCE = 0.05  # 0.1 of the finest spacing used in the tutorial (0.5 mm)
 ANGULAR_TOLERANCE = 0.2
 
 

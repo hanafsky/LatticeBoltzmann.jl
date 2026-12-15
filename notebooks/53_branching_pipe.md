@@ -4,7 +4,8 @@ docs のチュートリアル "A branching pipe"(`docs/src/tutorials/branching_p
 形状は `python/examples/branching_pipe.py`(build123d)で作った `test/data/branching_pipe`:
 
 - 主管: 直径 20 mm、長さ 120 mm、x 方向。両端が出口(`outlet_left` x = 0、`outlet_right` x = 120)。
-- 枝: 直径 14 mm、主管の上に 45° でつながり、+x 側に傾く。端の斜めの円が入口(`inlet`)。
+- 枝: 直径 14 mm、主管の上に 45° でつながる。枝は -x 側へ立ち上がり、枝を下る流れは +x へ向かう。
+  端の斜めの円が入口(`inlet`)。
 - 壁は3つの領域: `branch`(枝の側面)、`tee`(主管の x = 25〜65、分岐部)、`wall`(残り)。
 
 入口は `VelocityOpening`(Poiseuille の分布を点の関数で)、出口は軸に垂直な面の `density_bc`。
@@ -218,7 +219,7 @@ h = 2.00 mm  grid (62, 12, 28)  Db = 7 nodes  τ = 0.5280  7000 steps  max|u| = 
 
 ## 細かい格子
 
-`Re`、`U`、物理時間を固定して `h` を半分ずつにする(`ν ∝ 1/h` ではなく `ν ∝ Db`、`τ` は 1/2 から離れる)。
+`Re`、`U`、物理時間を固定して `h` を半分ずつにする(`ν = U Db / Re ∝ Db ∝ 1/h` で、`τ` は 1/2 から離れる)。
 h = 1 mm は CPU、h = 0.5 mm は Metal(あれば)。
 
 ````julia

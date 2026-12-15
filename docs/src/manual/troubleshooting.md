@@ -42,9 +42,10 @@ In shear flows `BGK` and `TRT` diverged at ``\tau`` ≈ 0.5003–0.5026, while
 ### The flow is too fast
 
 Keep the largest speed in lattice units below about 0.1 (Mach number 0.17). The error of the
-method grows with the square of the speed, and above it the run eventually diverges. The
-largest speed can be several times the inflow speed: in a narrowing passage, in a jet, or at
-the centre of a Poiseuille profile (twice the mean). [`UnitConverter`](@ref) warns when the
+method grows with the square of the speed, and higher speeds make a run more likely to become
+unstable; 0.1 is a guideline, not a sharp limit. The largest speed can be several times the
+inflow speed: in a narrowing passage, in a jet, or at the centre of a Poiseuille profile (twice
+the mean in a circular pipe, 1.5 times between parallel plates). [`UnitConverter`](@ref) warns when the
 characteristic lattice speed is above 0.1. To lower the speed at a fixed Reynolds number, lower
 ``U`` and ``\nu`` together; this brings ``\tau`` closer to 1/2, so it may need a finer grid.
 
@@ -131,8 +132,8 @@ not drown in the rounding error of numbers close to the weights. In the validati
 - Decaying Taylor–Green vortex: the relative difference between the `Float32` and `Float64`
   velocity fields is ``4 \times 10^{-6}`` at N = 32 and ``1.5 \times 10^{-5}`` at N = 64, the
   same for velocity amplitudes from 0.1 down to ``10^{-4}``.
-- In the [branching pipe](@ref "A branching pipe: pulsating inflow and forces on the junction"),
-  the flow rates and forces agree to four digits.
+- In the [branching pipe](@ref "A branching pipe: pulsating inflow and forces on the junction")
+  with 2 mm spacing, the flow rates and forces agree to four digits.
 
 So `Float32` is usually enough. Run a case once with `T = Float64` on the CPU when you need
 differences smaller than about ``10^{-5}`` of the values, or to check that rounding is not the
@@ -175,8 +176,8 @@ CUDA.jl.
 - **The result looks wrong but the run does not diverge:** see the checks of resolution, walls,
   conservation and forces in [Complex geometries: troubleshooting](@ref).
 - **The run is slow:** start Julia with threads (`julia -t auto`), call [`velocity`](@ref),
-  [`wall_force`](@ref) and [`write_vti`](@ref) only every many steps (they copy data to the
-  host), and see [GPU backends](@ref).
+  [`wall_force`](@ref) and [`write_vti`](@ref) only every few tens of steps or less often (they
+  copy data to the host), and see [GPU backends](@ref).
 - **An `ArgumentError` about a combination of features:** some features cannot be combined
   (for example interpolated bounce-back and moving walls, or open boundaries and a body
   force); the message says which. For the collision operators, see

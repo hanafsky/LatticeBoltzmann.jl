@@ -22,7 +22,8 @@ repository under `test/data/branching_pipe/`, and the Julia part reads it from t
 
 The main pipe (diameter 20 mm, length 120 mm) lies along x and is open at both ends. The
 fluid comes in through a branch of diameter 14 mm that joins the top of the main pipe at
-45°, leaning towards +x. The end cap of the branch, an inclined circle, is the inlet.
+45°. The branch rises towards −x, so the fluid coming down it moves towards +x. The end cap
+of the branch, an inclined circle, is the inlet.
 
 ```
                 inlet (inclined)
@@ -91,8 +92,9 @@ export_geometry(
   outward normal, which is how the inclined inlet is found; `on_plane` picks faces on an
   axis-aligned plane; your own function can look at anything build123d knows about a face
   (here its bounding box). Faces that no region selects go to the region `wall`.
-- The unit is millimetres (the build123d default), and `tolerance=0.05` mm is 0.05 of the
-  finest grid spacing used below.
+- The unit is millimetres (the build123d default), and `tolerance=0.05` mm is 0.1 of the
+  finest grid spacing used below (0.5 mm). The full script also passes `name="branching_pipe"`
+  and makes `lbm_export` importable from `python/`.
 
 ```
 $ uv run python/examples/branching_pipe.py test/data/branching_pipe
@@ -128,8 +130,8 @@ branching_pipe/geom.json: 802 triangles, unit mm
 ```
 
 Here `branching_pipe.stl` was written from the fixture with 7 significant digits per
-coordinate; the imported geometry gives the same solid nodes as the fixture on the grids
-used below (`scripts/53_branching_pipe.jl`). STL does not record units, so `--unit` is
+coordinate; the imported geometry gives the same solid nodes as the fixture with 2 mm and
+1 mm spacing (`scripts/53_branching_pipe.jl`). STL does not record units, so `--unit` is
 required. When the patches of a file do not close up, `import` reports where the holes are;
 see [Your own geometry](@ref) in the first tutorial and [Troubleshooting](@ref).
 
@@ -170,9 +172,9 @@ Db = 14 / h                # branch diameter in nodes
 (; Db, ν, τ)
 ```
 
-``\tau = 0.528`` is close to 1/2, which is about as far as this coarse grid can go: a higher
-Reynolds number at this spacing brings ``\tau`` closer still and the run becomes inaccurate
-or unstable (see [Troubleshooting](@ref)). For water (``\nu = 10^{-6}`` m²/s), Re = 30 in
+``\tau = 0.528`` is already close to 1/2: a higher Reynolds number at this spacing brings
+``\tau`` closer still, and the run becomes less accurate and eventually unstable (see
+[Troubleshooting](@ref)). Only Re = 30 was tried here. For water (``\nu = 10^{-6}`` m²/s), Re = 30 in
 a 14 mm branch is a mean speed of about 2 mm/s.
 
 The inflow is a Poiseuille profile across the branch, given as a function of the point on
@@ -247,7 +249,8 @@ the pipe, visible as wiggles in the flow rates and forces. The Womersley number 
 ``R_b \sqrt{2\pi / (P \nu)}``, is 2.
 
 An opening acts during the streaming of a step, like a moving wall, so the factor for the
-step from time `n` to `n + 1` is taken at the midpoint `n + 1/2`. (A velocity *boundary*
+step from time `n` to `n + 1` is taken at the midpoint `n + 1/2` (by analogy with moving
+walls; this has not been checked against an analytic solution). (A velocity *boundary*
 given with `velocity_bc` takes the value at the end of the step, `n + 1`; see
 [Open boundaries that change in time](@ref).) Changing the factor costs nothing on the
 device and needs no transfer, so it can be done every step, also on a GPU.
@@ -342,7 +345,7 @@ into the two legs.
 
 ## [Results on finer grids](@id branching-finer-grids)
 
-The run above is the coarsest that still works. `scripts/53_branching_pipe.jl` repeats it with
+The run above uses the coarsest grid tested. `scripts/53_branching_pipe.jl` repeats it with
 the spacing halved twice, keeping the Reynolds number, the lattice speed `U` and the physical
 times fixed (so `P` and the ramp grow as `1/h`, and `ν` and ``\tau`` grow with the number of
 nodes across the branch). Single precision; `h` = 2 and 1 mm on the CPU (a few seconds and
@@ -379,10 +382,12 @@ periodic state within about one period.
   force on the tee changes by 2 % and the force on the branch by 4 % (``F_x``) and 7 %
   (``F_z``), more than from `h = 2` to `1`: the coarser grids are not yet in the range where
   the error falls steadily with `h`. Changing ``\tau`` and the Mach number at `h = 1` mm (half
-  the lattice speed, ``\tau = 0.528``) moves the branch force by only 0.1 %, so the change
-  comes from the resolution of the geometry. A grid twice finer again (8 million nodes) would
-  be the next check; it was not run.
-- **Precision.** The same run in `Float64` gives the same numbers to four digits.
+  the lattice speed, ``\tau = 0.528``) moves the mean force on the branch by only 0.1 % (its
+  amplitude by 1.4 %), which suggests that the spatial resolution is the main source of the
+  differences. A grid twice finer again (8 million nodes) would be the next check; it was not
+  run.
+- **Precision.** The same run in `Float64` gives the same numbers to four digits (checked with
+  2 mm spacing).
 - **What is not available.** Outlets with a prescribed pressure on inclined faces (pressure
   openings) are not provided, so outlets must be faces normal to an axis with `density_bc`.
   Flow that reverses through a velocity opening and the stability limits of open boundaries in
@@ -412,6 +417,7 @@ periodic state within about one period.
 - **Higher Reynolds numbers.** Refine the grid so that ``\tau`` stays away from 1/2, keep the
   largest velocity below about 0.1, and if an outlet becomes unstable, add a
   [`sponge_layer`](@ref) in front of it (see [Troubleshooting](@ref)).
-- **On a GPU.** Pass `backend = MetalBackend()` (or `CUDABackend()`) to `Simulation`; everything
-  above runs unchanged. `set_openings!` needs no transfer; [`wall_force`](@ref) copies the
+- **On a GPU.** Load the GPU package (`using Metal` or `using CUDA`) and pass
+  `backend = MetalBackend()` (or `CUDABackend()`) to `Simulation`; everything above runs
+  unchanged ([GPU backends](@ref)). `set_openings!` needs no transfer; [`wall_force`](@ref) copies the
   distributions to the host, so call it every few tens of steps, not every step.

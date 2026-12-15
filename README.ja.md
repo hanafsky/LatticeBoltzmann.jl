@@ -83,6 +83,8 @@ Julia で書いた格子ボルツマン法(LBM)の流体ソルバーです。
   MMA(`MMA`、制約1本)、`topology_optimize!`。
 - 少数のパラメータで表した物体(`FourierShape`)の形状最適化。平滑な多孔度を経る経路(`ShapeDesign`)と、
   補間 bounce-back の壁までの距離を経る経路(`wall_distance_gradient`)。
+- どちらの結果も `isosurface` で閉じた STL の面になり(2次元の設計は押し出す)、
+  `python/examples/optimized_to_cad.py` が build123d にソリッドとして読み込む。
 - これらはすべてパッケージ本体にある。BGK と TRT は手書きの微分で動き、ほかの衝突演算子
   (`Smagorinsky` を含む)は `using Enzyme`(パッケージ拡張)が要る。
 

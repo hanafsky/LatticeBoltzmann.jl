@@ -88,6 +88,8 @@ three dimensions, on the CPU and on GPUs.
 - Shape optimization of bodies with a few parameters (`FourierShape`), either through a smoothed
   porosity (`ShapeDesign`) or through the wall distances of interpolated bounce-back
   (`wall_distance_gradient`).
+- Either result becomes a closed STL surface with `isosurface` (2D designs are extruded), which
+  `python/examples/optimized_to_cad.py` reads into build123d as a solid.
 - All of this is in the package itself. BGK and TRT use hand-written derivatives; the other collision
   operators (including `Smagorinsky`) need `using Enzyme`, which enables a package extension.
 

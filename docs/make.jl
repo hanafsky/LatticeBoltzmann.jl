@@ -21,6 +21,7 @@ makedocs(;
         "Tutorials" => [
             "From build123d to a flow simulation" => "tutorials/cad_to_flow.md",
             "A branching pipe: pulsating inflow and forces" => "tutorials/branching_pipe.md",
+            "From an optimized design back to CAD" => "tutorials/optimization_to_cad.md",
             "Cylinder in a channel" => "tutorials/cylinder_benchmark.md",
             "Three dimensions and GPUs" => "tutorials/three_d_gpu.md",
             "Complex geometries: troubleshooting" => "tutorials/complex_geometry.md",

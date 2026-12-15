@@ -46,9 +46,10 @@ necessarily correct**.
 - In the decaying Taylor–Green vortex at N = 64, the effective viscosity is within 0.01 % of the
   prescribed one for `BGK`, the regularized operators, `CentralMoment` and `Cumulant`, and within
   0.05 % for `TRT`; the velocity errors fall with the square of the spacing.
-- Cost on the CPU (single precision, `notebooks/11` and `15`): `Regularized` runs at 0.8–0.9
-  times the speed of `BGK`, `RecursiveRegularized` at about 0.7 times, `CentralMoment` and
-  `Cumulant` at 0.8–1.0 times. On GPUs, where the speed is mostly limited by memory traffic, the
+- Cost on the CPU (single precision, `notebooks/11` and `15`; these CPU figures varied by
+  20–30 % between runs because other jobs ran on the same machine): `Regularized` runs at
+  0.8–0.9 times the speed of `BGK`, `RecursiveRegularized` at about 0.7 times, `CentralMoment`
+  and `Cumulant` at 0.8–1.0 times. On GPUs, where the speed is mostly limited by memory traffic, the
   differences are smaller: on an NVIDIA GPU, D2Q9 1024² ran at 2230 MLUPS with `BGK`, 2240 with
   `Cumulant` and 2231 with `RecursiveRegularized`, and D3Q27 96³ at 758 with `BGK`, 751 with
   `RecursiveRegularized` and 635 with `Cumulant` (`benchmark/README.md`).

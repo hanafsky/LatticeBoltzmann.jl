@@ -256,13 +256,10 @@ LatticeBoltzmann.install_skills(joinpath(pwd(), ".agents", "skills"))  # Codex a
 ## ドキュメント
 
 - [ドキュメント(dev)](https://hanafsky.com/LatticeBoltzmann.jl/dev/)(英語): 入門、チュートリアル、
-  機能ごとの説明、API リファレンス。チュートリアル
-  [A branching pipe](https://hanafsky.com/LatticeBoltzmann.jl/dev/tutorials/branching_pipe/) では、
-  build123d で領域に名前を付けた分岐管(または他のツールの STL)から、斜めの入口、立ち上げと脈動の
-  流入、枝ごとの流量、分岐部にかかる力までを通しで計算します。計算が発散したときは
-  [Troubleshooting](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/troubleshooting/) と
-  [Choosing a collision operator](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/choosing_collision/)
-  を見てください。
+  機能ごとの説明、API リファレンス。3次元の通しの例はチュートリアル
+  [A branching pipe](https://hanafsky.com/LatticeBoltzmann.jl/dev/tutorials/branching_pipe/)
+  (build123d の領域、斜めの入口、脈動する流入、流量と力)、計算が発散したときは
+  [Troubleshooting](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/troubleshooting/) を見てください。
 - 検証の計算は [`scripts/`](scripts/)、実行結果つきの出力は [`notebooks/`](notebooks/) にあります。
   検証に使った文献の値と照合の状態は [docs/references.md](docs/references.md)(英語)。
 - 速さの記録(CPU、Metal、CUDA の MLUPS): [benchmark/README.md](benchmark/README.md)。

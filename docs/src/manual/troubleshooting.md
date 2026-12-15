@@ -144,9 +144,10 @@ On GPUs:
 - Metal has no `Float64`.
 - Many NVIDIA GPUs for desktops and laptops run double-precision arithmetic at 1/64 of the
   single-precision rate. The kernels are then limited by arithmetic instead of memory traffic,
-  and `Float64` is much more than twice as slow: on an NVIDIA RTX A2000 Laptop GPU, D2Q9 ran at
-  about 2250 MLUPS in `Float32` and 280 in `Float64`, and D3Q19 at about 1075 and 131
-  (`benchmark/README.md`). Use `Float32` on such GPUs.
+  and `Float64` is much more than twice as slow: in earlier measurements on an NVIDIA RTX A2000
+  Laptop GPU (made before the benchmark protocol of the repository, see `benchmark/README.md`),
+  D2Q9 ran at about 2250 MLUPS in `Float32` and 280 in `Float64`, and D3Q19 at about 1075 and
+  131. Use `Float32` on such GPUs.
 - `Float64` also doubles the memory of the distributions.
 
 ## The first run is slow
@@ -165,11 +166,10 @@ first step on the Metal GPU).
 
 ## Julia version
 
-The package needs Julia 1.10 or later (the lower bound in `Project.toml`). The tests run on
-Julia 1.10 (the long-term support release) and on the latest release. On an older Julia, the
-package manager refuses to install it with an "unsatisfiable requirements" error that mentions
-`julia`. GPU backends have their own requirements; see the documentation of Metal.jl or
-CUDA.jl.
+The package needs Julia 1.10 or later (the lower bound in `Project.toml`); the package
+manager refuses to install it on an older Julia. The tests run on Julia 1.10 (the long-term
+support release) and on the latest release. GPU backends have their own requirements; see the
+documentation of Metal.jl or CUDA.jl.
 
 ## Other problems
 

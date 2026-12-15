@@ -78,6 +78,7 @@ Numbers in parentheses are GitHub issues and pull requests.
 - Comments, test names and the remaining documents under `docs/`, `test/` and `python/` are in
   English. (#97, #145, #146)
 - The test suite runs in three parallel CI groups. (#137)
+- A regression test checks that no function calls are left in the GPU kernels. (#91, #142)
 
 ### Fixed
 
@@ -85,7 +86,6 @@ Numbers in parentheses are GitHub issues and pull requests.
   collision, open boundaries) are inlined; on CUDA they were left as separate calls. (#129, #132)
 - A rarely failing allocation check of `PhaseField` in the QA tests: every allocation check now
   takes the minimum after a warm-up. (#69, #141)
-- A regression test checks that no function calls are left in the GPU kernels. (#91, #142)
 
 ### Removed
 

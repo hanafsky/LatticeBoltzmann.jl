@@ -24,7 +24,7 @@ export Simulation, step!, macroscopic!, density, velocity, issolid, wall_force, 
 export sponge_layer, distribution, set_distribution!
 export kolmogorov_force, cell_center, block_average, coarse_grain, fourier_resample
 export vorticity, vorticity_correlation, decorrelation_time, energy_spectrum, random_velocity_field
-export write_fields, read_fields
+export write_fields, read_fields, field2d
 export Smagorinsky, WALE, eddy_viscosity
 export TwoGrid, EsotericPull
 export DistributedSimulation, LocalExchange, gather, local_field
@@ -87,6 +87,7 @@ include("open_values.jl")
 include("poisson.jl")
 include("electrokinetics.jl")
 include("vtk.jl")
+include("fields2d.jl")
 include("skills.jl")
 
 end

@@ -38,6 +38,7 @@ makedocs(;
             "Physical units" => "manual/units.md",
             "Poisson equation" => "manual/poisson.md",
             "Electrokinetics (Nernst–Planck–Poisson)" => "manual/electrokinetics.md",
+            "Visualization with Plots.jl" => "manual/visualization_plots.md",
             "Troubleshooting" => "manual/troubleshooting.md",
         ],
         "API reference" => "api.md",

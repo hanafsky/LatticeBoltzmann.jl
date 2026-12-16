@@ -14,6 +14,14 @@ permissions:
   # actions: write lets julia-actions/cache delete the old caches it created.
   actions: write
   contents: read
+env:
+  # Compile package images for several CPU generations, as the official Julia binaries do. The hosted
+  # runners do not all have the same CPU, and Julia rejects cached code compiled for another CPU
+  # ("Unable to find compatible target in cached code image"), which made every Julia 1.13 job
+  # recompile its dependencies although the depot cache was restored. The julia-actions/cache steps
+  # use their own cache-name: mixing those old images with the new ones broke precompilation
+  # ("Precompiled image ... not available with flags").
+  JULIA_CPU_TARGET: 'generic;sandybridge,-xsaveopt,clone_all;haswell,-rdrnd,base(1)'
 jobs:
   test:
     name: Julia ${{ matrix.version }} - ${{ matrix.os }} - ${{ matrix.group }}
@@ -39,28 +47,13 @@ jobs:
         with:
           version: ${{ matrix.version }}
       - uses: julia-actions/cache@v3
+        with:
+          # A name of its own, so that no depot compiled before JULIA_CPU_TARGET was set is restored.
+          cache-name: julia-cache-multitarget;workflow=${{ github.workflow }};job=${{ github.job }}
       - uses: julia-actions/julia-buildpkg@v1
       - uses: julia-actions/julia-runtest@v1
         env:
           LBM_TEST_GROUP: ${{ matrix.group }}
-        with:
-          coverage: false
-  test-macos:
-    # One unsplit job on Apple Silicon, only for pushes to main and manual runs: the hosted macOS
-    # arm64 runners are scarce, and split jobs were cancelled before they started ("not acquired
-    # by Runner ... capacity constraints", December 2026). Pull requests rely on the ubuntu jobs.
-    name: Julia 1 - macos-latest
-    if: github.event_name != 'pull_request'
-    runs-on: macos-latest
-    timeout-minutes: 75
-    steps:
-      - uses: actions/checkout@v7
-      - uses: julia-actions/setup-julia@v3
-        with:
-          version: '1'
-      - uses: julia-actions/cache@v3
-      - uses: julia-actions/julia-buildpkg@v1
-      - uses: julia-actions/julia-runtest@v1
         with:
           coverage: false
   qa:
@@ -74,9 +67,31 @@ jobs:
         with:
           version: '1.12' # JET 0.13 needs Julia 1.12+
       - uses: julia-actions/cache@v3
+        with:
+          # A name of its own, so that no depot compiled before JULIA_CPU_TARGET was set is restored.
+          cache-name: julia-cache-multitarget;workflow=${{ github.workflow }};job=${{ github.job }}
       - name: Instantiate QA environment
         # test/qa/Project.toml has no [sources] entry and Manifest.toml is not
         # committed, so the package under test has to be dev'd in explicitly.
         run: julia --project=test/qa -e 'using Pkg; Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate()'
       - name: Run QA tests
         run: julia --project=test/qa test/qa/runtests.jl
+  plotting:
+    # The Makie and Plots extensions, in their own environment (test/plotting/Project.toml), so that
+    # the other jobs do not install and precompile the plotting packages.
+    name: Plotting extensions (Makie, Plots)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1'
+      - uses: julia-actions/cache@v3
+        with:
+          # A name of its own, so that no depot compiled before JULIA_CPU_TARGET was set is restored.
+          cache-name: julia-cache-multitarget;workflow=${{ github.workflow }};job=${{ github.job }}
+      - name: Instantiate the plotting environment
+        run: julia --project=test/plotting -e 'using Pkg; Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate()'
+      - name: Run the plotting tests
+        run: julia --project=test/plotting --check-bounds=yes test/plotting/runtests.jl

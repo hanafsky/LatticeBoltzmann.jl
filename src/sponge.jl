@@ -75,6 +75,37 @@ indices up to `n - width`, `factor` at `n`).
 ```julia
 Simulation(D2Q9(), (nx, ny); collision = TRT(ν = ν), sponge = sponge_layer(nx, 20, 5), ...)
 ```
+
+The layer damps disturbances by viscosity only; it does not change how the boundary reflects. Vortices
+spend a long time in it, as they travel at the flow speed, and short waves decay fast, as viscous damping
+grows with the square of the wavenumber; long pressure waves pass almost unchanged. It is not an
+acoustic absorbing layer. Measurements (`scripts/59_sponge_reflection.jl`, TRT,
+`ν = 0.008`, inflow speed 0.04, density outlet):
+
+- A plane pressure pulse is reflected almost fully by the density outlet. With `width = 80`,
+  `factor = 50` the reflected amplitude drops from 0.74 to 0.31 for a pulse of half width 3 nodes, from
+  0.96 to 0.67 for 10 nodes and from 0.98 to 0.93 for 30 nodes. With `width = 80`, `factor = 20` the
+  decay rate of the quarter-wave resonance of a channel without walls (wavelength 4 times its length)
+  barely changes. For layers 10 nodes wide or more, the added damping is described (within 0.07 in the
+  reflected amplitude) by the area `(factor - 1) * width / (power + 1)` of the profile, as for BGK and
+  TRT the sound attenuation is proportional to the viscosity; the shape matters mainly through this
+  area. A very thin layer (`width` 2 with `factor` 50) does nothing.
+- Vortex shedding behind a cylinder (Schäfer–Turek 2D-2, diameter 20 nodes): with or without a layer,
+  the maximum drag coefficient changes by less than 0.1% and the maximum lift coefficient by less than
+  0.3%. A layer of `width` 4 diameters and `factor` 20 cuts the upstream pressure amplitude at twice
+  the shedding frequency to less than half (most of it likely comes from vortices crossing the outlet:
+  with the outlet twice as far it is 9 times smaller), and brings the coefficients close to those of
+  that longer channel.
+
+Recommended: `width` of 2 to 4 times the size of the body whose wake leaves through the outlet,
+`factor` 5 to 20 and the default `power = 2`. Raising the viscosity in the layer, `factor * ν`, above
+about 0.16 (relaxation time about 1) adds little damping of short waves: for a wavelength of 10 nodes the
+attenuation was proportional to `ν` up to 0.16, but only `0.29 ν` at `ν = 0.4`. To run past the
+stability limit of an open boundary, choose `factor` so that `U / (factor * ν)` at the boundary is below
+the limit (see [`Simulation`](@ref)). For
+[`Cumulant`](@ref) and [`CentralMoment`](@ref) only the shear viscosity is scaled (the bulk rate `ωb` is
+kept); with `Cumulant` the layer was measured to add less sound damping than with BGK or TRT. Keep the
+region you measure outside the layer.
 """
 function sponge_layer(n::Integer, width::Integer, factor::Real; axis::Integer = 1, power::Real = 2)
     width >= 1 || throw(ArgumentError("width must be at least 1: $width"))

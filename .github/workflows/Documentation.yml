@@ -12,6 +12,9 @@ concurrency:
   # Cancel superseded runs of the same branch or pull request.
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
+env:
+  # Package images for several CPU generations, so that the cached ones fit any hosted runner (see CI.yml).
+  JULIA_CPU_TARGET: 'generic;sandybridge,-xsaveopt,clone_all;haswell,-rdrnd,base(1)'
 jobs:
   build:
     # These permissions are needed to:

@@ -14,6 +14,12 @@ permissions:
   # actions: write lets julia-actions/cache delete the old caches it created.
   actions: write
   contents: read
+env:
+  # Compile package images for several CPU generations, as the official Julia binaries do. The hosted
+  # runners do not all have the same CPU, and Julia rejects cached code compiled for another CPU
+  # ("Unable to find compatible target in cached code image"), which made every Julia 1.13 job
+  # recompile its dependencies although the depot cache was restored.
+  JULIA_CPU_TARGET: 'generic;sandybridge,-xsaveopt,clone_all;haswell,-rdrnd,base(1)'
 jobs:
   test:
     name: Julia ${{ matrix.version }} - ${{ matrix.os }} - ${{ matrix.group }}
@@ -74,14 +80,7 @@ jobs:
         with:
           version: '1'
       - uses: julia-actions/cache@v3
-      - name: Depot after restore (temporary)
-        run: du -sh ~/.julia/* ; du -sh ~/.julia/compiled/* ; ls ~/.julia/compiled/*/ | wc -l
       - name: Instantiate the plotting environment
         run: julia --project=test/plotting -e 'using Pkg; Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate()'
-      - name: Why caches are rejected (temporary)
-        run: JULIA_DEBUG=loading julia --project=test/plotting --check-bounds=yes -e 'using Makie' 2>&1 | grep -i -E "reject|stale" | grep -v hostedtoolcache | head -30 || true
       - name: Run the plotting tests
         run: julia --project=test/plotting --check-bounds=yes test/plotting/runtests.jl
-      - name: Depot after tests (temporary)
-        if: always()
-        run: du -sh ~/.julia/* ; du -sh ~/.julia/compiled/* ; ls ~/.julia/compiled/*/ | wc -l ; ls -la ~/.julia/compiled/v1.13/Makie ~/.julia/compiled/v1.13/Enzyme 2>&1 | head -20

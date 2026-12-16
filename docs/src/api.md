@@ -41,6 +41,13 @@ Pages = ["electrokinetics.jl"]
 Private = false
 ```
 
+## Electrode reactions
+
+[`ButlerVolmerElectrode`](@ref), [`react!`](@ref), [`set_overpotential!`](@ref) and
+[`electrode_current`](@ref) are documented on the manual page, under
+[Electrode reactions (Butler–Volmer)](@ref electrode-reactions). Their docstrings are kept there so
+that this page stays under the HTML size warning threshold of Documenter.
+
 ## Output
 
 ```@autodocs

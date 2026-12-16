@@ -15,6 +15,7 @@
 #
 # The order of one step (all couplings from the state at time n, then every field is advanced):
 #
+#  0. the electrode reactions (`reactions`) from `c_k^n`, as wall fluxes of the species
 #  1. `ρ_e^n` from the concentrations `c_k^n` (kept from the end of the previous step)
 #  2. the effective velocity `u^n + z_k D_k E^n / V_T` of each species, then the species n → n+1
 #  3. the force `ρ_e^n E^n` on the flow, then the flow n → n+1
@@ -58,6 +59,12 @@ a symmetric `z:z` electrolyte of bulk concentration `c₀` is `λ_D = √(ε V_T
 - `max_velocity = 0.1`: warn (once per system) when the effective velocity `|u + u_m|` of a species
   exceeds this in lattice units. `Inf` turns the check off
 - `check_interval = 10`: check the velocity every that many steps (a reduction over the lattice)
+- `reactions = ()`: electrode reactions ([`ButlerVolmerElectrode`](@ref)s, a tuple), updated with
+  [`react!`](@ref) at the start of every step, before the species are advanced. Their species must be
+  among `ions`, no two reactions may act on the same species at the same node, and their
+  `thermal_voltage` and `charge` must be those of the system. The overpotential is that of the
+  electrode ([`set_overpotential!`](@ref)); it does not follow the potential `ψ` of the solution by
+  itself
 
 # Requirements
 All fields have the size, precision and backend of `sim` and the same solid nodes (a solver other
@@ -107,7 +114,8 @@ step!(sys, 1000)
 ```
 """
 mutable struct NernstPlanckPoisson{D,T<:AbstractFloat,N,S<:Union{Nothing,Simulation},I<:Tuple,
-                                   P<:AbstractPoissonSolver{D,T},AR<:AbstractArray{T,D},AF<:AbstractArray{T}}
+                                   P<:AbstractPoissonSolver{D,T},AR<:AbstractArray{T,D},AF<:AbstractArray{T},
+                                   RX<:Tuple}
     const flow::S
     const ions::I
     const valences::NTuple{N,T}
@@ -128,6 +136,7 @@ mutable struct NernstPlanckPoisson{D,T<:AbstractFloat,N,S<:Union{Nothing,Simulat
     const tol::Union{Nothing,Float64}
     const max_velocity::Float64
     const check_interval::Int
+    const reactions::RX
     ## Largest |u + u_m| over the species at the last check (lattice units), and whether the velocity
     ## check and the Poisson solve have warned (once each per system)
     max_speed::Float64
@@ -163,7 +172,8 @@ end
 
 function NernstPlanckPoisson(sim::Union{Nothing,Simulation}, ions, poisson::AbstractPoissonSolver{D,T}; thermal_voltage::Real = 1, charge::Real = 1,
               applied_field = nothing, body_force = nothing, poisson_interval::Integer = 1,
-              tol = nothing, max_velocity::Real = 0.1, check_interval::Integer = 10) where {D,T}
+              tol = nothing, max_velocity::Real = 0.1, check_interval::Integer = 10,
+              reactions = ()) where {D,T}
     pairs = _ion_pairs(ions)
     isempty(pairs) && throw(ArgumentError("give at least one ion species"))
     all(p -> p isa Pair && p.first isa ScalarField && p.second isa Real, pairs) || throw(ArgumentError(
@@ -183,6 +193,22 @@ function NernstPlanckPoisson(sim::Union{Nothing,Simulation}, ions, poisson::Abst
         throw(ArgumentError("tol must be a positive finite number: $tol"))
     sim === nothing && body_force !== nothing &&
         throw(ArgumentError("body_force needs a flow (the first form, with a Simulation)"))
+    rx = reactions isa ButlerVolmerElectrode ? (reactions,) : reactions
+    rx isa Tuple && all(r -> r isa ButlerVolmerElectrode, rx) || throw(ArgumentError(
+        "reactions must be a tuple of ButlerVolmerElectrodes"))
+    seen = Dict{Tuple{UInt,CartesianIndex{D}},Int}()
+    for (k, r) in enumerate(rx), f in _species_fields(r)
+        any(g -> g === f, fields) || throw(ArgumentError(
+            "a species of an electrode reaction is not among the ions; give it in ions (valence 0 for a neutral species)"))
+        for I in r.host_nodes
+            get!(seen, (objectid(f), I), k) == k || throw(ArgumentError(
+                "two electrode reactions act on the same species at the node $(Tuple(I)); a node can carry one reaction"))
+        end
+    end
+    for r in rx
+        r.thermal_voltage ≈ thermal_voltage && r.charge ≈ charge || throw(ArgumentError(
+            "the thermal_voltage and charge of an electrode reaction must be those of the system"))
+    end
 
     sz = size(poisson)
     solid = issolid(poisson)
@@ -226,10 +252,11 @@ function NernstPlanckPoisson(sim::Union{Nothing,Simulation}, ions, poisson::Abst
     ueff = similar(proto, sz..., D)
     F = sim === nothing ? similar(proto, ntuple(_ -> 0, D + 1)) : similar(proto, sz..., D)
     fill!(E, zero(T)); fill!(ueff, zero(T)); fill!(F, zero(T))
-    sys = NernstPlanckPoisson{D,T,length(fields),typeof(sim),typeof(fields),typeof(poisson),typeof(ψ),typeof(E)}(
+    sys = NernstPlanckPoisson{D,T,length(fields),typeof(sim),typeof(fields),typeof(poisson),typeof(ψ),typeof(E),
+                              typeof(rx)}(
         sim, fields, z, mob, poisson, VT, e, _uniform_vector(T, Val(D), applied_field, "applied_field"),
         _uniform_vector(T, Val(D), body_force, "body_force"), ψ, ρe, E, ueff, F, Int(poisson_interval),
-        tol === nothing ? nothing : Float64(tol), Float64(max_velocity), Int(check_interval), 0.0, false, false,
+        tol === nothing ? nothing : Float64(tol), Float64(max_velocity), Int(check_interval), rx, 0.0, false, false,
         (; iterations = 0, residual = 0.0, converged = true, background = 0.0), 0)
     _charge_density!(sys)
     _solve_potential!(sys)
@@ -300,6 +327,8 @@ function _npp_step!(sys::NernstPlanckPoisson{D,T}) where {D,T}
     if sim !== nothing
         macroscopic!(sim)    # u^n, with the half-step shift of the force of the last step
     end
+    ## the electrode reactions from c^n (the wall fluxes of the step)
+    foreach(react!, sys.reactions)
     ## the species n → n+1 in u^n + z D E^n / V_T
     speed = 0.0
     for (k, field) in enumerate(sys.ions)

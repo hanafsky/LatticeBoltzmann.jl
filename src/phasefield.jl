@@ -64,13 +64,17 @@ every advance (`step!(phase, sim)`).
 - `Λ = nothing`: collision type. `nothing` is BGK; a number gives TRT with that number as the magic
   parameter (as in [`ScalarField`](@ref)). BGK was best in the validated range (see the guidelines below)
 
-First form only: `T = Float32`, `backend = CPU()`, `solid`, `velocity` (as in [`ScalarField`](@ref)).
+First form only: `T = Float32`, `backend = CPU()`, `solid`, `velocity` (as in [`ScalarField`](@ref)),
+and `contact_angle = 90`: the contact angle of the walls in degrees, measured inside the `φ = 1` phase
+(see [`TwoPhase`](@ref), which passes it here). It only changes the gradient used for the normal of the
+sharpening flux next to walls; the angle is reached through the flow driven by the surface tension of
+`TwoPhase`.
 
 The edges of the domain are periodic. Solid nodes are bounded by halfway bounce-back, with zero flux
-through the wall, so the total of `φ` is conserved to rounding error. The walls have neutral wetting
-(contact angle 90°): in directions where the gradient stencil reaches a solid node, the value at the
-position mirrored at the wall face (halfway between nodes) is used (zero normal gradient at the wall
-face). The velocity field must have zero normal component at walls (with velocity towards a wall, the
+through the wall, so the total of `φ` is conserved to rounding error (also with a contact angle). By
+default the walls have neutral wetting (contact angle 90°): in directions where the gradient stencil
+reaches a solid node, the value at the position mirrored at the wall face (halfway between nodes) is
+used (zero normal gradient at the wall face). The velocity field must have zero normal component at walls (with velocity towards a wall, the
 conservative advection piles `φ` up next to the wall beyond 1).
 
 When combined with a flow simulation, the flow's boundaries are treated as in [`ScalarField`](@ref):
@@ -121,7 +125,8 @@ mutable struct PhaseField{D,Q,T<:AbstractFloat,L<:AbstractLattice{D,Q},S<:Abstra
     const lattice::L
     ## Lattice used for the gradient differences
     const stencil::S
-    ## Whether there are solid nodes (`Val(true)` or `Val(false)`). If not, the gradient differences skip the solid test
+    ## Whether there are solid nodes (`Val(true)` or `Val(false)`; `WettingWalls` for walls with a contact
+    ## angle other than 90°). If not, the gradient differences skip the solid test
     const walls::WL
     ## Relaxation rates of the symmetric and antisymmetric parts. `ωa` sets the mobility. BGK has `ωs == ωa`
     const ωs::T
@@ -170,7 +175,7 @@ end
 function PhaseField(lattice::AbstractLattice{D,Q}, dims; mobility, width, Λ = nothing,
                     stencil = _default_phase_lattice(Val(D)),
                     T::Type{<:AbstractFloat} = Float32, backend = CPU(), solid = nothing,
-                    velocity = nothing, initial = 0) where {D,Q}
+                    velocity = nothing, initial = 0, contact_angle = 90) where {D,Q}
     length(dims) == D || throw(ArgumentError("dims must have length $D (the lattice dimension)"))
     sz = ntuple(d -> Int(dims[d]), Val(D))
     solid isa AbstractArray && size(solid) != sz &&
@@ -193,8 +198,9 @@ function PhaseField(lattice::AbstractLattice{D,Q}, dims; mobility, width, Λ = n
             u[I, :] .= v
         end
     end
-    g, φ = _phase_distribution(T, lattice, stencil, flags, u, initial, params[4])
-    return _phasefield(lattice, stencil, params..., backend, g, φ, flags, u, nothing)
+    walls = _phase_walls(T, contact_angle, width, any(==(SOLID), flags))
+    g, φ = _phase_distribution(T, lattice, stencil, flags, u, initial, params[4], walls)
+    return _phasefield(lattice, stencil, params..., backend, g, φ, flags, u, nothing, walls)
 end
 
 function PhaseField(sim::Simulation{D,Q,T}; mobility, width, Λ = nothing,
@@ -204,16 +210,17 @@ function PhaseField(sim::Simulation{D,Q,T}; mobility, width, Λ = nothing,
         throw(ArgumentError("the dimension $(spacedim(lattice)) of lattice does not match the dimension $D of the Simulation"))
     params = _phase_parameters(T, lattice, stencil, mobility, width, Λ)
     flags = Array(sim.flags)
-    g, φ = _phase_distribution(T, lattice, stencil, flags, velocity(sim), initial, params[4])
+    walls = Val(any(==(SOLID), flags))
+    g, φ = _phase_distribution(T, lattice, stencil, flags, velocity(sim), initial, params[4], walls)
     uempty = Array{T}(undef, ntuple(_ -> 0, Val(D + 1)))
-    return _phasefield(lattice, stencil, params..., sim.backend, g, φ, flags, uempty, sim.flags)
+    return _phasefield(lattice, stencil, params..., sim.backend, g, φ, flags, uempty, sim.flags, walls)
 end
 
 # Initial distributions (post-collision distributions at time 0) and `φ`. Starts from the equilibrium.
 # At an equilibrium interface the diffusive flux and the sharpening flux cancel, so the non-equilibrium
 # part is small (for a tanh initial profile).
 function _phase_distribution(::Type{T}, lattice::AbstractLattice{D,Q}, stencil, flags::Array{UInt8,D},
-                             u::Array{T}, initial, sharpening::T) where {T,D,Q}
+                             u::Array{T}, initial, sharpening::T, walls) where {T,D,Q}
     initial isa AbstractArray && size(initial) != size(flags) &&
         throw(ArgumentError("the size of initial $(size(initial)) does not match $(size(flags))"))
     φ = T[flags[I] == SOLID ? 0 : _at(initial, I) for I in CartesianIndices(flags)]
@@ -221,7 +228,7 @@ function _phase_distribution(::Type{T}, lattice::AbstractLattice{D,Q}, stencil, 
     g = zeros(T, size(flags)..., Q)
     for I in CartesianIndices(flags)
         flags[I] == SOLID && continue
-        s = phase_sharpening_flux(φ[I], phase_gradient(φ, flags, stencil, I), sharpening)
+        s = phase_sharpening_flux(φ[I], phase_gradient(φ, flags, stencil, I, walls), sharpening)
         geq = phase_equilibrium(φ[I], node_velocity(u, I, T), s, lattice)
         for q in 1:Q
             g[I, q] = geq[q]
@@ -234,7 +241,7 @@ end
 # simulation are used as they are (the same array on the backend).
 function _phasefield(lattice::L, stencil::S, ωs::T, ωa::T, width::T, sharpening::T, backend::B,
                      gh::Array{T}, φh::Array{T,D}, flagsh::Array{UInt8,D}, uh::Array{T},
-                     shared_flags) where {D,Q,T,L<:AbstractLattice{D,Q},S<:AbstractLattice{D},B}
+                     shared_flags, walls) where {D,Q,T,L<:AbstractLattice{D,Q},S<:AbstractLattice{D},B}
     g = KA.allocate(backend, T, size(gh))
     gtmp = KA.allocate(backend, T, size(gh))
     copyto!(g, gh)
@@ -250,7 +257,6 @@ function _phasefield(lattice::L, stencil::S, ωs::T, ωa::T, width::T, sharpenin
     copyto!(φ, φh)
     u = KA.allocate(backend, T, size(uh))
     isempty(uh) || copyto!(u, uh)
-    walls = Val(any(==(SOLID), flagsh))
     return PhaseField{D,Q,T,L,S,B,typeof(walls),typeof(g),typeof(flags),typeof(φ)}(
         lattice, stencil, walls, ωs, ωa, width, sharpening, backend, g, gtmp, flags, φ, u, 0)
 end
@@ -289,6 +295,102 @@ issolid(field::PhaseField) = Array(field.flags) .== SOLID
 
 # ---- per-node operations ----
 
+# ---- wetting of the walls ----
+#
+# Walls with a contact angle θ ≠ 90°. The boundary condition on `φ` at the wall is (Benioug, Appl.
+# Comput. Mech. 19 (2025) 21, eq. 3)
+#
+#     ∂φ/∂n = (4/W) φ (1 - φ) cos θ          (n: unit normal pointing out of the fluid, into the wall)
+#
+# with θ measured inside the `φ = 1` phase. The tanh profile `interface_profile(d, W)` has
+# `∇φ = (4/W) φ(1 - φ) ∇d`, and where the interface meets the wall at angle θ (inside `φ = 1`) the
+# signed distance `d` (positive in `φ = 1`) satisfies `n·∇d = cos θ`, so the profile satisfies the
+# condition exactly. In the free energy of the surface tension (`β = 12σ/W`, `κ = 3σW/2`) the factor is
+# `√(2β/κ) = 4/W`.
+#
+# The value at a solid neighbour (ghost node) comes from the same mirror as for neutral walls: the
+# ghost `x_g` and its mirror `x_m` (a fluid node) lie at distances 1/2 on either side of the halfway wall
+# face, 1 apart along the wall normal. Along that normal the condition is the logistic equation
+# `dφ/dn = (4 cos θ/W) φ(1 - φ)`, whose exact solution over the distance 1 is
+#
+#     logit(φ_g) = logit(φ_m) + 4 cos θ / W,   i.e.   φ_g = φ_m + k φ_m (1 - φ_m) / (1 + k φ_m),
+#     k = exp(4 cos θ / W) - 1
+#
+# (exact for a straight interface with the tanh profile; its first order in `cos θ` is the
+# condition itself). Benioug instead takes the central difference with the right-hand side at the wall
+# value `(φ_g + φ_m)/2` (eqs. 37-38), which makes `φ_g - φ_m` larger by `(4 cos θ/W)³/192` at `φ_m = 1/2`
+# (1.6% for θ = 30°, W = 4); with it the measured `cos θ` came out 2-4% too large
+# (scripts/57_contact_angle.jl). `1 + k φ_m > 0` for any angle since `k > -1`.
+"""
+    WettingWalls(k)
+
+Solid walls with a contact angle other than 90° (see [`TwoPhase`](@ref)), passed to the kernels in place
+of `Val(true)`. `k = exp(4 cos θ / W) - 1`.
+"""
+struct WettingWalls{T}
+    k::T
+end
+
+# The walls argument of the kernels: `Val(false)` without solid nodes, `Val(true)` for neutral walls
+# (θ = 90°, also when given explicitly, so that the result is unchanged), `WettingWalls` otherwise.
+function _phase_walls(::Type{T}, contact_angle, width, has_solid::Bool) where {T}
+    contact_angle isa Real && isfinite(contact_angle) && 0 < contact_angle < 180 ||
+        throw(ArgumentError("the contact angle must be a number of degrees in (0, 180): $contact_angle"))
+    (has_solid && contact_angle != 90) || return Val(has_solid)
+    k = T(expm1(4 * cosd(Float64(contact_angle)) / Float64(width)))
+    isfinite(k) && k > -1 || throw(ArgumentError(
+        "contact angle $(contact_angle)° with interface width $(width) cannot be represented in precision $T (widen the interface)"))
+    return WettingWalls{T}(k)
+end
+
+# The ghost value for the mirror value `φm`. `φm` is clamped to [0, 1] for the correction, which is
+# added to `φm` itself, so that the bulk phases (`φ(1 - φ) = 0`) and the overshoot are left as they are.
+@inline function wetting_ghost(φm::T, k::T) where {T}
+    φc = clamp(φm, zero(T), one(T))
+    return φm + k * φc * (1 - φc) / (1 + k * φc)
+end
+
+# The value used for the neighbour `I + c_q` in the gradient differences (`φ` of the neighbour if it is
+# fluid). For neutral walls it is the value at the mirrored position (see `mirror_node`), or `φI` if that
+# is solid too.
+@inline function wall_neighbour(φ::AbstractArray{T}, flags, I::CartesianIndex{D}, cq::SVector{D,Int},
+                                sz::NTuple{D,Int}, φI::T, ::Val{true}) where {T,D}
+    J = upstream(I, -cq, sz)
+    ## The mirror is only needed at nodes facing a wall, so use a branch (reading it unconditionally
+    ## takes at least twice as long on lattices with many diagonal directions)
+    return @inbounds if flags[J] != SOLID
+        φ[J]
+    else
+        Jm = mirror_node(I, cq, flags, sz)
+        flags[Jm] != SOLID ? φ[Jm] : φI
+    end
+end
+
+# With wetting: the mirrored value is replaced by the ghost value of `wetting_ghost` when exactly one
+# component of `c_q` faces a wall (a flat wall along an axis: the ghost and its mirror are 1 apart along
+# the wall normal). The decision is per direction: directions with two or more components facing walls
+# (towards a concave edge or corner) and directions whose mirrored position is solid too (a convex
+# corner) keep the neutral value.
+@inline function wall_neighbour(φ::AbstractArray{T}, flags, I::CartesianIndex{D}, cq::SVector{D,Int},
+                                sz::NTuple{D,Int}, φI::T, w::WettingWalls{T}) where {T,D}
+    J = upstream(I, -cq, sz)
+    return @inbounds if flags[J] != SOLID
+        φ[J]
+    else
+        Jm = mirror_node(I, cq, flags, sz)
+        if flags[Jm] != SOLID
+            nw = sum(ntuple(Val(D)) do a
+                @inline
+                Ja = upstream(I, SVector{D,Int}(ntuple(@inline(d -> ifelse(d == a, -cq[a], 0)), Val(D))), sz)
+                ifelse(cq[a] != 0 && flags[Ja] == SOLID, 1, 0)
+            end)
+            nw == 1 ? wetting_ghost(φ[Jm], w.k) : φ[Jm]
+        else
+            φI
+        end
+    end
+end
+
 # The node read instead of the neighbour `I + c` in the gradient differences when that neighbour is
 # solid. It is the position mirrored at the wall face (halfway between nodes): the components of `c`
 # whose axial neighbour is solid are set to zero. For diagonal directions facing a flat wall this is the
@@ -312,28 +414,23 @@ in a uniform field). The edges of the domain are periodic.
 
 In directions where the neighbour is a solid node, the value at the position mirrored at the wall face
 (halfway between nodes) is used (neutral wetting: zero gradient normal to the wall). If the mirrored
-position is solid too (a corner), `φ(x)` is used. `φ` of solid nodes is never read.
+position is solid too (a corner), `φ(x)` is used. `φ` of solid nodes is never read. With
+`walls = WettingWalls(a)` the mirrored value at flat walls is replaced by the ghost value of the contact
+angle (see [`TwoPhase`](@ref)).
 
 `walls = Val(false)` is for domains without solid nodes and skips the solid test (no branches, so the
 node loop vectorizes on the CPU).
 """
 @inline function phase_gradient(φ::AbstractArray{T}, flags, st::AbstractLattice{D,Q},
-                                I::CartesianIndex{D}, ::Val{true} = Val(true)) where {T,D,Q}
+                                I::CartesianIndex{D},
+                                walls::Union{Val{true},WettingWalls} = Val(true)) where {T,D,Q}
     c = velocities(st)
     w = weights(st, T)
     sz = size(flags)
     φI = @inbounds φ[I]
     terms = ntuple(Val(Q)) do q
         @inline
-        J = upstream(I, -c[q], sz)
-        ## The mirror is only needed at nodes facing a wall, so use a branch (reading it unconditionally
-        ## takes at least twice as long on lattices with many diagonal directions)
-        φn = @inbounds if flags[J] != SOLID
-            φ[J]
-        else
-            Jm = mirror_node(I, c[q], flags, sz)
-            flags[Jm] != SOLID ? φ[Jm] : φI
-        end
+        φn = wall_neighbour(φ, flags, I, c[q], sz, φI, walls)
         (w[q] * (φn - φI)) * SVector{D,T}(c[q])
     end
     return inv_cs2(st, T) * tuplesum(terms)

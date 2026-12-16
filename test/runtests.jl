@@ -375,6 +375,7 @@ end
 if ingroup("physics")
     include("phasefield.jl")
     include("twophase.jl")
+    include("contact_angle.jl")
     include("turbulence.jl")
     include("porosity.jl")
     include("force_field.jl")

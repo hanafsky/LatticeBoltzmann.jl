@@ -301,9 +301,10 @@ LatticeBoltzmann.install_skills(joinpath(pwd(), ".agents", "skills"))  # Codex a
   `LinearObjective`、`VelocityMisfit` だけです。複数の時刻で観測した `VelocityMisfit` は
   `steady_adjoint`、`objective_value`、`time = :mean` には使えません。
 - **気液二相流(`TwoPhase`)は実験的です。**
-  - `TwoGrid` の streaming、周期境界、中立濡れ(接触角 90°)の halfway bounce-back の壁だけ。開境界、
-    `shape`、動く壁、`EsotericPull()`、スポンジ層は `ArgumentError` になります。`DistributedSimulation`
-    で `TwoPhase` は分割できません。
+  - `TwoGrid` の streaming、周期境界、固体節点の halfway bounce-back の壁だけ。壁は中立濡れ(90°)で、
+    `contact_angle` を与えると接触角を持ちます。接触角は格子の軸に沿う平らな壁のためのもので(30°〜150° で
+    確認)、辺や角の隣では一部の方向にしか効かず、階段状に近似した曲がった壁では正確に課せません。開境界、`shape`、動く壁、`EsotericPull()`、スポンジ層は
+    `ArgumentError` になります。`DistributedSimulation` で `TwoPhase` は分割できません。
   - 3次元の動く界面は検証していません(3次元は静止した液滴と、CPU と GPU の一致だけ)。
   - 既定の圧力の扱いでは、結果は圧力の基準(初期の圧力に足した定数)によりません。両相の密度が違うと
     安定のために体積粘性が入り、粘性が小さく速い流れが発散しやすくなります(特に `collision = :trt`)。

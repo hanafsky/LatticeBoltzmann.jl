@@ -33,6 +33,9 @@ jobs:
         with:
           version: '1'
       - uses: julia-actions/cache@v3
+        with:
+          # A name of its own, so that no depot compiled before JULIA_CPU_TARGET was set is restored.
+          cache-name: julia-cache-multitarget;workflow=${{ github.workflow }};job=${{ github.job }}
       - name: Install dependencies
         # docs/Manifest.toml is not committed, so the package is dev'd in explicitly.
         shell: julia --color=yes --project=docs {0}

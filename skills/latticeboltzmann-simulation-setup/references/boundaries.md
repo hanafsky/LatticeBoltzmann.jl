@@ -172,9 +172,9 @@ nx, ny, ν = 200, 42, 0.004
 wall(i, j) = j == 1 || j == ny
 U = 0.05                                   # U/ν = 12.5 exceeds the BGK outflow limit
 inflow(i, j) = i == 1 && !wall(i, j) ? (U, 0.0) : nothing
-outflow(i, j) = i == nx && !wall(i, j) ? 1.0 : nothing
+outlet(i, j) = i == nx && !wall(i, j) ? 1.0 : nothing
 sim = Simulation(D2Q9(), (nx, ny); collision = BGK(ν = ν), solid = wall,
-                 velocity = (i, j) -> (U, 0.0), velocity_bc = inflow, density_bc = outflow,
+                 velocity = (i, j) -> (U, 0.0), velocity_bc = inflow, density_bc = outlet,
                  sponge = sponge_layer(nx, 20, 5))   # viscosity up to 5 times over the 20 nodes before the outflow
 ```
 
@@ -196,7 +196,7 @@ Instead of a layer, the density boundary nodes themselves can be treated differe
 
 ```julia
 sim = Simulation(D2Q9(), (nx, ny); collision = BGK(ν = ν), solid = wall,
-                 velocity = (i, j) -> (U, 0.0), velocity_bc = inflow, density_bc = outflow,
+                 velocity = (i, j) -> (U, 0.0), velocity_bc = inflow, density_bc = outlet,
                  outflow = ExtrapolatedOutflow())   # no warning and no layer needed for U/ν = 12.5
 ```
 

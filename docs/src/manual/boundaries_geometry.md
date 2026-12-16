@@ -48,7 +48,7 @@ the inflow is still needed.
 
 ```julia
 sim = Simulation(D2Q9(), (nx, ny); collision = Regularized(ν = 0.004), solid = wall,
-                 velocity_bc = inflow, density_bc = outflow, velocity = profile,
+                 velocity_bc = inflow, density_bc = outlet, velocity = profile,
                  outflow = ExtrapolatedOutflow())   # U/ν = 15 at the outflow, no sponge layer
 ```
 

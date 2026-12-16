@@ -1,10 +1,12 @@
 # Treatment of the density boundary nodes (`outflow` of `Simulation`, issue #63).
 # scripts/60_outflow_stabilization.jl has the measurements behind these checks.
 using LatticeBoltzmann, Test
-using LatticeBoltzmann: open_boundary_limits, open_boundary, pull, pull_interpolated, moments, equilibrium,
-                        collide, sdot, SVector
+# Internal functions are qualified (`LB.pull`) rather than imported, so that they cannot clash with names
+# defined by other test files in the same module
+using LatticeBoltzmann: open_boundary_limits, moments, equilibrium, collide, SVector
 
 @testset "outflow treatment" begin
+    LB = LatticeBoltzmann
     quietly(f) = Base.CoreLogging.with_logger(f, Base.CoreLogging.NullLogger())
 
     ## Steady Poiseuille flow in a short channel, from the inflow profile
@@ -85,16 +87,16 @@ using LatticeBoltzmann: open_boundary_limits, open_boundary, pull, pull_interpol
             I = CartesianIndex(nx, j)
             out = ntuple(q -> f1[I, q], 9)
             if outflow isa ExtrapolatedOutflow
-                gJ = pull_interpolated(f0, flags, qw, lat, CartesianIndex(nx - 1, j))
+                gJ = LB.pull_interpolated(f0, flags, qw, lat, CartesianIndex(nx - 1, j))
                 δρJ, uJ = moments(gJ, lat, F0)
                 g = equilibrium(0.002, uJ, lat) .+ gJ .- equilibrium(δρJ, uJ, lat)
                 @test collect(out) ≈ collect(collide(sim.collision, g, 0.002, uJ, lat, F0)) atol = 1e-15
             else
                 ## The velocity after the step (collision keeps it) is the average of the velocity from the mass
                 ## relation and the normal velocity of the node one step before
-                _, _, um = open_boundary(pull_interpolated(f0, flags, qw, lat, I), flags[I], F0, 0.002, lat)
+                _, _, um = LB.open_boundary(LB.pull_interpolated(f0, flags, qw, lat, I), flags[I], F0, 0.002, lat)
                 _, uold = moments(ntuple(q -> f0[I, q], 9), lat, F0)
-                @test moments(out, lat, F0)[2] ≈ (um + sdot(uold, n) * n) / 2 atol = 1e-15
+                @test moments(out, lat, F0)[2] ≈ (um + LB.sdot(uold, n) * n) / 2 atol = 1e-15
             end
         end
     end
@@ -134,7 +136,7 @@ using LatticeBoltzmann: open_boundary_limits, open_boundary, pull, pull_interpol
         f, flags, u = Array(s.f), Array(s.flags), Array(s.u)
         F0 = zero(SVector{2,Float64})
         for j in 2:ny-1
-            gJ = pull(f, flags, u, lat, CartesianIndex(nx - 1, j))
+            gJ = LB.pull(f, flags, u, lat, CartesianIndex(nx - 1, j))
             δρJ, uJ = moments(gJ, lat, F0)
             g = equilibrium(0.0, uJ, lat) .+ gJ .- equilibrium(δρJ, uJ, lat)
             @test νt[nx, j] ≈ LatticeBoltzmann.eddy_viscosity(s.collision, g, 0.0, uJ, lat, F0) rtol = 1e-12

@@ -264,10 +264,12 @@ neutral treatment, so nodes next to edges and corners get the angle only partly,
 approximations of curved walls do not get it accurately.
 
 A 2D droplet on a flat wall (density ratio 1, `W = 4`, `scripts/57_contact_angle.jl`) relaxed to within
-1.7° of the set angle for 30°–150° (within 0.6° for 60°–150°), with initial radii of 20 and 40 nodes.
-The angle is slightly smaller than the set value on the wetting side (28.5° for 30°). At density ratio
-1000 (droplet heavy) it came within 0.6° for 60° and 120°, and in 3D (D3Q19) within 0.6° for 60° and
-120°. Below 30° and above 150° it was not checked. The angle relaxes slowly: with `M = 0.02`,
+1.8° of the set angle for 30°–150° (within 0.6° for 60°–150°), with initial radii of 20 and 40 nodes.
+The angle is slightly smaller than the set value on the wetting side (28.3° and 28.5° for 30°); this
+error does not shrink with the droplet size at fixed `W` but does with a wider interface. At density
+ratio 1000 (droplet heavy, kinematic viscosities 0.002 and 0.1) it came within 0.6° for 60° and 120°
+(with a liquid viscosity of 0.01 the angle was still moving after 150,000 steps), and in 3D (D3Q19,
+radius 12) within 0.7° for 60° and 120°. Below 30° and above 150° it was not checked. The angle relaxes slowly: with `M = 0.02`,
 `ν = 0.1` and `σ = 0.01` it took 25,000–170,000 steps for an initial radius of 20 nodes (longer for
 smaller angles), and about twice as many for 40 nodes.
 

@@ -112,6 +112,13 @@ accepts an array of factors or your own function of the indices. The flow inside
 is not physical, so keep the bodies and sections you measure outside it. In the 2D channel
 the layer made the simulation 5–10 % slower.
 
+For a density outflow there is another way: `outflow = ExtrapolatedOutflow()` rebuilds the
+boundary nodes by non-equilibrium extrapolation from the inner neighbour, and showed no growth
+up to ``U/\nu = 45`` with any of the four operators above, without a layer. It changes the
+flow next to the boundary by about `1e-3` of the maximum velocity, and is only available with
+`streaming = TwoGrid()` (see [Treatment of the outflow](@ref)). It does not change the velocity
+inflow: `TRT` above its inflow limit still needs a layer there.
+
 ## Stability: τ, Mach number and the collision operator
 
 - **Speed.** Keep the largest velocity in lattice units below about 0.1. The method is weakly

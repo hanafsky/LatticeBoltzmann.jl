@@ -67,8 +67,11 @@ loop can still be vectorized on the CPU.
 struct StaticWalls end
 struct MovingWalls end
 # Simulations with open boundaries (nodes with a given velocity or density). The general variant, which
-# also handles moving walls.
-struct OpenBoundaries end
+# also handles moving walls. `outflow` is the treatment of the density boundary nodes (outflow.jl).
+struct OpenBoundaries{O<:AbstractOutflow}
+    outflow::O
+end
+OpenBoundaries() = OpenBoundaries(RegularizedOutflow())
 # Interpolated bounce-back using the wall distances. Walls are stationary. Also handles open boundaries.
 struct InterpolatedWalls end
 # Interpolated bounce-back with openings: links that cross an opening of the shape (`openings` of
@@ -376,23 +379,26 @@ end
 end
 
 @inline function stream_collide!(fnew, f, flags, ρ, u, lat::AbstractLattice{D,Q}, op, F,
-                                 ::OpenBoundaries, I::CartesianIndex{D}) where {D,Q}
+                                 walls::OpenBoundaries, I::CartesianIndex{D}) where {D,Q}
     t = @inbounds flags[I]
     if t != SOLID
         FI = node_force(F, I)
-        fl, δρ, v = node_state(pull(f, flags, u, lat, I), t, ρ, u, lat, FI, I)
+        fl, δρ, v = node_state(walls.outflow, pull(f, flags, u, lat, I), t, ρ, u, lat, FI, I, f,
+                               @inline(J -> pull(f, flags, u, lat, J)), op)
         store!(fnew, I, collide(local_collision(op, I), fl, δρ, v, lat, FI))
     end
     return nothing
 end
 
-# One step with interpolated bounce-back. Only non-solid nodes are updated.
+# One step with interpolated bounce-back. Only non-solid nodes are updated. `outflow` is the treatment
+# of the density boundary nodes (outflow.jl).
 @inline function stream_collide_interpolated!(fnew, f, flags, ρ, u, qw, lat::AbstractLattice{D,Q},
-                                              op, F, I::CartesianIndex{D}) where {D,Q}
+                                              op, F, outflow, I::CartesianIndex{D}) where {D,Q}
     t = @inbounds flags[I]
     if t != SOLID
         FI = node_force(F, I)
-        fl, δρ, v = node_state(pull_interpolated(f, flags, qw, lat, I), t, ρ, u, lat, FI, I)
+        fl, δρ, v = node_state(outflow, pull_interpolated(f, flags, qw, lat, I), t, ρ, u, lat, FI, I, f,
+                               @inline(J -> pull_interpolated(f, flags, qw, lat, J)), op)
         store!(fnew, I, collide(local_collision(op, I), fl, δρ, v, lat, FI))
     end
     return nothing
@@ -400,11 +406,12 @@ end
 
 # One step with interpolated bounce-back and openings. Only non-solid nodes are updated.
 @inline function stream_collide_openings!(fnew, f, flags, ρ, u, qw, ops, lat::AbstractLattice{D,Q},
-                                          op, F, I::CartesianIndex{D}) where {D,Q}
+                                          op, F, outflow, I::CartesianIndex{D}) where {D,Q}
     t = @inbounds flags[I]
     if t != SOLID
         FI = node_force(F, I)
-        fl, δρ, v = node_state(pull_openings(f, flags, qw, ops, lat, F, I), t, ρ, u, lat, FI, I)
+        fl, δρ, v = node_state(outflow, pull_openings(f, flags, qw, ops, lat, F, I), t, ρ, u, lat, FI, I, f,
+                               @inline(J -> pull_openings(f, flags, qw, ops, lat, F, J)), op)
         store!(fnew, I, collide(local_collision(op, I), fl, δρ, v, lat, FI))
     end
     return nothing
@@ -450,14 +457,14 @@ end
 
 @kernel inbounds = true function stream_collide_interpolated_kernel!(fnew, @Const(f), @Const(flags),
                                                                      @Const(ρ), @Const(u), @Const(qw),
-                                                                     lat, op, F)
+                                                                     lat, op, F, outflow)
     I = @index(Global, Cartesian)
-    stream_collide_interpolated!(fnew, f, flags, ρ, u, qw, lat, op, F, I)
+    stream_collide_interpolated!(fnew, f, flags, ρ, u, qw, lat, op, F, outflow, I)
 end
 
 @kernel inbounds = true function stream_collide_openings_kernel!(fnew, @Const(f), @Const(flags),
                                                                  @Const(ρ), @Const(u), @Const(qw),
-                                                                 ops, lat, op, F)
+                                                                 ops, lat, op, F, outflow)
     I = @index(Global, Cartesian)
-    stream_collide_openings!(fnew, f, flags, ρ, u, qw, ops, lat, op, F, I)
+    stream_collide_openings!(fnew, f, flags, ρ, u, qw, ops, lat, op, F, outflow, I)
 end

@@ -108,6 +108,9 @@ building the initial distributions.
 @inline local_force(::AbstractCollision, F, ρ, u) = F
 @inline local_force(b::BrinkmanNode, F, ρ, u) = F - (b.α * ρ) * u
 
+# The same factor for the neighbour of a density boundary node with `ExtrapolatedOutflow` (outflow.jl)
+@inline outflow_velocity_factor(b::Brinkman, J, ::Type{T}) where {T} = 1 / (1 + @inbounds(b.α[J]) / 2)
+
 # Factor that converts `(m* - G/2)/ρ`, obtained from the post-collision distributions, to the velocity.
 @inline brinkman_velocity_factor(α) = 1 / (1 - α / 2)
 

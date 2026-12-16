@@ -53,6 +53,9 @@ types and converted internally to concrete types of precision `T`.
 - `density_bc`: density boundary (open boundary). A function that takes the indices and returns the density on
   boundary nodes and `nothing` elsewhere. The pressure is `p = (ρ - 1) / 3`. Change the values between steps
   with [`set_density_bc!`](@ref)
+- `outflow = RegularizedOutflow()`: treatment of the density boundary nodes. [`ExtrapolatedOutflow`](@ref)
+  and [`AveragedOutflow`](@ref) raise the stability limit described below (`TwoGrid` only; see
+  [`AbstractOutflow`](@ref))
 - `sponge`: sponge layer. A function that takes the indices and returns the factor applied to the kinematic
   viscosity at that node (a positive number; `nothing` means 1), or an array of factors. [`sponge_layer`](@ref)
   builds a layer in front of the outflow
@@ -110,7 +113,10 @@ simulation diverges. For flow leaving through a density boundary the limit is 7�
 limit, 10–14 at `Λ = 3/16` (it rises as `Λ` is made smaller). A warning is issued when a limit is exceeded,
 as far as can be seen at construction. In simulations with a relaxation time close to 1/2, put a layer of
 increased viscosity near the open boundaries (`sponge`). The viscosity changes inside the layer, so keep
-the region you measure (bodies, control surfaces) outside it.
+the region you measure (bodies, control surfaces) outside it. For the density boundary, `outflow =
+ExtrapolatedOutflow()` removes the limit as far as measured (no growth up to `U/ν = 45`) without a layer,
+at the price of a small change of the flow next to the boundary; it does not change the limit of a
+velocity inflow.
 
 To change the values of the open boundaries after construction (a pulsating inflow, a ramp), use
 [`set_velocity_bc!`](@ref) and [`set_density_bc!`](@ref); the set of open-boundary nodes stays as built.
@@ -121,7 +127,8 @@ runs a kernel that does not read the wall velocity).
 mutable struct Simulation{D,Q,T<:AbstractFloat,L<:AbstractLattice{D,Q},C<:AbstractCollision,
                           S<:AbstractStreaming,B,
                           AF<:AbstractArray{T},AG<:AbstractArray{UInt8,D},AR<:AbstractArray{T,D},
-                          FF<:Union{SVector{D,T},NodeForce{D,T}},O<:Union{Nothing,LinkOpenings},V}
+                          FF<:Union{SVector{D,T},NodeForce{D,T}},O<:Union{Nothing,LinkOpenings},V,
+                          OF<:AbstractOutflow}
     const lattice::L
     const collision::C
     const streaming::S
@@ -153,6 +160,8 @@ mutable struct Simulation{D,Q,T<:AbstractFloat,L<:AbstractLattice{D,Q},C<:Abstra
     ## The open-boundary nodes and their base values, for `set_velocity_bc!` and `set_density_bc!`
     ## (`OpenValues`, open_values.jl); `nothing` when this Simulation has no open-boundary node
     const open_values::V
+    ## Treatment of the density boundary nodes (`outflow`, outflow.jl)
+    const outflow::OF
     nsteps::Int
 end
 
@@ -167,10 +176,11 @@ function Simulation(lattice::AbstractLattice{D,Q}, dims; collision::AbstractColl
                     density = 1, velocity = nothing, nonequilibrium::Bool = true,
                     velocity_bc = nothing, density_bc = nothing, sponge = nothing,
                     brinkman = nothing, shape = nothing, grid = nothing,
-                    interpolated::Bool = shape !== nothing, openings = nothing) where {D,Q}
+                    interpolated::Bool = shape !== nothing, openings = nothing,
+                    outflow::AbstractOutflow = RegularizedOutflow()) where {D,Q}
     return build_simulation(lattice, dims, nothing; collision, T, backend, streaming, force, solid,
                             wall_velocity, density, velocity, nonequilibrium, velocity_bc, density_bc,
-                            sponge, brinkman, shape, grid, interpolated, openings)
+                            sponge, brinkman, shape, grid, interpolated, openings, outflow)
 end
 
 # The body of `Simulation`. `owned` is the range of nodes where the open-boundary layout is checked
@@ -184,9 +194,11 @@ function build_simulation(lattice::AbstractLattice{D,Q}, dims, owned; collision:
                           density = 1, velocity = nothing, nonequilibrium::Bool = true,
                           velocity_bc = nothing, density_bc = nothing, sponge = nothing,
                           brinkman = nothing, shape = nothing, grid = nothing,
-                          interpolated::Bool = shape !== nothing, openings = nothing) where {D,Q}
+                          interpolated::Bool = shape !== nothing, openings = nothing,
+                          outflow::AbstractOutflow = RegularizedOutflow()) where {D,Q}
     length(dims) == D || throw(ArgumentError("the length of dims must equal the lattice dimension $D"))
     check_collision(collision, lattice)
+    _check_outflow(outflow, streaming)
     sz = ntuple(d -> Int(dims[d]), Val(D))
     Fh = _host_force(T, force, sz)
 
@@ -246,6 +258,7 @@ function build_simulation(lattice::AbstractLattice{D,Q}, dims, owned; collision:
             f[I, :] .= equilibrium(T((ρb === nothing ? _at(density, I) : ρb) - 1), vI, lattice)
         end
     end
+    distributed = owned !== nothing
     owned = owned === nothing ? CartesianIndices(sz) : owned
     open_boundaries = _set_normals!(flags, lattice, owned)
     if open_boundaries
@@ -274,7 +287,11 @@ function build_simulation(lattice::AbstractLattice{D,Q}, dims, owned; collision:
 
     op = with_precision(T, collision)
     scale = _viscosity_scale(T, sponge, sz)
-    open_boundaries && _check_open_stability(flags, u, lattice, op, scale, owned)
+    ## `owned === nothing` until here unless built by `DistributedSimulation`, which supports only the default
+    ## outflow treatment
+    open_boundaries && _check_open_stability(flags, u, lattice, op, scale, owned; treatment = outflow,
+                                             suggest_extrapolation = outflow isa RegularizedOutflow &&
+                                                                     streaming isa TwoGrid && !distributed)
     if scale !== nothing
         applicable(scale_viscosity, op, one(T)) || throw(ArgumentError(
             "the collision operator $(nameof(typeof(op))) does not support a sponge layer (sponge)"))
@@ -290,7 +307,7 @@ function build_simulation(lattice::AbstractLattice{D,Q}, dims, owned; collision:
     α === nothing || (op = Brinkman(op, α))
     _to_postcollision!(f, u, flags, lattice, op, Fh, nonequilibrium && velocity !== nothing)
     return _simulation(lattice, op, streaming, Fh, backend, f, flags, ρ, u, qw, oph, moving_walls,
-                       open_boundaries)
+                       open_boundaries, outflow)
 end
 
 # A uniform force: a tuple, an `SVector` or a vector (a per-node force array has `D + 1` dimensions)
@@ -456,6 +473,35 @@ function open_boundary_limits(op::TRT)
     return (inflow = 6 / sqrt(sqrt(Λ)), outflow = Λ >= 0.18 ? 18.0 : 7.0)
 end
 
+# The limits with a treatment `outflow` of the density boundary nodes (outflow.jl). The inflow limit does not
+# depend on it. The outflow limits are the largest U/ν without growth in a uniform flow at τ = 0.506, 0.512
+# and 0.524 (scripts/60_outflow_stabilization.jl), measured up to U/ν = 45 (and U ≤ 0.13):
+#
+# | Operator               | AveragedOutflow | ExtrapolatedOutflow |
+# |------------------------|-----------------|---------------------|
+# | BGK                    | 15 (grows at 22) | 45 (no growth)     |
+# | Regularized            | 10 (grows at 15) | 45 (no growth)     |
+# | RecursiveRegularized   | 45 (no growth)   | 45 (no growth)     |
+# | TRT (Λ = 3/16)         | 30 (grows at 45) | 45 (no growth)     |
+# | TRT (Λ = 1/24)         | 15              | 15                  |
+#
+# With TRT at Λ = 1/24 and U/ν = 22 a mode grew next to the layer put behind the inflow in the
+# measurement, not at the outflow; the limit is kept at the last value measured without growth.
+open_boundary_limits(op::AbstractCollision, ::RegularizedOutflow) = open_boundary_limits(op)
+function open_boundary_limits(op::AbstractCollision, outflow::AbstractOutflow)
+    limits = open_boundary_limits(op)
+    return (inflow = limits.inflow, outflow = isfinite(limits.outflow) ? outflow_limit(op, outflow) : Inf)
+end
+outflow_limit(op::AbstractCollision, ::AbstractOutflow) = Inf
+outflow_limit(op::BGK, ::AveragedOutflow) = 15.0
+outflow_limit(op::Regularized, ::AveragedOutflow) = 10.0
+outflow_limit(op::RecursiveRegularized, ::AveragedOutflow) = 45.0
+outflow_limit(op::Union{BGK,Regularized,RecursiveRegularized}, ::ExtrapolatedOutflow) = 45.0
+function outflow_limit(op::TRT, outflow::Union{AveragedOutflow,ExtrapolatedOutflow})
+    Λ = (1 / op.ωp - 1 / 2) * (1 / op.ωm - 1 / 2)
+    return Λ >= 0.18 ? (outflow isa AveragedOutflow ? 30.0 : 45.0) : 15.0
+end
+
 # Compare the lattice Reynolds number of the open boundaries with the limits, as far as can be seen at
 # construction, and warn if a limit is exceeded.
 # - Velocity boundary: if the velocity given at the node points inward (positive dot product with the
@@ -468,8 +514,10 @@ end
 # the distributed run) are not looked at.
 function _check_open_stability(flags::Array{UInt8,D}, u::Array{T}, lattice::AbstractLattice{D},
                                op::AbstractCollision, scale,
-                               owned::CartesianIndices{D} = CartesianIndices(flags)) where {D,T}
-    limits = open_boundary_limits(op)
+                               owned::CartesianIndices{D} = CartesianIndices(flags);
+                               treatment::AbstractOutflow = RegularizedOutflow(),
+                               suggest_extrapolation::Bool = false) where {D,T}
+    limits = open_boundary_limits(op, treatment)
     ## Check nothing for operators without limits (this also passes operators without `viscosity`)
     isfinite(limits.inflow) || isfinite(limits.outflow) || return nothing
     ν = viscosity(op)
@@ -495,8 +543,10 @@ function _check_open_stability(flags::Array{UInt8,D}, u::Array{T}, lattice::Abst
             limits.inflow
     end
     if outflow > limits.outflow
+        ## `ExtrapolatedOutflow` is suggested only where it can be used (see `build_simulation`)
+        hint = suggest_extrapolation ? ", or use outflow = ExtrapolatedOutflow()." : "."
         @warn "the lattice Reynolds number |u|/ν at the density boundary (density_bc) is large, and the outflow " *
-              "may diverge. Increase the viscosity in front of the outflow (sponge = sponge_layer(...))." outflow limit =
+              "may diverge. Increase the viscosity in front of the outflow (sponge = sponge_layer(...))" * hint outflow limit =
             limits.outflow
     end
     return nothing
@@ -560,7 +610,7 @@ end
 function _simulation(lattice::L, collision::C, streaming::S, forceh, backend::B,
                      fh::Array{T}, flagsh::Array{UInt8,D}, ρh::Array{T,D},
                      uh::Array{T}, qwh::Array{T}, oph, moving_walls::Bool,
-                     open_boundaries::Bool) where {D,Q,T,L<:AbstractLattice{D,Q},C,S,B}
+                     open_boundaries::Bool, outflow::AbstractOutflow) where {D,Q,T,L<:AbstractLattice{D,Q},C,S,B}
     collision = _to_backend(backend, collision)
     flags = KA.allocate(backend, UInt8, size(flagsh))
     ## On backends that run in host memory (CPU), the distribution array may get padding
@@ -583,9 +633,9 @@ function _simulation(lattice::L, collision::C, streaming::S, forceh, backend::B,
     force, last_force = _force_to_backend(backend, forceh), _force_to_backend(backend, forceh)
     ov = open_boundaries ? OpenValues(backend, flagsh, ρh, uh) : nothing
     return Simulation{D,Q,T,L,typeof(collision),S,B,typeof(f),typeof(flags),typeof(ρ),typeof(force),
-                      typeof(openings),typeof(ov)}(
+                      typeof(openings),typeof(ov),typeof(outflow)}(
         lattice, collision, streaming, force, last_force, false, backend, f, ftmp, flags, ρ, u, qw, openings,
-        moving_walls, open_boundaries, ov, 0)
+        moving_walls, open_boundaries, ov, outflow, 0)
 end
 
 _openings_to_backend(backend, ::Nothing) = nothing
@@ -652,7 +702,7 @@ function step!(sim::Simulation, n::Integer = 1)
     elseif !isempty(sim.qw)
         _step!(sim, InterpolatedWalls(), Int(n))
     elseif sim.open_boundaries
-        _step!(sim, OpenBoundaries(), Int(n))
+        _step!(sim, OpenBoundaries(sim.outflow), Int(n))
     elseif sim.moving_walls
         _step!(sim, MovingWalls(), Int(n))
     else
@@ -896,7 +946,7 @@ function _step!(sim::Simulation{D,Q,T,L,C,TwoGrid}, ::InterpolatedWalls, n::Int)
     for _ in 1:n
         _before_kernel!(sim, sim.nsteps)
         kernel!(sim.ftmp, sim.f, sim.flags, sim.ρ, sim.u, sim.qw, sim.lattice, sim.collision,
-                sim.force;
+                sim.force, sim.outflow;
                 ndrange = nd)
         sim.f, sim.ftmp = sim.ftmp, sim.f
     end
@@ -911,7 +961,7 @@ function _step!(sim::Simulation{D,Q,T,L,C,TwoGrid}, ::InterpolatedOpenings, n::I
     for _ in 1:n
         _before_kernel!(sim, sim.nsteps)
         kernel!(sim.ftmp, sim.f, sim.flags, sim.ρ, sim.u, sim.qw, sim.openings, sim.lattice, sim.collision,
-                sim.force;
+                sim.force, sim.outflow;
                 ndrange = nd)
         sim.f, sim.ftmp = sim.ftmp, sim.f
     end

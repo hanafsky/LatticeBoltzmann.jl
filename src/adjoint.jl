@@ -1266,11 +1266,17 @@ _check_uniform_force(sim::Simulation) = sim.force isa SVector || throw(ArgumentE
     "topology_optimize! does not support a per-node force (force given as an array or a function); " *
     "build the Simulation with a uniform force"))
 
+# The vector-Jacobian product of open boundaries is that of the node-local reconstruction of the default
+_check_adjoint_outflow(sim::Simulation) = sim.outflow isa RegularizedOutflow || throw(ArgumentError(
+    "the adjoint does not support outflow = $(nameof(typeof(sim.outflow)))(); only the default " *
+    "RegularizedOutflow()"))
+
 function _check_adjoint(sim::Simulation)
     sim.streaming isa TwoGrid ||
         throw(ArgumentError("the adjoint is only available with streaming = TwoGrid()"))
     sim.moving_walls && throw(ArgumentError("the adjoint does not support moving walls"))
     sim.openings === nothing || throw(ArgumentError("the adjoint does not support openings (openings)"))
+    _check_adjoint_outflow(sim)
     has_sponge(sim.collision) && throw(ArgumentError("the adjoint does not support sponge layers (sponge)"))
     _check_adjoint_collision(base_collision(sim.collision))
     sim.f isa Array || throw(ArgumentError("the adjoint is only available on CPU Arrays (GPU is not supported)"))
@@ -1404,7 +1410,7 @@ function _forward_step!(fnew::Array{T}, f::Array{T}, sim::Simulation, op, F, qw 
     kernel! = stream_collide_kernel!(sim.backend)
     if !isempty(qw)
         stream_collide_interpolated_kernel!(sim.backend)(fnew, f, sim.flags, sim.ρ, sim.u, qw, sim.lattice,
-                                                         op, F; ndrange = size(sim.flags))
+                                                         op, F, RegularizedOutflow(); ndrange = size(sim.flags))
     elseif sim.open_boundaries
         kernel!(fnew, f, sim.flags, sim.ρ, sim.u, sim.lattice, op, F, OpenBoundaries();
                 ndrange = size(sim.flags))

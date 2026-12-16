@@ -21,6 +21,36 @@ consecutive steps (`TwoGrid` only); when stepping by hand, average two consecuti
 taken with [`distribution`](@ref) and put back with [`set_distribution!`](@ref) (with
 `EsotericPull` the raw arrays of odd and even steps have different layouts), or start from
 the inflow profile to keep the amplitude small (issue #79, `scripts/43_steady_open_boundary.jl`).
+With `outflow = AveragedOutflow()` or `ExtrapolatedOutflow()` the oscillation decays
+(`|λ|` about 0.98 per step).
+
+## Treatment of the outflow
+
+The `outflow` keyword of [`Simulation`](@ref) chooses how the density boundary nodes are
+rebuilt ([`AbstractOutflow`](@ref)). The oscillation above is the low-``U/\nu`` end of the mode
+that grows above the stability limit of the outflow: one step multiplies it by a real negative
+eigenvalue that passes below -1 as ``U/\nu`` rises (`scripts/60_outflow_stabilization.jl`).
+
+| `outflow` | how the boundary node is rebuilt | steady solution | limit of ``U/\nu`` |
+|---|---|---|---|
+| [`RegularizedOutflow`](@ref) (default) | normal velocity from the incoming distributions (regularized boundary condition) | reference | 5–8 (`BGK`, regularized operators), 18–22 (`TRT`, ``\Lambda = 3/16``) |
+| [`AveragedOutflow`](@ref) | the same normal velocity, averaged with that of the previous step | unchanged (agrees to rounding) | 15–22 (`BGK`), 10–15 (`Regularized`), 30–45 (`TRT`, ``\Lambda = 3/16``); no growth up to 45 (`RecursiveRegularized`) |
+| [`ExtrapolatedOutflow`](@ref) | non-equilibrium extrapolation from the inner neighbour | changes next to the boundary (about `1e-3` of the maximum velocity at the boundary node) | no growth up to 45 (`BGK`, `Regularized`, `RecursiveRegularized`, `TRT` with ``\Lambda = 3/16``) |
+
+The limits were measured in a 2D uniform flow at ``\tau`` = 0.506–0.524. The construction
+warning uses the lower end of each range; for `TRT` with a smaller ``\Lambda`` it uses 15 for
+both options (measured without growth at the outflow up to 15).
+
+Both options are only available with `streaming = TwoGrid()`, and neither works with the
+adjoint or [`DistributedSimulation`](@ref) (`ArgumentError`). They do not change the
+velocity inflow, whose limit with `TRT` stays at 10–14; there, a [`sponge_layer`](@ref) behind
+the inflow is still needed.
+
+```julia
+sim = Simulation(D2Q9(), (nx, ny); collision = Regularized(ν = 0.004), solid = wall,
+                 velocity_bc = inflow, density_bc = outlet, velocity = profile,
+                 outflow = ExtrapolatedOutflow())   # U/ν = 15 at the outflow, no sponge layer
+```
 
 ## Grid
 

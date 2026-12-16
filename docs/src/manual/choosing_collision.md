@@ -85,7 +85,10 @@ also behind the inflow. The limits of each operator are in the table of
 [Complex geometries: troubleshooting](@ref): `TRT` tolerates the highest ``U/\nu`` at a density
 outflow (18–22 against 5–8 for `BGK` and the regularized operators), but the lowest at a
 velocity inflow (10–14, where the others showed no growth up to 30). The limits of `CentralMoment` and `Cumulant` have not been measured, and no
-warning is printed for them.
+warning is printed for them. The outflow limit can also be lifted without a layer with
+`outflow = ExtrapolatedOutflow()` (`notebooks/60`, [Treatment of the outflow](@ref)): with it,
+the same cylinder ran with `BGK`, `Regularized` and `RecursiveRegularized`, and with `TRT`
+when a layer is put behind the inflow.
 
 ## Eddy-viscosity models: Smagorinsky and WALE
 

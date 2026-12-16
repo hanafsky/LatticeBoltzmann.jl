@@ -298,6 +298,7 @@ shear_relaxation(m::AbstractTurbulenceModel) = shear_relaxation(m.op)
 check_collision(m::AbstractTurbulenceModel, lat::AbstractLattice) = check_collision(m.op, lat)
 # The stability limits of open boundaries are those of the wrapped operator (on the safe side by the eddy viscosity)
 open_boundary_limits(m::AbstractTurbulenceModel) = open_boundary_limits(m.op)
+outflow_limit(m::AbstractTurbulenceModel, outflow::AbstractOutflow) = outflow_limit(m.op, outflow)
 initial_higher(m::AbstractTurbulenceModel, lat::AbstractLattice{D,Q}, ρ::T, Π::NTuple{D,SVector{D,T}},
                u::SVector{D,T}) where {D,Q,T} = initial_higher(m.op, lat, ρ, Π, u)
 
@@ -371,21 +372,26 @@ end
 
 function _eddy_viscosity(::Smagorinsky, sim::Simulation{D,Q,T}, flags::Array{UInt8,D},
                          u::Array{T}) where {D,Q,T}
-    incoming = _incoming(sim, Array(sim.f), flags, u, Array(sim.qw), _host_openings(sim.openings))
+    f = Array(sim.f)
+    incoming = _incoming(sim, f, flags, u, Array(sim.qw), _host_openings(sim.openings))
     op = Adapt.adapt(Array, sim.collision)
     ## The eddy viscosity of the next step: the force of the next step (`sim.force`), on the host
-    return _smagorinsky_field(op, incoming, flags, Array(sim.ρ), u, sim.lattice, _host_copy(sim.force))
+    return _smagorinsky_field(op, incoming, flags, Array(sim.ρ), u, sim.lattice, _host_copy(sim.force);
+                              outflow = sim.outflow, f)
 end
 
+# `outflow` and `f` (the post-collision distributions on the host) give the treatment of the density
+# boundary nodes, as in the kernels
 function _smagorinsky_field(op, incoming::F, flags::Array{UInt8,D}, ρ::Array{T,D}, u::Array{T},
                             lat::AbstractLattice{D,Q},
-                            force::Union{SVector{D,T},NodeForce{D,T}}) where {F,D,Q,T}
+                            force::Union{SVector{D,T},NodeForce{D,T}};
+                            outflow::AbstractOutflow = RegularizedOutflow(), f = nothing) where {F,D,Q,T}
     νt = zeros(T, size(flags))
     for I in CartesianIndices(flags)
         t = flags[I]
         t == SOLID && continue
         FI = node_force(force, I)
-        fl, δρ, v = node_state(incoming(I), t, ρ, u, lat, FI, I)
+        fl, δρ, v = node_state(outflow, incoming(I), t, ρ, u, lat, FI, I, f, incoming, op)
         νt[I] = eddy_viscosity(local_collision(op, I), fl, δρ, v, lat, FI)
     end
     return νt

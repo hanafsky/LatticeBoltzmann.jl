@@ -59,12 +59,16 @@ prints a warning such as
 
 ```
 Warning: the lattice Reynolds number |u|/ν at the density boundary (density_bc) is large, and the
-outflow may diverge. Increase the viscosity in front of the outflow (sponge = sponge_layer(...)).
+outflow may diverge. Increase the viscosity in front of the outflow (sponge = sponge_layer(...)), or
+use outflow = ExtrapolatedOutflow().
 ```
 
 - Add a [`sponge_layer`](@ref) in front of the boundary, so that ``U/(\nu \cdot \text{factor})``
   at the boundary is well below the limit, and keep the bodies and sections you measure out of
   the layer.
+- For a density outflow, `outflow = ExtrapolatedOutflow()` (`TwoGrid` only) removes the limit
+  as far as measured, without a layer; it changes the flow slightly next to the boundary (see
+  [Treatment of the outflow](@ref)). It does not help a `TRT` velocity inflow.
 - The warning is estimated from the initial and boundary velocities at construction. It does
   not see the flow speeding up later, and it is not repeated when the values change with
   [`set_velocity_bc!`](@ref): keep the largest velocity of the whole run in mind.

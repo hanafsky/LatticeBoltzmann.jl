@@ -631,6 +631,8 @@ function topology_optimize!(γ::AbstractArray{<:Real}, sim::Simulation, obj::Abs
         "the size of the design domain $(size(design)) does not match the domain $(size(sim))"))
     ## Reject a per-node force before the first forward run (this path is tested with uniform forces only)
     _check_uniform_force(sim)
+    ## and a treatment of the outflow that the adjoint does not support
+    _check_adjoint_outflow(sim)
     values, volumes, changes, flags = Float64[], Float64[], Float64[], Bool[]
     λ = nothing
     scale = 0.0

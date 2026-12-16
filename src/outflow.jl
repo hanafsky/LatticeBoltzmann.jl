@@ -111,11 +111,12 @@ F, I)`.
     ## The reconstruction is called at one place only, and its result is replaced at density boundary nodes
     freg, δρ, v = open_boundary(fl, t, node_velocity(u, I, T), @inbounds(ρ[I]) - 1, lat)
     node_kind(t) == DENSITY_BC || return freg, δρ, v
-    return outflow_state(outflow, fl, t, δρ, v, lat, I, f, incoming)
+    return outflow_state(outflow, fl, t, δρ, v, ρ, lat, I, f, incoming)
 end
 
-# `δρ` is the given density deviation and `v` the velocity from the mass relation
-@inline function outflow_state(::AveragedOutflow, fl::NTuple{Q,T}, t::UInt8, δρ::T, v::SVector{D,T},
+# `δρ` is the given density deviation and `v` the velocity from the mass relation. `ρ` is the density array
+# (its size is that of the domain)
+@inline function outflow_state(::AveragedOutflow, fl::NTuple{Q,T}, t::UInt8, δρ::T, v::SVector{D,T}, ρ,
                                lat::AbstractLattice{D,Q}, I::CartesianIndex{D}, f, incoming) where {D,Q,T}
     c = velocities(lat)
     n = SVector{D,T}(@inbounds c[node_normal(t)])
@@ -126,10 +127,12 @@ end
     return regularized_rebuild(fl, t, δρ, va, lat), δρ, va
 end
 
-@inline function outflow_state(::ExtrapolatedOutflow, fl::NTuple{Q,T}, t::UInt8, δρ::T, v::SVector{D,T},
+@inline function outflow_state(::ExtrapolatedOutflow, fl::NTuple{Q,T}, t::UInt8, δρ::T, v::SVector{D,T}, ρ,
                                lat::AbstractLattice{D,Q}, I::CartesianIndex{D}, f, incoming) where {D,Q,T}
     c = velocities(lat)
-    J = I + CartesianIndex(Tuple(@inbounds c[node_normal(t)]))
+    ## The inner neighbour, found as the normal was (`_set_normals!`): across the periodic edge of the domain
+    ## if the boundary layer lies at one end and the fluid at the other. `ρ` has the size of the domain
+    J = upstream(I, -(@inbounds c[node_normal(t)]), size(ρ))
     gJ = incoming(J)
     δρJ, vJ = moments(gJ, lat, zero(SVector{D,T}))
     feqJ = equilibrium(δρJ, vJ, lat)
@@ -139,7 +142,8 @@ end
 
 # Steps 2 and 3 of `open_boundary` (kernels.jl) with a given density deviation and velocity: the
 # non-equilibrium part of the directions coming from outside by bounce-back, then the equilibrium plus the
-# projection of the non-equilibrium stress
+# projection of the non-equilibrium stress. `open_boundary` keeps its own copy of these lines: calling this
+# function from there changed the generated code of the default (a few more index computations).
 @inline function regularized_rebuild(fl::NTuple{Q,T}, t::UInt8, δρ::T, v::SVector{D,T},
                                      lat::AbstractLattice{D,Q}) where {D,Q,T}
     c = velocities(lat)

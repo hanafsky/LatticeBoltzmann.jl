@@ -258,6 +258,7 @@ function build_simulation(lattice::AbstractLattice{D,Q}, dims, owned; collision:
             f[I, :] .= equilibrium(T((ρb === nothing ? _at(density, I) : ρb) - 1), vI, lattice)
         end
     end
+    distributed = owned !== nothing
     owned = owned === nothing ? CartesianIndices(sz) : owned
     open_boundaries = _set_normals!(flags, lattice, owned)
     if open_boundaries
@@ -286,7 +287,11 @@ function build_simulation(lattice::AbstractLattice{D,Q}, dims, owned; collision:
 
     op = with_precision(T, collision)
     scale = _viscosity_scale(T, sponge, sz)
-    open_boundaries && _check_open_stability(flags, u, lattice, op, scale, owned; outflow)
+    ## `owned === nothing` until here unless built by `DistributedSimulation`, which supports only the default
+    ## outflow treatment
+    open_boundaries && _check_open_stability(flags, u, lattice, op, scale, owned; treatment = outflow,
+                                             suggest_extrapolation = outflow isa RegularizedOutflow &&
+                                                                     streaming isa TwoGrid && !distributed)
     if scale !== nothing
         applicable(scale_viscosity, op, one(T)) || throw(ArgumentError(
             "the collision operator $(nameof(typeof(op))) does not support a sponge layer (sponge)"))
@@ -510,8 +515,9 @@ end
 function _check_open_stability(flags::Array{UInt8,D}, u::Array{T}, lattice::AbstractLattice{D},
                                op::AbstractCollision, scale,
                                owned::CartesianIndices{D} = CartesianIndices(flags);
-                               outflow::AbstractOutflow = RegularizedOutflow()) where {D,T}
-    limits = open_boundary_limits(op, outflow)
+                               treatment::AbstractOutflow = RegularizedOutflow(),
+                               suggest_extrapolation::Bool = false) where {D,T}
+    limits = open_boundary_limits(op, treatment)
     ## Check nothing for operators without limits (this also passes operators without `viscosity`)
     isfinite(limits.inflow) || isfinite(limits.outflow) || return nothing
     ν = viscosity(op)
@@ -537,9 +543,11 @@ function _check_open_stability(flags::Array{UInt8,D}, u::Array{T}, lattice::Abst
             limits.inflow
     end
     if outflow > limits.outflow
+        ## `ExtrapolatedOutflow` is suggested only where it can be used (see `build_simulation`)
+        hint = suggest_extrapolation ? ", or use outflow = ExtrapolatedOutflow()." : "."
         @warn "the lattice Reynolds number |u|/ν at the density boundary (density_bc) is large, and the outflow " *
-              "may diverge. Increase the viscosity in front of the outflow (sponge = sponge_layer(...)), or use " *
-              "outflow = ExtrapolatedOutflow()." outflow limit = limits.outflow
+              "may diverge. Increase the viscosity in front of the outflow (sponge = sponge_layer(...))" * hint outflow limit =
+            limits.outflow
     end
     return nothing
 end

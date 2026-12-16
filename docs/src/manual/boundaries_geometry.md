@@ -33,9 +33,13 @@ eigenvalue that passes below -1 as ``U/\nu`` rises (`scripts/60_outflow_stabiliz
 
 | `outflow` | how the boundary node is rebuilt | steady solution | limit of ``U/\nu`` |
 |---|---|---|---|
-| [`RegularizedOutflow`](@ref) (default) | normal velocity from the incoming distributions (regularized boundary condition) | reference | 5–8 (`BGK`, regularized operators), 18–22 (`TRT`) |
-| [`AveragedOutflow`](@ref) | the same normal velocity, averaged with that of the previous step | unchanged (agrees to rounding) | 15 (`BGK`), 10 (`Regularized`), 30 (`TRT`), above 45 (`RecursiveRegularized`) |
-| [`ExtrapolatedOutflow`](@ref) | non-equilibrium extrapolation from the inner neighbour | changes next to the boundary (about `1e-3` of the maximum velocity at the boundary node) | no growth up to 45 |
+| [`RegularizedOutflow`](@ref) (default) | normal velocity from the incoming distributions (regularized boundary condition) | reference | 5–8 (`BGK`, regularized operators), 18–22 (`TRT`, ``\Lambda = 3/16``) |
+| [`AveragedOutflow`](@ref) | the same normal velocity, averaged with that of the previous step | unchanged (agrees to rounding) | 15–22 (`BGK`), 10–15 (`Regularized`), 30–45 (`TRT`, ``\Lambda = 3/16``); no growth up to 45 (`RecursiveRegularized`) |
+| [`ExtrapolatedOutflow`](@ref) | non-equilibrium extrapolation from the inner neighbour | changes next to the boundary (about `1e-3` of the maximum velocity at the boundary node) | no growth up to 45 (`BGK`, `Regularized`, `RecursiveRegularized`, `TRT` with ``\Lambda = 3/16``) |
+
+The limits were measured in a 2D uniform flow at ``\tau`` = 0.506–0.524. The construction
+warning uses the lower end of each range; for `TRT` with a smaller ``\Lambda`` it uses 15 for
+both options (measured without growth at the outflow up to 15).
 
 Both options are only available with `streaming = TwoGrid()`, and neither works with the
 adjoint or [`DistributedSimulation`](@ref) (`ArgumentError`). They do not change the

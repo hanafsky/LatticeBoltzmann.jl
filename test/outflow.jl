@@ -1,7 +1,8 @@
 # Treatment of the density boundary nodes (`outflow` of `Simulation`, issue #63).
 # scripts/60_outflow_stabilization.jl has the measurements behind these checks.
 using LatticeBoltzmann, Test
-using LatticeBoltzmann: open_boundary_limits
+using LatticeBoltzmann: open_boundary_limits, open_boundary, pull, pull_interpolated, moments, equilibrium,
+                        collide, sdot, SVector
 
 @testset "outflow treatment" begin
     quietly(f) = Base.CoreLogging.with_logger(f, Base.CoreLogging.NullLogger())
@@ -59,23 +60,91 @@ using LatticeBoltzmann: open_boundary_limits
         op isa BGK && @test strip(op, AveragedOutflow()) < 1e-8
     end
 
-    @testset "interpolated walls take the same outflow treatment" begin
-        nx, ny = 24, 10
+    ## The update of the density boundary nodes, recomputed by hand from the distributions before the step.
+    ## A cylinder close to the outflow gives the inner neighbours links with interpolated wall distances.
+    @testset "node update at the outflow ($(nameof(typeof(outflow))))" for outflow in (AveragedOutflow(), ExtrapolatedOutflow())
+        nx, ny = 24, 12
+        lat = D2Q9()
         wall(i, j) = j == 1 || j == ny
-        kw = (; collision = BGK(ν = 0.004), T = Float64, solid = wall, outflow = ExtrapolatedOutflow(),
+        sim = quietly() do
+            Simulation(lat, (nx, ny); collision = BGK(ν = 0.01), T = Float64, solid = wall, outflow,
+                       grid = Grid((nx, ny); origin = (-0.5, -1.0)), shape = Sphere((nx - 3.4, 5.3), 1.3),
+                       velocity_bc = (i, j) -> i == 1 && !wall(i, j) ? (0.04, 0.01) : nothing,
+                       density_bc = (i, j) -> i == nx && !wall(i, j) ? 1.002 : nothing,
+                       velocity = (i, j) -> wall(i, j) ? (0.0, 0.0) : (0.04, 0.0))
+        end
+        step!(sim, 30)
+        flags, qw, ρ, u = Array(sim.flags), Array(sim.qw), Array(sim.ρ), Array(sim.u)
+        @test any(J -> any(q -> 0 < qw[nx-1, J, q] != 0.5, 1:9), 2:ny-1)   # the neighbours see the cylinder
+        f0 = Array(sim.f)
+        step!(sim)
+        f1 = Array(sim.f)
+        F0 = zero(SVector{2,Float64})
+        n = SVector(-1.0, 0.0)
+        for j in 2:ny-1
+            I = CartesianIndex(nx, j)
+            out = ntuple(q -> f1[I, q], 9)
+            if outflow isa ExtrapolatedOutflow
+                gJ = pull_interpolated(f0, flags, qw, lat, CartesianIndex(nx - 1, j))
+                δρJ, uJ = moments(gJ, lat, F0)
+                g = equilibrium(0.002, uJ, lat) .+ gJ .- equilibrium(δρJ, uJ, lat)
+                @test collect(out) ≈ collect(collide(sim.collision, g, 0.002, uJ, lat, F0)) atol = 1e-15
+            else
+                ## The velocity after the step (collision keeps it) is the average of the velocity from the mass
+                ## relation and the normal velocity of the node one step before
+                _, _, um = open_boundary(pull_interpolated(f0, flags, qw, lat, I), flags[I], F0, 0.002, lat)
+                _, uold = moments(ntuple(q -> f0[I, q], 9), lat, F0)
+                @test moments(out, lat, F0)[2] ≈ (um + sdot(uold, n) * n) / 2 atol = 1e-15
+            end
+        end
+    end
+
+    @testset "outflow across the periodic edge" begin
+        ## The outflow layer at i = 1 has its fluid neighbour across the periodic edge (i = nx); the same
+        ## channel without the wrap is the shifted one
+        nx, ny = 14, 8
+        wall(j) = j == 1 || j == ny
+        function run(shift)
+            col(i) = mod1(i + shift, nx)       # column of the unshifted layout
+            vbc(i, j) = col(i) == 3 && !wall(j) ? (0.03, 0.0) : nothing
+            ρbc(i, j) = col(i) == 1 && !wall(j) ? 1.0 : nothing
+            solid(i, j) = wall(j) || col(i) == 2
+            sim = Simulation(D2Q9(), (nx, ny); collision = BGK(ν = 0.02), T = Float64, solid, outflow = ExtrapolatedOutflow(),
+                             velocity_bc = vbc, density_bc = ρbc, velocity = (i, j) -> solid(i, j) ? (0.0, 0.0) : (0.03, 0.0))
+            step!(sim, 40)
+            return velocity(sim)
+        end
+        a, b = run(0), run(2)   # in `b`, the layer is at the last column and needs no wrap
+        @test circshift(a, (-2, 0, 0)) ≈ b atol = 1e-14
+    end
+
+    @testset "Smagorinsky and an explicit default" begin
+        nx, ny = 24, 10
+        lat = D2Q9()
+        wall(i, j) = j == 1 || j == ny
+        kw = (; T = Float64, solid = wall,
               velocity_bc = (i, j) -> i == 1 && !wall(i, j) ? (0.05, 0.0) : nothing,
               density_bc = (i, j) -> i == nx && !wall(i, j) ? 1.0 : nothing,
               velocity = (i, j) -> wall(i, j) ? (0.0, 0.0) : (0.05, 0.0))
-        a = quietly(() -> Simulation(D2Q9(), (nx, ny); kw...))
-        ## A shape that cuts no link: all walls are halfway walls, as in `a`
-        b = quietly(() -> Simulation(D2Q9(), (nx, ny); kw..., shape = Sphere((-50.0, -50.0), 1.0)))
-        step!(a, 50)
-        step!(b, 50)
-        @test Array(a.f)[1:nx, 1:ny, :] == Array(b.f)[1:nx, 1:ny, :]
-        ## The Smagorinsky eddy viscosity (on the host) goes through the same node state
-        s = quietly(() -> Simulation(D2Q9(), (nx, ny); kw..., collision = Smagorinsky(BGK(ν = 0.004))))
+        ## The eddy viscosity (computed on the host) at the outflow nodes uses the extrapolated state
+        op = Smagorinsky(BGK(ν = 0.004))
+        s = quietly(() -> Simulation(lat, (nx, ny); kw..., collision = op, outflow = ExtrapolatedOutflow()))
         step!(s, 10)
-        @test all(isfinite, eddy_viscosity(s))
+        νt = eddy_viscosity(s)
+        f, flags, u = Array(s.f), Array(s.flags), Array(s.u)
+        F0 = zero(SVector{2,Float64})
+        for j in 2:ny-1
+            gJ = pull(f, flags, u, lat, CartesianIndex(nx - 1, j))
+            δρJ, uJ = moments(gJ, lat, F0)
+            g = equilibrium(0.0, uJ, lat) .+ gJ .- equilibrium(δρJ, uJ, lat)
+            @test νt[nx, j] ≈ LatticeBoltzmann.eddy_viscosity(s.collision, g, 0.0, uJ, lat, F0) rtol = 1e-12
+        end
+        ## Giving the default explicitly is the same as not giving it
+        a = quietly(() -> Simulation(lat, (nx, ny); kw..., collision = BGK(ν = 0.004)))
+        b = quietly(() -> Simulation(lat, (nx, ny); kw..., collision = BGK(ν = 0.004), outflow = RegularizedOutflow()))
+        step!(a, 20)
+        step!(b, 20)
+        @test Array(a.f) == Array(b.f)
     end
 
     @testset "stability limits and the construction warning" begin
@@ -89,13 +158,18 @@ using LatticeBoltzmann: open_boundary_limits
         nx, ny = 16, 6
         wall(i, j) = j == 1 || j == ny
         build(op, outflow) = Simulation(D2Q9(), (nx, ny); collision = op, solid = wall, outflow,
-                                        velocity_bc = (i, j) -> i == 1 && !wall(i, j) ? (0.06, 0.0) : nothing,
+                                        velocity_bc = (i, j) -> i == 1 && !wall(i, j) ? (0.048, 0.0) : nothing,
                                         density_bc = (i, j) -> i == nx && !wall(i, j) ? 1.0 : nothing)
-        ## U/ν = 15 at the outflow
-        @test_logs (:warn, r"density boundary") build(BGK(ν = 0.004), RegularizedOutflow())
+        ## U/ν = 12 at the outflow, away from the limits (15 for BGK, 10 for Regularized with the average)
+        @test_logs (:warn, r"density boundary.*ExtrapolatedOutflow") build(BGK(ν = 0.004), RegularizedOutflow())
         @test_logs build(BGK(ν = 0.004), ExtrapolatedOutflow())
         @test_logs build(BGK(ν = 0.004), AveragedOutflow())
         @test_logs (:warn, r"density boundary") build(Regularized(ν = 0.004), AveragedOutflow())
+        ## With EsotericPull the warning does not suggest an option it cannot use
+        @test_logs (:warn, r"sponge_layer\(\.\.\.\)\)\.$") Simulation(D2Q9(), (nx, ny); collision = BGK(ν = 0.004),
+                                                               solid = wall, streaming = EsotericPull(),
+                                                               velocity_bc = (i, j) -> i == 1 && !wall(i, j) ? (0.048, 0.0) : nothing,
+                                                               density_bc = (i, j) -> i == nx && !wall(i, j) ? 1.0 : nothing)
     end
 
     @testset "unsupported combinations" begin

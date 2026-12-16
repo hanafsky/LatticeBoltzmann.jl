@@ -136,7 +136,7 @@ xcoords(p) = collect(p.plots[1][1][])
         @test Makie.volume!(ax, sim3, :vorticity) isa Makie.Volume
 
         ## a CAD geometry: its triangles as a mesh, and the cut of the triangles by the slice
-        geom = read_geometry(joinpath(@__DIR__, "data", "branching_pipe"))
+        geom = read_geometry(joinpath(@__DIR__, "..", "data", "branching_pipe"))
         m = only(Makie.convert_arguments(Makie.Mesh, geom))
         @test length(Makie.GeometryBasics.faces(m)) == length(geom.mesh.faces)
         @test length(Makie.GeometryBasics.coordinates(m)) == 3 * length(geom.mesh.faces)

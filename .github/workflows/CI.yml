@@ -43,7 +43,6 @@ jobs:
       - uses: julia-actions/julia-runtest@v1
         env:
           LBM_TEST_GROUP: ${{ matrix.group }}
-          JULIA_DEBUG: ${{ (matrix.version == '1' && matrix.group == 'core') && 'loading' || '' }}
         with:
           coverage: false
   qa:

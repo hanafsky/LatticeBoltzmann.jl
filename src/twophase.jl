@@ -268,7 +268,7 @@ A 2D droplet on a flat wall (density ratio 1, `W = 4`, `scripts/57_contact_angle
 The angle is slightly smaller than the set value on the wetting side (28.5° for 30°). At density ratio
 1000 (droplet heavy) it came within 0.6° for 60° and 120°, and in 3D (D3Q19) within 0.6° for 60° and
 120°. Below 30° and above 150° it was not checked. The angle relaxes slowly: with `M = 0.02`,
-`ν = 0.1` and `σ = 0.01` it took 40,000–170,000 steps for an initial radius of 20 nodes (longer for
+`ν = 0.1` and `σ = 0.01` it took 25,000–170,000 steps for an initial radius of 20 nodes (longer for
 smaller angles), and about twice as many for 40 nodes.
 
 # Parameter guidelines

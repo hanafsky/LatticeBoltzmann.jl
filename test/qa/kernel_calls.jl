@@ -109,6 +109,19 @@ function kernel_call_cases(backend)
         push!(cases, ("$(name(lat)) $(name(op)) open + openings", openings_k,
                       () -> run!(open_channel(lat, op; openings))))
     end
+    ## The other treatments of the outflow (issue #63), which read the neighbour of the boundary node: with
+    ## interpolated bounce-back, with openings, and with open boundaries only (no shape)
+    for outflow in (AveragedOutflow(), ExtrapolatedOutflow()), lat in (D2Q9(), D3Q19())
+        D = spacedim(lat)
+        op = lat isa D2Q9 ? BGK(ν = 0.05) : Regularized(ν = 0.05)
+        push!(cases, ("$(name(lat)) $(name(op)) $(name(outflow)) open + interpolated", interp,
+                      () -> run!(open_channel(lat, op; outflow))))
+        openings = ((x -> x[1] < 8.3) => VelocityOpening(ntuple(d -> d == 1 ? -0.01 : 0.0, D)),)
+        push!(cases, ("$(name(lat)) $(name(op)) $(name(outflow)) open + openings", openings_k,
+                      () -> run!(open_channel(lat, op; outflow, openings))))
+        push!(cases, ("$(name(lat)) $(name(op)) $(name(outflow)) open", sc,
+                      () -> run!(open_channel(lat, op; outflow, shape = nothing))))
+    end
     ## Open boundaries changed between steps (set_velocity_bc!, set_density_bc!): the kernels that write the
     ## values of the boundary nodes, with a function and with a scale; and the scale of the openings
     for lat in (D2Q9(), D3Q19())

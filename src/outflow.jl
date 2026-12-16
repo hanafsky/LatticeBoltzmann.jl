@@ -73,7 +73,9 @@ distributions entering `J` in the same step (density `ρ_J`, velocity `u_J`),
     f_I = f^eq(ρ_b, u_J) + (g_J - f^eq(ρ_J, u_J)),
 
 where `ρ_b` is the given density. The velocity of the boundary node is that of `J` (all components); this
-choice of velocity is made by this package. All directions of the node are replaced, then the node
+choice of velocity is made by this package. If `J` is a porous node (`brinkman`), `u_J` is its velocity
+including the drag, and the non-equilibrium part is taken about the first moment of `g_J` instead, so that
+it carries no momentum into the boundary node. All directions of the node are replaced, then the node
 collides as a fluid node.
 
 It is the most stable of the options: with `BGK`, `TRT`, `Regularized` and `RecursiveRegularized`, no growth
@@ -90,20 +92,21 @@ Only with `streaming = TwoGrid()`; not supported by the adjoint or `DistributedS
 struct ExtrapolatedOutflow <: AbstractOutflow end
 
 """
-    node_state(outflow, fl, t, ρ, u, lattice, F, I, f, incoming)
+    node_state(outflow, fl, t, ρ, u, lattice, F, I, f, incoming, op)
 
 `node_state` with the treatment `outflow` of the density boundary nodes. `f` holds the
 post-collision distributions of the previous step (the array being read, `TwoGrid` only), and
 `incoming(J)` returns the distributions entering node `J` in this step with the same wall treatment as for
-`I`. With `RegularizedOutflow` neither is used, and this is the same as `node_state(fl, t, ρ, u, lattice,
-F, I)`.
+`I`. `op` is the collision operator of the simulation (for the Brinkman correction of the velocity of the
+neighbour). With `RegularizedOutflow` none of the three is used, and this is the same as
+`node_state(fl, t, ρ, u, lattice, F, I)`.
 """
 @inline node_state(::RegularizedOutflow, fl::NTuple{Q,T}, t::UInt8, ρ, u::AbstractArray{T},
-                    lat::AbstractLattice{D,Q}, F, I::CartesianIndex{D}, f, incoming) where {D,Q,T} =
+                    lat::AbstractLattice{D,Q}, F, I::CartesianIndex{D}, f, incoming, op) where {D,Q,T} =
     node_state(fl, t, ρ, u, lat, F, I)
 
 @inline function node_state(outflow::AbstractOutflow, fl::NTuple{Q,T}, t::UInt8, ρ, u::AbstractArray{T},
-                            lat::AbstractLattice{D,Q}, F, I::CartesianIndex{D}, f, incoming) where {D,Q,T}
+                            lat::AbstractLattice{D,Q}, F, I::CartesianIndex{D}, f, incoming, op) where {D,Q,T}
     if t == FLUID
         δρ, v = moments(fl, lat, F)
         return fl, δρ, v
@@ -111,13 +114,13 @@ F, I)`.
     ## The reconstruction is called at one place only, and its result is replaced at density boundary nodes
     freg, δρ, v = open_boundary(fl, t, node_velocity(u, I, T), @inbounds(ρ[I]) - 1, lat)
     node_kind(t) == DENSITY_BC || return freg, δρ, v
-    return outflow_state(outflow, fl, t, δρ, v, ρ, lat, I, f, incoming)
+    return outflow_state(outflow, fl, t, δρ, v, ρ, lat, I, f, incoming, op)
 end
 
 # `δρ` is the given density deviation and `v` the velocity from the mass relation. `ρ` is the density array
 # (its size is that of the domain)
 @inline function outflow_state(::AveragedOutflow, fl::NTuple{Q,T}, t::UInt8, δρ::T, v::SVector{D,T}, ρ,
-                               lat::AbstractLattice{D,Q}, I::CartesianIndex{D}, f, incoming) where {D,Q,T}
+                               lat::AbstractLattice{D,Q}, I::CartesianIndex{D}, f, incoming, op) where {D,Q,T}
     c = velocities(lat)
     n = SVector{D,T}(@inbounds c[node_normal(t)])
     ## The velocity of the node in the previous step (its own post-collision distributions; no force acts
@@ -128,17 +131,30 @@ end
 end
 
 @inline function outflow_state(::ExtrapolatedOutflow, fl::NTuple{Q,T}, t::UInt8, δρ::T, v::SVector{D,T}, ρ,
-                               lat::AbstractLattice{D,Q}, I::CartesianIndex{D}, f, incoming) where {D,Q,T}
+                               lat::AbstractLattice{D,Q}, I::CartesianIndex{D}, f, incoming, op) where {D,Q,T}
     c = velocities(lat)
     ## The inner neighbour, found as the normal was (`_set_normals!`): across the periodic edge of the domain
     ## if the boundary layer lies at one end and the fluid at the other. `ρ` has the size of the domain
     J = upstream(I, -(@inbounds c[node_normal(t)]), size(ρ))
     gJ = incoming(J)
-    δρJ, vJ = moments(gJ, lat, zero(SVector{D,T}))
-    feqJ = equilibrium(δρJ, vJ, lat)
+    ## `mJ` is the bare first moment `m/ρ` of `g_J`. The velocity of `J` as its collision sees it is
+    ## `vJ = (m + G/2)/ρ` with the force `G` acting on `J`: the drag of a Brinkman node, which gives
+    ## `vJ = mJ/(1 + α/2)` (`collide` of `BrinkmanNode`, porosity.jl; `J` is a fluid node, where `α` may be
+    ## non-zero). A body force cannot occur: open boundaries refuse it (`_check_open_force`, at construction
+    ## and in `set_force!`), so `F` is zero here and is not passed.
+    ## The non-equilibrium part is taken about the bare moment, `g_J - f^eq(ρ_J, mJ)`, so that it carries no
+    ## mass and no momentum: taken about `vJ`, it would carry the `-G/2` of `J` into the boundary node, where
+    ## no force acts. Without a force the two are the same.
+    δρJ, mJ = moments(gJ, lat, zero(SVector{D,T}))
+    vJ = outflow_velocity_factor(op, J, T) * mJ
+    feqJ = equilibrium(δρJ, mJ, lat)
     feq = equilibrium(δρ, vJ, lat)
     return ntuple(@inline(q -> feq[q] + (gJ[q] - feqJ[q])), Val(Q)), δρ, vJ
 end
+
+# Factor from `moments` to the velocity of node `J` in the collision: 1 without porosity. The method for
+# `Brinkman` is in porosity.jl.
+@inline outflow_velocity_factor(op, J, ::Type{T}) where {T} = one(T)
 
 # Steps 2 and 3 of `open_boundary` (kernels.jl) with a given density deviation and velocity: the
 # non-equilibrium part of the directions coming from outside by bounce-back, then the equilibrium plus the

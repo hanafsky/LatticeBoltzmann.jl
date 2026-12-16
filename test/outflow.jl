@@ -101,6 +101,37 @@ using LatticeBoltzmann: open_boundary_limits, moments, equilibrium, collide, SVe
         end
     end
 
+    @testset "porous neighbour of the outflow" begin
+        ## The extrapolated velocity is that of the neighbour in its collision, including the Brinkman drag
+        ## (`1/(1 + α/2)` times the moment), and the non-equilibrium part carries no momentum
+        nx, ny = 12, 6
+        lat = D2Q9()
+        sim = Simulation(lat, (nx, ny); collision = BGK(ν = 0.05), T = Float64, brinkman = 0,
+                         outflow = ExtrapolatedOutflow(), velocity = (i, j) -> (0.03, 0.0),
+                         velocity_bc = (i, j) -> i == 1 ? (0.03, 0.0) : nothing,
+                         density_bc = (i, j) -> i == nx ? 1.0 : nothing)
+        α = 1.0
+        set_inverse_permeability!(sim, (i, j) -> i == nx - 1 ? α : 0.0)
+        step!(sim, 200)
+        f0, flags, u = Array(sim.f), Array(sim.flags), Array(sim.u)
+        step!(sim)
+        f1 = Array(sim.f)
+        F0 = zero(SVector{2,Float64})
+        for j in 1:ny
+            gJ = LB.pull(f0, flags, u, lat, CartesianIndex(nx - 1, j))
+            δρJ, mJ = moments(gJ, lat, F0)
+            vJ = mJ / (1 + α / 2)
+            g = equilibrium(0.0, vJ, lat) .+ gJ .- equilibrium(δρJ, mJ, lat)
+            @test [f1[nx, j, q] for q in 1:9] ≈ collect(collide(BGK(ν = 0.05), g, 0.0, vJ, lat, F0)) atol = 1e-15
+        end
+        ## In the steady state the outflow node has the velocity of the porous column (0.0314 here). With the
+        ## bare moment it would be 0.047, and with the drag left in the non-equilibrium part 0.022. (Its mass
+        ## flux is smaller by ρ_b/ρ_J, since the density drops from the column to the boundary.)
+        step!(sim, 2000)
+        v = velocity(sim)
+        @test v[nx, :, 1] ≈ v[nx-1, :, 1] rtol = 1e-6
+    end
+
     @testset "outflow across the periodic edge" begin
         ## The outflow layer at i = 1 has its fluid neighbour across the periodic edge (i = nx); the same
         ## channel without the wrap is the shifted one

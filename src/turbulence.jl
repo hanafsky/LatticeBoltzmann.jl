@@ -391,7 +391,7 @@ function _smagorinsky_field(op, incoming::F, flags::Array{UInt8,D}, ρ::Array{T,
         t = flags[I]
         t == SOLID && continue
         FI = node_force(force, I)
-        fl, δρ, v = node_state(outflow, incoming(I), t, ρ, u, lat, FI, I, f, incoming)
+        fl, δρ, v = node_state(outflow, incoming(I), t, ρ, u, lat, FI, I, f, incoming, op)
         νt[I] = eddy_viscosity(local_collision(op, I), fl, δρ, v, lat, FI)
     end
     return νt

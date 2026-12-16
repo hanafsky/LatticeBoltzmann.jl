@@ -384,7 +384,7 @@ end
     if t != SOLID
         FI = node_force(F, I)
         fl, δρ, v = node_state(walls.outflow, pull(f, flags, u, lat, I), t, ρ, u, lat, FI, I, f,
-                               @inline(J -> pull(f, flags, u, lat, J)))
+                               @inline(J -> pull(f, flags, u, lat, J)), op)
         store!(fnew, I, collide(local_collision(op, I), fl, δρ, v, lat, FI))
     end
     return nothing
@@ -398,7 +398,7 @@ end
     if t != SOLID
         FI = node_force(F, I)
         fl, δρ, v = node_state(outflow, pull_interpolated(f, flags, qw, lat, I), t, ρ, u, lat, FI, I, f,
-                               @inline(J -> pull_interpolated(f, flags, qw, lat, J)))
+                               @inline(J -> pull_interpolated(f, flags, qw, lat, J)), op)
         store!(fnew, I, collide(local_collision(op, I), fl, δρ, v, lat, FI))
     end
     return nothing
@@ -411,7 +411,7 @@ end
     if t != SOLID
         FI = node_force(F, I)
         fl, δρ, v = node_state(outflow, pull_openings(f, flags, qw, ops, lat, F, I), t, ρ, u, lat, FI, I, f,
-                               @inline(J -> pull_openings(f, flags, qw, ops, lat, F, J)))
+                               @inline(J -> pull_openings(f, flags, qw, ops, lat, F, J)), op)
         store!(fnew, I, collide(local_collision(op, I), fl, δρ, v, lat, FI))
     end
     return nothing

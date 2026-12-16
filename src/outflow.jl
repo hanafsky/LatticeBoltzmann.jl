@@ -1,0 +1,157 @@
+# Treatment of the density (pressure) boundary nodes, `outflow` of `Simulation` (issue #63).
+#
+# At low relaxation times, a mode attached to a density boundary grows and the simulation diverges
+# (scripts/14_open_boundary_stability.jl). The options below replace the reconstruction of the density
+# boundary nodes. The default, `RegularizedOutflow()`, keeps the reconstruction of `open_boundary`
+# (kernels.jl) and compiles to the same code as before the options existed.
+#
+# The other options read distributions outside the node's own incoming ones (the node's own post-collision
+# distributions of the previous step, or the incoming distributions of the inner neighbour). With
+# `TwoGrid` these are in the array being read, which no node writes during the step. With `EsotericPull`
+# they are overwritten by neighbouring nodes during the step, so the options are `TwoGrid` only.
+
+"""
+    AbstractOutflow
+
+Treatment of the density boundary nodes (`density_bc`), chosen with the `outflow` keyword of
+`Simulation`: [`RegularizedOutflow`](@ref) (the default), [`AveragedOutflow`](@ref),
+[`ExtrapolatedOutflow`](@ref).
+"""
+abstract type AbstractOutflow end
+
+"""
+    RegularizedOutflow()
+
+The default treatment of the density boundary nodes: the regularized boundary condition (Latt & Chopard,
+Phys. Rev. E 77, 056703 (2008)). The normal velocity is found from the mass relation with the
+distributions entering the node in the same step, the tangential velocity is zero, and the distributions
+are rebuilt from the equilibrium and the non-equilibrium stress (see `Simulation`).
+
+It is local to the node and works with every streaming scheme, the adjoint and `DistributedSimulation`.
+It has a stability limit in the lattice Reynolds number `U/ν` at the boundary (7–8 for `BGK`, 5–6 for
+`Regularized`, about 20 for `TRT` with `Λ = 3/16`); above it, use a sponge layer (`sponge`) or
+[`ExtrapolatedOutflow`](@ref).
+"""
+struct RegularizedOutflow <: AbstractOutflow end
+
+"""
+    AveragedOutflow()
+
+Density boundary nodes whose normal velocity is averaged with that of the previous step. With `u_m` the
+normal velocity found from the mass relation in this step (as in [`RegularizedOutflow`](@ref)) and
+`u^{n-1}` the velocity the node had in the previous step (the velocity of its own post-collision
+distributions),
+
+    u^n = (u_m + (u^{n-1}·n) n) / 2,
+
+with `n` the inward normal. The tangential velocity is zero, and the distributions are rebuilt from `u^n`
+as in `RegularizedOutflow` (the non-equilibrium part of the unknown directions by bounce-back, then the
+equilibrium plus the projection of the non-equilibrium stress).
+
+In a steady state `u^{n-1} = u_m`, so the steady solution is that of `RegularizedOutflow` (the two agree to
+rounding in a steady channel flow; scripts/60_outflow_stabilization.jl). The average damps the mode of
+eigenvalue close to -1 that otherwise stays at a density boundary (notebooks/43) and raises the stability
+limit in `U/ν`, but not by as much as [`ExtrapolatedOutflow`](@ref). In a uniform flow, growth started
+between `U/ν` = 15 and 22 for `BGK`, between 10 and 15 for `Regularized`, and between 30 and 45 for `TRT`
+(`Λ = 3/16`); `RecursiveRegularized` showed none up to 45.
+
+This averaging is the treatment found in notebooks/43 of this package; no published scheme was found to
+match it. Only with `streaming = TwoGrid()`; not supported by the adjoint or `DistributedSimulation`.
+"""
+struct AveragedOutflow <: AbstractOutflow end
+
+"""
+    ExtrapolatedOutflow()
+
+Density boundary nodes rebuilt by non-equilibrium extrapolation from the inner neighbour. The distribution
+at the boundary node is split into an equilibrium part, built from the given density, and a
+non-equilibrium part, copied from the neighbouring fluid node (the non-equilibrium extrapolation method of
+Guo, Zheng & Shi, Chin. Phys. 11, 366 (2002), with first-order extrapolation of the non-equilibrium part).
+With `J = I + n` the fluid node next to the boundary node `I` along the inward normal `n`, and `g_J` the
+distributions entering `J` in the same step (density `ρ_J`, velocity `u_J`),
+
+    f_I = f^eq(ρ_b, u_J) + (g_J - f^eq(ρ_J, u_J)),
+
+where `ρ_b` is the given density. The velocity of the boundary node is that of `J` (all components); this
+choice of velocity is made by this package. All directions of the node are replaced, then the node
+collides as a fluid node.
+
+It is the most stable of the options: with `BGK`, `TRT`, `Regularized` and `RecursiveRegularized`, no growth
+at the outflow was found up to `U/ν = 45` in a uniform flow, nor in a channel at `U/ν = 15` where the default
+diverges (scripts/60_outflow_stabilization.jl).
+It changes the steady solution near the boundary: in a steady channel flow, the velocity at the boundary
+node differs from that of `RegularizedOutflow` by about `1e-3` of the maximum velocity, the difference
+decays over a few nodes inward, and the mass flux through the boundary node differs from that of the
+interior by about `2e-4` (relative). With `TRT` (`Λ = 3/16`), the velocity inflow still has its own limit
+(10–14), which this option does not change.
+
+Only with `streaming = TwoGrid()`; not supported by the adjoint or `DistributedSimulation`.
+"""
+struct ExtrapolatedOutflow <: AbstractOutflow end
+
+"""
+    node_state(outflow, fl, t, ρ, u, lattice, F, I, f, incoming)
+
+`node_state` with the treatment `outflow` of the density boundary nodes. `f` holds the
+post-collision distributions of the previous step (the array being read, `TwoGrid` only), and
+`incoming(J)` returns the distributions entering node `J` in this step with the same wall treatment as for
+`I`. With `RegularizedOutflow` neither is used, and this is the same as `node_state(fl, t, ρ, u, lattice,
+F, I)`.
+"""
+@inline node_state(::RegularizedOutflow, fl::NTuple{Q,T}, t::UInt8, ρ, u::AbstractArray{T},
+                    lat::AbstractLattice{D,Q}, F, I::CartesianIndex{D}, f, incoming) where {D,Q,T} =
+    node_state(fl, t, ρ, u, lat, F, I)
+
+@inline function node_state(outflow::AbstractOutflow, fl::NTuple{Q,T}, t::UInt8, ρ, u::AbstractArray{T},
+                            lat::AbstractLattice{D,Q}, F, I::CartesianIndex{D}, f, incoming) where {D,Q,T}
+    if t == FLUID
+        δρ, v = moments(fl, lat, F)
+        return fl, δρ, v
+    end
+    ## The reconstruction is called at one place only, and its result is replaced at density boundary nodes
+    freg, δρ, v = open_boundary(fl, t, node_velocity(u, I, T), @inbounds(ρ[I]) - 1, lat)
+    node_kind(t) == DENSITY_BC || return freg, δρ, v
+    return outflow_state(outflow, fl, t, δρ, v, lat, I, f, incoming)
+end
+
+# `δρ` is the given density deviation and `v` the velocity from the mass relation
+@inline function outflow_state(::AveragedOutflow, fl::NTuple{Q,T}, t::UInt8, δρ::T, v::SVector{D,T},
+                               lat::AbstractLattice{D,Q}, I::CartesianIndex{D}, f, incoming) where {D,Q,T}
+    c = velocities(lat)
+    n = SVector{D,T}(@inbounds c[node_normal(t)])
+    ## The velocity of the node in the previous step (its own post-collision distributions; no force acts
+    ## on open boundaries)
+    vold = moments(ntuple(@inline(q -> @inbounds(f[I, q])), Val(Q)), lat, zero(SVector{D,T}))[2]
+    va = (v + sdot(vold, n) * n) / 2
+    return regularized_rebuild(fl, t, δρ, va, lat), δρ, va
+end
+
+@inline function outflow_state(::ExtrapolatedOutflow, fl::NTuple{Q,T}, t::UInt8, δρ::T, v::SVector{D,T},
+                               lat::AbstractLattice{D,Q}, I::CartesianIndex{D}, f, incoming) where {D,Q,T}
+    c = velocities(lat)
+    J = I + CartesianIndex(Tuple(@inbounds c[node_normal(t)]))
+    gJ = incoming(J)
+    δρJ, vJ = moments(gJ, lat, zero(SVector{D,T}))
+    feqJ = equilibrium(δρJ, vJ, lat)
+    feq = equilibrium(δρ, vJ, lat)
+    return ntuple(@inline(q -> feq[q] + (gJ[q] - feqJ[q])), Val(Q)), δρ, vJ
+end
+
+# Steps 2 and 3 of `open_boundary` (kernels.jl) with a given density deviation and velocity: the
+# non-equilibrium part of the directions coming from outside by bounce-back, then the equilibrium plus the
+# projection of the non-equilibrium stress
+@inline function regularized_rebuild(fl::NTuple{Q,T}, t::UInt8, δρ::T, v::SVector{D,T},
+                                     lat::AbstractLattice{D,Q}) where {D,Q,T}
+    c = velocities(lat)
+    cn = normal_components(c, node_normal(t))
+    feq = equilibrium(δρ, v, lat)
+    fneq = ntuple(@inline(q -> ifelse(cn[q] > 0, fl[opposite(q)] - feq[opposite(q)], fl[q] - feq[q])), Val(Q))
+    Π = ntuple(@inline(a -> tuplesum(ntuple(@inline(q -> (fneq[q] * c[q][a]) * SVector{D,T}(c[q])), Val(Q)))), Val(D))
+    return ntuple(@inline(q -> feq[q] + stress_projection(Π, lat, q)), Val(Q))
+end
+
+# Checks at construction: the options other than the default need `TwoGrid`
+_check_outflow(::RegularizedOutflow, streaming) = nothing
+_check_outflow(outflow::AbstractOutflow, streaming) = streaming isa TwoGrid || throw(ArgumentError(
+    "outflow = $(nameof(typeof(outflow)))() is only available with streaming = TwoGrid(); it reads " *
+    "distributions that EsotericPull overwrites during a step"))

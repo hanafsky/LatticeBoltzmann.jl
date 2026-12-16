@@ -21,7 +21,7 @@ Private = false
 
 ```@autodocs
 Modules = [LatticeBoltzmann]
-Pages = ["simulation.jl", "kernels.jl", "esoteric.jl"]
+Pages = ["simulation.jl", "outflow.jl", "kernels.jl", "esoteric.jl"]
 Private = false
 ```
 

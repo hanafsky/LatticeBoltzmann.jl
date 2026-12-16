@@ -30,14 +30,15 @@ using Printf
 チャネル 2.2 × 0.41、円柱の直径 0.1、中心 (0.2, 0.2)。流入は放物線で平均流速 Ū。
 円柱が流路の中心から少しずれているので、対称性が破れて渦放出が自然に始まる。
 `sponge` には、流れ方向の節点数 `nx` と直径 `N` を受けてスポンジ層(粘性の倍率の関数)を返す関数を渡す。
+`Lx` はチャネルの長さ(直径の何倍か、ベンチマークは 22)。流出を遠ざけた比較(`59_sponge_reflection.jl`)用。
 
 ````julia
 function shedding_setup(N; Re = 100, umax = 0.06, T = Float64, backend = CPU(), interpolated = true,
-                        collision = ν -> TRT(ν = ν), sponge = nothing)
+                        collision = ν -> TRT(ν = ν), sponge = nothing, Lx = 22)
     N % 10 == 0 || throw(ArgumentError("N は10の倍数にしてください"))
     D = N
     H = 41 * (N ÷ 10)
-    nx, ny = 22N + 1, H + 2
+    nx, ny = Lx * N + 1, H + 2
     ū = 2umax / 3
     ν = ū * D / Re
     grid = Grid((nx, ny); origin = (-0.5, -1.0))

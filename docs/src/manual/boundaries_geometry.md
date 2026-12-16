@@ -9,7 +9,9 @@ solid nodes with halfway bounce-back, and a wall can move. Curved walls are plac
 their true position by interpolated bounce-back, using a signed distance function or a
 triangle mesh (STL, or a CAD export from [build123d](https://github.com/gumyr/build123d)).
 Open boundaries prescribe a velocity (inlet) or a density (outlet), and a sponge layer
-damps waves near an outlet. A porous medium is modelled by a Brinkman drag term.
+raises the viscosity near an outlet, which helps open boundaries stay stable and damps
+vortices before they leave; it damps short pressure pulses much more than long ones (see
+[Sponge layers](@ref)). A porous medium is modelled by a Brinkman drag term.
 
 A density outlet keeps a period-2 oscillation bound to the outlet: the distributions
 alternate in sign from node to node along the outlet normal and from step to step, the

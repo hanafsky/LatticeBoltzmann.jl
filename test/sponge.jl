@@ -250,4 +250,35 @@ LatticeBoltzmann.viscosity(::NoSpongeCollision) = 0.1
         @test_logs (:warn, r"velocity_bc") strip(collision = TRT(ν = 0.004))
         @test_logs min_level = Warn strip(collision = BGK(ν = 0.004))
     end
+
+    ## A right-going plane pressure pulse (half width 3 nodes) in a uniform flow, reflected by the density
+    ## outlet (scripts/59_sponge_reflection.jl). The layer only damps the pulse viscously: a Gaussian pulse
+    ## damped as exp(-ν k² t) keeps its shape with variance σ² + 2Θ, Θ = ∫ν dt along its path.
+    @testset "reflection of a pressure pulse" begin
+        cs, u0, νp, b, L = 1 / sqrt(3), 0.04, 0.008, 3, 120
+        x0 = L ÷ 2
+        function reflected(width, factor)
+            nx = L + width
+            g(i) = 1e-3 * exp(-log(2) * (i - x0)^2 / b^2)
+            sim = Simulation(D2Q9(), (nx, 1); collision = TRT(ν = νp), T = Float64,
+                             velocity_bc = (i, j) -> i == 1 ? (u0, 0.0) : nothing,
+                             density_bc = (i, j) -> i == nx ? 1.0 : nothing,
+                             density = (i, j) -> 1 + g(i), velocity = (i, j) -> (u0 + cs * g(i), 0.0),
+                             sponge = width == 0 ? nothing : sponge_layer(nx, width, factor))
+            ## The reflected pulse is centred near x0 / 2; the incident one has left i ≤ x0
+            n = round(Int, (nx - x0) / (cs + u0) + (nx - x0 ÷ 2) / (cs - u0))
+            step!(sim, n)
+            a = density(sim)[1:x0, 1]
+            step!(sim)
+            a = (a .+ density(sim)[1:x0, 1]) ./ 2     # average out the period-2 mode of the outlet
+            Θ = νp * n + νp * (factor - 1) * width / 3 * (1 / (cs + u0) + 1 / (cs - u0))
+            σ² = b^2 / (2log(2))
+            return maximum(x -> abs(x - 1), a) / 1e-3, sqrt(σ² / (σ² + 2Θ))
+        end
+        R0, E0 = reflected(0, 1)
+        R1, E1 = reflected(40, 50)
+        @test 0.6 < R0 < 0.8          # the density outlet reflects almost fully; the rest is viscous decay
+        @test R1 < 0.6R0
+        @test R1 / R0 ≈ E1 / E0 rtol = 0.1
+    end
 end

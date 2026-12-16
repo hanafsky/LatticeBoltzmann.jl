@@ -78,6 +78,8 @@ jobs:
         run: du -sh ~/.julia/* ; du -sh ~/.julia/compiled/* ; ls ~/.julia/compiled/*/ | wc -l
       - name: Instantiate the plotting environment
         run: julia --project=test/plotting -e 'using Pkg; Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate()'
+      - name: Why caches are rejected (temporary)
+        run: JULIA_DEBUG=loading julia --project=test/plotting --check-bounds=yes -e 'using OrderedCollections' 2>&1 | grep -i -E "reject|stale" | head -20 || true
       - name: Run the plotting tests
         run: julia --project=test/plotting --check-bounds=yes test/plotting/runtests.jl
       - name: Depot after tests (temporary)

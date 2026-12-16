@@ -74,7 +74,12 @@ jobs:
         with:
           version: '1'
       - uses: julia-actions/cache@v3
+      - name: Depot after restore (temporary)
+        run: du -sh ~/.julia/* ; du -sh ~/.julia/compiled/* ; ls ~/.julia/compiled/*/ | wc -l
       - name: Instantiate the plotting environment
         run: julia --project=test/plotting -e 'using Pkg; Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate()'
       - name: Run the plotting tests
         run: julia --project=test/plotting --check-bounds=yes test/plotting/runtests.jl
+      - name: Depot after tests (temporary)
+        if: always()
+        run: du -sh ~/.julia/* ; du -sh ~/.julia/compiled/* ; ls ~/.julia/compiled/*/ | wc -l ; ls -la ~/.julia/compiled/v1.13/Makie ~/.julia/compiled/v1.13/Enzyme 2>&1 | head -20

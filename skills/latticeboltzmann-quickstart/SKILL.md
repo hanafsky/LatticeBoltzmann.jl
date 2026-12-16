@@ -1,6 +1,6 @@
 ---
 name: latticeboltzmann-quickstart
-description: Introduction for writing a first flow simulation with LatticeBoltzmann.jl (lattice Boltzmann method, LBM). Building a Simulation, step!, velocity / density, write_vti, lattice units (ν and τ, Re, Mach number), conversion from physical units (UnitConverter, to_lattice / to_physical), switching between CPU and GPU (Metal / CUDA). Use when writing a first lattice Boltzmann simulation with LatticeBoltzmann.jl.
+description: Introduction for writing a first flow simulation with LatticeBoltzmann.jl (lattice Boltzmann method, LBM). Building a Simulation, step!, velocity / density, write_vti, plots with Makie (fieldplot, animate!), lattice units (ν and τ, Re, Mach number), conversion from physical units (UnitConverter, to_lattice / to_physical), switching between CPU and GPU (Metal / CUDA). Use when writing a first lattice Boltzmann simulation with LatticeBoltzmann.jl.
 metadata:
   compat: "LatticeBoltzmann 0.3"
 ---
@@ -77,6 +77,8 @@ A version checked against the analytical solution is
   For a CAD geometry, `wall_force(sim, wall_links(sim, geom, grid, "cylinder"))` gives the force on the `wall` region of that name.
 - `write_vti("out.vti", sim)`: a `.vti` file for ParaView. For a time series, call `write_vti` repeatedly
   and write the index with `write_pvd("out.pvd", files, times)`.
+- Plots in Julia (with `using CairoMakie` or `GLMakie`): `fieldplot(sim, :vorticity; coordinates = grid,
+  outline = shape)` and videos with `animate!`; see [references/visualization.md](references/visualization.md).
 
 ```julia
 files, times = String[], Int[]

@@ -53,3 +53,15 @@ Modules = [LatticeBoltzmann]
 Pages = ["shape.jl"]
 Private = false
 ```
+
+## Taking the result back to CAD
+
+The result of either optimization becomes a closed STL surface with [`isosurface`](@ref):
+`isosurface(design, γ, sim; grid, extrude)` contours a topology design on the lattice of `sim`
+(the filtered density at the threshold of the projection; 2D designs are extruded),
+and `isosurface(shape, grid; extrude)` contours a shape such as a [`FourierShape`](@ref).
+[`write_stl`](@ref) writes it, and `python/examples/optimized_to_cad.py` reads it into
+build123d as a solid. The tutorial [From an optimized design back to CAD](@ref) goes through
+the steps and checks the round trip. Recomputing the double pipe with sharp walls (interpolated
+bounce-back on the exported shape) gives a 69% larger pressure drop than the porous model used
+in the optimization, so evaluate an optimized design with sharp walls before you trust its objective.

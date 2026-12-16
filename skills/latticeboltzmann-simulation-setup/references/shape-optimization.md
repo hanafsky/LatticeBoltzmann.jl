@@ -65,6 +65,12 @@ g = wall_distance_gradient(design, p, sim, r.wall_distance_field)
   The relative change with shape agrees well.
 - Where solid nodes switch, the drag jumps by 2e-5 to 3e-5. This is 15 to 25% of the change over one step (Δa₂ = 0.0025).
 
+## Exporting the shape (STL)
+
+`isosurface(shape, grid; extrude = (zmin, zmax))` samples the SDF at the nodes of `grid` (any grid, finer than the flow
+lattice for a smoother mesh) and returns a closed `TriangleMesh` of the solid; write it with `write_stl`. For the route A
+optimum the cross-section is within 6.8e-4 of `π R²` at spacing 0.5 and 1.7e-4 at 0.25 (notebooks/54).
+
 ## Limitations
 
 - The route B gradient keeps the layout of solid nodes fixed. The discontinuity from switching the layout is not in the gradient.

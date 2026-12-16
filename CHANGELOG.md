@@ -8,7 +8,7 @@ before 1.0, a change of the minor version (0.2 → 0.3) may break code.
 
 Numbers in parentheses are GitHub issues and pull requests.
 
-## [0.3.0] - unreleased
+## [0.3.0] - 2026-12-16
 
 ### Breaking changes
 
@@ -30,6 +30,15 @@ Numbers in parentheses are GitHub issues and pull requests.
 
 ### Added
 
+- Plotting extensions: with Makie (`using CairoMakie` or `GLMakie`), `fieldplot` / `fieldplot!`,
+  `heatmap(sim, :vorticity)` and the other 2D plot types, 3D `volume` and Q-criterion isosurfaces,
+  `mesh(geom)` for CAD meshes and `animate!` for live drawing or videos; with Plots.jl,
+  `heatmap(sim, :vorticity)`, `plot(sim)`, `contourf` and `gif(sim, ...)`. Both use the new
+  plotting-free `field2d` (quantities, physical coordinates with `coordinates = grid`, body
+  outlines, 3D slices) and `q_criterion`. (#171, #175, #172, #174)
+- `isosurface` contours a topology-optimization density, a shape SDF or any field into a closed
+  triangle mesh for `write_stl`; `python/examples/optimized_to_cad.py` turns it into a build123d
+  solid with inlet and outlet pipes (STEP and `geom.json`). (#52, #170)
 - Per-node body force: `Simulation(...; force = array_or_function)` and `set_force!` to change the
   force between steps. (#101, #123)
 - Time-dependent open boundaries: `set_velocity_bc!`, `set_density_bc!` and `set_openings!` change
@@ -86,12 +95,13 @@ Numbers in parentheses are GitHub issues and pull requests.
   collision, open boundaries) are inlined; on CUDA they were left as separate calls. (#129, #132)
 - A rarely failing allocation check of `PhaseField` in the QA tests: every allocation check now
   takes the minimum after a warm-up. (#69, #141)
+- TagBot is given `contents: write` explicitly so that it can create GitHub releases. (#177, #178)
 
 ### Removed
 
 - The legacy `notebook/lbmpoi.jl` (the old implementation is kept at tag `v0.1.0`). (#96, #144)
 
-## [0.2.0] - TBD
+## [0.2.0] - 2026-12-16
 
 First registered release: a complete rewrite of the package. The legacy implementation is kept at
 tag `v0.1.0`.
@@ -115,5 +125,5 @@ tag `v0.1.0`.
   collision operators other than BGK and TRT.
 - Bundled Agent Skills (`LatticeBoltzmann.install_skills()`).
 
-[0.3.0]: https://github.com/hanafsky/LatticeBoltzmann.jl/compare/v0.2.0...HEAD
+[0.3.0]: https://github.com/hanafsky/LatticeBoltzmann.jl/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/hanafsky/LatticeBoltzmann.jl/releases/tag/v0.2.0

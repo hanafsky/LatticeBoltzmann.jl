@@ -266,7 +266,8 @@ function history_figure(r, path)
              xlabel = "time t / P (P: period of the pulsation)", xlim = (0, r.nsteps / r.P), panel_height = 170)
 end
 
-history_figure(r1, joinpath(pkgdir(LatticeBoltzmann), "docs", "src", "assets", "tutorials", "branching_pipe_history.svg"))
+## この図は docs のビルドで CairoMakie が描くようになった(#171、h = 2 mm の履歴)
+## history_figure(r1, joinpath(pkgdir(LatticeBoltzmann), "docs", "src", "assets", "tutorials", "branching_pipe_history.svg"))
 nothing #hide
 
 # ## 他のツールの STL からでも同じ形になるか(`lbm_export.py import`)

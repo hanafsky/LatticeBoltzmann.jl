@@ -13,7 +13,8 @@ ratios up to 1000.
 
 !!! warning "Experimental"
     `TwoPhase` supports only the two-array streaming, periodic edges and halfway
-    bounce-back walls with neutral wetting. Moving interfaces in 3D have not been
+    bounce-back walls of solid nodes (neutral wetting, or a contact angle on flat walls).
+    Moving interfaces in 3D have not been
     validated. With the default settings the result does not depend on the reference
     pressure, but the bulk viscosity added when the densities differ makes fast flows at
     low viscosity diverge more easily; see the docstring of `TwoPhase`.
@@ -99,6 +100,30 @@ shear flow: D2Q9 shows errors of about 1% at the corners of an outflow. Validati
 `scripts/32_scalar_boundaries.jl` (linear and exponential profiles, constant flux, mass
 balance of a channel) and `scripts/33_scalar_source.jl` (first-order reaction, time-varying
 source, A + B → C).
+
+## Contact angle
+
+Walls of solid nodes are neutral (90°) by default. `contact_angle` (degrees, measured inside
+the `φ = 1` phase) gives them a wettability:
+
+```julia
+N = 120
+tp = TwoPhase(D2Q9(), (N, 40); density = (1, 1), viscosity = (0.1, 0.1),
+              surface_tension = 0.01, width = 4, mobility = 0.02, contact_angle = 60,
+              solid = (i, j) -> j == 1 || j == 40,
+              phase = (i, j) -> interface_profile(20 - hypot(i - N / 2, j - 1.5), 4))
+step!(tp, 40_000)   # the half-circle droplet spreads to 60°
+```
+
+The value of `φ` that the differences read at a solid neighbour is the wall condition
+`∂φ/∂n = (4/W) φ(1 - φ) cos θ` (Benioug, Appl. Comput. Mech. 19 (2025) 21) integrated along
+the wall normal from the mirrored fluid node. The phase-field populations still bounce back,
+so the total of `φ` is conserved. The angle is meant for flat walls along the lattice axes:
+next to edges and corners it applies only to the directions that face a single flat wall,
+staircase approximations of curved walls do not get it accurately, and `shape` and
+`EsotericPull()` are rejected. The validation (a droplet on a flat wall for 30°–150° with
+two resolutions, density ratio 1000 and 3D) is in `scripts/57_contact_angle.jl`; the
+measured angles are listed in the docstring of [`TwoPhase`](@ref).
 
 ## Advection–diffusion of a scalar
 

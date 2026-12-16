@@ -235,15 +235,43 @@ interface and the flow by one step.
   `:invariant` (with `nothing`, interface acoustic modes grow). It does not change incompressible results
   at leading order, but makes low-viscosity fast flows diverge more easily (see "Parameter guidelines" below).
 - `solid`: solid nodes. An array of `Bool` or a function of the node indices returning a `Bool`
+- `contact_angle = 90`: contact angle of the walls in degrees, in (0, 180), measured inside the `φ = 1`
+  phase (below 90° the `φ = 1` phase wets the walls). See "Contact angle" below
 - `T = Float32`: precision of the simulation
 - `backend = CPU()`: KernelAbstractions backend
 - `phase_lattice`, `stencil`: lattice of the phase-field distributions and lattice of the differences
   (`lattice` and `stencil` of [`PhaseField`](@ref)). The default is `D2Q9()` in 2D and `D3Q19()` in 3D
 
 The edges of the domain are periodic. Solid nodes are bounded by halfway bounce-back (no slip, wall
-halfway between nodes). The walls have neutral wetting (contact angle 90°). Only two-array streaming is
-supported. Open boundaries, interpolated bounce-back, moving walls, `EsotericPull` and sponge layers are
-not supported (passing them throws an `ArgumentError`).
+halfway between nodes). The walls have neutral wetting (contact angle 90°) unless `contact_angle` is
+given. Only two-array streaming is supported. Open boundaries, interpolated bounce-back (`shape`),
+moving walls, `EsotericPull` and sponge layers are not supported (passing them throws an
+`ArgumentError`, also together with `contact_angle`).
+
+# Contact angle
+The wall condition is `∂φ/∂n = (4/W) φ(1 - φ) cos θ` (`n` the normal pointing into the wall; Benioug,
+Appl. Comput. Mech. 19 (2025) 21, eq. 3), which the tanh interface profile satisfies exactly where a
+straight interface meets a flat wall at the angle `θ`. It sets the value of `φ` at the solid neighbours
+read by the differences of `φ` (`∇φ` and `∇²φ` in the surface tension and in the normal of the phase
+field, and the neighbour densities of the viscous correction). That value is the condition integrated exactly along the wall normal from the mirrored fluid
+node, `logit φ_solid = logit φ_mirror + 4 cos θ / W`. The phase-field populations still bounce back,
+so the total of `φ` is conserved to roundoff.
+
+The condition is meant for flat walls along the lattice axes. It is applied per direction of the
+stencil: where exactly one component of the lattice velocity points into a solid axial neighbour. The
+other directions that reach a solid node (towards a concave edge or corner, or a convex corner) keep the
+neutral treatment, so nodes next to edges and corners get the angle only partly, and staircase
+approximations of curved walls do not get it accurately.
+
+A 2D droplet on a flat wall (density ratio 1, `W = 4`, `scripts/57_contact_angle.jl`) relaxed to within
+1.8° of the set angle for 30°–150° (within 0.6° for 60°–150°), with initial radii of 20 and 40 nodes.
+The angle is slightly smaller than the set value on the wetting side (28.3° and 28.5° for 30°); this
+error does not shrink with the droplet size at fixed `W` but does with a wider interface. At density
+ratio 1000 (droplet heavy, kinematic viscosities 0.002 and 0.1) it came within 0.6° for 60° and 120°
+(with a liquid viscosity of 0.01 the angle was still moving after 150,000 steps), and in 3D (D3Q19,
+radius 12) within 0.7° for 60° and 120°. Below 30° and above 150° it was not checked. The angle relaxes slowly: with `M = 0.02`,
+`ν = 0.1` and `σ = 0.01` it took 25,000–170,000 steps for an initial radius of 20 nodes (longer for
+smaller angles), and about twice as many for 40 nodes.
 
 # Parameter guidelines
 The values are the range checked with `scripts/18_two_phase_flow.jl` (mainly D2Q9). Values for the
@@ -370,6 +398,8 @@ function _twophase_collision(::Type{T}, kind::Symbol, Λ, ωb) where {T}
     end
 end
 
+_neutral_angle(θ) = θ isa Real && θ == 90
+
 _pair(x, name) = x isa Union{Tuple,AbstractVector} && length(x) == 2 && all(v -> v isa Real, x) ?
                  (x[1], x[2]) : throw(ArgumentError("$name must be a pair of values for the two phases (φ = 1 phase, φ = 0 phase): $x"))
 
@@ -383,15 +413,17 @@ function TwoPhase(lattice::AbstractLattice{D,Q}, dims; density, viscosity, surfa
                   stencil = _default_phase_lattice(Val(D)),
                   streaming::AbstractStreaming = TwoGrid(), wall_velocity = nothing,
                   velocity_bc = nothing, density_bc = nothing, shape = nothing,
-                  interpolated::Bool = false, sponge = nothing) where {D,Q}
+                  interpolated::Bool = false, sponge = nothing, contact_angle = 90) where {D,Q}
     inv_cs2(lattice, Float64) == 3 && Q > 2D + 1 || throw(ArgumentError(
         "the lattice of the two-phase flow must be one of D2Q9, D3Q19, D3Q27: $(nameof(typeof(lattice)))"))
     streaming isa TwoGrid ||
-        throw(ArgumentError("TwoPhase is only available with streaming = TwoGrid()"))
+        throw(ArgumentError("TwoPhase is only available with streaming = TwoGrid()" *
+                            (_neutral_angle(contact_angle) ? "" : " (also with a contact angle)")))
     velocity_bc === nothing && density_bc === nothing ||
         throw(ArgumentError("TwoPhase does not support open boundaries (velocity_bc, density_bc)"))
     shape === nothing && !interpolated ||
-        throw(ArgumentError("TwoPhase does not support interpolated bounce-back (shape, interpolated)"))
+        throw(ArgumentError("TwoPhase does not support interpolated bounce-back (shape, interpolated)" *
+                            (_neutral_angle(contact_angle) ? "" : "; the contact angle is only imposed on walls of solid nodes")))
     wall_velocity === nothing || throw(ArgumentError("TwoPhase does not support moving walls (wall_velocity)"))
     sponge === nothing || throw(ArgumentError("TwoPhase does not support sponge layers (sponge)"))
     length(gravity) == D || throw(ArgumentError("gravity must have length $D (the lattice dimension)"))
@@ -409,7 +441,7 @@ function TwoPhase(lattice::AbstractLattice{D,Q}, dims; density, viscosity, surfa
 
     ## Interface. PhaseField checks the arguments (dims, mobility, width, solid, velocity, initial value)
     field = PhaseField(phase_lattice, dims; mobility, width, stencil, T, backend, solid, velocity,
-                       initial = phase)
+                       initial = phase, contact_angle)
     σ, W = Float64(surface_tension), Float64(width)
     visc = _viscosity_interpolation(T, interpolation, ρ1, ρ0, ν1, ν0)
     dg = density_gradient === :log ? LogDensityGradient() :
@@ -446,7 +478,7 @@ function TwoPhase(lattice::AbstractLattice{D,Q}, dims; density, viscosity, surfa
     end
 
     flags, φ, u = Array(field.flags), Array(field.φ), Array(field.u)
-    g, p = _twophase_distribution(lattice, field.stencil, flags, φ, u, pressure, prm)
+    g, p = _twophase_distribution(lattice, field.stencil, flags, φ, u, pressure, prm, field.walls)
     return _twophase(lattice, field, prm, T(σ), backend, g, p)
 end
 
@@ -456,7 +488,7 @@ end
 # equilibrium).
 function _twophase_distribution(lattice::AbstractLattice{D,Q}, stencil, flags::Array{UInt8,D},
                                 φ::Array{T,D}, u::Array{T}, pressure,
-                                prm::TwoPhaseParameters{D,T}) where {D,Q,T}
+                                prm::TwoPhaseParameters{D,T}, walls) where {D,Q,T}
     pressure isa AbstractArray && size(pressure) != size(flags) &&
         throw(ArgumentError("the size of pressure $(size(pressure)) does not match $(size(flags))"))
     g = zeros(T, size(flags)..., Q)
@@ -464,7 +496,7 @@ function _twophase_distribution(lattice::AbstractLattice{D,Q}, stencil, flags::A
     c, w = velocities(lattice), weights(lattice, T)
     for I in CartesianIndices(flags)
         flags[I] == SOLID && continue
-        ∇φ, Δφ, _, Gp = twophase_derivatives(φ, flags, stencil, I, Val(true), prm)
+        ∇φ, Δφ, _, Gp = twophase_derivatives(φ, flags, stencil, I, walls, prm)
         ρ = twophase_density(prm, φ[I])
         p[I] = T(3 * _at(pressure, I))
         ps = p[I] / ρ
@@ -568,11 +600,12 @@ use no pressure-correction force; for `:force`, the density difference divided b
 `(1/c_s²) Σ w_q c_q (ρ(x + c_q) - ρ(x)) / ρ(x)` (paper form). Both use densities with the overshoot of `φ` clamped.
 
 The edges of the domain are periodic. In directions where the neighbour is a solid node, the value at the
-position mirrored at the wall face is used, as in [`phase_gradient`](@ref) (neutral wetting).
+position mirrored at the wall face is used, as in [`phase_gradient`](@ref) (neutral wetting), or with
+`walls = WettingWalls(a)` the ghost value of the contact angle.
 `walls = Val(false)` is for domains without solid nodes and skips the solid test.
 """
 @inline function twophase_derivatives(φ::AbstractArray{T}, flags, st::AbstractLattice{D,Q},
-                                      I::CartesianIndex{D}, walls::Val,
+                                      I::CartesianIndex{D}, walls,
                                       prm::TwoPhaseParameters{D,T}) where {T,D,Q}
     c = velocities(st)
     w = weights(st, T)
@@ -617,21 +650,11 @@ end
 
 # Difference from the neighbour in each direction, `φ(x + c_q) - φ(x)`. Solid nodes are handled as in `phase_gradient`.
 @inline function phase_differences(φ::AbstractArray{T}, flags, st::AbstractLattice{D,Q},
-                                   I::CartesianIndex{D}, ::Val{true}) where {T,D,Q}
+                                   I::CartesianIndex{D}, walls::Union{Val{true},WettingWalls}) where {T,D,Q}
     c = velocities(st)
     sz = size(flags)
     φI = @inbounds φ[I]
-    return ntuple(Val(Q)) do q
-        @inline
-        J = upstream(I, -c[q], sz)
-        φn = @inbounds if flags[J] != SOLID
-            φ[J]
-        else
-            Jm = mirror_node(I, c[q], flags, sz)
-            flags[Jm] != SOLID ? φ[Jm] : φI
-        end
-        φn - φI
-    end
+    return ntuple(@inline(q -> wall_neighbour(φ, flags, I, c[q], sz, φI, walls) - φI), Val(Q))
 end
 
 @inline function phase_differences(φ::AbstractArray{T}, flags, st::AbstractLattice{D,Q},

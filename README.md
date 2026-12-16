@@ -317,9 +317,12 @@ The skill texts are in English.
   `LinearObjective` or `VelocityMisfit`. A `VelocityMisfit` observed at several times cannot be used with `steady_adjoint`,
   `objective_value` or `time = :mean`.
 - **Two-phase flow (`TwoPhase`) is experimental.**
-  - Only `TwoGrid` streaming, periodic edges, and halfway bounce-back walls with neutral wetting
-    (90° contact angle). Open boundaries, `shape`, moving walls, `EsotericPull()` and sponge layers
-    raise an `ArgumentError`. `DistributedSimulation` cannot split a `TwoPhase`.
+  - Only `TwoGrid` streaming, periodic edges, and halfway bounce-back walls of solid nodes. The walls
+    have neutral wetting (90°) unless `contact_angle` is given; the angle is meant for flat walls
+    along the lattice axes (checked from 30° to 150°). Next to edges and corners it applies only
+    partly, and staircase approximations of curved walls do not get it accurately. Open
+    boundaries, `shape`, moving walls, `EsotericPull()` and sponge layers raise an `ArgumentError`.
+    `DistributedSimulation` cannot split a `TwoPhase`.
   - Moving interfaces in 3D have not been validated (3D is checked with a static droplet and CPU–GPU
     agreement only).
   - With the default pressure coupling, results do not depend on the reference pressure (a constant

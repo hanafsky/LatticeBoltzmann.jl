@@ -90,6 +90,7 @@ bounce-back" is the default when `shape` is given (`interpolated = true`). With 
 | Moving wall + initial density (`density`) far from 1 | Yes, but the wall correction uses the reference density 1, so for a fluid of density ρ0 the wall acts as a wall with 1/ρ0 times the velocity (references/boundaries.md) |
 | Interpolated bounce-back + moving walls | No. `set_wall_velocity!` is not allowed either |
 | Interpolated bounce-back + `EsotericPull()` | No |
+| `outflow = AveragedOutflow()` / `ExtrapolatedOutflow()` + `EsotericPull()`, the adjoint, `DistributedSimulation` | No. The default `RegularizedOutflow()` works with all three (references/boundaries.md) |
 | Openings (`openings`, `VelocityOpening`) without interpolated bounce-back (`shape`), with the adjoint, with `DistributedSimulation` | No |
 | `interpolated = true` or `grid` without `shape` | No |
 | A mesh `shape` (`TriangleMesh`, `read_geometry`) on a 2D lattice | No |

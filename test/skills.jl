@@ -330,6 +330,16 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                 @test_throws r"interpolated bounce-back \(shape\) is only available with streaming = TwoGrid\(\)" flow(; shape = circle, streaming = EsotericPull())
                 @test flow(; shape = circle, interpolated = false, streaming = EsotericPull()) isa Simulation
             end,
+            "`outflow = AveragedOutflow()`" => function ()
+                for outflow in (AveragedOutflow(), ExtrapolatedOutflow())
+                    @test_throws r"only available with streaming = TwoGrid\(\)" flow(; open..., outflow, streaming = EsotericPull())
+                    @test_throws r"adjoint does not support outflow" adjoint_gradient(adjoint_sim(; open..., outflow),
+                                                                                    KineticEnergy(), 1)
+                    @test_throws r"does not support the arguments outflow" DistributedSimulation(D2Q9(), (16, 8);
+                        comm = LocalExchange(), collision = TRT(ν = 0.1), open..., outflow)
+                end
+                @test flow(; open..., outflow = RegularizedOutflow(), streaming = EsotericPull()) isa Simulation
+            end,
             "without `shape`" => function ()
                 @test_throws r"requires shape" flow(; interpolated = true)
                 @test_throws r"grid must be given together with shape" flow(; grid = Grid((16, 8)))

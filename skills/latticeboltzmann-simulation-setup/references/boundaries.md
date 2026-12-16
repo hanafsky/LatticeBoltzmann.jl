@@ -184,6 +184,24 @@ sim = Simulation(D2Q9(), (nx, ny); collision = BGK(ν = ν), solid = wall,
   your own function (taking indices and returning the factor).
 - The viscosity differs inside the layer, so place the bodies or cross-sections you want to measure outside it. The layer makes the run 5–10% slower (notebooks/14).
 
+### Treatment of the outflow: `outflow`
+
+Instead of a layer, the density boundary nodes themselves can be treated differently (`TwoGrid()` only; not with the adjoint or `DistributedSimulation`):
+
+| `outflow` | Steady solution | Outflow limit `U/ν` (2D, notebooks/60) |
+|---|---|---|
+| `RegularizedOutflow()` (default) | reference | as in the table above |
+| `AveragedOutflow()` | unchanged | 15–22 (BGK), 10–15 (Regularized), 30–45 (TRT Λ = 3/16), no growth up to 45 (RecursiveRegularized) |
+| `ExtrapolatedOutflow()` | changes next to the outflow (about `1e-3` of the maximum velocity at the boundary node) | no growth up to 45 |
+
+```julia
+sim = Simulation(D2Q9(), (nx, ny); collision = BGK(ν = ν), solid = wall,
+                 velocity = (i, j) -> (U, 0.0), velocity_bc = inflow, density_bc = outflow,
+                 outflow = ExtrapolatedOutflow())   # no warning and no layer needed for U/ν = 12.5
+```
+
+- It does not change the velocity inflow: a TRT inflow above its limit still needs a layer on the inflow side.
+
 ## Force evaluation: `wall_force`
 
 `wall_force(sim, body)` is the force that the fluid exerts on the body, computed by the momentum exchange method (lattice units,

@@ -30,7 +30,8 @@ In this order:
    (velocity boundary), compare `U/ν` at the boundary with the limits (7 to 8 for a BGK outflow, 10 to 14 for
    a TRT (Λ = 3/16) inflow, and so on; notebooks/14). The remedy is to raise the viscosity in front of the
    boundary with `sponge = sponge_layer(nx, width, factor)`. Changing the collision operator did not fix it
-   in the records (notebooks/11).
+   in the records (notebooks/11). For the outflow, `outflow = ExtrapolatedOutflow()` (`TwoGrid` only) also
+   removes the growth, up to `U/ν = 45` in the records (notebooks/60); it does not help a TRT inflow.
 3. **`τ` close to 1/2** (small `ν`): for periodic domains and turbulence, use `Cumulant` (D2Q9 / D3Q27) or
    `RecursiveRegularized`. BGK and TRT diverged in the double shear layer and the Re = 1600 Taylor-Green
    vortex (notebooks/11, 15).

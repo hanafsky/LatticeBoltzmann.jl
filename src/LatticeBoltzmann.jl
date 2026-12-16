@@ -52,6 +52,7 @@ export MMA, mma_update!, steady_state!, topology_optimize!
 export UnitConverter, to_lattice, to_physical, scalar_parameters
 export AbstractPoissonSolver, PoissonSolver, solve_poisson!, electric_field!
 export NernstPlanckPoisson, potential, electric_field, charge_density
+export ButlerVolmerElectrode, react!, set_overpotential!, electrode_current
 export q_criterion, fieldplot, fieldplot!, animate!
 
 include("lattices.jl")
@@ -87,6 +88,7 @@ include("distributed.jl")
 include("open_values.jl")
 include("poisson.jl")
 include("electrokinetics.jl")
+include("electrode.jl")
 include("vtk.jl")
 include("fields2d.jl")
 include("visualization.jl")   # uses the helpers of fields2d.jl

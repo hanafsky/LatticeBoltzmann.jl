@@ -43,24 +43,7 @@ jobs:
       - uses: julia-actions/julia-runtest@v1
         env:
           LBM_TEST_GROUP: ${{ matrix.group }}
-        with:
-          coverage: false
-  test-macos:
-    # One unsplit job on Apple Silicon, only for pushes to main and manual runs: the hosted macOS
-    # arm64 runners are scarce, and split jobs were cancelled before they started ("not acquired
-    # by Runner ... capacity constraints", December 2026). Pull requests rely on the ubuntu jobs.
-    name: Julia 1 - macos-latest
-    if: github.event_name != 'pull_request'
-    runs-on: macos-latest
-    timeout-minutes: 75
-    steps:
-      - uses: actions/checkout@v7
-      - uses: julia-actions/setup-julia@v3
-        with:
-          version: '1'
-      - uses: julia-actions/cache@v3
-      - uses: julia-actions/julia-buildpkg@v1
-      - uses: julia-actions/julia-runtest@v1
+          JULIA_DEBUG: ${{ (matrix.version == '1' && matrix.group == 'core') && 'loading' || '' }}
         with:
           coverage: false
   qa:
@@ -80,3 +63,19 @@ jobs:
         run: julia --project=test/qa -e 'using Pkg; Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate()'
       - name: Run QA tests
         run: julia --project=test/qa test/qa/runtests.jl
+  plotting:
+    # The Makie and Plots extensions, in their own environment (test/plotting/Project.toml), so that
+    # the other jobs do not install and precompile the plotting packages.
+    name: Plotting extensions (Makie, Plots)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1'
+      - uses: julia-actions/cache@v3
+      - name: Instantiate the plotting environment
+        run: julia --project=test/plotting -e 'using Pkg; Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate()'
+      - name: Run the plotting tests
+        run: julia --project=test/plotting --check-bounds=yes test/plotting/runtests.jl

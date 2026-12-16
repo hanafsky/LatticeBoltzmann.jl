@@ -1,0 +1,33 @@
+name: CI (macOS)
+# The whole test suite on Apple Silicon, in a workflow of its own: the hosted macOS arm64 runners are
+# scarce, and a job that no runner picks up is cancelled after about 15 minutes ("not acquired by
+# Runner ... capacity constraints", December 2026). Kept out of CI.yml so that this does not mark the
+# commits on main as failed. Runs weekly, for release tags and by hand.
+on:
+  schedule:
+    - cron: '0 18 * * 0' # Sunday 18:00 UTC
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  actions: write
+  contents: read
+jobs:
+  test:
+    name: Julia 1 - macos-latest
+    runs-on: macos-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1'
+      - uses: julia-actions/cache@v3
+      - uses: julia-actions/julia-buildpkg@v1
+      - uses: julia-actions/julia-runtest@v1
+        with:
+          coverage: false

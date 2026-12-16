@@ -1,0 +1,129 @@
+# Changelog
+
+All notable changes to LatticeBoltzmann.jl are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
+adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). As usual for Julia packages
+before 1.0, a change of the minor version (0.2 → 0.3) may break code.
+
+Numbers in parentheses are GitHub issues and pull requests.
+
+## [0.3.0] - 2026-12-16
+
+### Breaking changes
+
+- `step!` is now a method of `CommonSolve.step!` (the function that SciMLBase and
+  DifferentialEquations.jl also export), so `using DifferentialEquations, LatticeBoltzmann` no longer
+  makes `step!` ambiguous. Calls are unchanged, and `step!` is still exported. Methods that other
+  code adds to `LatticeBoltzmann.step!` now extend `CommonSolve.step!`. CommonSolve.jl is a new
+  dependency. (#156, #160)
+- `steady_state!` now takes the average of two consecutive steps before each convergence check
+  (when `check ≥ 2`), to remove a period-2 mode that stuck to density outlets. Converged results
+  differ slightly from 0.2, and many open-boundary cases now converge where they stalled before.
+  (#79, #139)
+- Docstrings, error messages and warnings are now in English. Code that matches the text of an
+  error or warning must be updated. (#93, #135, #138)
+- More type parameters, added at the end: `Simulation` has three more (the kind of body force, the
+  openings and the open-boundary values), `ScalarField` two more (boundary conditions and source)
+  and `AdjointWorkspace` one more (the kind of body force). Only code that spells out all the type
+  parameters is affected. (#101, #123, #102, #103, #127, #152, #165, #153, #162, #55, #134)
+
+### Added
+
+- Plotting extensions: with Makie (`using CairoMakie` or `GLMakie`), `fieldplot` / `fieldplot!`,
+  `heatmap(sim, :vorticity)` and the other 2D plot types, 3D `volume` and Q-criterion isosurfaces,
+  `mesh(geom)` for CAD meshes and `animate!` for live drawing or videos; with Plots.jl,
+  `heatmap(sim, :vorticity)`, `plot(sim)`, `contourf` and `gif(sim, ...)`. Both use the new
+  plotting-free `field2d` (quantities, physical coordinates with `coordinates = grid`, body
+  outlines, 3D slices) and `q_criterion`. (#171, #175, #172, #174)
+- `isosurface` contours a topology-optimization density, a shape SDF or any field into a closed
+  triangle mesh for `write_stl`; `python/examples/optimized_to_cad.py` turns it into a build123d
+  solid with inlet and outlet pipes (STEP and `geom.json`). (#52, #170)
+- Per-node body force: `Simulation(...; force = array_or_function)` and `set_force!` to change the
+  force between steps. (#101, #123)
+- Time-dependent open boundaries: `set_velocity_bc!`, `set_density_bc!` and `set_openings!` change
+  inlet velocities, outlet densities and opening velocities between steps (pulsating inflow, ramped
+  start). (#152, #165)
+- Inclined and partial velocity openings as sets of links (`VelocityOpening`, `openings` keyword of
+  `Simulation`), for inlets on faces that are not normal to a lattice axis or cover only part of a
+  face. (#153, #162)
+- Force on a named CAD region: `wall_links(sim, geom, grid, name)`, `WallLinks` and
+  `wall_force(sim, geom, grid, name)`. (#151, #159)
+- `python/lbm_export.py import` builds a `geom.json` and per-region STL files from the STL files of
+  other tools (Gmsh, multi-solid STL, one STL per patch), welding nearly coincident vertices and
+  reporting holes and flipped regions. `--region` accepts `plane:` and `near:` selectors. (#154,
+  #164, #153, #162)
+- Physical units: `UnitConverter`, `to_lattice`, `to_physical` and `scalar_parameters`, with a
+  Unitful.jl package extension that accepts and returns quantities. (#107, #110, #140)
+- `ScalarField` boundary conditions (`wall_value`, `wall_flux`, `inflow`, `outflow`), a source term,
+  and `set_wall_value!`, `set_wall_flux!`, `set_inflow!`, `set_source!`, `set_scalar!` and
+  `boundary_flux`. (#102, #103, #127)
+- Poisson solver for the electric potential (`PoissonSolver`, `solve_poisson!`, `electric_field!`;
+  preconditioned conjugate gradients on the lattice, CPU and GPU), and an interface for other solvers
+  (`AbstractPoissonSolver`). (#104, #131, #150, #158)
+- Nernst–Planck–Poisson coupling for electric double layers and electroosmotic flow
+  (`NernstPlanckPoisson`, `potential`, `electric_field`, `charge_density`). (#105, #133)
+- Learned closure: `LearnedCumulant` sets the higher-order relaxation rates of the D2Q9 cumulant
+  operator by a small per-node network (`StaticMLP`, `StaticDense`) that reads Lux.jl parameters, and
+  can be trained a posteriori through the discrete adjoint (`closure_gradient`, `closure_features`,
+  `closure_rates`, `network_parameters`, `with_network_parameters`). The adjoint also supports
+  per-node body forces and `VelocityMisfit` together with `brinkman`. (#55, #134)
+- Reference-data tools for 2D periodic flows: coarse graining (`block_average`, `coarse_grain`,
+  `fourier_resample`), metrics (`vorticity`, `vorticity_correlation`, `decorrelation_time`,
+  `energy_spectrum`), `random_velocity_field`, `kolmogorov_force`, `cell_center`, Float32 + JSON
+  input and output (`write_fields`, `read_fields`), and `distribution` / `set_distribution!`.
+  (#54, #118, #128)
+- Documentation: tutorials (from build123d to a flow simulation, a branching pipe, a cylinder in a
+  channel, 3D and GPUs, troubleshooting complex geometries), manual pages on physical units, the
+  Poisson solver, electrokinetics, choosing a collision operator and troubleshooting, a logo, a
+  benchmark protocol and baseline results on Apple M2 and on an NVIDIA RTX A2000 Laptop GPU. (#108,
+  #124, #167, #168, #111, #125, #112, #147, #166)
+
+### Changed
+
+- `brinkman` can now be combined with `Smagorinsky` (forward and adjoint). `WALE` with `brinkman` is
+  still an error. (#54, #128)
+- The bundled Agent Skills are in English. (#94, #136)
+- Comments, test names and the remaining documents under `docs/`, `test/` and `python/` are in
+  English. (#97, #145, #146)
+- The test suite runs in three parallel CI groups. (#137)
+- A regression test checks that no function calls are left in the GPU kernels. (#91, #142)
+
+### Fixed
+
+- Anonymous functions on GPU kernel paths (cumulant, central-moment and recursive-regularized
+  collision, open boundaries) are inlined; on CUDA they were left as separate calls. (#129, #132)
+- A rarely failing allocation check of `PhaseField` in the QA tests: every allocation check now
+  takes the minimum after a warm-up. (#69, #141)
+- TagBot is given `contents: write` explicitly so that it can create GitHub releases. (#177, #178)
+
+### Removed
+
+- The legacy `notebook/lbmpoi.jl` (the old implementation is kept at tag `v0.1.0`). (#96, #144)
+
+## [0.2.0] - 2026-12-16
+
+First registered release: a complete rewrite of the package. The legacy implementation is kept at
+tag `v0.1.0`.
+
+- Lattices D2Q9, D3Q19 and D3Q27 for the flow, D2Q5 and D3Q7 for scalars (`ScalarField`).
+- Collision operators `BGK`, `TRT`, `Regularized`, `RecursiveRegularized`, `CentralMoment` and
+  `Cumulant`, and the eddy-viscosity models `Smagorinsky` and `WALE`.
+- Uniform body force (Guo forcing); streaming by `TwoGrid` or in place by `EsotericPull`; `Float32`
+  by default with distributions stored as deviations from the lattice weights.
+- Halfway bounce-back, moving walls (`set_wall_velocity!`), interpolated bounce-back on curved walls,
+  velocity and density open boundaries, sponge layers and Brinkman porous media.
+- Shapes from signed distance functions, STL files and build123d CAD models
+  (`python/lbm_export.py`, `geom.json`, `read_geometry`); forces on bodies (`wall_force`) and
+  ParaView output (`write_vti`, `write_pvd`).
+- Any KernelAbstractions backend (CPU, Metal, CUDA).
+- Domain decomposition with MPI (`DistributedSimulation`, package extension).
+- Conservative Allen–Cahn phase field (`PhaseField`) and experimental two-phase flow (`TwoPhase`).
+- Discrete adjoint (`adjoint_gradient` with checkpointing, `steady_adjoint`, `gradient_check`),
+  parameter identification, topology optimization (`TopologyDesign`, `MMA`, `topology_optimize!`)
+  and shape optimization (`FourierShape`, `ShapeDesign`); an Enzyme.jl package extension for the
+  collision operators other than BGK and TRT.
+- Bundled Agent Skills (`LatticeBoltzmann.install_skills()`).
+
+[0.3.0]: https://github.com/hanafsky/LatticeBoltzmann.jl/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/hanafsky/LatticeBoltzmann.jl/releases/tag/v0.2.0

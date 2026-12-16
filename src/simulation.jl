@@ -40,8 +40,8 @@ types and converted internally to concrete types of precision `T`.
   of length `D` (or `nothing` for zero), gives a per-node force (e.g. buoyancy or an electric
   force). The force enters through Guo's forcing term as the uniform force does, and `velocity(sim)`
   includes the half-step shift with the force of the node. Change it between steps with
-  [`set_force!`](@ref). A per-node force cannot be combined with open boundaries or with the
-  adjoint, and it doubles the memory for the force (`2 D` numbers per node, to keep
+  [`set_force!`](@ref). A per-node force cannot be combined with open boundaries or with
+  `topology_optimize!`, and it doubles the memory for the force (`2 D` numbers per node, to keep
   `velocity(sim)` consistent across [`set_force!`](@ref))
 - `solid`: solid nodes. A `Bool` array, or a function that takes the indices `(i, j[, k])` and returns a `Bool`
 - `wall_velocity`: wall velocity of the solid nodes. A function that takes the indices and returns a tuple of

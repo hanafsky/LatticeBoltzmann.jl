@@ -69,6 +69,37 @@ total_current(el) = sum(electrode_current(el))
         @test Array(el0.rate) == [0.0f0]
     end
 
+    @testset "rate against the formula in higher precision" begin
+        ## r = (k_a cR - k_c cO) / (1 + k_a hR + k_c hO), k_a = A e^{ga η}, k_c = C e^{-gc η}, in BigFloat
+        function bv_big(η, cO, cR, hO, hR, A, C, ga, gc)
+            ka, kc = big(A) * exp(big(ga) * big(η)), big(C) * exp(-big(gc) * big(η))
+            return (ka * big(cR) - kc * big(cO)) / (1 + ka * big(hR) + kc * big(hO))
+        end
+        bvr = LatticeBoltzmann.butler_volmer_rate
+        ## a fixed species of zero concentration must not set the scale (it used to give 0, not -1/3)
+        @test bvr(120f0, 1f0, 0f0, 2f0, 0f0, 1f0, 1f0, 1f0, 0f0) ≈ -1f0 / 3 rtol = 1f-6
+        ## a fixed reactant at a large overpotential: finite (1.2e36), beyond e^{88} = floatmax(Float32)
+        r = bvr(180f0, 1f0, 1f0, 5f0, 0f0, 1f-3, 1f-3, 0.5f0, 0.5f0)
+        @test isfinite(r)
+        @test r ≈ Float32(bv_big(180, 1, 1, 5, 0, 1f-3, 1f-3, 0.5, 0.5)) rtol = 1f-5
+        for T in (Float32, Float64), η in -300:20:300, (cO, hO) in ((0, 0), (1, 0), (0.3, 5), (0, 5)),
+            (cR, hR) in ((0, 0), (1, 0), (0.7, 2), (0, 2)), (ga, gc) in ((0.5, 0.5), (0.3, 0.7), (1, 0))
+            (hO == 0 && hR == 0) && continue                         # at least one species is a field
+            A, C = T(1e-3), T(2e-3)
+            r = bvr(T.((η, cO, cR, hO, hR, A, C, ga, gc))...)
+            t = bv_big(η, cO, cR, hO, hR, A, C, ga, gc)
+            if abs(t) > floatmax(T)
+                @test r == sign(t) * T(Inf)                         # only a rate beyond the precision overflows
+            else
+                @test r ≈ T(t) rtol = 100 * eps(T) * (1 + abs(η)) atol = 100 * floatmin(T)
+            end
+        end
+        ## the same through react!: Float32, R fixed at 1, η = 180 (j₀ = 1e-3)
+        el, O, R = bv_cell(12, 180.0; T = Float32, R_field = false, j0 = 1e-3)
+        react!(el)
+        @test Array(el.rate)[1] ≈ Float32(bv_big(180, 1, 1, 2, 0, 1f-3, 1f-3, 0.5, 0.5)) rtol = 1f-5
+    end
+
     @testset "transient: second order in the diffusive scaling" begin
         ## diffusion-limited current after a potential step against the Cottrell solution
         ## r = -c_b √(κ/(π t)) of a semi-infinite domain (physical length 1, κ_phys = 1, t ≤ 0.01)
@@ -207,6 +238,26 @@ total_current(el) = sum(electrode_current(el))
         fast = ScalarField(D2Q5(), (N + 2, 1); κ = 0.6, T = Float64, solid, wall_flux = (i, j) -> nothing)
         @test_logs (:warn, r"κ ≤ 1/2") ButlerVolmerElectrode(; kw..., oxidized = fast)
         @test_logs ButlerVolmerElectrode(; kw...)
+        ## parameters that do not survive the conversion to the precision of the fields
+        O32 = ScalarField(D2Q5(), (N + 2, 1); κ = 0.1, T = Float32, solid, wall_flux = (i, j) -> nothing)
+        kw32 = (; kw..., oxidized = O32)
+        @test ButlerVolmerElectrode(; kw32...) isa ButlerVolmerElectrode
+        @test_throws ArgumentError ButlerVolmerElectrode(; kw32..., reference = (1e-50, 1.0))   # rounds to 0
+        @test_throws ArgumentError ButlerVolmerElectrode(; kw32..., exchange_current = 1e50)    # overflows
+        @test_throws ArgumentError ButlerVolmerElectrode(; kw32..., reduced = 1e50)
+        @test_throws ArgumentError ButlerVolmerElectrode(; kw32..., exchange_current = 1e-30,
+                                                         reference = (1e30, 1e30))              # j₀/(nFc*) = 0
+        ## an electrode next to an inflow node: that link takes the open condition, not the wall flux
+        solid6 = (i, j) -> i == 1 || i == 6
+        Oin = ScalarField(D2Q5(), (6, 1); κ = 0.1, T = Float64, solid = solid6, initial = 1.0,
+                          inflow = (i, j) -> i == 2 ? 1.0 : nothing)
+        @test_throws ArgumentError ButlerVolmerElectrode(; nodes = (i, j) -> i == 1, oxidized = Oin,
+                                                         reduced = 0.0, exchange_current = 0.1)
+        ## the outflow node and the electrode on the other side of the cell are not neighbours
+        Oout = ScalarField(D2Q5(), (8, 1); κ = 0.1, T = Float64, solid = (i, j) -> i == 1 || i == 8,
+                           initial = 1.0, outflow = (i, j) -> i == 7)
+        @test ButlerVolmerElectrode(; nodes = (i, j) -> i == 1, oxidized = Oout, reduced = 0.0,
+                                    exchange_current = 0.1) isa ButlerVolmerElectrode
     end
 
     @testset "NernstPlanckPoisson with an electrode reaction" begin

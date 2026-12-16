@@ -53,7 +53,8 @@ electrode to [`NernstPlanckPoisson`](@ref) with `reactions`).
 - `nodes`: the electrode, as solid nodes: a function of the indices returning `true` on electrode
   nodes, or a `Bool` array of the shape of the lattice. Every selected node must be solid; those without
   a fluid node among their axial neighbours (inside a body) are skipped, so a whole body may be selected,
-  for example `nodes = issolid(sim)` for the solid nodes of a `shape`
+  for example `nodes = issolid(sim)` for the solid nodes of a `shape`. An electrode node cannot link to
+  an inflow or outflow node of a species (that link takes the open condition, not the wall flux)
 - `oxidized`, `reduced`: the species O and R, each a `ScalarField` or a fixed surface concentration (a
   number, e.g. a species in large excess). At least one is a field. The fields must have the same size,
   solid nodes, precision and backend, and be built with boundary conditions (any of the boundary
@@ -90,8 +91,9 @@ above it the concentration there can turn negative in transients (BGK diverged b
 1D test, TRT with `Λ = 1/4` beyond `κ ≈ 0.9`). Keep `κ ≤ 1/2` (`τ ≤ 2` on D2Q5 and D3Q7) for the
 reacting species; the constructor warns otherwise. A fixed species is never depleted: when it
 is the one consumed, transport does not bound the rate, which grows with the exponential of `η`, and
-the other species receives that flux. The exponentials are scaled by the larger of the two before
-they are formed, so large overpotentials do not overflow.
+the other species receives that flux. The rate is formed from the logarithms of the rate constants,
+scaled by the largest term of the denominator, so large overpotentials do not overflow and a finite
+rate is never lost to underflow (it overflows only if its value is beyond the precision).
 
 An electrode node with several fluid neighbours (a corner, a staircase wall) uses the mean of the
 concentrations of its axial fluid neighbours and passes the flux `r` through each of its links into
@@ -180,6 +182,15 @@ function _electrode_parameter(name, x; positive = true)
         "$name must be a $(positive ? "positive" : "nonnegative") finite number: $x"))
     return x
 end
+# The same, then in the precision `T` in which the value is stored (it must not overflow, nor, when
+# positive, round to zero)
+function _electrode_parameter(name, x, ::Type{T}; positive = true) where {T}
+    _electrode_parameter(name, x; positive)
+    y = T(x)
+    isfinite(y) && (positive ? y > 0 : y >= 0) || throw(ArgumentError(
+        "$name = $x is $(y) in precision $T; rescale the parameters"))
+    return y
+end
 
 function ButlerVolmerElectrode(; nodes, oxidized, reduced, exchange_current, overpotential = 0,
                                αa::Real = 0.5, αc::Real = 0.5, electrons::Real = 1, reference = (1, 1),
@@ -208,23 +219,30 @@ function ButlerVolmerElectrode(; nodes, oxidized, reduced, exchange_current, ove
             "inflow, outflow to ScalarField (e.g. wall_flux = (i, j) -> nothing)"))
     end
     for s in species
-        s isa Real && _electrode_parameter("a fixed concentration", s; positive = false)
+        s isa Real && _electrode_parameter("a fixed concentration", s, T; positive = false)
     end
     for f in fields
         diffusivity(f) > 1 / 2 && @warn "a reacting species has the diffusivity κ = $(diffusivity(f)) > 1/2: " *
             "the diffusion-limited flux 2κ c₁ can remove more than the node next to the electrode holds in " *
             "one step, and the concentration there can turn negative. Use κ ≤ 1/2 (a smaller time step)."
     end
-    j0 = _electrode_parameter("exchange_current", exchange_current)
-    _electrode_parameter("αa", αa; positive = false)
-    _electrode_parameter("αc", αc; positive = false)
-    αa + αc > 0 || throw(ArgumentError("αa and αc cannot both be zero"))
-    _electrode_parameter("electrons", electrons)
-    VT = _electrode_parameter("thermal_voltage", thermal_voltage)
-    F = _electrode_parameter("charge", charge)
+    ## checked as given and in the precision T of the fields, where they are stored
+    j0 = _electrode_parameter("exchange_current", exchange_current, T)
+    a_a = _electrode_parameter("αa", αa, T; positive = false)
+    a_c = _electrode_parameter("αc", αc, T; positive = false)
+    a_a + a_c > 0 || throw(ArgumentError("αa and αc cannot both be zero"))
+    n_e = _electrode_parameter("electrons", electrons, T)
+    VT = _electrode_parameter("thermal_voltage", thermal_voltage, T)
+    F = _electrode_parameter("charge", charge, T)
     reference isa Union{Tuple,AbstractVector} && length(reference) == 2 || throw(ArgumentError(
         "reference must be the pair (c_O*, c_R*) of reference concentrations: $reference"))
-    ref = map(c -> T(_electrode_parameter("the reference concentrations", c)), Tuple(reference))
+    ref = map(c -> _electrode_parameter("the reference concentrations", c, T), Tuple(reference))
+    ## the rate constants j₀/(n F c*) and the factors α n/V_T, as react! forms them
+    for (name, x) in (("j₀/(n F c_R*)", j0 / (n_e * F * ref[2])), ("j₀/(n F c_O*)", j0 / (n_e * F * ref[1])),
+                      ("αa n/V_T", a_a * n_e / VT), ("αc n/V_T", a_c * n_e / VT))
+        isfinite(x) && (x > 0 || startswith(name, "α")) || throw(ArgumentError(
+            "$name = $x is not a positive finite number in precision $T; rescale the parameters"))
+    end
 
     ## the electrode nodes and their axial fluid neighbours
     nodes isa AbstractArray && size(nodes) != sz && throw(ArgumentError(
@@ -254,7 +272,17 @@ function ButlerVolmerElectrode(; nodes, oxidized, reduced, exchange_current, ove
     faces = zeros(T, M)
     lat = f1.lattice
     c, w, k2 = velocities(lat), weights(lat, Float64), 2 * inv_cs2(lat, Float64)
+    kinds = map(f -> Array(f.boundary.kind), fields)
     for (m, I) in enumerate(host_nodes)
+        ## a link from the node into an open-boundary node that takes its inward populations from the open
+        ## condition (inflow, outflow) would not carry the flux: the current would not match the transport
+        for q in 2:nq(lat), (f, kind) in zip(fields, kinds)
+            J = neighbor(I, c[q])
+            !solid[J] && bc_inward(c[q], kind[J]) > 0 && throw(ArgumentError(
+                "the electrode node $(Tuple(I)) is next to the open-boundary node $(Tuple(J)) (inflow or " *
+                "outflow) of a species, which does not take the wall flux on that link; keep the electrode " *
+                "at least one node away from inflow and outflow nodes"))
+        end
         for (k, e) in enumerate(axes)
             J = neighbor(I, e)
             nb[m, k] = solid[J] ? I : J
@@ -299,15 +327,22 @@ function set_overpotential!(el::ButlerVolmerElectrode{D,T}, η) where {D,T}
 end
 
 # The rate of oxidation per unit area from the concentrations next to the wall (`cO`, `cR`) and `1/(2κ)`
-# of the species (`hO`, `hR`; zero for a fixed species). The exponentials are divided by the larger one.
+# of the species (`hO`, `hR`; zero for a fixed species), with `k_a = A e^{xa}`, `k_c = C e^{xc}`:
+#
+#     r = (k_a cR - k_c cO) / (1 + k_a hR + k_c hO)
+#
+# Formed in logarithms and divided by `e^s`, `s` the largest of 0 and the logarithms of the terms of the
+# denominator, so that the denominator is at least 1 and nothing overflows unless the rate itself does. A
+# term with no concentration and no `h` (a fixed species of zero concentration) is left out: its
+# exponential neither sets the scale nor multiplies 0 by Inf.
 @inline function butler_volmer_rate(η::T, cO::T, cR::T, hO::T, hR::T, A::T, C::T, ga::T, gc::T) where {T}
-    xa, xc = ga * η, -gc * η
-    m = max(xa, xc)
-    ka, kc = A * exp(xa - m), C * exp(xc - m)
-    ## the denominator underflows only when the dominant term is that of a fixed species (h = 0); then the
-    ## rate is unbounded or, for a fixed concentration of zero, zero (not 0/0)
-    den = max(exp(-m) + ka * hR + kc * hO, floatmin(T))
-    return (ka * cR - kc * cO) / den
+    la, lc = log(A) + ga * η, log(C) - gc * η      # log k_a, log k_c
+    ninf = T(-Inf)
+    s = max(zero(T), ifelse(hR > 0, la + log(hR), ninf), ifelse(hO > 0, lc + log(hO), ninf))
+    ea = ifelse((cR != 0) | (hR > 0), exp(la - s), zero(T))
+    ec = ifelse((cO != 0) | (hO > 0), exp(lc - s), zero(T))
+    num = ifelse(cR != 0, ea * cR, zero(T)) - ifelse(cO != 0, ec * cO, zero(T))
+    return num / (exp(-s) + ifelse(hR > 0, ea * hR, zero(T)) + ifelse(hO > 0, ec * hO, zero(T)))
 end
 
 # The mean concentration next to the wall of electrode node `m`, and `1/(2κ)`

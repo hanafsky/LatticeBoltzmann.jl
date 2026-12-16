@@ -391,7 +391,9 @@ set_overpotential!(el, -4.0)           # a potential step
   example `wall_flux = (i, j) -> nothing`), and the electrode nodes must not have a `wall_value`.
 - **Electrode nodes.** `nodes` selects solid nodes (a function of the indices or a `Bool` array).
   Selected nodes without an axial fluid neighbour (inside a body) are skipped. So the solid nodes of
-  a `shape` or an STL body can be passed as they are.
+  a `shape` or an STL body can be passed as they are. An electrode node may not have an inflow or
+  outflow node of a species among its lattice neighbours: that node takes its populations on the
+  link from the open condition, so the link would not carry the reaction flux.
 - **Units.** `thermal_voltage` and `charge` default to 1 as in `NernstPlanckPoisson`. Within a
   `NernstPlanckPoisson` they must be those of the system.
 - **Time stepping.** [`react!`](@ref) computes the rate on every node from the concentrations of the
@@ -439,8 +441,9 @@ time step, even at ``\eta = \pm 200\,V_T``. The diffusivity does: the diffusion-
 scheme diverged beyond ``\kappa \approx 0.55``–``0.6`` with BGK and ``\kappa \approx 0.9`` with TRT
 (``\Lambda = 1/4``), on D2Q5, D2Q9 and D3Q7 alike. Keep ``\kappa \le 1/2`` for the reacting species
 (``\tau \le 2`` on D2Q5 and D3Q7); [`ButlerVolmerElectrode`](@ref) warns otherwise. A fixed species is never depleted: when it is the one
-consumed, transport does not bound the rate. The two exponentials are divided by the
-larger one before they are formed, so they do not overflow in single precision. The flux is
+consumed, transport does not bound the rate. The rate is formed from the logarithms of the rate
+constants and scaled by the largest term of its denominator, so it does not overflow in single
+precision unless its value does, and a finite rate is not lost to underflow. The flux is
 computed once per step for both species, so O + R is conserved to rounding.
 
 ### Validation

@@ -57,6 +57,7 @@
 # 幾何的な方式(壁に沿う勾配から法線方向の勾配を決める。Ding & Spelt (2007) などで知られ、Bello らの
 # 式 (42)–(46) もこの形)も候補だったが、壁に沿う勾配を作る手間が増えるので、表面エネルギーの形にした。
 
+ENV["GKSwstype"] = "100"   # GR をヘッドレスで
 using LatticeBoltzmann
 using Printf
 using LinearAlgebra

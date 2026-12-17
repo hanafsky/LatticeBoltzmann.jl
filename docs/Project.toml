@@ -6,3 +6,4 @@ LatticeBoltzmann = "e4dc6e6b-ca06-4d94-8280-fb291308231b"
 [compat]
 CairoMakie = "0.15"
 Documenter = "1"
+LatticeBoltzmann = "0.3"

@@ -33,7 +33,7 @@ Gather the distributions entering node `I`. `P` tells whether the step is odd.
 @inline function esoteric_pull(::StaticWalls, f, flags, u, lat::AbstractLattice{D,Q},
                                I::CartesianIndex{D}, ::Val{P}) where {D,Q,P}
     c = velocities(lat)
-    sz = index_size(flags)
+    sz = size(flags)
     return ntuple(Val(Q)) do q
         @inline
         if q == 1
@@ -65,7 +65,7 @@ only be used between steps.
 @inline function esoteric_own(f, flags, lat::AbstractLattice{D,Q}, I::CartesianIndex{D},
                               ::Val{P}) where {D,Q,P}
     c = velocities(lat)
-    sz = index_size(flags)
+    sz = size(flags)
     return ntuple(Val(Q)) do q
         @inline
         if q == 1
@@ -90,7 +90,7 @@ end
 @inline function esoteric_store!(f, flags, lat::AbstractLattice{D,Q}, I::CartesianIndex{D},
                                  fo::NTuple{Q}, ::Val{P}, active::Bool) where {D,Q,P}
     c = velocities(lat)
-    sz = index_size(flags)
+    sz = size(flags)
     ntuple(Val(Q)) do q
         @inline
         if q == 1

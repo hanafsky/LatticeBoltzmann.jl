@@ -876,10 +876,10 @@ gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompil
         @test fwd.u == gpu.u && fwd.ψ == gpu.ψ && fwd.c == gpu.c
     end
 
-    ## The settings of `KernelTuning` (issue #121): Int32 offsets, the pull that reads only the bounce-back
-    ## value it uses, and the workgroup size change the generated code and the launch only. Every
-    ## combination gives bit-for-bit the same result as the other on the GPU.
-    @testset "kernel tuning $name" for (name, make) in (
+    ## The two forms of the wall pull (issue #121): `step!` reads the bounce-back value only when it is used
+    ## on GPUs; the CPU form reads both candidates and selects without a branch. Both give bit-for-bit the
+    ## same result on the GPU.
+    @testset "gather forms $name" for (name, make) in (
         "D2Q9 BGK TwoGrid" => () -> (D2Q9(), (20, 18), (; collision = BGK(ν = 0.05))),
         "D3Q19 TRT TwoGrid" => () -> (D3Q19(), (16, 8, 14), (; collision = TRT(ν = 0.05))),
         "D3Q19 BGK EsotericPull" => () -> (D3Q19(), (16, 8, 14), (; collision = BGK(ν = 0.05), streaming = EsotericPull())),
@@ -907,23 +907,11 @@ gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompil
                               density_bc = open ? (I...) -> (I[1] == dims[1] && !wall(I...) ? 1.0f0 : nothing) : nothing)
         end
         state(sim) = (Array(sim.f), density(sim), velocity(sim))
-        function run(; kw...)
-            old = LatticeBoltzmann.set_kernel_tuning!(; kw...)
-            try
-                return state(step!(build(), 41))
-            finally
-                LatticeBoltzmann.set_kernel_tuning!(old)
-            end
-        end
-        ## the Int32 offsets are really used on the GPU
-        @test LatticeBoltzmann._use_index32(LatticeBoltzmann.KernelTuning(index32 = true), build())
+        @test LatticeBoltzmann._branch_gather(GPU) === Val(true)
         ## `isequal` tells +0.0 from -0.0, unlike `==`
-        ref = run(; gather = :select)
-        @test isequal(run(; gather = :branch), ref)
-        @test isequal(run(; index32 = true, gather = :select), ref)
-        @test isequal(run(; index32 = true, gather = :branch), ref)
-        @test isequal(run(; workgroupsize = 32), ref)
-        @test isequal(run(; index32 = true, workgroupsize = length(make()[2]) == 2 ? (16, 4) : (8, 4, 2)), ref)
+        ref = state(LatticeBoltzmann._step_gather!(build(), Val(false), 41))
+        @test isequal(state(step!(build(), 41)), ref)
+        @test isequal(state(LatticeBoltzmann._step_gather!(build(), Val(true), 41)), ref)
     end
 
     ## Kernels must not keep calls to other Julia functions (issue #91): the same check as test/qa on the

@@ -1,64 +1,110 @@
 # # 61. GPU の細かい調整(issue #121)
 #
-# 流れのカーネル(`step!` が起動するもの)について、次の 3 つを試し、結果がビット単位で変わらない
-# ことと速さを確かめる。
+# 流れのカーネル(`step!` が起動するもの)について、次の 4 つを試した。1〜3 は結果をビット単位で変えない
+# (分布・密度・速度が `isequal` で一致する)ことを CPU と GPU の両方で確かめてから速さを測った
+# (4 は速さの上限を見るための試作で、周期境界の箱でしか使えない)。
 #
-# 1. **添字の 32 ビット化**: 配列の中の位置(オフセット)と周期境界の折り返しを `Int32` で計算する。
-# 2. **ワークグループの大きさ**: KernelAbstractions(KA)の自動の選び方と、固定の大きさ。
-# 3. **流体の節点での読み込みを減らす**: 上流が固体のときに使う「自分の逆向きの値」を、
-#    `ifelse` で毎回読む(今まで)か、分岐で必要なときだけ読むか。あわせて、フラグを一切読まない版も試す。
+# 1. **流体の節点での読み込みを減らす(gather)**: 上流が固体のときに使う「自分の逆向きの値」
+#    `f[I, opposite(q)]` を、`ifelse` で毎回読む(select、今まで)か、分岐で必要なときだけ読むか(branch)。
+# 2. **添字の 32 ビット化**: 配列の中の位置(オフセット)と周期境界の折り返しを `Int32` で計算する。
+# 3. **ワークグループの大きさ**: KernelAbstractions(KA)の自動の選び方と、固定の大きさ。
+# 4. **フラグを読まない版**: 全節点が流体のときに、フラグも自分の逆向きの値も読まない(試作)。
 #
-# 3 つとも `LatticeBoltzmann.set_kernel_tuning!` で切り替えられる(内部の設定、`src/tuning.jl`)。
+# 入れたのは 1 だけで、GPU では branch、CPU では select を使う(`step!` がバックエンドの型で選ぶ。
+# 設定は無い)。2〜4 は入れなかった。その計測の数字を下の「試して入れなかったもの」に残す。
 #
-# ## 結論(Apple M2、Metal、Float32)
+# 機械は Apple M2(Metal、デバイス内のコピーは約 89 GB/s)と、クラウドで借りた RTX 4090(CUDA、
+# コピーは約 779 GB/s)。どちらも Float32。
 #
-# 数字は末尾の「計測」の節の出力から。M2 のデバイス内コピーは約 89 GB/s。どの設定でも、CPU と Metal の
-# 両方で、分布・密度・速度は既定の設定とビット単位で一致した(静止壁・動く壁・開境界・補間
-# バウンスバック・開口部、TwoGrid と EsotericPull)。
+# ## 結論: 入れたもの(gather)
 #
-# - **読み込みを減らす(`gather`)**: 今までの `ifelse` の形(`:select`)は、上流が流体でも
-#   自分の逆向きの値 `f[I, opposite(q)]` を毎回読む。分岐の形(`:branch`)にすると、同じ `Simulation`
-#   の上で交互に測って D3Q19 が +3%(555 → 570 MLUPS、コピーの 97%)、D3Q27 Cumulant が +2〜8%、
-#   D2Q9 が +0.3〜0.8%。D3Q27 BGK は 120³ で +5%(380 → 399)。128³ では `select` が約 376 MLUPS の
-#   ときと 190〜265 MLUPS に落ちるときがあり(下の「寸法が 2 の冪のときの揺れ」)、`branch` は
-#   どちらのときも 370〜401 MLUPS だったので、最大で 1.5 倍になる。CPU では分岐の形にすると
-#   節点のループがベクトル化されなくなる(kernels.jl のコメント)ので、既定(`gather = :auto`)は
-#   「GPU では分岐、CPU では `ifelse`」にした。同じ値を読むだけなので結果は変わらない。
-# - **添字の 32 ビット化(`index32`)**: LLVM IR の 64 ビット整数演算は D3Q19 BGK で 84 個から 0 個に
-#   なり、Metal のカーネルあたりの最大スレッド数(レジスタの使用量の目安)は 512 → 768 に増えた。
-#   速さは D3Q27 Cumulant で +12〜16%(305 → 349、分岐の形の上で 312 → 361)と一貫して良いが、
-#   D2Q9・D3Q19 の BGK・TRT では ±1% で差が無く、D3Q27 BGK は測るたびに −11%〜±0% と定まらない。
-#   一様には速くならないので既定は `Int` のまま(`index32 = false`)にして、選べるようにだけした。
-#   要素数が `typemax(Int32)` 以上の配列(D3Q19 で約 1.13 億節点、484³ 以上)では、設定しても
-#   黙って `Int` に戻る(ArgumentError にはしない。RTX 4090 の 24 GB には D3Q19 TwoGrid で約 1.5 億節点が
-#   載るので、エラーにすると動く大きさを壊す)。
-# - **ワークグループの大きさ**: KA の既定は、Metal ではカーネルが許す最大(D2Q9 で 1024、D3Q19 で
-#   512〜704)を x 方向から埋める。固定の大きさ((32, 4)、(128, 1)、(256, 1) など)は D2Q9 で 5% 遅く、
-#   D3Q19 では ±1%。既定(`workgroupsize = nothing`)は変えない。CUDA では KA は占有率の API で選ぶ。
-# - **フラグを読まない版**: 全節点が流体のときにフラグも自分の逆向きの値も読まない版を試作した。
-#   分岐の形に対して D2Q9 +2%、D3Q19 +0.5%、D3Q27 −11% で、固体の無い計算にしか使えないので入れない。
-# - **寸法が 2 の冪のときの揺れ**: 128³ の D3Q27 BGK の `select` は、`Simulation` を作り直すたびに
-#   約 376 MLUPS か約 190〜210 MLUPS のどちらかになった(5 回の確保のうち、遅い方が 2 回、0 回、5 回と
-#   計測の回ごとに違う)。120³ では起きなかった。`branch` の揺れは 370〜401 MLUPS に収まる。GPU の
-#   配列には CPU のような余白(`_storage_padding`)を付けていないことと関係するかもしれないが、
-#   他のアプリ(ブラウザ、画面の描画)の GPU の使用とも区別できておらず、原因は確かめていない。
+# select の形は、上流が流体でも自分の逆向きの値を読むので、節点あたり最大 `Q` 回読み込みが多い。
+# CPU では分岐の形にすると節点のループがベクトル化されなくなる(kernels.jl のコメント)ので select のまま、
+# GPU では branch にした。同じ値を読むだけなので結果は変わらない。
 #
-# CUDA(RTX 4090)での計測はこのスクリプトをそのまま使う(下の「使い方」)。
+# 同じ `Simulation` の上で 2 つの形を交互に測った値(TwoGrid、128³、MLUPS の中央値。下の 2 節と同じ
+# 測り方で、Metal は作業中の実行、CUDA は 15f1c8e での実行の出力。どちらも JSON には入っていない):
+#
+# | case | Metal select | Metal branch | CUDA select | CUDA branch |
+# |---|---:|---:|---:|---:|
+# | D3Q19 BGK | 555 | 572 (+3%) | 4923 | 4954 (+0.6%) |
+# | D3Q19 TRT | 552 | 571 (+3%) | 4899 | 4957 (+1.2%) |
+# | D3Q27 BGK | 264 | 398 (+51%) | 3439 | 3444 (+0.2%) |
+# | D3Q27 Cumulant | 286 | 310 (+8%) | 3435 | 3443 (+0.2%) |
+#
+# - Metal の D3Q27 BGK の select は、128³ では配列を確保するたびに約 376 MLUPS か約 190〜265 MLUPS の
+#   どちらかになる(下の 3 節)。120³ では揺れず、branch が +5%(380 → 399)。128³ の +51% は遅い方の
+#   値との比で、branch はどちらのときも 370〜401 MLUPS に収まる。
+# - Metal の値は実行ごとに動く(主に select の形が揺れる)。ほかの実行では D3Q19 が +4〜10%、
+#   D3Q27 Cumulant が +13〜17% だった。下の 2 節の出力は、この notebook を作ったときの実行。
+# - D3Q19 の branch は Metal でコピーの 97%、CUDA でも 97% に届く。CUDA の D3Q27 はどちらの形でも
+#   コピーの 96% で、帯域で頭打ちなので差がほとんど無い。
+# - D2Q9 1024² は Metal で +0.3〜0.8%、CUDA では −0.5%(19668 → 19574)。CUDA の D2Q9 は分布の配列
+#   (1 つ約 38 MB)が L2 キャッシュ(72 MB)と同じくらいの大きさで、コピーの 184% の速さが出ている
+#   (キャッシュから読んでいる)ので、読み込みの回数が効かない。
+#
+# ## 試して入れなかったもの
+#
+# 2 と 3 のコードはライブラリから消した(4 の試作は下の 4 節にだけ残す)。数字はこのブランチの
+# コミットで測ったもの: CUDA は 15f1c8e、Metal は d2f9e07〜fbd984d(その後の 15f1c8e までに変わったのは
+# `Int32` の添字の境界検査と関数の型の書き方だけ)。測り直すときは 15f1c8e を checkout して
+# 同じスクリプト(`scripts/61_gpu_tuning.jl`)を動かす。設定ごとに `Simulation` を作り直して測った
+# 生の値は `benchmark/results/gpu-tuning-Metal-20261217-134212.json` と
+# `gpu-tuning-CUDA-20261217-171030.json`。
+#
+# **添字の 32 ビット化**: KA は GPU では `@index` をもともと `Int32` で計算する。残る配列のオフセットと
+# 周期境界の折り返しも `Int32` にすると、LLVM IR の 64 ビット整数演算は D3Q19 BGK で 84 個から 0 個に
+# なり、カーネルが起動できる最大のワークグループ(レジスタの使用量の目安)は Metal で 512 → 768、
+# CUDA で 896 → 1024 に増えた。速さ(`Int32` / `Int`、ワークグループは既定):
+#
+# | case | Metal | CUDA |
+# |---|---:|---:|
+# | D2Q9 1024² BGK・TRT TwoGrid | −2%〜+0.4% | −1.5%〜−0.6% |
+# | D2Q9 1024² BGK・TRT EsotericPull | −2%〜+0.8% | +4%〜+6% |
+# | D3Q19 128³ BGK・TRT TwoGrid(branch) | −1%〜−0.2% | −3% |
+# | D3Q19 128³ BGK・TRT EsotericPull | −0.5%〜+0.3% | −1.7%〜−0.8% |
+# | D3Q27 128³ BGK(branch) | −11%〜0% | −0.3% |
+# | D3Q27 128³ Cumulant(branch) | +12%〜+16% | +0.1% |
+#
+# Metal の D3Q19・D3Q27 は同じ `Simulation` で交互に測った値(D3Q27 BGK は測るたびに違った)。
+# 設定ごとに `Simulation` を作り直した Metal の JSON では、確保ごとの揺れ(下の 3 節)が乗り、
+# D3Q27 BGK が −20%、Cumulant が +2% だった。
+# 一様に速くはならず、CUDA ではむしろ遅い。CUDA の D2Q9 EsotericPull の +4〜6% はキャッシュに収まる
+# 大きさのときだけ。要素数が `typemax(Int32)` 以上の配列(D3Q19 で 484³ 以上)では使えない制限も付く。
+#
+# **ワークグループの大きさ**: KA の既定は、Metal ではカーネルが許す最大(D2Q9 で 1024、D3Q19 で
+# 512〜704)を x 方向から埋める。固定の (32, 4)、(128, 1)、(256, 1)(3 次元は末尾に 1)は既定に比べて:
+#
+# | case | Metal | CUDA |
+# |---|---:|---:|
+# | D2Q9 1024² TwoGrid | −6%〜−5% | −3%〜−1% |
+# | D2Q9 1024² EsotericPull | −6%〜−4% | −1%〜+2.5% |
+# | D3Q19 128³ TwoGrid(branch) | −0.7%〜−0.1% | −2%〜−0.1% |
+# | D3Q19 128³ EsotericPull | +0.5%〜+1.1% | −3%〜−0.6% |
+#
+# 目立って速いのは CUDA の D2Q9 EsotericPull の (256, 1)(BGK +2.5%、TRT +1.7%)だけで、これもキャッシュに
+# 収まる大きさ(Metal の D3Q19 EsotericPull の +0.5〜1.1% は計測の揺れと同じくらい)。既定(KA に任せる)の
+# ままにした。
+#
+# **フラグを読まない版**: 周期境界の箱で branch の形と比べて、Metal で D2Q9 +2%、D3Q19 +0.5%、
+# D3Q27 −11%、CUDA で D2Q9 +4%、D3Q19 −1.7%、D3Q27 −0.3%。固体の無い計算にしか使えず、
+# 速くなるのはキャッシュに収まる D2Q9 だけなので入れない。試作のカーネルは下の 4 節にある。
 #
 # ## 使い方
 #
 # バックエンドは環境変数 `LBM_TUNE_BACKEND`(`Metal` か `CUDA`、既定は macOS で Metal、他で CUDA)で
-# 選ぶ。環境には LatticeBoltzmann(この checkout)、GPU のパッケージ、KernelAbstractions、JSON が要る。
+# 選ぶ。環境には LatticeBoltzmann(この checkout)、GPU のパッケージ、KernelAbstractions が要る。
 # Mac では `scripts`、NVIDIA GPU の機械では `benchmark/README.md`(How to run on an NVIDIA GPU machine)の
 # `test/gpu` を使う。リポジトリの根から
 #
 #     julia --project=scripts scripts/61_gpu_tuning.jl                              # Mac(Metal)
 #     LBM_TUNE_BACKEND=CUDA julia --project=test/gpu scripts/61_gpu_tuning.jl      # NVIDIA GPU
 #
-# とすると、ビット一致の確認、MLUPS の計測(いくつかの表)、生成コードの確認を順に行い、
-# 表を出力して `benchmark/results/gpu-tuning-<backend>-<日時>.json` に書く(`LBM_BENCH_OUTDIR` で
-# 置き場所を変えられる)。`LBM_TUNE_QUICK=1` で計測を 1 周・ワークグループは既定だけに減らす。
-# `LBM_TUNE_NO_AUTORUN=1` で関数の定義だけを読み込む。
+# とすると、ビット一致の確認、2 つの形の MLUPS、確保し直したときの揺れ、フラグを読まない版、
+# 生成コードを順に表にする。`LBM_TUNE_NO_AUTORUN=1` で関数の定義だけを読み込む。
+#
+# 2 つの形は内部の関数 `LatticeBoltzmann._step_gather!(sim, Val(branch), n)` で選んで起動する
+# (`step!` は `Val(branch)` をバックエンドの型から決めて、これを呼ぶ)。
 
 using LatticeBoltzmann, KernelAbstractions
 using Printf
@@ -69,85 +115,28 @@ BACKEND_NAME in ("Metal", "CUDA") || error("LBM_TUNE_BACKEND must be Metal or CU
 @eval using $(Symbol(BACKEND_NAME))
 const GPUPKG = getfield(@__MODULE__, Symbol(BACKEND_NAME))
 const GPU = getfield(@__MODULE__, Symbol(BACKEND_NAME, "Backend"))()   # as test/gpu/runtests.jl
+const RUN = get(ENV, "LBM_TUNE_NO_AUTORUN", "0") != "1"
 
-# 計測は `benchmark/mlups.jl` の `measure_mlups` を使う(同じ約束事: 構築は測らない、ウォームアップ、
-# 標本ごとに MLUPS に直して中央値)。
+# 計測の部品は `benchmark/mlups.jl` から使う(`benchmark_simulation`、`sample_stats`、`copy_bandwidth`)。
 
 MLUPS_NO_AUTORUN = true
 include(joinpath(@__DIR__, "..", "benchmark", "mlups.jl"))
 
-# 設定を一時的に変えて `f()` を実行する。
+# `n` ステップを select(`false`)か branch(`true`)の形で進める
+steps!(sim, branch::Bool, n) = LBM._step_gather!(sim, Val(branch), n)
 
-function with_tuning(f; kwargs...)
-    old = LBM.set_kernel_tuning!(; kwargs...)
-    try
-        return f()
-    finally
-        LBM.set_kernel_tuning!(old)
-    end
+if RUN
+    bw = copy_bandwidth(GPU)
+    @printf("%s copy bandwidth (GB/s, best): kernel %.1f, copyto! %.1f\n", BACKEND_NAME, bw.kernel.best,
+            bw.copyto.best)
 end
 
-# ## 1. 生成コード
+# ## 1. ビット一致
 #
-# 流れのカーネルの LLVM IR に残る整数演算(加減乗算・比較・選択)を、64 ビットと 32 ビットに分けて数える。
-# `@device_code_llvm` は Metal と CUDA の両方にある(CUDA では PTX の前の段階)。合わせて、
-# カーネルが起動できる最大のワークグループ(Metal ではレジスタの使用量で決まる)を、大きさを
-# 32 ずつ下げながら起動して調べる。
-
-function count_int_ops(ir::AbstractString)
-    c(pat) = count(_ -> true, eachmatch(pat, ir))
-    op = "(?:add|sub|mul|shl|icmp \\w+|select i1 [^,]+,) (?:nuw |nsw )*"
-    return (; i64 = c(Regex("= " * op * "i64")), i32 = c(Regex("= " * op * "i32")), loads = c(r"= load "),
-            stores = c(r"store "))
-end
-
-# マクロは実行時に組み立てる(CUDA.jl の版によって名前の置き場所が違っても、読み込みは止めない)
-function kernel_ir(sim; kwargs...)
-    return with_tuning(; kwargs...) do
-        sprint() do io
-            ex = Expr(:macrocall, GlobalRef(GPUPKG, Symbol("@device_code_llvm")), LineNumberNode(@__LINE__),
-                      :(io = $io), :(step!($sim, 1)))
-            Core.eval(@__MODULE__, ex)
-        end
-    end
-end
-
-function max_workgroup(sim; kwargs...)
-    for n in 1024:-32:32
-        ok = with_tuning(; workgroupsize = n, kwargs...) do
-            try
-                step!(sim, 1)
-                true
-            catch
-                false
-            end
-        end
-        ok && return n
-    end
-    return 0
-end
-
-function code_report(io = stdout)
-    println(io, "\n## 生成コード($(BACKEND_NAME)、TwoGrid、静止壁の流れのカーネル)\n")
-    println(io, "| case | index32 | gather | i64 ops | i32 ops | loads | stores | max workgroup |")
-    println(io, "|---|---|---|---:|---:|---:|---:|---:|")
-    for (lat, op) in ((D2Q9(), BGK(ν = 0.05)), (D3Q19(), BGK(ν = 0.05)), (D3Q19(), TRT(ν = 0.05)),
-                      (D3Q27(), BGK(ν = 0.05)), (D3Q27(), Cumulant(ν = 0.05)))
-        sim = Simulation(lat, ntuple(_ -> 16, spacedim(lat)); collision = op, T = Float32, backend = GPU)
-        for index32 in (false, true), gather in (:select, :branch)
-            n = count_int_ops(kernel_ir(sim; index32, gather))
-            wg = max_workgroup(sim; index32, gather)
-            @printf(io, "| %s %s | %s | %s | %d | %d | %d | %d | %d |\n", nameof(typeof(lat)), nameof(typeof(op)),
-                    index32, gather, n.i64, n.i32, n.loads, n.stores, wg)
-        end
-    end
-end
-
-# ## 2. ビット一致
-#
-# どの設定でも、分布・密度・速度が既定の設定とビット単位で一致することを確かめる(`isequal`)。
-# 静止壁・動く壁・開境界・補間バウンスバック・開口部、TwoGrid と EsotericPull、BGK・TRT・Cumulant。
-# CPU は `Int32` の添字を `step!` では使わないので、内部の `_step_tuned!` で直接起動して比べる。
+# 2 つの形と `step!` で、分布・密度・速度がビット単位で一致することを確かめる(`isequal` は `==` と
+# 違って +0.0 と -0.0 を区別する)。静止壁・動く壁・開境界・補間バウンスバック・開口部、TwoGrid と
+# EsotericPull、BGK・TRT・Cumulant。形が効くのは TwoGrid の静止壁と動く壁だけで、他は同じ計算に
+# なる(EsotericPull の静止壁はもともと 1 か所しか読まない)。
 
 function bit_channel(lat, op, streaming, backend; moving = false)
     D = spacedim(lat)
@@ -178,230 +167,112 @@ bit_cases() = [
     "D3Q19 BGK TwoGrid" => b -> bit_channel(D3Q19(), BGK(ν = 0.05), TwoGrid(), b),
     "D3Q19 TRT TwoGrid" => b -> bit_channel(D3Q19(), TRT(ν = 0.05), TwoGrid(), b),
     "D3Q19 BGK EsotericPull" => b -> bit_channel(D3Q19(), BGK(ν = 0.05), EsotericPull(), b),
-    "D3Q19 TRT EsotericPull" => b -> bit_channel(D3Q19(), TRT(ν = 0.05), EsotericPull(), b),
+    "D3Q27 BGK TwoGrid" => b -> bit_channel(D3Q27(), BGK(ν = 0.05), TwoGrid(), b),
     "D3Q27 Cumulant TwoGrid" => b -> bit_channel(D3Q27(), Cumulant(ν = 0.05), TwoGrid(), b),
     "D2Q9 TRT TwoGrid moving wall" => b -> bit_channel(D2Q9(), TRT(ν = 0.05), TwoGrid(), b; moving = true),
+    "D3Q19 BGK TwoGrid moving wall" => b -> bit_channel(D3Q19(), BGK(ν = 0.05), TwoGrid(), b; moving = true),
     "D3Q19 BGK EsotericPull moving wall" => b -> bit_channel(D3Q19(), BGK(ν = 0.05), EsotericPull(), b; moving = true),
     "D2Q9 TRT open" => b -> bit_open(D2Q9(), TRT(ν = 0.05), b; shape = false),
-    "D3Q19 BGK open" => b -> bit_open(D3Q19(), BGK(ν = 0.05), b; shape = false),
-    "D2Q9 TRT open + interpolated" => b -> bit_open(D2Q9(), TRT(ν = 0.05), b),
     "D3Q19 TRT open + interpolated" => b -> bit_open(D3Q19(), TRT(ν = 0.05), b),
     "D2Q9 TRT open + openings" => b -> bit_open(D2Q9(), TRT(ν = 0.05), b;
                                                 openings = ((x -> x[1] < 9.3) => VelocityOpening((-0.01, 0.0)),)),
 ]
 
-bit_settings() = [(index32 = false, workgroupsize = nothing, gather = :select),
-                  (index32 = false, workgroupsize = nothing, gather = :branch),
-                  (index32 = true, workgroupsize = nothing, gather = :select),
-                  (index32 = true, workgroupsize = nothing, gather = :branch),
-                  (index32 = true, workgroupsize = 32, gather = :auto)]
-
-# `isequal` は `==` と違って +0.0 と -0.0 を区別する(NaN どうしは等しいとする)
 state(sim) = (Array(sim.f), density(sim), velocity(sim))
 
 function bit_report(io = stdout; steps = 40)
-    println(io, "\n## ビット一致(既定の設定との `isequal`、$(steps) ステップ)\n")
-    println(io, "| case | backend | ", join(("idx32=$(s.index32) $(s.gather) wg=$(s.workgroupsize)" for s in bit_settings()), " | "),
-            " | CPU Int32 direct |")
-    println(io, "|---|---|", repeat("---|", length(bit_settings()) + 1))
+    println(io, "## ビット一致(select の形との `isequal`、$(steps) ステップ)\n")
+    println(io, "| case | backend | branch | step! |")
+    println(io, "|---|---|---|---|")
     allok = true
     for (name, make) in bit_cases(), (bname, backend) in (("CPU", CPU()), (BACKEND_NAME, GPU))
-        ref = state(step!(make(backend), steps))
-        marks = map(bit_settings()) do s
-            ok = with_tuning(() -> isequal(state(step!(make(backend), steps)), ref); s...)
+        ref = state(steps!(make(backend), false, steps))
+        marks = map((s -> steps!(s, true, steps), s -> step!(s, steps))) do run!
+            ok = isequal(state(run!(make(backend))), ref)
             allok &= ok
             ok ? "yes" : "**NO**"
         end
-        direct = if backend isa CPU
-            sim = make(backend)
-            foreach(_ -> LBM._step_tuned!(sim, Val(true), true, nothing, 1), 1:steps)
-            ok = isequal(state(sim), ref)
-            allok &= ok
-            ok ? "yes" : "**NO**"
-        else
-            "-"
-        end
-        println(io, "| $name | $bname | ", join(marks, " | "), " | $direct |")
+        println(io, "| $name | $bname | ", join(marks, " | "), " |")
     end
     println(io, "\nall equal: ", allok)
-    return allok
+    allok || error("the two forms gave different results")
+    return nothing
 end
 
-# ## 3. MLUPS
+RUN && bit_report();
+
+# ## 2. 同じ `Simulation` で 2 つの形を交互に測る
 #
-# #111 の条件(`benchmark/PROTOCOL.md`): 周期境界の箱、Float32、D2Q9 1024² と D3Q19 128³、BGK と TRT、
-# TwoGrid と EsotericPull。添字の幅 × 読み込みの形 × ワークグループの大きさの組み合わせを、
-# 周回ごとに順番を入れ替えて測る(`run_mlups` と同じ)。EsotericPull の静止壁は自分の逆向きの値を
-# 読まない(1 か所しか読まない)ので、読み込みの形の軸は TwoGrid だけ。
-# 参考に、帯域から離れていた D3Q27 の BGK と Cumulant(128³、TwoGrid)も、ワークグループは既定だけで測る。
-#
-# 表の「vs default」は、新しい既定(`Int`、GPU では `gather = :branch`、KA のワークグループ)に対する比。
-# 今までの既定は `Int`・`select`・auto の行。
-#
-# 1 標本の長さが 0.1 秒を下回らないように、標本あたりのステップ数は既定の設定での予備の計測から決める
-# (目安 0.25 秒)。
+# #111 の条件(`benchmark/PROTOCOL.md`)の周期境界の箱、TwoGrid。M2 では他のアプリ(ブラウザ、画面の
+# 描画)も GPU を使い、`Simulation` を作り直すと速さが 1〜2 割揺れることがあるので、1 つの `Simulation`
+# の上で 2 つの形を、周回ごとに順番を入れ替えながら交互に測る。1 回の計測の長さは約 0.25 秒にする。
 
-const QUICK = get(ENV, "LBM_TUNE_QUICK", "0") == "1"
-
-workgroup_choices(D) = QUICK ? (nothing,) :
-    D == 2 ? (nothing, (32, 4), (128, 1), (256, 1)) : (nothing, (32, 4, 1), (128, 1, 1), (256, 1, 1))
-
-function tuning_configs()
-    configs = Any[]
-    for (lat, dims) in ((D2Q9(), (1024, 1024)), (D3Q19(), (128, 128, 128))), op in (BGK(ν = 0.05), TRT(ν = 0.05)),
-        streaming in (TwoGrid(), EsotericPull())
-
-        gathers = streaming isa TwoGrid ? (:select, :branch) : (:auto,)
-        for index32 in (false, true), gather in gathers, wg in workgroup_choices(length(dims))
-            push!(configs, (; lat, dims, op, streaming, index32, gather, wg))
-        end
-    end
-    for op in (BGK(ν = 0.05), Cumulant(ν = 0.05)), index32 in (false, true), gather in (:select, :branch)
-        push!(configs, (; lat = D3Q27(), dims = (128, 128, 128), op, streaming = TwoGrid(), index32, gather, wg = nothing))
-    end
-    return configs
-end
-
-case_key(c) = (nameof(typeof(c.lat)), c.dims, nameof(typeof(c.op)), nameof(typeof(c.streaming)))
-case_name(c) = join((nameof(typeof(c.lat)), join(c.dims, "x"), nameof(typeof(c.op)), nameof(typeof(c.streaming))), " ")
-
-# 予備の計測: 既定の設定で 20 ステップを測り(2 回目)、`target` 秒になるステップ数を返す
-
-function probe_steps(c; target = 0.25)
-    sim = benchmark_simulation(c.lat, c.dims; collision = c.op, T = Float32, backend = GPU, streaming = c.streaming)
+# 予備の計測: 20 ステップを測り(2 回目)、`target` 秒になるステップ数を返す
+function probe_steps(sim; target = 0.25)
     step!(sim, 20)
     t = @elapsed step!(sim, 20)
     return clamp(round(Int, target / (t / 20)), 20, 20_000)
 end
 
-function run_tuning(; io = stdout, rounds = QUICK ? 1 : 3, samples = 5, warmup = 10,
-                    output = default_result_path("gpu-tuning-$BACKEND_NAME"))
-    env = environment(; note = "scripts/61_gpu_tuning.jl")
-    print_environment(io, env)
-    bw = copy_bandwidth(GPU)
-    ceiling = max(bw.kernel.best, bw.copyto.best)
-    @printf(io, "%s copy bandwidth (GB/s, best): kernel %.1f, copyto! %.1f\n", BACKEND_NAME, bw.kernel.best,
-            bw.copyto.best)
-
-    configs = tuning_configs()
-    steps = Dict(k => probe_steps(c) for (k, c) in Dict(case_key(c) => c for c in configs))
-    times = [Float64[] for _ in configs]
-    extra = Vector{Any}(undef, length(configs))
-    for round in 1:rounds
-        order = isodd(round) ? eachindex(configs) : reverse(eachindex(configs))
-        for k in order
-            c = configs[k]
-            m = with_tuning(; index32 = c.index32, gather = c.gather, workgroupsize = c.wg) do
-                measure_mlups(c.lat, c.dims; collision = c.op, T = Float32, backend = GPU, streaming = c.streaming,
-                              warmup, steps = steps[case_key(c)], samples)
-            end
-            append!(times[k], m.times)
-            extra[k] = m
-            GC.gc()
-        end
-    end
-
-    rows = Dict{String,Any}[]
-    println(io, "\n## MLUPS ($BACKEND_NAME, Float32, median of $(rounds * samples) samples)\n")
-    println(io, "| case | index | gather | workgroup | MLUPS | spread | GB/s | % copy | vs default |")
-    println(io, "|---|---|---|---|---:|---:|---:|---:|---:|")
-    stats = [sample_stats(times[k], prod(c.dims) * steps[case_key(c)]) for (k, c) in enumerate(configs)]
-    isdefault(c) = !c.index32 && c.wg === nothing && c.gather in (:auto, :branch)
-    for (k, c) in enumerate(configs)
-        s = stats[k]
-        base = findfirst(j -> case_key(configs[j]) == case_key(c) && isdefault(configs[j]), eachindex(configs))
-        gbs = s.median * 1e6 * extra[k].traffic_per_update / 1e9
-        @printf(io, "| %s | %s | %s | %s | %.1f | %.1f%% | %.1f | %.0f%% | %.3f |\n", case_name(c),
-                c.index32 ? "Int32" : "Int", c.gather, c.wg === nothing ? "auto" : string(c.wg), s.median, 100s.spread,
-                gbs, 100gbs / ceiling, s.median / stats[base].median)
-        push!(rows, Dict{String,Any}("lattice" => string(nameof(typeof(c.lat))), "dims" => collect(c.dims),
-                                     "collision" => string(nameof(typeof(c.op))),
-                                     "streaming" => string(nameof(typeof(c.streaming))), "index32" => c.index32,
-                                     "gather" => string(c.gather),
-                                     "workgroupsize" => c.wg === nothing ? nothing : collect(c.wg),
-                                     "steps_per_sample" => steps[case_key(c)],
-                                     "mlups" => Dict("median" => s.median, "best" => s.best, "q1" => s.q1, "q3" => s.q3,
-                                                     "spread" => s.spread, "nsamples" => s.nsamples),
-                                     "sample_times_s" => s.times, "bandwidth_GBps_median" => gbs,
-                                     "fraction_of_copy_median" => gbs / ceiling,
-                                     "ratio_to_default" => s.median / stats[base].median))
-    end
-    if output !== nothing
-        settings = Dict{String,Any}("rounds" => rounds, "samples" => samples, "warmup" => warmup,
-                                    "backend" => BACKEND_NAME,
-                                    "copy_bandwidth_GBps" => Dict("kernel" => Dict(pairs(bw.kernel)),
-                                                                  "copyto" => Dict(pairs(bw.copyto))))
-        write_results(output, "gpu-tuning", env, rows; settings)
-        println(io, "\nwrote ", output)
-    end
-    return rows
-end
-
-# ## 3b. 同じ `Simulation` で設定だけを切り替える計測
-#
-# 3 の表は設定ごとに `Simulation` を作り直す。M2 では他のアプリ(ブラウザ、画面の描画)も GPU を使うので、
-# 周回ごとに速さが 1〜2 割揺れることがあり、`select` の形はその揺れを受けやすかった。ここでは
-# 1 つの `Simulation` の上で、添字の幅と読み込みの形の 4 通りを周回ごとに順番を入れ替えながら
-# 交互に測る(ワークグループは既定)。
-
-function same_sim_report(io = stdout; rounds = 4, reps = 3)
-    println(io, "\n## 同じ Simulation で切り替え($(BACKEND_NAME)、TwoGrid、128³、MLUPS の中央値(最小–最大))\n")
-    sets = [(false, :select), (false, :branch), (true, :select), (true, :branch)]
-    println(io, "| case | ", join(("$(i ? "Int32" : "Int") $g" for (i, g) in sets), " | "), " |")
-    println(io, "|---|", repeat("---:|", length(sets)))
-    for (lat, op) in ((D3Q19(), BGK(ν = 0.05)), (D3Q19(), TRT(ν = 0.05)), (D3Q27(), BGK(ν = 0.05)),
-                      (D3Q27(), Cumulant(ν = 0.05)))
-        dims = (128, 128, 128)
-        steps = probe_steps((; lat, dims, op, streaming = TwoGrid()))
+function gather_report(io = stdout; rounds = 4, reps = 3)
+    println(io, "## select と branch($(BACKEND_NAME)、TwoGrid、MLUPS の中央値(最小–最大))\n")
+    println(io, "| case | select | branch | branch / select |")
+    println(io, "|---|---:|---:|---:|")
+    for (lat, dims, op) in ((D2Q9(), (1024, 1024), BGK(ν = 0.05)), (D3Q19(), (128, 128, 128), BGK(ν = 0.05)),
+                            (D3Q19(), (128, 128, 128), TRT(ν = 0.05)), (D3Q27(), (128, 128, 128), BGK(ν = 0.05)),
+                            (D3Q27(), (128, 128, 128), Cumulant(ν = 0.05)))
         sim = benchmark_simulation(lat, dims; collision = op, T = Float32, backend = GPU)
-        for (i, g) in sets
-            with_tuning(() -> step!(sim, 10); index32 = i, gather = g)
+        steps = probe_steps(sim)
+        foreach(b -> steps!(sim, b, 10), (false, true))
+        r = Dict(b => Float64[] for b in (false, true))
+        for k in 1:rounds, b in (isodd(k) ? (false, true) : (true, false)), _ in 1:reps
+            push!(r[b], prod(dims) * steps / @elapsed(steps!(sim, b, steps)) / 1e6)
         end
-        r = Dict(s => Float64[] for s in sets)
-        for k in 1:rounds, s in (isodd(k) ? sets : reverse(sets))
-            with_tuning(; index32 = s[1], gather = s[2]) do
-                for _ in 1:reps
-                    push!(r[s], prod(dims) * steps / @elapsed(step!(sim, steps)) / 1e6)
-                end
-            end
-        end
-        cell(x) = @sprintf("%.1f (%.1f–%.1f)", sort(x)[(end + 1) ÷ 2], minimum(x), maximum(x))
-        println(io, "| ", nameof(typeof(lat)), " ", nameof(typeof(op)), " | ", join((cell(r[s]) for s in sets), " | "), " |")
+        med(x) = (y = sort(x); n = length(y); isodd(n) ? y[(n + 1) ÷ 2] : (y[n ÷ 2] + y[n ÷ 2 + 1]) / 2)
+        cell(x) = @sprintf("%.1f (%.1f–%.1f)", med(x), minimum(x), maximum(x))
+        @printf(io, "| %s %s %s | %s | %s | %.3f |\n", nameof(typeof(lat)), join(dims, "x"), nameof(typeof(op)),
+                cell(r[false]), cell(r[true]), med(r[true]) / med(r[false]))
+        sim = nothing
+        GC.gc()
     end
 end
 
-# ## 3c. 配列を確保し直したときの揺れ(寸法が 2 の冪)
+RUN && gather_report();
+
+# ## 3. 配列を確保し直したときの揺れ(寸法が 2 の冪)
 #
-# 3 と 3b で D3Q27 BGK の `select` の値が計測の回ごとに大きく違った(約 260 と約 376)。同じ設定のまま
+# Metal の D3Q27 BGK の select は、計測の回ごとに値が大きく違った(約 260 と約 376)。同じ形のまま
 # `Simulation` を作り直して測ると、128³ では確保のたびに 2 つの値のどちらかになり、120³ では揺れない。
 # GPU の配列には CPU のような余白(`_storage_padding`)を付けていないので、方向ごとの面(128³ × 4 B =
 # 8 MiB 間隔)がキャッシュの同じ場所に重なるかどうかが、確保された場所で変わるのかもしれない
-# (確かめていない)。`select` は読み込みの流れの数が 2 倍なので影響を受けやすい。
+# (確かめていない)。select は読み込みの流れの数が 2 倍なので影響を受けやすい。CUDA(RTX 4090)では
+# 揺れなかった(select 3438〜3440、branch 3442〜3445 MLUPS)。
 
 function realloc_report(io = stdout; allocations = 5)
-    println(io, "\n## 確保し直したときの揺れ($(BACKEND_NAME)、D3Q27 BGK、TwoGrid、確保ごとの MLUPS)\n")
-    println(io, "| dims | gather | MLUPS per allocation |")
+    println(io, "## 確保し直したときの揺れ($(BACKEND_NAME)、D3Q27 BGK、TwoGrid、確保ごとの MLUPS)\n")
+    println(io, "| dims | form | MLUPS per allocation |")
     println(io, "|---|---|---|")
-    for dims in ((128, 128, 128), (120, 120, 120)), g in (:select, :branch)
-        steps = probe_steps((; lat = D3Q27(), dims, op = BGK(ν = 0.05), streaming = TwoGrid()))
+    for dims in ((128, 128, 128), (120, 120, 120)), b in (false, true)
         r = map(1:allocations) do _
             sim = benchmark_simulation(D3Q27(), dims; collision = BGK(ν = 0.05), T = Float32, backend = GPU)
-            x = with_tuning(; gather = g) do
-                step!(sim, 10)
-                sort([prod(dims) * steps / @elapsed(step!(sim, steps)) / 1e6 for _ in 1:3])[2]
-            end
+            steps = probe_steps(sim)
+            steps!(sim, b, 10)
+            x = sort([prod(dims) * steps / @elapsed(steps!(sim, b, steps)) / 1e6 for _ in 1:3])[2]
             sim = nothing
             GC.gc()
             x
         end
-        println(io, "| ", join(dims, "x"), " | $g | ", join((@sprintf("%.0f", x) for x in r), " "), " |")
+        println(io, "| ", join(dims, "x"), " | ", b ? "branch" : "select", " | ",
+                join((@sprintf("%.0f", x) for x in r), " "), " |")
     end
 end
+
+RUN && realloc_report();
 
 # ## 4. フラグを一切読まない版(試作、ライブラリには入れない)
 #
 # 全節点が流体だと分かっていれば、`pull` はフラグも自分の逆向きの値も読まずに済む。その上限を、
-# ライブラリの関数を組み合わせたカーネルで測り、既定(GPU では分岐の形)と比べる。周期境界の箱だけ。
+# ライブラリの関数を組み合わせたカーネルで測り、2 つの形と比べる。周期境界の箱だけ。
 
 @inline function pull_all_fluid(f, lat::LBM.AbstractLattice{D,Q}, I, sz) where {D,Q}
     c = LBM.velocities(lat)
@@ -435,15 +306,13 @@ function steps_all_fluid!(sim, n)
 end
 
 function all_fluid_report(io = stdout; rounds = 3, samples = 5)
-    println(io, "\n## フラグを読まない版($(BACKEND_NAME)、周期境界、TwoGrid、MLUPS の中央値)\n")
-    println(io, "| case | select | branch (default) | no flags | no flags / branch |")
+    println(io, "## フラグを読まない版($(BACKEND_NAME)、周期境界、TwoGrid、MLUPS の中央値)\n")
+    println(io, "| case | select | branch | no flags | no flags / branch |")
     println(io, "|---|---:|---:|---:|---:|")
     for (lat, dims) in ((D2Q9(), (1024, 1024)), (D3Q19(), (128, 128, 128)), (D3Q27(), (128, 128, 128)))
         sim = benchmark_simulation(lat, dims; collision = BGK(ν = 0.05), T = Float32, backend = GPU)
-        steps = probe_steps((; lat, dims, op = BGK(ν = 0.05), streaming = TwoGrid()))
-        runs = (() -> with_tuning(() -> step!(sim, steps); gather = :select),
-                () -> with_tuning(() -> step!(sim, steps); gather = :branch),
-                () -> steps_all_fluid!(sim, steps))
+        steps = probe_steps(sim)
+        runs = (() -> steps!(sim, false, steps), () -> steps!(sim, true, steps), () -> steps_all_fluid!(sim, steps))
         foreach(r -> r(), runs)                    # compile and warm up
         times = [Float64[] for _ in runs]
         for _ in 1:rounds, (k, r) in enumerate(runs), _ in 1:samples
@@ -451,21 +320,48 @@ function all_fluid_report(io = stdout; rounds = 3, samples = 5)
         end
         m = [sample_stats(t, prod(dims) * steps).median for t in times]
         @printf(io, "| %s %s BGK | %.1f | %.1f | %.1f | %.3f |\n", nameof(typeof(lat)), join(dims, "x"), m..., m[3] / m[2])
+        sim = nothing
+        GC.gc()
     end
 end
 
-# ## 計測
+RUN && all_fluid_report();
+
+# ## 5. 生成コード
 #
-# ビット一致 → MLUPS → 同じ Simulation での切り替え → 確保し直したときの揺れ → フラグを読まない版 →
-# 生成コードの順に行う。ビット一致が崩れたら計測はしない。生成コードの節は最後にして、失敗しても
+# 静止壁の流れのカーネル(TwoGrid)の LLVM IR で、読み込みと書き込みの数を 2 つの形で数える。
+# `@device_code_llvm` は Metal と CUDA の両方にある(CUDA では PTX の前の段階)。マクロは実行時に
+# 組み立てる(CUDA.jl の版によって名前の置き場所が違っても、読み込みは止めない)。失敗しても
 # (Mac で試せない CUDA の経路)警告だけにする。
 
-if get(ENV, "LBM_TUNE_NO_AUTORUN", "0") != "1"
-    bit_report() || error("some setting changed the result")
-    run_tuning()
-    same_sim_report()
-    realloc_report()
-    all_fluid_report()
+function count_memory_ops(ir::AbstractString)
+    c(pat) = count(_ -> true, eachmatch(pat, ir))
+    return (; loads = c(r"= load "), stores = c(r"store "))
+end
+
+function kernel_ir(sim, branch::Bool)
+    return sprint() do io
+        ex = Expr(:macrocall, GlobalRef(GPUPKG, Symbol("@device_code_llvm")), LineNumberNode(@__LINE__),
+                  :(io = $io), :(steps!($sim, $branch, 1)))
+        Core.eval(@__MODULE__, ex)
+    end
+end
+
+function code_report(io = stdout)
+    println(io, "## 生成コード($(BACKEND_NAME)、TwoGrid、静止壁の流れのカーネル)\n")
+    println(io, "| case | form | loads | stores |")
+    println(io, "|---|---|---:|---:|")
+    for (lat, op) in ((D2Q9(), BGK(ν = 0.05)), (D3Q19(), BGK(ν = 0.05)), (D3Q27(), Cumulant(ν = 0.05)))
+        sim = Simulation(lat, ntuple(_ -> 16, spacedim(lat)); collision = op, T = Float32, backend = GPU)
+        for b in (false, true)
+            n = count_memory_ops(kernel_ir(sim, b))
+            @printf(io, "| %s %s | %s | %d | %d |\n", nameof(typeof(lat)), nameof(typeof(op)), b ? "branch" : "select",
+                    n.loads, n.stores)
+        end
+    end
+end
+
+if RUN
     try
         code_report()
     catch err

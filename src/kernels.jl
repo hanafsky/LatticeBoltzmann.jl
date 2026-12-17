@@ -14,13 +14,11 @@ const DENSITY_BC = 0x03    # density (pressure) given. The value is stored in `Ï
 @inline open_flag(kind::UInt8, normal::Integer) = kind | (UInt8(normal) << 2)
 
 # Upstream node. The edges of the domain are periodic (non-periodic boundaries are made with solid nodes).
-# Computed in the integer type of `sz`: `Int`, or `Int32` for the sizes of an `Index32Array` (`index_size`).
-@inline function upstream(I::CartesianIndex{D}, c::SVector{D,Int}, sz::NTuple{D,Integer}) where {D}
+@inline function upstream(I::CartesianIndex{D}, c::SVector{D,Int}, sz::NTuple{D,Int}) where {D}
     return CartesianIndex(ntuple(Val(D)) do d
         @inline
-        n = sz[d]
-        s = I[d] % typeof(n) - c[d] % typeof(n)
-        ifelse(s < one(n), n, ifelse(s > n, one(n), s))
+        s = I[d] - c[d]
+        ifelse(s < 1, sz[d], ifelse(s > sz[d], 1, s))
     end)
 end
 
@@ -64,11 +62,12 @@ loop can still be vectorized on the CPU.
 # the node update has no conditional reads or writes and no inner loop, and whether it works makes a
 # difference of at least 2x in Float32 (benchmark/mlups.jl).
 # The moving-wall correction reads `u` of the solid nodes per direction, which does not pay off without
-# branches. So simulations whose walls are all stationary (most simulations) use a dedicated branch-free
-# variant.
+# branches. So simulations whose walls are all stationary (most simulations) use a dedicated variant that
+# updates every node without a branch on the node type.
 #
-# `B` tells whether `pull` reads only the bounce-back value it uses (`true`, on GPUs) or reads both
-# candidates and selects one without a branch (`false`, the default; `gather` of `KernelTuning`).
+# `B` tells whether `pull` reads only the bounce-back value it uses (`true`) or reads both candidates and
+# selects one without a branch (`false`). `step!` uses `true` on GPUs and `false` on the CPU
+# (`_branch_gather`, simulation.jl); both give the same values (issue #121).
 struct StaticWalls{B} end
 struct MovingWalls{B} end
 StaticWalls() = StaticWalls{false}()
@@ -93,12 +92,12 @@ distribution in the opposite direction (halfway bounce-back). All walls are take
 
 With `branch = false`, all reads are unconditional and the selection uses `ifelse` (no branches), so the CPU
 vectorizes the loop over the nodes. With `branch = true`, only the value that is used is read; on GPUs this
-saves `Q` reads per node (`gather` of [`KernelTuning`](@ref)). Both give the same values.
+saves up to `Q` reads per node. Both give the same values. `step!` uses `branch = true` on GPUs only.
 """
 @inline function pull(f, flags, lat::AbstractLattice{D,Q}, I::CartesianIndex{D},
                       ::Val{B} = Val(false)) where {D,Q,B}
     c = velocities(lat)
-    sz = index_size(flags)
+    sz = size(flags)
     return ntuple(Val(Q)) do q
         @inline
         J = upstream(I, c[q], sz)
@@ -142,7 +141,7 @@ far from 1 (e.g. `density = 2`), the wall acts on a fluid of density Ï0 as a wa
     # concrete type on Julia 1.10, and the kernel fails to compile.
     c = velocities(lat)
     w = weights(lat, T)
-    sz = index_size(flags)
+    sz = size(flags)
     return ntuple(Val(Q)) do q
         @inline
         J = upstream(I, c[q], sz)
@@ -198,7 +197,7 @@ subtracted as well.
 @inline function pull_interpolated(f::AbstractArray{T}, flags, qw, lat::AbstractLattice{D,Q},
                                    I::CartesianIndex{D}) where {T,D,Q}
     c = velocities(lat)
-    sz = index_size(flags)
+    sz = size(flags)
     return ntuple(Val(Q)) do q
         @inline
         J = upstream(I, c[q], sz)
@@ -272,7 +271,7 @@ into a pressure opening.
                                F, I::CartesianIndex{D}) where {T,D,Q,P}
     c = velocities(lat)
     w = weights(lat, T)
-    sz = index_size(flags)
+    sz = size(flags)
     ## The velocity of the node (at the time of `f`), for the anti-bounce-back of pressure openings
     pressure = P && tuplesum(ntuple(@inline(q -> Int(@inbounds(op.kind[I, q]) == PRESSURE_LINK)), Val(Q))) > 0
     uI = if pressure

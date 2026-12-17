@@ -62,10 +62,16 @@ loop can still be vectorized on the CPU.
 # the node update has no conditional reads or writes and no inner loop, and whether it works makes a
 # difference of at least 2x in Float32 (benchmark/mlups.jl).
 # The moving-wall correction reads `u` of the solid nodes per direction, which does not pay off without
-# branches. So simulations whose walls are all stationary (most simulations) use a dedicated branch-free
-# variant.
-struct StaticWalls end
-struct MovingWalls end
+# branches. So simulations whose walls are all stationary (most simulations) use a dedicated variant that
+# updates every node without a branch on the node type.
+#
+# `B` tells whether `pull` reads only the bounce-back value it uses (`true`) or reads both candidates and
+# selects one without a branch (`false`). `step!` uses `true` on GPUs and `false` on the CPU
+# (`_branch_gather`, simulation.jl); both give the same values (issue #121).
+struct StaticWalls{B} end
+struct MovingWalls{B} end
+StaticWalls() = StaticWalls{false}()
+MovingWalls() = MovingWalls{false}()
 # Simulations with open boundaries (nodes with a given velocity or density). The general variant, which
 # also handles moving walls. `outflow` is the treatment of the density boundary nodes (outflow.jl).
 struct OpenBoundaries{O<:AbstractOutflow}
@@ -79,19 +85,27 @@ struct InterpolatedWalls end
 struct InterpolatedOpenings end
 
 """
-    pull(f, flags, lattice, I)
+    pull(f, flags, lattice, I, Val(branch) = Val(false))
 
 Gather the distributions entering node `I` from upstream. If the upstream node is solid, use the node's own
 distribution in the opposite direction (halfway bounce-back). All walls are taken as stationary.
-All reads are unconditional and the selection uses `ifelse` (no branches).
+
+With `branch = false`, all reads are unconditional and the selection uses `ifelse` (no branches), so the CPU
+vectorizes the loop over the nodes. With `branch = true`, only the value that is used is read; on GPUs this
+saves up to `Q` reads per node. Both give the same values. `step!` uses `branch = true` on GPUs only.
 """
-@inline function pull(f, flags, lat::AbstractLattice{D,Q}, I::CartesianIndex{D}) where {D,Q}
+@inline function pull(f, flags, lat::AbstractLattice{D,Q}, I::CartesianIndex{D},
+                      ::Val{B} = Val(false)) where {D,Q,B}
     c = velocities(lat)
     sz = size(flags)
     return ntuple(Val(Q)) do q
         @inline
         J = upstream(I, c[q], sz)
-        @inbounds ifelse(flags[J] != SOLID, f[J, q], f[I, opposite(q)])
+        if B
+            @inbounds flags[J] != SOLID ? f[J, q] : f[I, opposite(q)]
+        else
+            @inbounds ifelse(flags[J] != SOLID, f[J, q], f[I, opposite(q)])
+        end
     end
 end
 
@@ -147,8 +161,9 @@ Gather the distributions entering node `I` from upstream. The variant for moving
 """
 @inline pull(f, flags, u, lat, I) = wall_correction(pull(f, flags, lat, I), flags, u, lat, I)
 
-@inline pull(::StaticWalls, f, flags, u, lat, I) = pull(f, flags, lat, I)
-@inline pull(::MovingWalls, f, flags, u, lat, I) = pull(f, flags, u, lat, I)
+@inline pull(::StaticWalls{B}, f, flags, u, lat, I) where {B} = pull(f, flags, lat, I, Val(B))
+@inline pull(::MovingWalls{B}, f, flags, u, lat, I) where {B} =
+    wall_correction(pull(f, flags, lat, I, Val(B)), flags, u, lat, I)
 @inline pull(::OpenBoundaries, f, flags, u, lat, I) = pull(f, flags, u, lat, I)
 
 # The writes are unrolled instead of a `for q in 1:Q` loop. As a loop, Q=19 is not unrolled, the tuple is
@@ -357,8 +372,8 @@ at initialization (zero in the form with the weights subtracted), so their conte
 nothing were written. The distributions at solid nodes are never read.
 """
 @inline function stream_collide!(fnew, f, flags, ρ, u, lat::AbstractLattice{D,Q}, op, F,
-                                 ::StaticWalls, I::CartesianIndex{D}) where {D,Q}
-    fl = pull(f, flags, lat, I)
+                                 walls::StaticWalls, I::CartesianIndex{D}) where {D,Q}
+    fl = pull(walls, f, flags, u, lat, I)
     FI = node_force(F, I)
     δρ, v = moments(fl, lat, FI)
     fo = collide(local_collision(op, I), fl, δρ, v, lat, FI)
@@ -368,9 +383,9 @@ nothing were written. The distributions at solid nodes are never read.
 end
 
 @inline function stream_collide!(fnew, f, flags, ρ, u, lat::AbstractLattice{D,Q}, op, F,
-                                 ::MovingWalls, I::CartesianIndex{D}) where {D,Q}
+                                 walls::MovingWalls, I::CartesianIndex{D}) where {D,Q}
     if @inbounds(flags[I]) == FLUID
-        fl = pull(f, flags, u, lat, I)
+        fl = pull(walls, f, flags, u, lat, I)
         FI = node_force(F, I)
         δρ, v = moments(fl, lat, FI)
         store!(fnew, I, collide(local_collision(op, I), fl, δρ, v, lat, FI))

@@ -696,17 +696,29 @@ exports, so loading both packages does not make `step!` ambiguous.
 """
 function step!(sim::Simulation, n::Integer = 1)
     n >= 0 || throw(ArgumentError("the number of steps must be non-negative: $n"))
+    _step_gather!(sim, _branch_gather(sim.backend), Int(n))
+    return sim
+end
+
+# How `pull` reads the bounce-back value of the walls (`StaticWalls{B}`, `MovingWalls{B}`, kernels.jl): on GPUs
+# only when it is used (a branch, which saves up to `Q` reads per node), on the CPU always, selecting
+# without a branch so that the node loop is vectorized. Both give the same values (issue #121). Chosen by the
+# type of the backend; tests and scripts/61_gpu_tuning.jl call `_step_gather!` with either form directly.
+_branch_gather(::KA.CPU) = Val(false)
+_branch_gather(::KA.Backend) = Val(true)
+
+function _step_gather!(sim::Simulation, ::Val{B}, n::Int) where {B}
     ## The wall treatment is chosen by type. Branching here makes the types concrete from here on.
     if sim.openings !== nothing
-        _step!(sim, InterpolatedOpenings(), Int(n))
+        _step!(sim, InterpolatedOpenings(), n)
     elseif !isempty(sim.qw)
-        _step!(sim, InterpolatedWalls(), Int(n))
+        _step!(sim, InterpolatedWalls(), n)
     elseif sim.open_boundaries
-        _step!(sim, OpenBoundaries(sim.outflow), Int(n))
+        _step!(sim, OpenBoundaries(sim.outflow), n)
     elseif sim.moving_walls
-        _step!(sim, MovingWalls(), Int(n))
+        _step!(sim, MovingWalls{B}(), n)
     else
-        _step!(sim, StaticWalls(), Int(n))
+        _step!(sim, StaticWalls{B}(), n)
     end
     return sim
 end

@@ -125,6 +125,13 @@ end
         @test eltype(f) == Float32
         set_distribution!(sim, f)
         @test maximum(abs, distribution(sim) .- f) <= 2 * eps(1.0f0)
+        ## Values outside the range of the format are refused, and the state is kept
+        if S !== Float16
+            g = copy(f)
+            g[10, 10, 2] += 3
+            @test_throws ArgumentError set_distribution!(sim, g)
+            @test maximum(abs, distribution(sim) .- f) <= 2 * eps(1.0f0)
+        end
 
         ## In-place streaming stores the same values with the same rounding (measured: identical results; the
         ## tolerance allows the order of the floating-point operations of the two kernels to differ)
@@ -177,7 +184,21 @@ end
                                             surface_tension = 0.01, width = 3, mobility = 0.02, storage = FP16C)
         @test TwoPhase(D2Q9(), (8, 8); density = (1, 1), viscosity = (0.1, 0.1), surface_tension = 0.01, width = 3,
                        mobility = 0.02, storage = Float32) isa TwoPhase
-        @test_throws ArgumentError DistributedSimulation(D2Q9(), (16, 8); comm = LocalExchange(), procs = (2, 1),
-                                                         collision = TRT(ν = 0.1), storage = FP16C)
+        err = try
+            DistributedSimulation(D2Q9(), (16, 8); comm = LocalExchange(), collision = TRT(ν = 0.1), storage = FP16C)
+        catch e
+            e
+        end
+        @test err isa ArgumentError && occursin("storage", sprint(showerror, err))
+        ## Topology and shape optimization run the adjoint; they refuse before the first forward run
+        n = 12
+        porous = Simulation(D2Q9(), (n, n); collision = TRT(ν = 0.1), brinkman = 0, storage = FP16C,
+                            solid = (i, j) -> j == 1 || j == n,
+                            velocity_bc = (i, j) -> i == 1 && 1 < j < n ? (0.02, 0.0) : nothing,
+                            density_bc = (i, j) -> i == n && 1 < j < n ? 1.0 : nothing)
+        design = TopologyDesign(porous; radius = 1.5, αmax = 0.5)
+        @test_throws ArgumentError topology_optimize!(fill(0.5, n, n), porous, KineticEnergy(), design;
+                                                      volume = 0.5, iterations = 1)
+        @test_throws ArgumentError ShapeDesign(FourierBody((6.0, 6.0), 2.0), porous)
     end
 end

@@ -32,6 +32,85 @@ Two streaming schemes are available: `TwoGrid()` (two arrays, the default) and
 `EsotericPull()`, which updates a single array in place and halves the memory used by
 the distributions. Their docstrings are in the [API reference](@ref).
 
+## 16-bit storage
+
+With `T = Float32`, the distributions can be stored in 16 bits while all arithmetic stays in `Float32`.
+The fused stream-and-collide kernel is limited by memory traffic on GPUs, so halving the bytes of the
+distributions makes it faster; it also halves their memory:
+
+```julia
+sim = Simulation(D3Q19(), (256, 256, 256); collision = TRT(ν = 0.001), backend = CUDABackend(),
+                 storage = FP16C)
+storage_format(sim)   # FP16C
+```
+
+Three formats are available. They follow Lehmann et al., Phys. Rev. E 106, 015308 (2022); how the
+paper was checked is noted in `docs/references.md` in the repository:
+
+| `storage` | bits (sign, exponent, mantissa) | range | rounding step near 1 | out of range |
+|---|---|---:|---:|---|
+| (default) `T` | as `T` | | | |
+| `Float16` | 1, 5, 10 (IEEE half) | ±65504 | 9.8e-4 | `Inf` |
+| [`FP16S`](@ref) | 1, 5, 10, scaled by 2⁻¹⁵ | ±1.999 | 9.8e-4 | `Inf` |
+| [`FP16C`](@ref) | 1, 4, 11 | ±1.9995 | 4.9e-4 | saturates |
+
+The distributions are stored with the lattice weights subtracted (`f - w`, "DDF shifting"), so they are
+small numbers around zero, where these formats are accurate. `FP16S` and `FP16C` only reach ±2: keep the
+density well below 2 (the constructor and [`set_distribution!`](@ref) refuse values out of range). With
+`FP16C` a diverging simulation saturates instead of turning into NaN, so watch the density and velocity.
+The conversions of `FP16C` are integer bit operations; the CPU and Metal give the same bits.
+
+Not available with 16-bit storage (an `ArgumentError` is thrown): `T = Float64`, the adjoint
+([`AdjointWorkspace`](@ref), `forward_objective` and so topology and shape optimization),
+[`steady_state!`](@ref), [`DistributedSimulation`](@ref) and [`TwoPhase`](@ref). Open boundaries,
+interpolated bounce-back, moving walls, sponge layers, turbulence models, `EsotericPull` and coupled
+[`ScalarField`](@ref)s work as with `Float32` storage.
+
+### Accuracy
+
+Measured with `scripts/62_storage16.jl` on an Apple M2 with Metal (the same results as on the CPU), all
+with `T = Float32`; "difference" is the change caused by the storage format alone, relative to `Float32`
+storage. Result file: `benchmark/results/storage16-Metal-*.json`.
+
+| test | `Float32` storage | `Float16` | `FP16S` | `FP16C` |
+|---|---:|---:|---:|---:|
+| Poiseuille, D2Q9 BGK, `u_max = 0.05`, error / `u_max`, n = 10 | 8.1e-3 | 1.7e-2 | 1.7e-2 | 1.2e-2 |
+| same, n = 34 | 5.2e-4 | 0.10 | 0.098 | 0.055 |
+| same, n = 66 | 2.9e-4 | 0.26 | 0.30 | 0.19 |
+| 2D Taylor-Green, N = 128, U = 0.05, L2 error at 1/e decay | 1.72e-2 | 1.74e-2 | 1.74e-2 | 1.72e-2 |
+| same, difference | | 1.3e-3 | 2.1e-3 | 9.3e-4 |
+| Schäfer-Turek 2D-1 `C_D`, N = 20, difference | | −0.05% | −0.05% | +0.007% |
+| same, N = 40, difference | | +0.02% | −0.14% | −0.10% |
+| 3D Taylor-Green Re = 1600, D3Q27 `Cumulant`, 128³, `E(10)/E(0)` | 0.5968 | 0.5965 | 0.5966 | 0.5969 |
+| same, largest error of the dissipation rate / its maximum | 0.122 | 0.121 | 0.120 | 0.123 |
+| Shear layer (κ = 80, 128²), highest stable Re with `TRT` | 10⁴ | 3 × 10³ | 3 × 10³ | 10⁴ |
+| same, with BGK; with `Cumulant` | 10⁴; ≥ 10⁵ | 10⁴; ≥ 10⁵ | 10⁴; ≥ 10⁵ | 10⁴; ≥ 10⁵ |
+
+Where 16-bit storage can be used:
+
+- Unsteady flows driven by boundaries or initial conditions, at the usual lattice velocities
+  (0.01–0.1): vortex decay, wakes, transitional and turbulent flows. The storage changes the results by
+  about 10⁻³ of the velocity scale, less than the discretization error at practical resolutions, and
+  integral quantities (drag, kinetic energy, dissipation) by 0.1% or less. `FP16C` is the most accurate of
+  the three in nearly every test, and the only one that did not lower the stability limit of `TRT`.
+- Chaotic flows lose their trajectory sooner (the velocity difference in the shear layer at Re = 10⁵
+  grows to 6–27% of `U`), but statistics such as the energy decay are kept.
+
+Where it cannot be used:
+
+- Slow flows driven by a small body force, and steady flows on fine grids. A distribution changes per
+  step by about the force density, which for Poiseuille flow is `8 ν u_max / H²`; once this falls below
+  the rounding step of the stored value, the increments are lost. The error then grows with the
+  resolution instead of falling (second-order convergence is lost from n ≈ 18), up to 20–30% at
+  n = 66. The paper reports the same rise with the channel radius.
+- Convergence to tight steady-state tolerances: the rounding noise sets a floor (at N = 10, the drag on
+  the cylinder kept changing by more than 10⁻⁴ per flow-through with `Float16` and `FP16C`).
+- Densities near or above 2 with `FP16S` and `FP16C` (compressible flows, large pressure differences).
+
+### Speed
+
+SPEED_TABLE
+
 ## Kernel tuning
 
 The kernels of `step!` read the distributions in a different way on GPUs than on the CPU. With

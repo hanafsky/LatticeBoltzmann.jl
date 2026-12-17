@@ -132,7 +132,7 @@ const NODE_UPDATE_CASES = [
         u = zeros(T, dims..., D)
         ρ = ones(T, dims)
         F = zero(SVector{D,T})
-        op = TRT(τ = 0.8f0)
+        op = with_precision(T, TRT(τ = 0.8))
         I = CartesianIndex(ntuple(_ -> 2, D))
         walls isa OpenBoundaries && (flags[I] = open_flag(0x02, 2))
 

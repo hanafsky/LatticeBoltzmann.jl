@@ -20,8 +20,8 @@ numbers it resolves are `2^15` times smaller (the exponent bias is effectively 3
 `Float16(x * 2^15)` (round to nearest even) and `Float32(h) * 2^-15`, done by the hardware.
 
 Use it as `Simulation(...; storage = FP16S)` (computation stays in `Float32`). Values beyond the range
-become infinite. See [`FP16C`](@ref) for a format with one more mantissa bit and the manual "GPU" section
-for the accuracy of each format.
+become infinite. See [`FP16C`](@ref) for a format with one more mantissa bit and [16-bit storage](@ref)
+in the GPU manual for the accuracy of each format.
 
 Lehmann, Krause, Amati, Sega, Harting & Gekle, Phys. Rev. E 106, 015308 (2022), Sec. III A 2.
 """
@@ -34,11 +34,12 @@ Custom 16-bit storage format for the distributions: 1 sign, 4 exponent (bias 15)
 Compared with `Float16` it trades one exponent bit for one more mantissa bit (half the rounding error);
 the range is `±1.99951`, the smallest normal number `2^-14` and the smallest subnormal number `2^-25`.
 There is no infinity or NaN: values beyond the range saturate to `±1.99951`. The conversion from
-`Float32` rounds to nearest, with ties away from zero; the conversions are integer bit operations, the
-same on CPUs and GPUs.
+`Float32` rounds to nearest, with ties away from zero. The conversions are integer bit operations (and,
+for subnormal numbers, one exact floating-point scaling and rounding), so CPUs and GPUs give the same bits.
 
 Use it as `Simulation(...; storage = FP16C)` (computation stays in `Float32`). Because values saturate, a
-diverging simulation does not produce NaN: watch the density and velocity instead.
+diverging simulation does not produce NaN: watch the density and velocity instead. The accuracy is
+discussed in [16-bit storage](@ref).
 
 Lehmann, Krause, Amati, Sega, Harting & Gekle, Phys. Rev. E 106, 015308 (2022), Sec. III A 2 and 4.
 """
@@ -62,8 +63,8 @@ storage_floatmax(::Type{FP16C}) = 2 - 2.0^-11
     decode_storage(S, raw) -> Float32
 
 Convert between `Float32` and the stored representation of format `S` (`Float16`, [`FP16S`](@ref),
-[`FP16C`](@ref)). `decode_storage(S, encode_storage(S, decode_storage(S, r))) == r` holds for every
-representable `r`, so a stored value read and written again does not change.
+[`FP16C`](@ref)). `encode_storage(S, decode_storage(S, r)) == r` holds for every stored value `r` (except
+NaN), so a stored value read and written again does not change.
 """
 function encode_storage end
 
@@ -186,14 +187,15 @@ function _allocate_distributions(backend, ::Type{T}, ::Type{S}, sz) where {T,S}
     end
 end
 
-# The initial distributions (with the weights subtracted) must lie in the range of the format. In a flow the
+# The distributions (with the weights subtracted) given at construction or to `set_distribution!` must lie in
+# the range of the format. In a flow the
 # distributions stay below about `2 ρ δ` (Lehmann et al. 2022, Eq. (6) and Table I), so this range limits the
 # density to about 3 (D2Q9) to 6 (D3Q19)
 function _check_storage_range(fh::Array{T}, ::Type{S}) where {T,S}
     S === T && return nothing
     m = maximum(abs, fh; init = zero(T))
-    m < storage_floatmax(S) || throw(ArgumentError(
-        "the initial distributions (largest magnitude $m with the weights subtracted) exceed the range " *
+    m <= storage_floatmax(S) || throw(ArgumentError(
+        "the distributions (largest magnitude $m with the weights subtracted) exceed the range " *
         "±$(Float32(storage_floatmax(S))) of storage = $S; keep the density well below 2–3"))
     return nothing
 end

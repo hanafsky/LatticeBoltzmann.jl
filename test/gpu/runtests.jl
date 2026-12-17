@@ -87,6 +87,25 @@ end
 gpucompiler(::Val{:Metal}) = Metal.GPUCompiler
 gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompiler : CUDA.GPUCompiler
 
+# The conversions of the 16-bit storage formats alone, on the device (issue #120)
+const KA = LatticeBoltzmann.KernelAbstractions
+KA.@kernel function decode_kernel!(y, r, ::Type{S}) where {S}
+    i = KA.@index(Global)
+    @inbounds y[i] = LatticeBoltzmann.decode_storage(S, r[i])
+end
+KA.@kernel function encode_kernel!(r, x, ::Type{S}) where {S}
+    i = KA.@index(Global)
+    @inbounds r[i] = LatticeBoltzmann.encode_storage(S, x[i])
+end
+function on_device(kernel!, out::Type, input, S)
+    din = KA.allocate(GPU, eltype(input), length(input))
+    copyto!(din, input)
+    dout = KA.allocate(GPU, out, length(input))
+    kernel!(GPU)(dout, din, S; ndrange = length(input))
+    KA.synchronize(GPU)
+    return Array(dout)
+end
+
 @testset "$BACKEND_NAME" begin
     @testset "result arrays come back to the host" begin
         sim = Simulation(D2Q9(), (8, 8); collision = BGK(ν = 0.1), backend = GPU)
@@ -912,6 +931,21 @@ gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompil
         ref = state(LatticeBoltzmann._step_gather!(build(), Val(false), 41))
         @test isequal(state(step!(build(), 41)), ref)
         @test isequal(state(LatticeBoltzmann._step_gather!(build(), Val(true), 41)), ref)
+    end
+
+    ## The conversions alone must give the same bits as on the CPU (no fused multiply-add is involved):
+    ## every stored pattern decoded, and Float32 numbers around every rounding boundary encoded. Float32
+    ## subnormal inputs are left out (GPUs may flush them to zero; they all encode to zero anyway)
+    @testset "16-bit storage: conversions on the device $S" for S in (Float16, FP16S, FP16C)
+        raw = S === FP16C ? UInt16.(0:typemax(UInt16)) : reinterpret.(Float16, UInt16.(0:typemax(UInt16)))
+        dec = LatticeBoltzmann.decode_storage.(S, raw)
+        @test isequal(on_device(decode_kernel!, Float32, raw, S), dec)
+        v = sort(filter(isfinite, dec))
+        mids = Float32.((Float64.(v[1:end-1]) .+ Float64.(v[2:end])) ./ 2)
+        x = [v; mids; prevfloat.(mids); nextfloat.(mids); 2.0f0; 3.0f0; 1.0f30; Inf32; -Inf32; NaN32]
+        x = filter(y -> !issubnormal(y), x)
+        enc = on_device(encode_kernel!, LatticeBoltzmann.storage_eltype(S), x, S)
+        @test isequal(enc, LatticeBoltzmann.encode_storage.(S, x))
     end
 
     ## 16-bit storage of the distributions (issue #120). The conversions are the same integer and

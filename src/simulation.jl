@@ -40,9 +40,10 @@ types and converted internally to concrete types of precision `T`.
   memory traffic of the distributions while the computation stays in `Float32`: `Float16` (IEEE half),
   [`FP16S`](@ref) (half precision scaled to the range ±2) or [`FP16C`](@ref) (1 sign, 4 exponent and
   11 mantissa bits; the most accurate of the three). The distributions are stored with the weights
-  subtracted, and the 16-bit formats rely on that. Their accuracy depends on the flow (the manual
-  section "16-bit storage" lists where they can be used); the density must stay well below 2–3 for
-  `FP16S` and `FP16C`. Not available with the adjoint, `steady_state!` and `DistributedSimulation`
+  subtracted, and the 16-bit formats rely on that. Their accuracy depends on the flow
+  ([16-bit storage](@ref) lists where they can be used); the density must stay well below 2–3 for
+  `FP16S` and `FP16C`. Not available with the adjoint (and so topology and shape optimization),
+  `steady_state!`, `DistributedSimulation` and `TwoPhase`
 - `force`: body force density. A tuple or vector of length `D` gives a uniform force. An array
   of shape `(dims..., D)`, or a function that takes the indices `(i, j[, k])` and returns a tuple
   of length `D` (or `nothing` for zero), gives a per-node force (e.g. buoyancy or an electric
@@ -1103,6 +1104,8 @@ function _set_distribution!(::TwoGrid, sim::Simulation{D,Q,T}, f) where {D,Q,T}
     for q in 1:Q, I in CartesianIndices(flags)
         flags[I] == SOLID || (h[I, q] = T(f[I, q] - w[q]))
     end
+    ## With 16-bit storage the values must lie in the range of the format (storage.jl)
+    _check_storage_range(h, storage_format(sim))
     copyto!(sim.f, h)
     return sim
 end

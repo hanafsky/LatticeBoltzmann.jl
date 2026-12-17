@@ -231,7 +231,7 @@ function shear_layer(N, Re, storage, op; U = 0.04, κ = 80, δ = 0.05, backend =
     while sim.nsteps < nsteps
         step!(sim, min(chunk, nsteps - sim.nsteps))
         u = velocity(sim)
-        (all(isfinite, u) && maximum(abs, u) < 0.5 && sum(abs2, Float64.(u)) <= 1.01E0) ||
+        (all(isfinite, u) && maximum(abs, u) < 0.5 && sum(abs2, Float64.(u)) <= 1.01 * E0) ||
             return (; diverged = true, t = sim.nsteps * U / N, E = NaN, u = nothing, mass_drift = NaN)
     end
     u = Float64.(velocity(sim))
@@ -270,21 +270,21 @@ end
 function accuracy_cylinder(io = stdout)
     Ns = QUICK ? (10,) : (10, 20, 40)
     println(io, "\n### 3.4 Schäfer–Turek 2D-1(参照 C_D = $(CYLINDER_CD))\n")
-    println(io, "| N | 形式 | C_D | C_D の誤差 | Float32 保存との差 | 流れの回数 | 収束 |")
-    println(io, "|---:|---|---:|---:|---:|---:|---|")
+    println(io, "| N | 形式 | C_D | C_D の誤差 | Float32 保存との差 | 流れの回数 | 収束 | MLUPS |")
+    println(io, "|---:|---|---:|---:|---:|---:|---|---:|")
     for N in Ns
         ref = nothing
         for S in FORMATS
             r = safely(() -> measure_cylinder(N; T = Float32, backend = BACKEND, storage = S,
                                               max_flowthroughs = QUICK ? 4 : 40), "cylinder N = $N $(label(S))")
-            failed(r) && (println(io, "| $N | ", label(S), " | failed | | | | |"); continue)
+            failed(r) && (println(io, "| $N | ", label(S), " | failed | | | | | |"); continue)
             S === nothing && (ref = r)
             d = ref === nothing ? NaN : (r.cd - ref.cd) / ref.cd
-            @printf(io, "| %d | %s | %.5f | %+.3f%% | %+.3f%% | %d | %s |\n", N, label(S), r.cd, 100r.cd_error, 100d,
-                    r.flowthroughs, r.converged ? "yes" : "no")
+            @printf(io, "| %d | %s | %.5f | %+.3f%% | %+.3f%% | %d | %s | %.0f |\n", N, label(S), r.cd, 100r.cd_error,
+                    100d, r.flowthroughs, r.converged ? "yes" : "no", r.mlups)
             record!("cylinder2d1"; storage = label(S), N, cd = r.cd, cl = r.cl, cd_error = r.cd_error,
                     cd_diff_float32 = d, steps = r.steps, flowthroughs = r.flowthroughs, converged = r.converged,
-                    last_change = r.last_change)
+                    last_change = r.last_change, mlups = r.mlups)
         end
     end
 end

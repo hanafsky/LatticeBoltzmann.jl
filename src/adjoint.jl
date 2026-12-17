@@ -1279,6 +1279,7 @@ function _check_adjoint(sim::Simulation)
     _check_adjoint_outflow(sim)
     has_sponge(sim.collision) && throw(ArgumentError("the adjoint does not support sponge layers (sponge)"))
     _check_adjoint_collision(base_collision(sim.collision))
+    _check_plain_storage(sim, "the adjoint")
     sim.f isa Array || throw(ArgumentError("the adjoint is only available on CPU Arrays (GPU is not supported)"))
     ## The objective of the current state would need the force of the last step, the forward steps the new one
     sim.force_pending && throw(ArgumentError(

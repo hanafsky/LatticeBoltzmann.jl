@@ -559,6 +559,8 @@ function steady_state!(sim::Simulation; tol::Real = 1e-10, maxsteps::Integer = 1
                        check::Integer = 100)
     sim.streaming isa TwoGrid ||
         throw(ArgumentError("steady_state! is only available with streaming = TwoGrid()"))
+    ## A relative change of `tol` cannot be resolved by 16-bit numbers
+    _check_plain_storage(sim, "steady_state!")
     check >= 1 || throw(ArgumentError("check must be at least 1: $check"))
     steps, residual, converged = 0, Inf, false
     while steps < maxsteps && !converged
@@ -631,8 +633,9 @@ function topology_optimize!(γ::AbstractArray{<:Real}, sim::Simulation, obj::Abs
         "the size of the design domain $(size(design)) does not match the domain $(size(sim))"))
     ## Reject a per-node force before the first forward run (this path is tested with uniform forces only)
     _check_uniform_force(sim)
-    ## and a treatment of the outflow that the adjoint does not support
+    ## and a treatment of the outflow that the adjoint does not support, and 16-bit storage
     _check_adjoint_outflow(sim)
+    _check_plain_storage(sim, "topology_optimize!")
     values, volumes, changes, flags = Float64[], Float64[], Float64[], Bool[]
     λ = nothing
     scale = 0.0

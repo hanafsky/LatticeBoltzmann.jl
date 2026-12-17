@@ -27,6 +27,7 @@ export vorticity, vorticity_correlation, decorrelation_time, energy_spectrum, ra
 export write_fields, read_fields, field2d
 export Smagorinsky, WALE, eddy_viscosity
 export TwoGrid, EsotericPull
+export FP16S, FP16C, storage_format
 export AbstractOutflow, RegularizedOutflow, AveragedOutflow, ExtrapolatedOutflow
 export DistributedSimulation, LocalExchange, gather, local_field
 export ScalarField, scalar, diffusivity, set_source!, set_scalar!, boundary_flux
@@ -65,6 +66,7 @@ include("sponge.jl")
 include("outflow.jl")
 include("kernels.jl")
 include("esoteric.jl")
+include("storage.jl")
 include("geometry/grid.jl")
 include("simulation.jl")
 include("turbulence.jl")

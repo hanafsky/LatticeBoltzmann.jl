@@ -45,6 +45,7 @@ The status of a check is written with the following four words.
 | Initial condition of the double shear layer (κ = 80, δ = 0.05, perturbation δ sin 2π(x + 1/4)) and Re = 10000 | Minion & Brown, J. Comput. Phys. 138, 734 (1997) | secondary sources (1; this repository uses the same initial condition at Re = 30000) | `scripts/11_regularized_collision.jl`, `scripts/15_cumulant_collision.jl`, `scripts/19_turbulence_models.jl` |
 | WALE constant (`C² ≈ 10.6 C_s²`, 0.55–0.6 for `C_s = 0.18`) | Nicoud & Ducros (1999) | not checked (docstring of `src/turbulence.jl`; only that `C = 0.325` is the OpenFOAM default was checked) | `src/turbulence.jl` |
 | 3D deformation flow (a sphere of radius 0.15 placed at (0.35, 0.35, 0.35)) | LeVeque (1996) | not checked | `scripts/16_phase_field.jl` |
+| 16-bit storage formats FP16S and FP16C (bit layout, bias, range, rounding of the conversion), the bound of the shifted distributions, and which test flows 16-bit storage was found to work for | Lehmann, Krause, Amati, Sega, Harting & Gekle, Phys. Rev. E 106, 015308 (2022), Sec. II B, III A, IV, V, Tables I–II | original source (pp. 1–14 of the published version) | `src/storage.jl`, `scripts/62_storage16.jl`, `docs/src/manual/gpu.md` |
 
 ## Notes on each source
 
@@ -203,3 +204,49 @@ The status of a check is written with the following four words.
   tanh(k(3/4 − y)) (y > 1/2), v = δ sin(2π(x + 1/4)), k = 80, δ = 0.05,
   Re = 1/ν = 10000 (domain [0, 1]², velocity unit 1). This repository uses the same initial
   condition with Re three times larger, 30000.
+
+### Lehmann et al. (2022)
+
+- Source: M. Lehmann, M. J. Krause, G. Amati, M. Sega, J. Harting and S. Gekle, "Accuracy and
+  performance of the lattice Boltzmann method with 64-bit, 32-bit, and customized 16-bit number
+  formats", Phys. Rev. E 106, 015308 (2022), 28 pages (doi:10.1103/PhysRevE.106.015308; received
+  12 January 2022, published 26 July 2022). Checked on pages 1–14 of the PDF of the published version
+  placed in the University of Bayreuth repository (<https://epub.uni-bayreuth.de/6559/>): sections
+  I–VI and the beginning of the appendix. Pages 15–28 (the rest of the appendix with Table V and
+  Figs. 18–21, and the references) were not read. A preprint is arXiv:2112.08926 under a different
+  title ("On the accuracy and performance of the lattice Boltzmann method with 64-bit, 32-bit and
+  novel 16-bit number formats", as listed by search results; the preprint itself was not compared).
+- The code listings of the paper (Listings 1 and 2, conversion routines in OpenCL C from the authors'
+  FluidX3D code) were deliberately not read, and neither was FluidX3D. `src/storage.jl` was written
+  from the description in the text.
+- DDF shifting (Sec. II B, Eqs. (1)–(4)): the distributions are stored as `f_i − w_i`, the equilibrium
+  is computed in the shifted form (Eq. (3)) and the density as `Σ f_i^shifted + 1`. The paper states
+  that shifting is "absolutely crucial" for 16-bit storage. This package has stored the distributions
+  in this form since its rewrite (`src/collision.jl`).
+- Range (Sec. II C, Eq. (6), Table I): in stable simulations `|f_i^shifted| ≲ 2 ρ δ^shifted`, with
+  `δ^shifted` = 0.31 (D2Q9), 0.17 (D3Q19), 0.21 (D3Q27). A number range of ±2 then limits the density
+  to `ρ < 6` for D3Q19 (about 3 for D2Q9 by the same bound).
+- Formats (Sec. III A, Fig. 2, Table II):
+  - FP16S: IEEE-754 FP16 scaled by 2^-15 (equivalent to an exponent bias of 30), range ±1.999023,
+    smallest normal 1.864464e-9. Conversion by the hardware FP16 conversion after (before) a
+    multiplication by 2^15 (2^-15).
+  - FP16C: 1 sign, 4 exponent and 11 mantissa bits, bias 15, range ±1.999512, smallest normal
+    6.103516e-5, smallest denormal 2.980232e-8, truncation error 4.9e-4. No NaN and Inf. Conversion
+    from FP32: the sign is kept; 1 is added at the bit 0x00000800 before the 12 low mantissa bits
+    are truncated (rounding to nearest, ties away from zero in magnitude); the exponent is lowered
+    by 127 − 15 = 112; denormals are shifted with the same kind of rounding; values above the range
+    saturate (described as an optional safety measure). All of these are as implemented here.
+- Results with DDF shifting (Sec. IV): Poiseuille flow in a cylinder (Figs. 4–6): the 16-bit error
+  rises with the channel radius, earlier for FP16 and FP16S than for FP16C, and FP16C is "almost
+  always superior to FP16S, especially at higher Re". 2D Taylor-Green vortices (Fig. 8): the kinetic
+  energy decays as in FP32 and stops at a plateau near the square of the truncation error of the
+  format. Karman vortex street (Figs. 9–10), lid-driven cavity at Re = 1000 (Fig. 11) and a raindrop
+  impact (Figs. 14–15): 16-bit results agree with FP32/FP64 to within small deviations (in the
+  cavity, in the fourth digit); low-vorticity noise in the vortex street is visible with FP16 and
+  FP16S and much reduced with FP16C. A capsule in shear flow (Fig. 13): FP16C deviates
+  insignificantly from FP64, the other 16-bit formats noticeably. Without DDF shifting the 16-bit
+  formats fail.
+- Performance (Sec. V): the memory traffic per node and step falls from 9q to 5q bytes (Table IV),
+  a theoretical speedup of 80% for D3Q19, which was reached on most GPUs with FP16S. FP16C needs
+  integer-heavy conversion in software; it ran efficiently on most GPUs with high arithmetic
+  throughput relative to their memory bandwidth.

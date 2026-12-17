@@ -63,12 +63,12 @@ function kernel_call_cases(backend)
     run!(sim, n = 2) = (step!(sim, n); macroscopic!(sim); sim)
 
     ## A channel driven by a force, with static walls or a moving top wall (the two forms of the pull)
-    function channel(lat, op, streaming; moving = false)
+    function channel(lat, op, streaming; moving = false, storage = nothing)
         D = spacedim(lat)
         dims = ntuple(d -> d == D ? 8 : 6, D)
         lid(I...) = I[D] == 8 ? ntuple(d -> d == 1 ? 0.05f0 : 0.0f0, D) : nothing
         return Simulation(lat, dims; T, backend, collision = op, streaming, force = ntuple(d -> d == 1 ? 1e-5 : 0, D),
-                          solid = (I...) -> I[D] == 1 || I[D] == 8, wall_velocity = moving ? lid : nothing)
+                          solid = (I...) -> I[D] == 1 || I[D] == 8, wall_velocity = moving ? lid : nothing, storage)
     end
     ## An open channel (velocity inlet, density outlet) with a sphere: open boundaries and interpolated
     ## bounce-back in one kernel
@@ -107,6 +107,21 @@ function kernel_call_cases(backend)
         push!(cases, ("$(name(lat)) $(name(op)) TwoGrid$(moving ? " moving wall" : "") other gather form",
                       ["stream_collide_kernel!"], () -> other!(channel(lat, op, TwoGrid(); moving))))
     end
+    ## 16-bit storage of the distributions (issue #120): a conversion on every read and write, in both forms of
+    ## the wall pull, in place, with moving walls, and with open boundaries, interpolated bounce-back and openings
+    for storage in (Float16, FP16S, FP16C)
+        push!(cases, ("D2Q9 BGK TwoGrid storage = $storage", sc,
+                      () -> run!(channel(D2Q9(), BGK(τ = 0.8), TwoGrid(); storage))))
+        push!(cases, ("D3Q19 TRT TwoGrid moving wall storage = $storage other gather form", ["stream_collide_kernel!"],
+                      () -> other!(channel(D3Q19(), TRT(τ = 0.8), TwoGrid(); moving = true, storage))))
+        push!(cases, ("D3Q19 TRT EsotericPull moving wall storage = $storage", eso,
+                      () -> run!(channel(D3Q19(), TRT(τ = 0.8), EsotericPull(); moving = true, storage))))
+        push!(cases, ("D2Q9 TRT open + interpolated storage = $storage", interp,
+                      () -> run!(open_channel(D2Q9(), TRT(ν = 0.05); storage))))
+    end
+    push!(cases, ("D2Q9 TRT open + openings storage = FP16C", ["stream_collide_openings_kernel!", "macroscopic_kernel!"],
+                  () -> run!(open_channel(D2Q9(), TRT(ν = 0.05); storage = FP16C,
+                                          openings = ((x -> x[1] < 8.3) => VelocityOpening((-0.01, 0.0)),)))))
     for (lat, op) in ((D2Q9(), TRT(ν = 0.05)), (D2Q9(), RecursiveRegularized(ν = 0.05)), (D2Q9(), Cumulant(ν = 0.05)),
                       (D3Q19(), Regularized(ν = 0.05)), (D3Q27(), Cumulant(ν = 0.05)), (D3Q27(), CentralMoment(ν = 0.05)))
         push!(cases, ("$(name(lat)) $(name(op)) open + interpolated", interp, () -> run!(open_channel(lat, op))))

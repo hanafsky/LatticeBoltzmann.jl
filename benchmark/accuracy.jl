@@ -16,7 +16,8 @@
 # Only `step!` is timed. Force and energy evaluations (which copy data to the host on a GPU) are
 # timed separately and reported as `diagnostics_s`.
 
-include(joinpath(@__DIR__, "common.jl"))
+# Loaded once when both mlups.jl and accuracy.jl are included (redefining it would replace its docstrings)
+@isdefined(write_results) || include(joinpath(@__DIR__, "common.jl"))
 
 # ## Reference values (sources and verification status in docs/references.md)
 
@@ -39,15 +40,17 @@ const TGV_E10 = 0.596               # E(10) / E(0)
 
 """
     cylinder_2d1(N; umax = 0.06, collision = nothing, T = Float64, backend = CPU(),
-                 interpolated = true)
+                 interpolated = true, storage = nothing)
 
 The 2D-1 set-up of `docs/src/tutorials/cylinder_benchmark.md`: `N` nodes across the cylinder
 (a multiple of 10), channel 2.2 × 0.41 in units of `10N` cells, parabolic inflow with maximum
 `umax`, fixed density at the outflow, halfway walls at the channel sides, interpolated bounce-back
 on the cylinder. The default operator is `TRT` with the viscosity for Re = 20. The fluid starts
-with the inflow profile everywhere.
+with the inflow profile everywhere. `storage` is the storage format of the distributions
+(`Simulation`'s keyword).
 """
-function cylinder_2d1(N; umax = 0.06, collision = nothing, T = Float64, backend = CPU(), interpolated = true)
+function cylinder_2d1(N; umax = 0.06, collision = nothing, T = Float64, backend = CPU(), interpolated = true,
+                      storage = nothing)
     N % 10 == 0 || throw(ArgumentError("N must be a multiple of 10, got $N"))
     D = N
     H = 41 * (N ÷ 10)
@@ -62,7 +65,7 @@ function cylinder_2d1(N; umax = 0.06, collision = nothing, T = Float64, backend 
     outflow(i, j) = i == nx && !wall(i, j) ? 1.0 : nothing
     sim = Simulation(D2Q9(), (nx, ny); collision = op, T, backend, grid, shape = Sphere((2.0N, 2.0N), N / 2),
                      interpolated, solid = wall, velocity_bc = inflow, density_bc = outflow,
-                     velocity = (i, j) -> (profile(j), 0.0))
+                     velocity = (i, j) -> (profile(j), 0.0), storage)
     body = [i in 1.4N:2.6N+2 && j in 1.4N:2.6N+2 for i in 1:nx, j in 1:ny] .& issolid(sim)
     return (; sim, body, ū, D, ν, nx, ny)
 end
@@ -176,18 +179,19 @@ end
 
 """
     tgv_simulation(N; collision, U = 0.05, lattice = D3Q27(), T = Float64, backend = CPU(),
-                   streaming = TwoGrid())
+                   streaming = TwoGrid(), storage = nothing)
 
 Periodic cube of `N^3` nodes, `L = N / 2π`, initial velocity `U sin x cos y cos z, -U cos x sin y cos z, 0`
-and the matching pressure (as in `scripts/15_cumulant_collision.jl`).
+and the matching pressure (as in `scripts/15_cumulant_collision.jl`). `storage` is the storage format
+of the distributions (`Simulation`'s keyword).
 """
 function tgv_simulation(N; collision, U = 0.05, lattice = D3Q27(), T = Float64, backend = CPU(),
-                        streaming = TwoGrid())
+                        streaming = TwoGrid(), storage = nothing)
     L = N / 2π
     x(i) = (i - 0.5) / L
     u0(i, j, k) = (U * sin(x(i)) * cos(x(j)) * cos(x(k)), -U * cos(x(i)) * sin(x(j)) * cos(x(k)), 0.0)
     ρ0(i, j, k) = 1 + 3 * U^2 / 16 * (cos(2x(i)) + cos(2x(j))) * (cos(2x(k)) + 2)
-    return Simulation(lattice, (N, N, N); collision, T, backend, streaming, velocity = u0, density = ρ0)
+    return Simulation(lattice, (N, N, N); collision, T, backend, streaming, velocity = u0, density = ρ0, storage)
 end
 
 # Linear interpolation of the samples `(x, y)` (x increasing) at `x0`; NaN outside the range.

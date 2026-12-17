@@ -20,18 +20,21 @@
 # - On the CPU the numbers depend strongly on `julia -t N` (KernelAbstractions runs CPU kernels on
 #   Julia's default thread pool). The thread count is recorded in the result file.
 
-include(joinpath(@__DIR__, "common.jl"))
+# Loaded once when both mlups.jl and accuracy.jl are included (redefining it would replace its docstrings)
+@isdefined(write_results) || include(joinpath(@__DIR__, "common.jl"))
 
 """
-    benchmark_simulation(lattice, dims; collision, T, backend, streaming, boundary)
+    benchmark_simulation(lattice, dims; collision, T, backend, streaming, boundary, storage = nothing)
 
 The `Simulation` measured by [`measure_mlups`](@ref). `boundary = :periodic` is a fully periodic
 box; `boundary = :walls` makes the first and last layer in every direction except `x` solid
 (a channel in 2D, a square duct in 3D; halfway bounce-back on static walls). The fluid starts with
 a small shear wave instead of at rest, so that the kernel does not work on exact zeros.
+`storage` is the storage format of the distributions (`Simulation`'s keyword; the default stores them
+in `T`).
 """
 function benchmark_simulation(lattice, dims; collision, T = Float32, backend = CPU(), streaming = TwoGrid(),
-                              boundary = :periodic)
+                              boundary = :periodic, storage = nothing)
     D = length(dims)
     ny = dims[2]
     shear(I...) = ntuple(d -> d == 1 ? 0.01 * sinpi(2 * (I[2] - 0.5) / ny) : 0.0, D)
@@ -42,7 +45,7 @@ function benchmark_simulation(lattice, dims; collision, T = Float32, backend = C
     else
         throw(ArgumentError("boundary must be :periodic or :walls, got $(repr(boundary))"))
     end
-    return Simulation(lattice, dims; collision, T, backend, streaming, solid, velocity = shear)
+    return Simulation(lattice, dims; collision, T, backend, streaming, solid, velocity = shear, storage)
 end
 
 # `samples` timings (seconds) of `step!(sim, steps)`.
@@ -58,15 +61,15 @@ end
 
 """
     measure_mlups(lattice, dims; collision, T = Float32, backend = CPU(), streaming = TwoGrid(),
-                  boundary = :periodic, warmup = 10, steps = 50, samples = 5)
+                  boundary = :periodic, warmup = 10, steps = 50, samples = 5, storage = nothing)
 
 Measure one case: build the simulation, run `warmup` untimed steps, then time `samples` runs of
 `steps` steps. Returns the statistics of [`sample_stats`](@ref) (rates in MLUPS) with the memory
 figures of the case. The state of the simulation keeps advancing between samples.
 """
 function measure_mlups(lattice, dims; collision, T = Float32, backend = CPU(), streaming = TwoGrid(),
-                       boundary = :periodic, warmup = 10, steps = 50, samples = 5)
-    sim = benchmark_simulation(lattice, dims; collision, T, backend, streaming, boundary)
+                       boundary = :periodic, warmup = 10, steps = 50, samples = 5, storage = nothing)
+    sim = benchmark_simulation(lattice, dims; collision, T, backend, streaming, boundary, storage)
     step!(sim, warmup)
     times = time_steps!(sim, steps, samples)
     ## a diverged run has no meaningful speed (checked outside the timing)
@@ -75,7 +78,7 @@ function measure_mlups(lattice, dims; collision, T = Float32, backend = CPU(), s
         error("the simulation diverged: $sim")
     stats = sample_stats(times, prod(dims) * steps)
     return (; stats..., bytes_per_node = allocated_bytes(sim) / prod(dims),
-            traffic_per_update = nominal_traffic(lattice, T), collision = string(sim.collision))
+            traffic_per_update = nominal_traffic(lattice, T, storage), collision = string(sim.collision))
 end
 
 # Default cases: (lattice, dims, steps per sample on the CPU).

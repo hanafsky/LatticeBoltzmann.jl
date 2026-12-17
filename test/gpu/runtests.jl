@@ -87,6 +87,25 @@ end
 gpucompiler(::Val{:Metal}) = Metal.GPUCompiler
 gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompiler : CUDA.GPUCompiler
 
+# The conversions of the 16-bit storage formats alone, on the device (issue #120)
+const KA = LatticeBoltzmann.KernelAbstractions
+KA.@kernel function decode_kernel!(y, r, ::Type{S}) where {S}
+    i = KA.@index(Global)
+    @inbounds y[i] = LatticeBoltzmann.decode_storage(S, r[i])
+end
+KA.@kernel function encode_kernel!(r, x, ::Type{S}) where {S}
+    i = KA.@index(Global)
+    @inbounds r[i] = LatticeBoltzmann.encode_storage(S, x[i])
+end
+function on_device(kernel!, out::Type, input, S)
+    din = KA.allocate(GPU, eltype(input), length(input))
+    copyto!(din, input)
+    dout = KA.allocate(GPU, out, length(input))
+    kernel!(GPU)(dout, din, S; ndrange = length(input))
+    KA.synchronize(GPU)
+    return Array(dout)
+end
+
 @testset "$BACKEND_NAME" begin
     @testset "result arrays come back to the host" begin
         sim = Simulation(D2Q9(), (8, 8); collision = BGK(ν = 0.1), backend = GPU)
@@ -912,6 +931,66 @@ gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompil
         ref = state(LatticeBoltzmann._step_gather!(build(), Val(false), 41))
         @test isequal(state(step!(build(), 41)), ref)
         @test isequal(state(LatticeBoltzmann._step_gather!(build(), Val(true), 41)), ref)
+    end
+
+    ## The conversions alone must give the same bits as on the CPU (no fused multiply-add is involved):
+    ## every stored pattern decoded, and Float32 numbers around every rounding boundary encoded. Float32
+    ## subnormal inputs are left out (GPUs may flush them to zero; they all encode to zero anyway)
+    @testset "16-bit storage: conversions on the device $S" for S in (Float16, FP16S, FP16C)
+        raw = S === FP16C ? UInt16.(0:typemax(UInt16)) : reinterpret.(Float16, UInt16.(0:typemax(UInt16)))
+        dec = LatticeBoltzmann.decode_storage.(S, raw)
+        @test isequal(on_device(decode_kernel!, Float32, raw, S), dec)
+        v = sort(filter(isfinite, dec))
+        mids = Float32.((Float64.(v[1:end-1]) .+ Float64.(v[2:end])) ./ 2)
+        x = [v; mids; prevfloat.(mids); nextfloat.(mids); 2.0f0; 3.0f0; 1.0f30; Inf32; -Inf32; NaN32]
+        x = filter(y -> !issubnormal(y), x)
+        enc = on_device(encode_kernel!, LatticeBoltzmann.storage_eltype(S), x, S)
+        @test isequal(enc, LatticeBoltzmann.encode_storage.(S, x))
+    end
+
+    ## 16-bit storage of the distributions (issue #120). The conversions are the same integer and
+    ## floating-point operations on the CPU and the GPU, so the stored values agree as long as the Float32
+    ## results before the rounding agree. Fused multiply-add can change a Float32 result by one ulp and with
+    ## it the rounding to 16 bits, by one step of the format (on Metal no value differed). One step is
+    ## compared value by value; longer runs are compared with Float32 storage on the CPU: the GPU error must
+    ## be within `FLOAT32_FACTOR` times the CPU error of the same format.
+    @testset "16-bit storage $S $name" for S in (Float16, FP16S, FP16C), (name, make) in (
+        "D2Q9 TRT walls TwoGrid" => (backend, storage) -> begin
+            n, U = 32, 0.05
+            k = 2π / n
+            Simulation(D2Q9(), (n, n); T = Float32, backend, storage, collision = TRT(ν = 0.02),
+                       solid = (i, j) -> j == 1 || j == n,
+                       velocity = (i, j) -> (U * sin(k * (i - 0.5)) * cos(k * (j - 0.5)),
+                                             -U * cos(k * (i - 0.5)) * sin(k * (j - 0.5))))
+        end,
+        "D3Q19 BGK moving lid EsotericPull" => (backend, storage) -> begin
+            n = 12
+            Simulation(D3Q19(), (n, n, n); T = Float32, backend, storage, collision = BGK(ν = 0.05),
+                       streaming = EsotericPull(), solid = (i, j, k) -> k == 1 || k == n,
+                       wall_velocity = (i, j, k) -> k == n ? (0.05, 0.0, 0.0) : nothing)
+        end,
+        "D2Q9 TRT open + interpolated" => (backend, storage) -> begin
+            nx, ny = 40, 18
+            wall(i, j) = j == 1 || j == ny
+            Simulation(D2Q9(), (nx, ny); T = Float32, backend, storage, collision = TRT(ν = 0.05), solid = wall,
+                       shape = Sphere((11.3, 9.2), 3.0),
+                       velocity_bc = (i, j) -> i == 1 && !wall(i, j) ? (0.04, 0.0) : nothing,
+                       density_bc = (i, j) -> i == nx && !wall(i, j) ? 1.0 : nothing)
+        end)
+
+        cpu1, gpu1 = step!(make(CPU(), S), 1), step!(make(GPU, S), 1)
+        @test gpu1.f isa LatticeBoltzmann.StoredArray
+        fc, fg = Array(cpu1.f), Array(gpu1.f)
+        @test count(fc .!= fg) <= length(fc) ÷ 100
+        @test maximum(abs, fc .- fg) <= 1.0f-3 * maximum(abs, fc)
+        nsteps = 200
+        ref = velocity(step!(make(CPU(), nothing), nsteps))
+        cpu, gpu = step!(make(CPU(), S), nsteps), step!(make(GPU, S), nsteps)
+        scale = maximum(abs, ref)
+        ecpu = maximum(abs, velocity(cpu) .- ref) / scale
+        egpu = maximum(abs, velocity(gpu) .- ref) / scale
+        @test within_float32(egpu, ecpu)
+        @test all(isfinite, density(gpu))
     end
 
     ## Kernels must not keep calls to other Julia functions (issue #91): the same check as test/qa on the

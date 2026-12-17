@@ -88,19 +88,22 @@ Bytes of device memory held by the arrays of `sim` (distributions, the second gr
 flags, density, velocity and wall distances). On the CPU this includes the padding the library adds
 to the distribution arrays.
 """
-allocated_bytes(sim) = sum(a -> length(a) * sizeof(eltype(a)), (sim.f, sim.ftmp, sim.flags, sim.ρ, sim.u, sim.qw))
+allocated_bytes(sim) = sum(a -> length(a) * sizeof(eltype(_stored(a))), (sim.f, sim.ftmp, sim.flags, sim.ρ, sim.u, sim.qw))
+# The array as held in memory (the 16-bit data of distributions built with `storage`)
+_stored(a) = a isa LatticeBoltzmann.StoredArray ? a.data : a
 
 """
-    nominal_traffic(lattice, T)
+    nominal_traffic(lattice, T, storage = nothing)
 
 Nominal bytes moved per node update by the fused stream-and-collide kernel: the node's `Q`
 distributions read once and written once (both streaming patterns), plus its one-byte flag.
 Density and velocity are neither read nor written by the kernel for periodic and static-wall
 domains. This is an idealized count of the data, not of the load and store instructions or of the
 actual DRAM traffic, which also include write-allocate reads on CPUs and re-reads that miss the
-cache.
+cache. With a 16-bit `storage` (`Simulation`'s keyword) the distributions take 2 bytes each.
 """
-nominal_traffic(lattice, ::Type{T}) where {T} = 2 * nq(lattice) * sizeof(T) + 1
+nominal_traffic(lattice, ::Type{T}, storage = nothing) where {T} =
+    2 * nq(lattice) * (storage === nothing || storage === T ? sizeof(T) : 2) + 1
 
 """
     device_memory(backend)

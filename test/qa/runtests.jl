@@ -12,6 +12,7 @@ using LatticeBoltzmann: poisson_apply, poisson_gradient
 using LatticeBoltzmann: twophase_stream_collide!
 using LatticeBoltzmann: adjoint_collide!, adjoint_stream!, stream_collide!, Brinkman, VELOCITY_BC, DENSITY_BC
 using LatticeBoltzmann: InterpolatedAdjoint, adjoint_stream_interpolated!, adjoint_wall_distance!
+using LatticeBoltzmann: StoredArray, encode_storage, store!
 using Test
 using JET
 using Aqua
@@ -115,6 +116,36 @@ const NODE_UPDATE_CASES = [
             @test_opt esoteric_step!(f, flags, ρ, u, lat, opT, F, walls, I, par)
             @test_call esoteric_step!(f, flags, ρ, u, lat, opT, F, walls, I, par)
             @test min_allocated(esoteric_step!, f, flags, ρ, u, lat, opT, F, walls, I, par) == 0
+        end
+    end
+
+    @testset "JET: node update with 16-bit storage $(nameof(typeof(lat))) $S $(nameof(typeof(walls)))" for
+        lat in (D2Q9(), D3Q19()), S in (Float16, FP16S, FP16C),
+        walls in (StaticWalls{false}(), StaticWalls{true}(), MovingWalls{true}(), OpenBoundaries())
+
+        T = Float32
+        D, Q = spacedim(lat), nq(lat)
+        dims = ntuple(_ -> 4, D)
+        f = StoredArray{T,S}(map(x -> encode_storage(S, x), rand(T, dims..., Q) .- T(0.5)))
+        flags = zeros(UInt8, dims)
+        flags[1] = 0x01
+        u = zeros(T, dims..., D)
+        ρ = ones(T, dims)
+        F = zero(SVector{D,T})
+        op = with_precision(T, TRT(τ = 0.8))
+        I = CartesianIndex(ntuple(_ -> 2, D))
+        walls isa OpenBoundaries && (flags[I] = open_flag(0x02, 2))
+
+        @test_opt node_update(walls, f, flags, ρ, u, lat, op, F, I)
+        @test_call node_update(walls, f, flags, ρ, u, lat, op, F, I)
+        @test node_update(walls, f, flags, ρ, u, lat, op, F, I) isa NTuple{Q,T}
+        @test min_allocated(node_update, walls, f, flags, ρ, u, lat, op, F, I) == 0
+        fl = ntuple(q -> T(q) / 100, Val(Q))
+        @test_opt store!(f, I, fl)
+        @test min_allocated(store!, f, I, fl) == 0
+        for par in (Val(false), Val(true))
+            @test_opt esoteric_step!(f, flags, ρ, u, lat, op, F, walls, I, par)
+            @test min_allocated(esoteric_step!, f, flags, ρ, u, lat, op, F, walls, I, par) == 0
         end
     end
 
@@ -617,6 +648,16 @@ const NODE_UPDATE_CASES = [
             @test sim.moving_walls == (U != 0)
             ## An odd number of steps, so that every measured call runs both the even and the odd step
             ## of EsotericPull and starts from either: the minimum over calls cannot skip one of them
+            @test min_allocated(step!, sim, 9) == 0
+        end
+        ## 16-bit storage of the distributions (issue #120)
+        for lat in (D2Q9(), D3Q19()), storage in (Float16, FP16S, FP16C), streaming in (TwoGrid(), EsotericPull()),
+            U in (0, 0.05)
+
+            D = spacedim(lat)
+            sim = Simulation(lat, ntuple(_ -> 8, D); collision = TRT(ν = 0.1), streaming, storage,
+                             solid = (I...) -> I[end] == 1,
+                             wall_velocity = (I...) -> (U, ntuple(_ -> 0, D - 1)...))
             @test min_allocated(step!, sim, 9) == 0
         end
     end

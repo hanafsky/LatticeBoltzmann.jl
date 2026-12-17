@@ -196,6 +196,7 @@ function ShapeDesign(family, sim::Simulation{D}; grid::Grid{D} = Grid(size(sim))
     width > 0 && isfinite(width) || throw(ArgumentError("width must be a positive finite value: $width"))
     0 <= αmax < 2 || throw(ArgumentError("αmax must satisfy 0 ≤ αmax < 2: $αmax"))
     step > 0 || throw(ArgumentError("step must be positive: $step"))
+    _check_plain_storage(sim, "shape optimization (ShapeDesign)")
     active = Array(sim.flags) .== FLUID
     return ShapeDesign{D,typeof(family),typeof(grid)}(family, grid, active, Float64(width), Float64(αmax),
                                                       Float64(step))

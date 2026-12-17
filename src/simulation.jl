@@ -35,6 +35,14 @@ types and converted internally to concrete types of precision `T`.
 - `T = Float32`: precision of the simulation
 - `backend = CPU()`: KernelAbstractions backend. `MetalBackend()` or `CUDABackend()` also work
 - `streaming = TwoGrid()`: streaming scheme. `EsotericPull()` saves memory
+- `storage`: the format the distributions are stored in. By default the precision `T` itself (storage
+  and computation in the same precision). With `T = Float32`, a 16-bit format halves the memory and the
+  memory traffic of the distributions while the computation stays in `Float32`: `Float16` (IEEE half),
+  [`FP16S`](@ref) (half precision scaled to the range ±2) or [`FP16C`](@ref) (1 sign, 4 exponent and
+  11 mantissa bits; the most accurate of the three). The distributions are stored with the weights
+  subtracted, and the 16-bit formats rely on that. Their accuracy depends on the flow (the manual
+  section "16-bit storage" lists where they can be used); the density must stay well below 2–3 for
+  `FP16S` and `FP16C`. Not available with the adjoint, `steady_state!` and `DistributedSimulation`
 - `force`: body force density. A tuple or vector of length `D` gives a uniform force. An array
   of shape `(dims..., D)`, or a function that takes the indices `(i, j[, k])` and returns a tuple
   of length `D` (or `nothing` for zero), gives a per-node force (e.g. buoyancy or an electric
@@ -128,7 +136,7 @@ mutable struct Simulation{D,Q,T<:AbstractFloat,L<:AbstractLattice{D,Q},C<:Abstra
                           S<:AbstractStreaming,B,
                           AF<:AbstractArray{T},AG<:AbstractArray{UInt8,D},AR<:AbstractArray{T,D},
                           FF<:Union{SVector{D,T},NodeForce{D,T}},O<:Union{Nothing,LinkOpenings},V,
-                          OF<:AbstractOutflow}
+                          OF<:AbstractOutflow,AD<:AbstractArray{T}}
     const lattice::L
     const collision::C
     const streaming::S
@@ -140,9 +148,10 @@ mutable struct Simulation{D,Q,T<:AbstractFloat,L<:AbstractLattice{D,Q},C<:Abstra
     last_force::FF
     force_pending::Bool
     const backend::B
-    f::AF
+    ## The distributions: an array of `T`, or a `StoredArray` with 16-bit storage (`storage`, storage.jl)
+    f::AD
     ## Write target of `TwoGrid`. Unused by `EsotericPull`, so of length 0
-    ftmp::AF
+    ftmp::AD
     const flags::AG
     const ρ::AR
     const u::AF
@@ -177,10 +186,10 @@ function Simulation(lattice::AbstractLattice{D,Q}, dims; collision::AbstractColl
                     velocity_bc = nothing, density_bc = nothing, sponge = nothing,
                     brinkman = nothing, shape = nothing, grid = nothing,
                     interpolated::Bool = shape !== nothing, openings = nothing,
-                    outflow::AbstractOutflow = RegularizedOutflow()) where {D,Q}
+                    outflow::AbstractOutflow = RegularizedOutflow(), storage = nothing) where {D,Q}
     return build_simulation(lattice, dims, nothing; collision, T, backend, streaming, force, solid,
                             wall_velocity, density, velocity, nonequilibrium, velocity_bc, density_bc,
-                            sponge, brinkman, shape, grid, interpolated, openings, outflow)
+                            sponge, brinkman, shape, grid, interpolated, openings, outflow, storage)
 end
 
 # The body of `Simulation`. `owned` is the range of nodes where the open-boundary layout is checked
@@ -195,8 +204,9 @@ function build_simulation(lattice::AbstractLattice{D,Q}, dims, owned; collision:
                           velocity_bc = nothing, density_bc = nothing, sponge = nothing,
                           brinkman = nothing, shape = nothing, grid = nothing,
                           interpolated::Bool = shape !== nothing, openings = nothing,
-                          outflow::AbstractOutflow = RegularizedOutflow()) where {D,Q}
+                          outflow::AbstractOutflow = RegularizedOutflow(), storage = nothing) where {D,Q}
     length(dims) == D || throw(ArgumentError("the length of dims must equal the lattice dimension $D"))
+    S = _check_storage(T, storage)
     check_collision(collision, lattice)
     _check_outflow(outflow, streaming)
     sz = ntuple(d -> Int(dims[d]), Val(D))
@@ -306,8 +316,9 @@ function build_simulation(lattice::AbstractLattice{D,Q}, dims, owned; collision:
         "brinkman cannot be combined with WALE (Smagorinsky can)"))
     α === nothing || (op = Brinkman(op, α))
     _to_postcollision!(f, u, flags, lattice, op, Fh, nonequilibrium && velocity !== nothing)
+    _check_storage_range(f, S)
     return _simulation(lattice, op, streaming, Fh, backend, f, flags, ρ, u, qw, oph, moving_walls,
-                       open_boundaries, outflow)
+                       open_boundaries, outflow, S)
 end
 
 # A uniform force: a tuple, an `SVector` or a vector (a per-node force array has `D + 1` dimensions)
@@ -610,14 +621,17 @@ end
 function _simulation(lattice::L, collision::C, streaming::S, forceh, backend::B,
                      fh::Array{T}, flagsh::Array{UInt8,D}, ρh::Array{T,D},
                      uh::Array{T}, qwh::Array{T}, oph, moving_walls::Bool,
-                     open_boundaries::Bool, outflow::AbstractOutflow) where {D,Q,T,L<:AbstractLattice{D,Q},C,S,B}
+                     open_boundaries::Bool, outflow::AbstractOutflow,
+                     ::Type{F}) where {D,Q,T,L<:AbstractLattice{D,Q},C,S,B,F}
     collision = _to_backend(backend, collision)
     flags = KA.allocate(backend, UInt8, size(flagsh))
-    ## On backends that run in host memory (CPU), the distribution array may get padding
-    pad = flags isa Array ? _storage_padding(lattice, size(flagsh), sizeof(T)) : ntuple(_ -> 0, Val(D))
+    ## On backends that run in host memory (CPU), the distribution array may get padding. `F` is the
+    ## storage format of the distributions (`T` itself unless 16-bit storage was asked for, storage.jl)
+    s = F === T ? sizeof(T) : sizeof(storage_eltype(F))
+    pad = flags isa Array ? _storage_padding(lattice, size(flagsh), s) : ntuple(_ -> 0, Val(D))
     fh = _padded(_layout(streaming, fh, lattice), pad)
-    f = KA.allocate(backend, T, size(fh))
-    ftmp = KA.allocate(backend, T, _scratch_size(streaming, size(fh)))
+    f = _allocate_distributions(backend, T, F, size(fh))
+    ftmp = _allocate_distributions(backend, T, F, _scratch_size(streaming, size(fh)))
     ρ = KA.allocate(backend, T, size(ρh))
     u = KA.allocate(backend, T, size(uh))
     copyto!(f, fh)
@@ -632,8 +646,8 @@ function _simulation(lattice::L, collision::C, streaming::S, forceh, backend::B,
     collision = attach_fields(collision, flags, u)
     force, last_force = _force_to_backend(backend, forceh), _force_to_backend(backend, forceh)
     ov = open_boundaries ? OpenValues(backend, flagsh, ρh, uh) : nothing
-    return Simulation{D,Q,T,L,typeof(collision),S,B,typeof(f),typeof(flags),typeof(ρ),typeof(force),
-                      typeof(openings),typeof(ov),typeof(outflow)}(
+    return Simulation{D,Q,T,L,typeof(collision),S,B,typeof(u),typeof(flags),typeof(ρ),typeof(force),
+                      typeof(openings),typeof(ov),typeof(outflow),typeof(f)}(
         lattice, collision, streaming, force, last_force, false, backend, f, ftmp, flags, ρ, u, qw, openings,
         moving_walls, open_boundaries, ov, outflow, 0)
 end
@@ -678,7 +692,7 @@ Base.eltype(::Simulation{D,Q,T}) where {D,Q,T} = T
 
 function Base.show(io::IO, sim::Simulation{D,Q,T}) where {D,Q,T}
     print(io, "Simulation(", nameof(typeof(sim.lattice)), ", ", join(size(sim), "×"), ", ", T,
-          ", ", nameof(typeof(base_collision(sim.collision))),
+          sim.f isa StoredArray ? " (stored as $(storage_format(sim)))" : "", ", ", nameof(typeof(base_collision(sim.collision))),
           has_sponge(sim.collision) ? " + sponge" : "",
           sim.collision isa Brinkman ? " + brinkman" : "", sim.force isa NodeForce ? " + force field" : "",
           sim.openings === nothing ? "" : " + openings",

@@ -245,8 +245,8 @@ interface and the flow by one step.
 The edges of the domain are periodic. Solid nodes are bounded by halfway bounce-back (no slip, wall
 halfway between nodes). The walls have neutral wetting (contact angle 90°) unless `contact_angle` is
 given. Only two-array streaming is supported. Open boundaries, interpolated bounce-back (`shape`),
-moving walls, `EsotericPull` and sponge layers are not supported (passing them throws an
-`ArgumentError`, also together with `contact_angle`).
+moving walls, `EsotericPull`, sponge layers and 16-bit storage (`storage`, see [`Simulation`](@ref)) are
+not supported (passing them throws an `ArgumentError`, also together with `contact_angle`).
 
 # Contact angle
 The wall condition is `∂φ/∂n = (4/W) φ(1 - φ) cos θ` (`n` the normal pointing into the wall; Benioug,
@@ -413,7 +413,10 @@ function TwoPhase(lattice::AbstractLattice{D,Q}, dims; density, viscosity, surfa
                   stencil = _default_phase_lattice(Val(D)),
                   streaming::AbstractStreaming = TwoGrid(), wall_velocity = nothing,
                   velocity_bc = nothing, density_bc = nothing, shape = nothing,
-                  interpolated::Bool = false, sponge = nothing, contact_angle = 90) where {D,Q}
+                  interpolated::Bool = false, sponge = nothing, contact_angle = 90,
+                  storage = nothing) where {D,Q}
+    storage === nothing || storage === T || throw(ArgumentError(
+        "TwoPhase does not support 16-bit storage (storage = $storage); its distributions are stored in T = $T"))
     inv_cs2(lattice, Float64) == 3 && Q > 2D + 1 || throw(ArgumentError(
         "the lattice of the two-phase flow must be one of D2Q9, D3Q19, D3Q27: $(nameof(typeof(lattice)))"))
     streaming isa TwoGrid ||

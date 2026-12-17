@@ -559,6 +559,8 @@ function steady_state!(sim::Simulation; tol::Real = 1e-10, maxsteps::Integer = 1
                        check::Integer = 100)
     sim.streaming isa TwoGrid ||
         throw(ArgumentError("steady_state! is only available with streaming = TwoGrid()"))
+    ## A relative change of `tol` cannot be resolved by 16-bit numbers
+    _check_plain_storage(sim, "steady_state!")
     check >= 1 || throw(ArgumentError("check must be at least 1: $check"))
     steps, residual, converged = 0, Inf, false
     while steps < maxsteps && !converged

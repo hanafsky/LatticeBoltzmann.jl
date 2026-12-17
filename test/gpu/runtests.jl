@@ -876,6 +876,53 @@ gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompil
         @test fwd.u == gpu.u && fwd.ψ == gpu.ψ && fwd.c == gpu.c
     end
 
+    ## The settings of `KernelTuning` (issue #121): Int32 offsets, the pull that reads only the bounce-back
+    ## value it uses, and the workgroup size change the generated code and the launch only. Every
+    ## combination gives bit-for-bit the same result as the other on the GPU.
+    @testset "kernel tuning $name" for (name, make) in (
+        "D2Q9 BGK TwoGrid" => () -> (D2Q9(), (20, 18), (; collision = BGK(ν = 0.05))),
+        "D3Q19 TRT TwoGrid" => () -> (D3Q19(), (16, 8, 14), (; collision = TRT(ν = 0.05))),
+        "D3Q19 BGK EsotericPull" => () -> (D3Q19(), (16, 8, 14), (; collision = BGK(ν = 0.05), streaming = EsotericPull())),
+        "D3Q27 Cumulant TwoGrid" => () -> (D3Q27(), (12, 8, 14), (; collision = Cumulant(ν = 0.05))),
+        "D2Q9 TRT moving wall" => () -> (D2Q9(), (20, 18), (; collision = TRT(ν = 0.05), moving = true)),
+        "D2Q9 TRT EsotericPull moving wall" =>
+            () -> (D2Q9(), (20, 18), (; collision = TRT(ν = 0.05), streaming = EsotericPull(), moving = true)),
+        "D2Q9 TRT open + interpolated" => () -> (D2Q9(), (24, 12), (; collision = TRT(ν = 0.05), open = true)))
+        function build()
+            lat, dims, kw = make()
+            D, n = length(dims), dims[end]
+            wall(I...) = I[D] == 1 || I[D] == n
+            y(I) = (I[D] - 1.5f0) / (n - 2)
+            open = get(kw, :open, false)
+            moving = get(kw, :moving, false)
+            return Simulation(lat, dims; T = Float32, backend = GPU, collision = kw.collision,
+                              streaming = get(kw, :streaming, TwoGrid()), solid = wall,
+                              force = open ? ntuple(_ -> 0, D) : ntuple(d -> d == 1 ? 1e-5 : 0, D),
+                              wall_velocity = moving ? (I...) -> (I[D] == n ? ntuple(d -> d == 1 ? 0.05 : 0.0, D) : nothing) :
+                                              nothing,
+                              velocity = (I...) -> ntuple(d -> d == 1 ? 0.01 * sinpi(2 * I[D] / n) : 0.0, D),
+                              shape = open ? Sphere((9.3, n / 2 + 0.2), 2.4) : nothing,
+                              velocity_bc = open ? (I...) -> (I[1] == 1 && !wall(I...) ? (0.08f0 * y(I) * (1 - y(I)), 0.0f0) :
+                                                              nothing) : nothing,
+                              density_bc = open ? (I...) -> (I[1] == dims[1] && !wall(I...) ? 1.0f0 : nothing) : nothing)
+        end
+        state(sim) = (Array(sim.f), density(sim), velocity(sim))
+        function run(; kw...)
+            old = LatticeBoltzmann.set_kernel_tuning!(; kw...)
+            try
+                return state(step!(build(), 41))
+            finally
+                LatticeBoltzmann.set_kernel_tuning!(old)
+            end
+        end
+        ref = run(; gather = :select)
+        @test run(; gather = :branch) == ref
+        @test run(; index32 = true, gather = :select) == ref
+        @test run(; index32 = true, gather = :branch) == ref
+        @test run(; workgroupsize = 32) == ref
+        @test run(; index32 = true, workgroupsize = length(make()[2]) == 2 ? (16, 4) : (8, 4, 2)) == ref
+    end
+
     ## Kernels must not keep calls to other Julia functions (issue #91): the same check as test/qa on the
     ## CPU, here with the GPU compiler (its method overlays and inlining). Each backend package has its own
     ## path to GPUCompiler: `Metal.GPUCompiler`; `CUDA.CUDACore.GPUCompiler` since CUDA.jl 6 (before it

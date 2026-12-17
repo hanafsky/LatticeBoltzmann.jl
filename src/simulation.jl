@@ -696,17 +696,30 @@ exports, so loading both packages does not make `step!` ambiguous.
 """
 function step!(sim::Simulation, n::Integer = 1)
     n >= 0 || throw(ArgumentError("the number of steps must be non-negative: $n"))
-    ## The wall treatment is chosen by type. Branching here makes the types concrete from here on.
-    if sim.openings !== nothing
-        _step!(sim, InterpolatedOpenings(), Int(n))
-    elseif !isempty(sim.qw)
-        _step!(sim, InterpolatedWalls(), Int(n))
-    elseif sim.open_boundaries
-        _step!(sim, OpenBoundaries(sim.outflow), Int(n))
-    elseif sim.moving_walls
-        _step!(sim, MovingWalls(), Int(n))
+    ## The settings of the launches (tuning.jl). Branching here makes the types concrete from here on; the
+    ## call with the workgroup size (a small `Union`) is split by the compiler.
+    t = KERNEL_TUNING[]
+    wg = _launch_workgroupsize(t.workgroupsize, sim)
+    if _use_index32(t, sim)
+        _step_tuned!(sim, Val(true), _branch_gather(t, sim.backend), wg, Int(n))
     else
-        _step!(sim, StaticWalls(), Int(n))
+        _step_tuned!(sim, Val(false), _branch_gather(t, sim.backend), wg, Int(n))
+    end
+    return sim
+end
+
+function _step_tuned!(sim::Simulation, ix::Val, branch::Bool, wg, n::Int)
+    ## The wall treatment is chosen by type
+    if sim.openings !== nothing
+        _step!(sim, InterpolatedOpenings(), n, ix, wg)
+    elseif !isempty(sim.qw)
+        _step!(sim, InterpolatedWalls(), n, ix, wg)
+    elseif sim.open_boundaries
+        _step!(sim, OpenBoundaries(sim.outflow), n, ix, wg)
+    elseif sim.moving_walls
+        branch ? _step!(sim, MovingWalls{true}(), n, ix, wg) : _step!(sim, MovingWalls{false}(), n, ix, wg)
+    else
+        branch ? _step!(sim, StaticWalls{true}(), n, ix, wg) : _step!(sim, StaticWalls{false}(), n, ix, wg)
     end
     return sim
 end
@@ -919,20 +932,22 @@ _layout(::EsotericPull, fh, lattice) = esoteric_layout(fh, lattice)
 _scratch_size(::TwoGrid, sz) = sz
 _scratch_size(::EsotericPull, sz) = map(_ -> 0, sz)
 
-function _step!(sim::Simulation{D,Q,T,L,C,EsotericPull}, walls, n::Int) where {D,Q,T,L,C}
+# The `_step!` methods below take the form of the arrays (`ix`, see `_indexed`) and the workgroup size `wg`
+# (`nothing` lets KernelAbstractions choose) from `KernelTuning`.
+function _step!(sim::Simulation{D,Q,T,L,C,EsotericPull}, walls, n::Int, ix::Val = Val(false),
+                wg = nothing) where {D,Q,T,L,C}
     kernel! = esoteric_step_kernel!(sim.backend)
     nd = size(sim.flags)
+    f, flags, ρ, u = _indexed(ix, sim.f), _indexed(ix, sim.flags), _indexed(ix, sim.ρ), _indexed(ix, sim.u)
     for k in 0:n-1
         _before_kernel!(sim, sim.nsteps + k)
         ## The parity is passed as a type. With an explicit branch, both calls have concrete types
         if isodd(sim.nsteps + k)
-            kernel!(sim.f, sim.flags, sim.ρ, sim.u, sim.lattice, sim.collision, sim.force, walls,
-                    Val(true);
-                    ndrange = nd)
+            kernel!(f, flags, ρ, u, sim.lattice, sim.collision, sim.force, walls, Val(true);
+                    ndrange = nd, workgroupsize = wg)
         else
-            kernel!(sim.f, sim.flags, sim.ρ, sim.u, sim.lattice, sim.collision, sim.force, walls,
-                    Val(false);
-                    ndrange = nd)
+            kernel!(f, flags, ρ, u, sim.lattice, sim.collision, sim.force, walls, Val(false);
+                    ndrange = nd, workgroupsize = wg)
         end
     end
     KA.synchronize(sim.backend)
@@ -940,14 +955,16 @@ function _step!(sim::Simulation{D,Q,T,L,C,EsotericPull}, walls, n::Int) where {D
     return nothing
 end
 
-function _step!(sim::Simulation{D,Q,T,L,C,TwoGrid}, ::InterpolatedWalls, n::Int) where {D,Q,T,L,C}
+function _step!(sim::Simulation{D,Q,T,L,C,TwoGrid}, ::InterpolatedWalls, n::Int, ix::Val = Val(false),
+                wg = nothing) where {D,Q,T,L,C}
     kernel! = stream_collide_interpolated_kernel!(sim.backend)
     nd = size(sim.flags)
+    flags, ρ, u, qw = _indexed(ix, sim.flags), _indexed(ix, sim.ρ), _indexed(ix, sim.u), _indexed(ix, sim.qw)
     for _ in 1:n
         _before_kernel!(sim, sim.nsteps)
-        kernel!(sim.ftmp, sim.f, sim.flags, sim.ρ, sim.u, sim.qw, sim.lattice, sim.collision,
+        kernel!(_indexed(ix, sim.ftmp), _indexed(ix, sim.f), flags, ρ, u, qw, sim.lattice, sim.collision,
                 sim.force, sim.outflow;
-                ndrange = nd)
+                ndrange = nd, workgroupsize = wg)
         sim.f, sim.ftmp = sim.ftmp, sim.f
     end
     KA.synchronize(sim.backend)
@@ -955,14 +972,16 @@ function _step!(sim::Simulation{D,Q,T,L,C,TwoGrid}, ::InterpolatedWalls, n::Int)
     return nothing
 end
 
-function _step!(sim::Simulation{D,Q,T,L,C,TwoGrid}, ::InterpolatedOpenings, n::Int) where {D,Q,T,L,C}
+function _step!(sim::Simulation{D,Q,T,L,C,TwoGrid}, ::InterpolatedOpenings, n::Int, ix::Val = Val(false),
+                wg = nothing) where {D,Q,T,L,C}
     kernel! = stream_collide_openings_kernel!(sim.backend)
     nd = size(sim.flags)
+    flags, ρ, u, qw = _indexed(ix, sim.flags), _indexed(ix, sim.ρ), _indexed(ix, sim.u), _indexed(ix, sim.qw)
     for _ in 1:n
         _before_kernel!(sim, sim.nsteps)
-        kernel!(sim.ftmp, sim.f, sim.flags, sim.ρ, sim.u, sim.qw, sim.openings, sim.lattice, sim.collision,
-                sim.force, sim.outflow;
-                ndrange = nd)
+        kernel!(_indexed(ix, sim.ftmp), _indexed(ix, sim.f), flags, ρ, u, qw, sim.openings, sim.lattice,
+                sim.collision, sim.force, sim.outflow;
+                ndrange = nd, workgroupsize = wg)
         sim.f, sim.ftmp = sim.ftmp, sim.f
     end
     KA.synchronize(sim.backend)
@@ -970,14 +989,16 @@ function _step!(sim::Simulation{D,Q,T,L,C,TwoGrid}, ::InterpolatedOpenings, n::I
     return nothing
 end
 
-function _step!(sim::Simulation{D,Q,T,L,C,TwoGrid}, walls, n::Int) where {D,Q,T,L,C}
+function _step!(sim::Simulation{D,Q,T,L,C,TwoGrid}, walls, n::Int, ix::Val = Val(false),
+                wg = nothing) where {D,Q,T,L,C}
     kernel! = stream_collide_kernel!(sim.backend)
     nd = size(sim.flags)
+    flags, ρ, u = _indexed(ix, sim.flags), _indexed(ix, sim.ρ), _indexed(ix, sim.u)
     for _ in 1:n
         _before_kernel!(sim, sim.nsteps)
-        kernel!(sim.ftmp, sim.f, sim.flags, sim.ρ, sim.u, sim.lattice, sim.collision, sim.force,
-                walls;
-                ndrange = nd)
+        kernel!(_indexed(ix, sim.ftmp), _indexed(ix, sim.f), flags, ρ, u, sim.lattice, sim.collision,
+                sim.force, walls;
+                ndrange = nd, workgroupsize = wg)
         sim.f, sim.ftmp = sim.ftmp, sim.f
     end
     KA.synchronize(sim.backend)

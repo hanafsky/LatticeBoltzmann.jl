@@ -96,6 +96,21 @@ function kernel_call_cases(backend)
         push!(cases, ("$(name(lat)) $(name(op)) $(name(streaming))$(moving ? " moving wall" : "")",
                       streaming isa TwoGrid ? sc : eso, () -> run!(channel(lat, op, streaming; moving))))
     end
+    ## The tuned forms of the step kernels (issue #121, tuning.jl): Int32 offsets (`Index32Array`) and the pull
+    ## that reads only the bounce-back value it uses. Launched directly, since `step!` keeps `Int` offsets on
+    ## the CPU
+    tuned!(sim) = (LatticeBoltzmann._step_tuned!(sim, Val(true), true, nothing, 2); sim)
+    for (lat, op) in ((D2Q9(), BGK(τ = 0.8)), (D3Q19(), TRT(τ = 0.8)), (D3Q27(), Cumulant(τ = 0.8, ωb = 1.2, ωh = 0.9))),
+        streaming in (TwoGrid(), EsotericPull()), moving in (false, true)
+
+        push!(cases, ("$(name(lat)) $(name(op)) $(name(streaming))$(moving ? " moving wall" : "") Int32 offsets",
+                      [streaming isa TwoGrid ? "stream_collide_kernel!" : "esoteric_step_kernel!"],
+                      () -> tuned!(channel(lat, op, streaming; moving))))
+    end
+    for (lat, op) in ((D2Q9(), TRT(ν = 0.05)), (D3Q19(), Regularized(ν = 0.05)))
+        push!(cases, ("$(name(lat)) $(name(op)) open + interpolated Int32 offsets", ["stream_collide_interpolated_kernel!"],
+                      () -> tuned!(open_channel(lat, op))))
+    end
     for (lat, op) in ((D2Q9(), TRT(ν = 0.05)), (D2Q9(), RecursiveRegularized(ν = 0.05)), (D2Q9(), Cumulant(ν = 0.05)),
                       (D3Q19(), Regularized(ν = 0.05)), (D3Q27(), Cumulant(ν = 0.05)), (D3Q27(), CentralMoment(ν = 0.05)))
         push!(cases, ("$(name(lat)) $(name(op)) open + interpolated", interp, () -> run!(open_channel(lat, op))))

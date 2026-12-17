@@ -52,8 +52,8 @@ median MLUPS; Apple M2 with Metal, and a rented RTX 4090 (cloud GPU) with CUDA):
 | D3Q27 BGK | 264 | 398 (+51%) | 3439 | 3444 (+0.2%) |
 | D3Q27 Cumulant | 286 | 310 (+8%) | 3435 | 3443 (+0.2%) |
 
-The Metal values move from run to run, mostly those of the select form (other runs gave +4% to
-+10% for D3Q19 and +13% to +17% for D3Q27 `Cumulant`). On Metal the select form of D3Q27 BGK at 128³ runs at either about
+The Metal values move from run to run, mostly those of the select form (four runs gave +3% to
++10% for D3Q19 and +8% to +17% for D3Q27 `Cumulant`). On Metal the select form of D3Q27 BGK at 128³ runs at either about
 376 or about 190–265 MLUPS, depending on the allocation; at 120³ it does not vary and the branch
 form is 5% faster. On the
 RTX 4090 the D3Q27 kernels run at 96% of the copy bandwidth with either form, and D2Q9 at 1024²

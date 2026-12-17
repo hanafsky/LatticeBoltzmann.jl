@@ -20,7 +20,8 @@ distributions. Internal; read and changed with [`kernel_tuning`](@ref) and [`set
   `StaticWalls` and `MovingWalls`. `:select` reads both candidates and selects one with `ifelse` (no
   branch, so the CPU vectorizes the loop over the nodes); `:branch` reads only the one that is used.
   `:auto` (the default) is `:select` on the CPU and `:branch` on GPUs: on Metal (Apple M2), `:branch` was
-  3% faster for D3Q19 and 6% faster for D3Q27 BGK.
+  3% faster for D3Q19 and 5% faster for D3Q27 BGK at 120³; at 128³, where `:select` sometimes ran at
+  half speed, up to 1.5 times faster.
 """
 struct KernelTuning
     index32::Bool

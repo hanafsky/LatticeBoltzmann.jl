@@ -45,12 +45,13 @@ step!(sim, 1_000)
 LatticeBoltzmann.set_kernel_tuning!(old)                      # back to the previous settings
 ```
 
-- `gather`: on GPUs (the default `:auto`), the pull reads the bounce-back value only where the
-  upstream node is solid; on the CPU it reads both candidates and selects one without a branch,
-  which keeps the loop over the nodes vectorized.
+- `gather`: on GPUs (the default `:auto`), the `TwoGrid` pull with stationary or moving walls reads
+  the bounce-back value only where the upstream node is solid; on the CPU it reads both candidates
+  and selects one without a branch, which keeps the loop over the nodes vectorized. Open
+  boundaries, interpolated bounce-back and `EsotericPull` are not affected.
 - `index32`: computes the array offsets in `Int32` on GPUs. It uses fewer registers, but was
   faster only for compute-heavy operators (D3Q27 `Cumulant`, 12–16% on an Apple M2), so it is off
-  by default. Simulations whose arrays have more than `typemax(Int32)` elements keep `Int`.
+  by default. Simulations whose arrays have `typemax(Int32)` elements or more keep `Int`.
 - `workgroupsize`: `nothing` (the default) lets KernelAbstractions choose.
 
 The measurements behind these defaults are in `scripts/61_gpu_tuning.jl`.

@@ -10,14 +10,16 @@ distributions. Internal; read and changed with [`kernel_tuning`](@ref) and [`set
 
 - `index32`: on a GPU, compute the offsets into the arrays of the step kernels in `Int32` instead of
   `Int` (wrapping them in an [`Index32Array`](@ref)). This uses fewer registers. It is applied only if
-  every wrapped array has at most `typemax(Int32)` elements; larger simulations (for example D3Q19 with
-  more than about 113 million nodes) silently keep `Int`. Ignored on the CPU, where KernelAbstractions
+  every wrapped array has fewer than `typemax(Int32)` elements; larger simulations (for example D3Q19
+  with more than about 113 million nodes) silently keep `Int`. Ignored on the CPU, where KernelAbstractions
   also indexes in `Int`, so that the loop over the nodes stays vectorized.
 - `workgroupsize`: `nothing` lets KernelAbstractions choose (the maximum the kernel allows on Metal, the
   occupancy API on CUDA). A tuple with one entry per dimension of the simulation is passed on to the
   launch; an `Int` `n` means `(n, 1, …)`.
-- `gather`: how `pull` reads the distribution that bounces back from a solid upstream node with
-  `StaticWalls` and `MovingWalls`. `:select` reads both candidates and selects one with `ifelse` (no
+- `gather`: how `pull` reads the distribution that bounces back from a solid upstream node, in the
+  `TwoGrid` kernel for stationary and moving walls (`StaticWalls`, `MovingWalls`). Open boundaries,
+  interpolated bounce-back and `EsotericPull` (which already reads one location per direction) are not
+  affected. `:select` reads both candidates and selects one with `ifelse` (no
   branch, so the CPU vectorizes the loop over the nodes); `:branch` reads only the one that is used.
   `:auto` (the default) is `:select` on the CPU and `:branch` on GPUs: on Metal (Apple M2), `:branch` was
   3% faster for D3Q19 and 5% faster for D3Q27 BGK at 120³; at 128³, where `:select` sometimes ran at
@@ -75,7 +77,7 @@ _branch_gather(t::KernelTuning, backend) =
 
 A view of the array `A` whose indices are turned into an offset with `Int32` arithmetic. The step
 kernels receive their arrays in this form when [`KernelTuning`](@ref) asks for `index32`. `A` must
-have at most `typemax(Int32)` elements. `size` still returns `Int`s; [`index_size`](@ref) gives the
+have fewer than `typemax(Int32)` elements. `size` still returns `Int`s; [`index_size`](@ref) gives the
 `Int32` sizes, which `upstream` uses so that the periodic wrap is computed in `Int32` as well.
 """
 struct Index32Array{T,N,A<:AbstractArray{T,N}} <: AbstractArray{T,N}
@@ -95,10 +97,11 @@ end
 """
     fits_index32(A)
 
-Whether `A` can be wrapped in an [`Index32Array`](@ref): its last linear index fits in an `Int32`. The
-periodic wrap of `upstream` goes at most one past a size, which fits too.
+Whether `A` can be wrapped in an [`Index32Array`](@ref): it has fewer than `typemax(Int32)` elements.
+Then every linear index fits in an `Int32`, and so does the periodic wrap of `upstream`, which goes at
+most one past a size.
 """
-fits_index32(A::AbstractArray) = length(A) <= typemax(Int32)
+fits_index32(A::AbstractArray) = length(A) < typemax(Int32)
 
 # On the device: convert the wrapped array, keep the sizes
 Adapt.adapt_structure(to, A::Index32Array) = _index32(Adapt.adapt(to, A.data), A.dims, A.strides)
@@ -113,10 +116,15 @@ Base.parent(A::Index32Array) = A.data
 @inline _offset32(st::Tuple, I::Tuple) =
     _offset32(Base.front(st), Base.front(I)) + (I[end] % Int32 - Int32(1)) * st[end]
 
-Base.@propagate_inbounds Base.getindex(A::Index32Array{T,N}, I::Vararg{Int,N}) where {T,N} =
-    A.data[_offset32(A.strides, I)]
+# The bounds are checked per subscript (an index past one size would otherwise land on another element);
+# the kernels index with `@inbounds`, which removes the check
+Base.@propagate_inbounds function Base.getindex(A::Index32Array{T,N}, I::Vararg{Int,N}) where {T,N}
+    @boundscheck checkbounds(A, I...)
+    return @inbounds A.data[_offset32(A.strides, I)]
+end
 Base.@propagate_inbounds function Base.setindex!(A::Index32Array{T,N}, v, I::Vararg{Int,N}) where {T,N}
-    A.data[_offset32(A.strides, I)] = v
+    @boundscheck checkbounds(A, I...)
+    @inbounds A.data[_offset32(A.strides, I)] = v
     return A
 end
 

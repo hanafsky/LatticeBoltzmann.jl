@@ -915,12 +915,15 @@ gpucompiler(::Val{:CUDA}) = isdefined(CUDA, :CUDACore) ? CUDA.CUDACore.GPUCompil
                 LatticeBoltzmann.set_kernel_tuning!(old)
             end
         end
+        ## the Int32 offsets are really used on the GPU
+        @test LatticeBoltzmann._use_index32(LatticeBoltzmann.KernelTuning(index32 = true), build())
+        ## `isequal` tells +0.0 from -0.0, unlike `==`
         ref = run(; gather = :select)
-        @test run(; gather = :branch) == ref
-        @test run(; index32 = true, gather = :select) == ref
-        @test run(; index32 = true, gather = :branch) == ref
-        @test run(; workgroupsize = 32) == ref
-        @test run(; index32 = true, workgroupsize = length(make()[2]) == 2 ? (16, 4) : (8, 4, 2)) == ref
+        @test isequal(run(; gather = :branch), ref)
+        @test isequal(run(; index32 = true, gather = :select), ref)
+        @test isequal(run(; index32 = true, gather = :branch), ref)
+        @test isequal(run(; workgroupsize = 32), ref)
+        @test isequal(run(; index32 = true, workgroupsize = length(make()[2]) == 2 ? (16, 4) : (8, 4, 2)), ref)
     end
 
     ## Kernels must not keep calls to other Julia functions (issue #91): the same check as test/qa on the

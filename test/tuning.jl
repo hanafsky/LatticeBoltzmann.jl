@@ -65,6 +65,13 @@ end
         @test_throws ArgumentError LB._launch_workgroupsize((8, 4), sim)
         ## Int32 offsets are never used on the CPU (KernelAbstractions indexes in `Int` there too)
         @test !LB._use_index32(LB.KernelTuning(index32 = true), sim)
+        ## elsewhere, only if asked for and if every array fits (lazy arrays stand for the arrays of a
+        ## simulation on another backend; nothing is allocated)
+        small = CartesianIndices((4, 4))
+        arrays(f) = (; backend = nothing, f, ftmp = small, flags = small, ρ = small, u = small, qw = small)
+        @test LB._use_index32(LB.KernelTuning(index32 = true), arrays(small))
+        @test !LB._use_index32(LB.KernelTuning(index32 = false), arrays(small))
+        @test !LB._use_index32(LB.KernelTuning(index32 = true), arrays(CartesianIndices((2^16, 2^15))))
     end
 
     @testset "Index32Array" begin
@@ -77,12 +84,17 @@ end
         @test parent(B) === A
         B[2, 3, 4, 1] = -1
         @test A[2, 3, 4, 1] == -1
+        ## each subscript is checked, not only the linear index (B[7, 1, 1, 1] would be A[1, 2, 1, 1])
+        @test_throws BoundsError B[7, 1, 1, 1]
+        @test_throws BoundsError B[1, 0, 1, 1]
+        @test_throws BoundsError (B[7, 1, 1, 1] = 0)
         ## the limit: the last linear index must fit in an Int32 (a lazy array, nothing is allocated)
         @test LB.fits_index32(CartesianIndices((2^16, 2^15 - 1)))
         @test !LB.fits_index32(CartesianIndices((2^16, 2^15)))
+        @test !LB.fits_index32(CartesianIndices((typemax(Int32), 1)))
         @test_throws ArgumentError LB.Index32Array(CartesianIndices((2^16, 2^15)))
-        ## D3Q19 at 482³ nodes fits, at 484³ it does not
-        @test LB.fits_index32(CartesianIndices((482, 482, 482, 19)))
+        ## D3Q19 at 483³ nodes fits, at 484³ it does not
+        @test LB.fits_index32(CartesianIndices((483, 483, 483, 19)))
         @test !LB.fits_index32(CartesianIndices((484, 484, 484, 19)))
     end
 
@@ -104,6 +116,7 @@ end
         "D2Q9 TRT open" => () -> tuning_open(D2Q9(); shape = false),
         "D2Q9 TRT open + interpolated" => () -> tuning_open(D2Q9()),
         "D2Q9 TRT open + openings" => () -> tuning_open(D2Q9(); openings = ((x -> x[1] < 9.3) => VelocityOpening((-0.01, 0.0)),)))
+        ## `isequal` tells +0.0 from -0.0, unlike `==`
         state(sim) = (Array(sim.f), density(sim), velocity(sim))
         ref = state(step!(make(), 30))
         for (index32, branch, wg) in ((false, true, nothing), (true, false, nothing), (true, true, nothing),
@@ -113,12 +126,12 @@ end
             for _ in 1:30
                 LB._step_tuned!(sim, Val(index32), branch, wgD, 1)
             end
-            @test state(sim) == ref
+            @test isequal(state(sim), ref)
         end
         ## through `step!` and the settings
         old = LB.set_kernel_tuning!(; gather = :branch, workgroupsize = 8)
         try
-            @test state(step!(make(), 30)) == ref
+            @test isequal(state(step!(make(), 30)), ref)
         finally
             LB.set_kernel_tuning!(old)
         end

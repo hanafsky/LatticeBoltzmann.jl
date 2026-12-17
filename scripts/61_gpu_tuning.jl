@@ -29,7 +29,7 @@
 #   速さは D3Q27 Cumulant で +12〜16%(305 → 349、分岐の形の上で 312 → 361)と一貫して良いが、
 #   D2Q9・D3Q19 の BGK・TRT では ±1% で差が無く、D3Q27 BGK は測るたびに −11%〜±0% と定まらない。
 #   一様には速くならないので既定は `Int` のまま(`index32 = false`)にして、選べるようにだけした。
-#   要素数が `typemax(Int32)` を超える配列(D3Q19 で約 1.13 億節点、482³ 程度まで)では、設定しても
+#   要素数が `typemax(Int32)` 以上の配列(D3Q19 で約 1.13 億節点、484³ 以上)では、設定しても
 #   黙って `Int` に戻る(ArgumentError にはしない。RTX 4090 の 24 GB には D3Q19 TwoGrid で約 1.5 億節点が
 #   載るので、エラーにすると動く大きさを壊す)。
 # - **ワークグループの大きさ**: KA の既定は、Metal ではカーネルが許す最大(D2Q9 で 1024、D3Q19 で
@@ -137,7 +137,7 @@ end
 
 # ## 2. ビット一致
 #
-# どの設定でも、分布・密度・速度が既定の設定とビット単位で一致することを確かめる(`==`)。
+# どの設定でも、分布・密度・速度が既定の設定とビット単位で一致することを確かめる(`isequal`)。
 # 静止壁・動く壁・開境界・補間バウンスバック・開口部、TwoGrid と EsotericPull、BGK・TRT・Cumulant。
 # CPU は `Int32` の添字を `step!` では使わないので、内部の `_step_tuned!` で直接起動して比べる。
 
@@ -188,10 +188,11 @@ bit_settings() = [(index32 = false, workgroupsize = nothing, gather = :select),
                   (index32 = true, workgroupsize = nothing, gather = :branch),
                   (index32 = true, workgroupsize = 32, gather = :auto)]
 
+# `isequal` は `==` と違って +0.0 と -0.0 を区別する(NaN どうしは等しいとする)
 state(sim) = (Array(sim.f), density(sim), velocity(sim))
 
 function bit_report(io = stdout; steps = 40)
-    println(io, "\n## ビット一致(既定の設定との `==`、$(steps) ステップ)\n")
+    println(io, "\n## ビット一致(既定の設定との `isequal`、$(steps) ステップ)\n")
     println(io, "| case | backend | ", join(("idx32=$(s.index32) $(s.gather) wg=$(s.workgroupsize)" for s in bit_settings()), " | "),
             " | CPU Int32 direct |")
     println(io, "|---|---|", repeat("---|", length(bit_settings()) + 1))
@@ -199,14 +200,14 @@ function bit_report(io = stdout; steps = 40)
     for (name, make) in bit_cases(), (bname, backend) in (("CPU", CPU()), (BACKEND_NAME, GPU))
         ref = state(step!(make(backend), steps))
         marks = map(bit_settings()) do s
-            ok = with_tuning(() -> state(step!(make(backend), steps)) == ref; s...)
+            ok = with_tuning(() -> isequal(state(step!(make(backend), steps)), ref); s...)
             allok &= ok
             ok ? "yes" : "**NO**"
         end
         direct = if backend isa CPU
             sim = make(backend)
             foreach(_ -> LBM._step_tuned!(sim, Val(true), true, nothing, 1), 1:steps)
-            ok = state(sim) == ref
+            ok = isequal(state(sim), ref)
             allok &= ok
             ok ? "yes" : "**NO**"
         else

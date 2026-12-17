@@ -2,7 +2,7 @@
 name: latticeboltzmann-simulation-setup
 description: Choices and constraints when setting up a LatticeBoltzmann.jl simulation. Lattices (D2Q9, D3Q19, D3Q27, D2Q5, D3Q7), collision operators (BGK, TRT, Cumulant and others, Smagorinsky, WALE), streaming, walls and shapes (shape, STL, build123d read_geometry), open boundaries (velocity_bc, density_bc, sponge_layer), wall_force, ScalarField with boundary conditions and sources (wall_flux, set_source!), PhaseField, two-phase flow (TwoPhase), the adjoint (adjoint_gradient, steady_adjoint, VelocityMisfit), per-node force (set_force!, buoyancy), electric potential (PoissonSolver, NernstPlanckPoisson), Brinkman porosity and topology optimization (brinkman, TopologyDesign, topology_optimize!), shape optimization (FourierShape, ShapeDesign), MPI (DistributedSimulation, LocalExchange), unsupported combinations, coarse-graining reference data (coarse_grain, energy_spectrum, read_fields). Use when choosing the lattice, collision operator, boundaries or coupled fields of a Simulation, or splitting it across MPI ranks.
 metadata:
-  compat: "LatticeBoltzmann 0.3"
+  compat: "LatticeBoltzmann 0.4"
 ---
 
 # LatticeBoltzmann.jl: setting up a simulation

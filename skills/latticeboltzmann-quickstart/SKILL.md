@@ -2,7 +2,7 @@
 name: latticeboltzmann-quickstart
 description: Introduction for writing a first flow simulation with LatticeBoltzmann.jl (lattice Boltzmann method, LBM). Building a Simulation, step!, velocity / density, write_vti, plots with Makie (fieldplot, animate!), lattice units (ν and τ, Re, Mach number), conversion from physical units (UnitConverter, to_lattice / to_physical), switching between CPU and GPU (Metal / CUDA). Use when writing a first lattice Boltzmann simulation with LatticeBoltzmann.jl.
 metadata:
-  compat: "LatticeBoltzmann 0.3"
+  compat: "LatticeBoltzmann 0.4"
 ---
 
 # LatticeBoltzmann.jl quickstart

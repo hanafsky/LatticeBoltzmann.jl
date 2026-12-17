@@ -19,8 +19,8 @@ distributions. Internal; read and changed with [`kernel_tuning`](@ref) and [`set
 - `gather`: how `pull` reads the distribution that bounces back from a solid upstream node with
   `StaticWalls` and `MovingWalls`. `:select` reads both candidates and selects one with `ifelse` (no
   branch, so the CPU vectorizes the loop over the nodes); `:branch` reads only the one that is used.
-  `:auto` (the default) is `:select` on the CPU and `:branch` on GPUs: there the extra reads of `:select`
-  made D3Q27 BGK 1.5 times slower on Metal (Apple M2).
+  `:auto` (the default) is `:select` on the CPU and `:branch` on GPUs: on Metal (Apple M2), `:branch` was
+  3% faster for D3Q19 and 6% faster for D3Q27 BGK.
 """
 struct KernelTuning
     index32::Bool

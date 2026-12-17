@@ -15,11 +15,12 @@ const DENSITY_BC = 0x03    # density (pressure) given. The value is stored in `Ï
 
 # Upstream node. The edges of the domain are periodic (non-periodic boundaries are made with solid nodes).
 # Computed in the integer type of `sz`: `Int`, or `Int32` for the sizes of an `Index32Array` (`index_size`).
-@inline function upstream(I::CartesianIndex{D}, c::SVector{D,Int}, sz::NTuple{D,T}) where {D,T<:Integer}
+@inline function upstream(I::CartesianIndex{D}, c::SVector{D,Int}, sz::NTuple{D,Integer}) where {D}
     return CartesianIndex(ntuple(Val(D)) do d
         @inline
-        s = I[d] % T - c[d] % T
-        ifelse(s < one(T), sz[d], ifelse(s > sz[d], one(T), s))
+        n = sz[d]
+        s = I[d] % typeof(n) - c[d] % typeof(n)
+        ifelse(s < one(n), n, ifelse(s > n, one(n), s))
     end)
 end
 

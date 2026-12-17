@@ -31,3 +31,26 @@ needs no transfer either; see [Open boundaries that change in time](@ref).
 Two streaming schemes are available: `TwoGrid()` (two arrays, the default) and
 `EsotericPull()`, which updates a single array in place and halves the memory used by
 the distributions. Their docstrings are in the [API reference](@ref).
+
+## Kernel tuning
+
+The flow kernels of `step!` have a few settings that change only the generated code and the
+launch, never the result (every combination gives bit-for-bit the same distributions). They are
+internal and global, read with `LatticeBoltzmann.kernel_tuning()` and changed with
+`LatticeBoltzmann.set_kernel_tuning!` (see [`KernelTuning`](@ref)):
+
+```julia
+old = LatticeBoltzmann.set_kernel_tuning!(; index32 = true)   # Int32 offsets on GPUs
+step!(sim, 1_000)
+LatticeBoltzmann.set_kernel_tuning!(old)                      # back to the previous settings
+```
+
+- `gather`: on GPUs (the default `:auto`), the pull reads the bounce-back value only where the
+  upstream node is solid; on the CPU it reads both candidates and selects one without a branch,
+  which keeps the loop over the nodes vectorized.
+- `index32`: computes the array offsets in `Int32` on GPUs. It uses fewer registers, but was
+  faster only for compute-heavy operators (D3Q27 `Cumulant`, 12–16% on an Apple M2), so it is off
+  by default. Simulations whose arrays have more than `typemax(Int32)` elements keep `Int`.
+- `workgroupsize`: `nothing` (the default) lets KernelAbstractions choose.
+
+The measurements behind these defaults are in `scripts/61_gpu_tuning.jl`.

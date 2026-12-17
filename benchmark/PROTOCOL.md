@@ -70,7 +70,7 @@ definition before comparison (and the conversion is written down).
 | Item | Setting |
 |---|---|
 | Lattices | D2Q9 and D3Q19. D3Q27 is optional (needed for the operators that require it). |
-| Sizes | D2Q9: 1024² and 1000². D3Q19: 128³ and 120³. Power-of-two and other sizes are both measured, because cache-set conflicts can halve the CPU speed at power-of-two sizes (`scripts/13_cpu_performance.jl`). |
+| Sizes | D2Q9: 1024² and 1000². D3Q19: 128³ and 120³. Power-of-two and other sizes are both measured, because cache-set conflicts can halve the CPU speed at power-of-two sizes (`scripts/13_cpu_performance.jl`). On GPUs with a large last-level cache the D2Q9 sizes can fit in it (one Float32 copy at 1024² is 38 MB; the RTX 4090 has 72 MB of L2), which shows as a fraction of copy above 1; there, also report a size several times the cache (for example 4096²) and say which result is the memory-bound one. |
 | Collision | BGK (primary: every LBM code has it). TRT as the second case. Other operators only for internal comparisons. |
 | Precision | Float32 on every backend; Float64 on the CPU and CUDA (Metal has no Float64). Storage and arithmetic in the same precision. |
 | Streaming | Both `TwoGrid` (two arrays, pull) and `EsotericPull` (one array, in place). Other codes are compared with the pattern of the same kind (two arrays vs in place); see [Comparisons](#5-comparisons-with-other-codes). |

@@ -530,6 +530,58 @@ D2Q9 1024² BGK 2230, Cumulant 2240, RecursiveRegularized 2231 MLUPS; D3Q19 Recu
 1066; D3Q27 96³ BGK 758, RecursiveRegularized 751, Cumulant 635 (83 % of the bandwidth; 350 before
 the change).
 
+## CUDA speed on an RTX 4090 (cloud GPU)
+
+A rented cloud GPU: NVIDIA GeForce RTX 4090 (compute capability 8.9, 24 GiB, 72 MB of L2 cache) in a
+Linux container with 21 virtual CPUs on an AMD EPYC 7452 host (Linux 6.8). Julia 1.12.7, CUDA.jl
+6.6.0 (CUDA driver and runtime 13.5), KernelAbstractions 0.10.9, LatticeBoltzmann 0.3.0 at main
+9d097b8 with no local changes. Measured on 2026-12-17 (UTC 13:00, about 12 minutes) with
+`LBM_BASELINE_PARTS=mlups LBM_BENCH_BACKENDS=CUDA julia -t 16 benchmark/run_baseline.jl`; the CPU
+part and the accuracy studies were not run. The host is shared: its 1-minute load average was 11–16
+during the run, which does not affect the GPU kernels measurably (spreads below 1 % in Float32). Before
+it, `test/gpu/runtests.jl` passed on this GPU (1476 tests, `LBM_TEST_BACKEND=CUDA`).
+
+### Speed
+
+Units are MLUPS, median / best of 15 samples (3 interleaved rounds × 5), periodic box. Result file:
+`results/mlups-20261217-130011.json`. The copy bandwidth measured just before (256 MiB) was
+**906 GB/s** (KernelAbstractions kernel, best; `copyto!` 884 GB/s).
+
+| Lattice | Size | Op | T | TwoGrid | % copy | EsotericPull | % copy |
+|---|---|---|---|---|---|---|---|
+| D2Q9 | 1024² | BGK | Float32 | 23300 / 23337 | 188 % | 38187 / 38346 | 308 % |
+| D2Q9 | 1024² | TRT | Float32 | 23200 / 23514 | 187 % | 38215 / 38344 | 308 % |
+| D2Q9 | 1000² | BGK | Float32 | 29647 / 29739 | 239 % | 36508 / 36691 | 294 % |
+| D2Q9 | 1000² | TRT | Float32 | 29473 / 29647 | 237 % | 36500 / 36551 | 294 % |
+| D3Q19 | 128³ | BGK | Float32 | 5986 / 6019 | 101 % | 5980 / 5999 | 101 % |
+| D3Q19 | 128³ | TRT | Float32 | 5972 / 5996 | 101 % | 5981 / 6022 | 101 % |
+| D3Q19 | 120³ | BGK | Float32 | 5965 / 5990 | 101 % | 5931 / 5950 | 100 % |
+| D3Q19 | 120³ | TRT | Float32 | 5933 / 5943 | 100 % | 5936 / 5941 | 100 % |
+| D2Q9 | 1024² | BGK | Float64 | 3051 / 3138 | 49 % | 2953 / 3146 | 47 % |
+| D2Q9 | 1024² | TRT | Float64 | 2158 / 2164 | 35 % | 2163 / 2167 | 35 % |
+| D2Q9 | 1000² | BGK | Float64 | 3048 / 3064 | 49 % | 3057 / 3084 | 49 % |
+| D2Q9 | 1000² | TRT | Float64 | 2079 / 2082 | 33 % | 2138 / 2139 | 34 % |
+| D3Q19 | 128³ | BGK | Float64 | 1414 / 1415 | 48 % | 1436 / 1437 | 48 % |
+| D3Q19 | 128³ | TRT | Float64 | 1036 / 1037 | 35 % | 1059 / 1060 | 36 % |
+| D3Q19 | 120³ | BGK | Float64 | 1380 / 1381 | 46 % | 1421 / 1421 | 48 % |
+| D3Q19 | 120³ | TRT | Float64 | 1013 / 1013 | 34 % | 1041 / 1041 | 35 % |
+
+- **D2Q9 at 1024² and 1000² stays in the L2 cache.** One Float32 copy of the D2Q9 distributions at
+  1024² is 38 MB, below the 72 MB L2 of this GPU, so these cases measure the cache, not the memory
+  (188–308 % of the copy bandwidth, and `EsotericPull`, with one array, is faster than `TwoGrid`, with
+  two). They are not comparable with GPUs of a small L2 (4 MB on the RTX A2000 Laptop above). Measured
+  separately, outside the protocol (BGK, Float32, median of 5 samples, not in a result file): **12 591
+  MLUPS at 2048² and 12 675 at 4096² with `TwoGrid`, 12 566 and 12 655 with `EsotericPull`**, that is
+  about 920 GB/s, 101–102 % of the copy bandwidth.
+- **Float32 is limited by memory bandwidth**: D3Q19 (159 MB per copy) and D2Q9 beyond the L2 run at
+  100–103 % of the copy bandwidth. Larger gains on this GPU need less traffic per node (issue #120), not
+  faster arithmetic or indexing.
+- **Float64 is limited by arithmetic**: the RTX 4090 runs Float64 at 1/64 of its Float32 rate, so
+  Float64 reaches 46–49 % of the copy bandwidth with BGK and 33–36 % with TRT, which has more
+  arithmetic. Data-centre GPUs (A100, H100) have a much higher Float64 rate.
+- Against the RTX A2000 Laptop (156.9 GB/s of copy bandwidth): D3Q19 Float32 is 5.6× faster
+  (5986 against 1073 MLUPS for BGK 128³ `TwoGrid`), close to the ratio of the copy bandwidths (5.8×).
+
 ## Earlier findings (before PROTOCOL.md)
 
 These come from `scripts/13_cpu_performance.jl` (issue #59). **The numbers were measured before

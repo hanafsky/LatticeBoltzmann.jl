@@ -136,7 +136,7 @@ include(joinpath(@__DIR__, "..", "benchmark", "accuracy.jl"))
 
 # 比べる保存の形式。`nothing` は既定(Float32 で保存)
 const FORMATS = (nothing, Float16, FP16S, FP16C)
-label(S) = S === nothing ? "Float32" : string(S)
+label(S) = S === nothing ? "Float32" : string(nameof(S))
 
 # 1 つのケースを実行する。失敗したら警告を出して `(; error = ...)` を返す(CUDA で Mac では試せない
 # 分岐が失敗しても、残りを測れるように)

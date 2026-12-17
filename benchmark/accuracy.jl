@@ -16,7 +16,8 @@
 # Only `step!` is timed. Force and energy evaluations (which copy data to the host on a GPU) are
 # timed separately and reported as `diagnostics_s`.
 
-include(joinpath(@__DIR__, "common.jl"))
+# Loaded once when both mlups.jl and accuracy.jl are included (redefining it would replace its docstrings)
+@isdefined(write_results) || include(joinpath(@__DIR__, "common.jl"))
 
 # ## Reference values (sources and verification status in docs/references.md)
 

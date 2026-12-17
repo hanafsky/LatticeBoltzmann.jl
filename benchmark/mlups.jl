@@ -20,7 +20,8 @@
 # - On the CPU the numbers depend strongly on `julia -t N` (KernelAbstractions runs CPU kernels on
 #   Julia's default thread pool). The thread count is recorded in the result file.
 
-include(joinpath(@__DIR__, "common.jl"))
+# Loaded once when both mlups.jl and accuracy.jl are included (redefining it would replace its docstrings)
+@isdefined(write_results) || include(joinpath(@__DIR__, "common.jl"))
 
 """
     benchmark_simulation(lattice, dims; collision, T, backend, streaming, boundary, storage = nothing)

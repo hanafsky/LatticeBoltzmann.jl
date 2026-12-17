@@ -48,11 +48,14 @@
 # ## 使い方
 #
 # バックエンドは環境変数 `LBM_TUNE_BACKEND`(`Metal` か `CUDA`、既定は macOS で Metal、他で CUDA)で
-# 選ぶ。リポジトリの根から、GPU のパッケージと LatticeBoltzmann・JSON の入った環境で
+# 選ぶ。環境には LatticeBoltzmann(この checkout)、GPU のパッケージ、KernelAbstractions、JSON が要る。
+# Mac では `scripts`、NVIDIA GPU の機械では `benchmark/README.md`(How to run on an NVIDIA GPU machine)の
+# `test/gpu` を使う。リポジトリの根から
 #
-#     LBM_TUNE_BACKEND=CUDA julia --project=scripts scripts/61_gpu_tuning.jl
+#     julia --project=scripts scripts/61_gpu_tuning.jl                              # Mac(Metal)
+#     LBM_TUNE_BACKEND=CUDA julia --project=test/gpu scripts/61_gpu_tuning.jl      # NVIDIA GPU
 #
-# とすると、生成コードの確認、ビット一致の確認、MLUPS の計測、フラグを読まない版の計測を順に行い、
+# とすると、ビット一致の確認、MLUPS の計測(いくつかの表)、生成コードの確認を順に行い、
 # 表を出力して `benchmark/results/gpu-tuning-<backend>-<日時>.json` に書く(`LBM_BENCH_OUTDIR` で
 # 置き場所を変えられる)。`LBM_TUNE_QUICK=1` で計測を 1 周・ワークグループは既定だけに減らす。
 # `LBM_TUNE_NO_AUTORUN=1` で関数の定義だけを読み込む。
@@ -65,7 +68,7 @@ const BACKEND_NAME = get(ENV, "LBM_TUNE_BACKEND", Sys.isapple() ? "Metal" : "CUD
 BACKEND_NAME in ("Metal", "CUDA") || error("LBM_TUNE_BACKEND must be Metal or CUDA, got $(repr(BACKEND_NAME))")
 @eval using $(Symbol(BACKEND_NAME))
 const GPUPKG = getfield(@__MODULE__, Symbol(BACKEND_NAME))
-const GPU = getfield(GPUPKG, Symbol(BACKEND_NAME, "Backend"))()
+const GPU = getfield(@__MODULE__, Symbol(BACKEND_NAME, "Backend"))()   # as test/gpu/runtests.jl
 
 # 計測は `benchmark/mlups.jl` の `measure_mlups` を使う(同じ約束事: 構築は測らない、ウォームアップ、
 # 標本ごとに MLUPS に直して中央値)。
@@ -98,9 +101,14 @@ function count_int_ops(ir::AbstractString)
             stores = c(r"store "))
 end
 
+# マクロは実行時に組み立てる(CUDA.jl の版によって名前の置き場所が違っても、読み込みは止めない)
 function kernel_ir(sim; kwargs...)
     return with_tuning(; kwargs...) do
-        sprint(io -> GPUPKG.@device_code_llvm(io = io, step!(sim, 1)))
+        sprint() do io
+            ex = Expr(:macrocall, GlobalRef(GPUPKG, Symbol("@device_code_llvm")), LineNumberNode(@__LINE__),
+                      :(io = $io), :(step!($sim, 1)))
+            Core.eval(@__MODULE__, ex)
+        end
     end
 end
 
@@ -448,14 +456,19 @@ end
 
 # ## 計測
 #
-# 生成コード → ビット一致 → MLUPS → 同じ Simulation での切り替え → 確保し直したときの揺れ →
-# フラグを読まない版の順に行う。ビット一致が崩れたら計測はしない。
+# ビット一致 → MLUPS → 同じ Simulation での切り替え → 確保し直したときの揺れ → フラグを読まない版 →
+# 生成コードの順に行う。ビット一致が崩れたら計測はしない。生成コードの節は最後にして、失敗しても
+# (Mac で試せない CUDA の経路)警告だけにする。
 
 if get(ENV, "LBM_TUNE_NO_AUTORUN", "0") != "1"
-    code_report()
     bit_report() || error("some setting changed the result")
     run_tuning()
     same_sim_report()
     realloc_report()
     all_fluid_report()
+    try
+        code_report()
+    catch err
+        @warn "the generated-code report failed" exception = (err, catch_backtrace())
+    end
 end

@@ -8,6 +8,48 @@ before 1.0, a change of the minor version (0.2 → 0.3) may break code.
 
 Numbers in parentheses are GitHub issues and pull requests.
 
+## [0.4.0] - 2026-12-18
+
+### Breaking changes
+
+- More type parameters, added at the end: `Simulation` has two more (the outflow treatment and the
+  array type of the stored distributions) and `NernstPlanckPoisson` one more (the electrode
+  reactions). Only code that spells out all the type parameters is affected. (#63, #182, #120, #189,
+  #106, #181)
+
+### Added
+
+- 16-bit storage of the distributions with `Float32` arithmetic:
+  `Simulation(...; storage = Float16 | FP16S | FP16C)` and `storage_format`. `FP16S` and `FP16C` are
+  the formats of Lehmann et al., Phys. Rev. E 106, 015308 (2022). On a rented RTX 4090 the
+  bandwidth-bound cases run 1.6–2.2× faster than with `Float32` storage, and 1.1–1.6× on an Apple
+  M2. Suited to unsteady flows driven by boundaries or initial conditions; not to slow flows driven
+  by weak body forces or tight steady convergence, where the 16-bit resolution loses the small
+  per-step changes. The adjoint, `steady_state!`, `DistributedSimulation` and `TwoPhase` refuse it.
+  See "16-bit storage" in the GPU manual. (#24, #120, #189)
+- Outflow treatments for low-τ open channels: `Simulation(...; outflow = AveragedOutflow())` or
+  `ExtrapolatedOutflow()` remove the growth of the outflow mode that the default
+  `RegularizedOutflow()` shows at low τ. The default is unchanged. (#63, #182)
+- Butler–Volmer electrode reactions on the walls of `ScalarField`s: `ButlerVolmerElectrode`,
+  `react!`, `set_overpotential!`, `electrode_current`, and `NernstPlanckPoisson(...; reactions)`.
+  (#106, #181)
+- Contact angle on the walls of `TwoPhase`: `TwoPhase(...; contact_angle = θ)` (flat walls along the
+  lattice axes; edges and corners stay neutral). (#40, #184)
+- Benchmark results on a rented RTX 4090 (cloud GPU): the speed baseline (`Float32` at 100–103 % of
+  the copy bandwidth once the lattice exceeds the L2 cache), the GPU kernel tunings that were tried,
+  and the 16-bit storage study. `benchmark/PROTOCOL.md` notes the large-cache case. (#187, #121,
+  #188, #120, #189)
+- Measured pressure-wave reflection of sponge layers, with recommended `sponge_layer` settings in its
+  docstring (width 2–4 body sizes, factor 5–20). (#36, #183)
+
+### Changed
+
+- On GPUs, the `TwoGrid` kernel for stationary and moving walls reads the bounce-back value only
+  where the upstream node is solid (3 % faster for D3Q19 on Apple M2, neutral on CUDA). Results are
+  bit-for-bit unchanged; the CPU path is unchanged. (#121, #188)
+- CI: the plotting tests run in their own job, macOS runs weekly and on tags in its own workflow,
+  and package images are compiled for several CPU targets so that the cache is reused. (#180)
+
 ## [0.3.0] - 2026-12-16
 
 ### Breaking changes
@@ -125,5 +167,6 @@ tag `v0.1.0`.
   collision operators other than BGK and TRT.
 - Bundled Agent Skills (`LatticeBoltzmann.install_skills()`).
 
+[0.4.0]: https://github.com/hanafsky/LatticeBoltzmann.jl/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/hanafsky/LatticeBoltzmann.jl/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/hanafsky/LatticeBoltzmann.jl/releases/tag/v0.2.0

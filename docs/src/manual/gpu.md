@@ -70,7 +70,7 @@ interpolated bounce-back, moving walls, sponge layers, turbulence models, `Esote
 
 Measured with `scripts/62_storage16.jl` on an Apple M2 with Metal (the same results as on the CPU), all
 with `T = Float32`; "difference" is the change caused by the storage format alone, relative to `Float32`
-storage. Result file: `benchmark/results/storage16-Metal-*.json`.
+storage. Result file: `benchmark/results/storage16-Metal-20261217-195157.json`.
 
 | test | `Float32` storage | `Float16` | `FP16S` | `FP16C` |
 |---|---:|---:|---:|---:|
@@ -109,7 +109,25 @@ Where it cannot be used:
 
 ### Speed
 
-SPEED_TABLE
+Median MLUPS on an Apple M2 with Metal (`scripts/62_storage16.jl`, protocol of `benchmark/PROTOCOL.md`,
+`benchmark/results/storage16-Metal-20261217-200928.json`; other programs were running, so compare the
+ratios rather than the absolute values). The last column is the speed relative to `Float32` storage.
+The copy bandwidth of the machine is 90 GB/s; with `Float32` storage these kernels reach 96–97% of it.
+
+| case | `Float32` | `Float16` | `FP16S` | `FP16C` |
+|---|---:|---:|---:|---:|
+| D2Q9 BGK 1024², `TwoGrid` | 1195 | 1944 (1.63×) | 1894 (1.58×) | 1493 (1.25×) |
+| D2Q9 BGK 4096², `TwoGrid` | 1192 | 1948 (1.63×) | 1906 (1.60×) | 1510 (1.27×) |
+| D2Q9 BGK 4096², `EsotericPull` | 1179 | 1759 (1.49×) | 1737 (1.47×) | 1386 (1.18×) |
+| D3Q19 BGK 128³, `TwoGrid` | 566 | 883 (1.56×) | 860 (1.52×) | 690 (1.22×) |
+| D3Q19 BGK 128³, `EsotericPull` | 566 | 828 (1.46×) | 804 (1.42×) | 637 (1.13×) |
+| D3Q19 TRT 128³, `TwoGrid` | 563 | 819 (1.46×) | 788 (1.40×) | 647 (1.15×) |
+
+The memory traffic halves, but the speed does not double: the 16-bit kernels run at 70–80% of the copy
+bandwidth (`FP16C` at 55–62%), so the arithmetic, and for `FP16C` the conversion in software, become
+visible. The paper reports the same for `FP16C` on GPUs with little arithmetic throughput per byte. On
+CUDA GPUs, whose ratio of arithmetic to bandwidth is higher, the gain may be larger; this has not been
+measured yet.
 
 ## Kernel tuning
 

@@ -68,66 +68,96 @@ interpolated bounce-back, moving walls, sponge layers, turbulence models, `Esote
 
 ### Accuracy
 
-Measured with `scripts/62_storage16.jl` on an Apple M2 with Metal (the same results as on the CPU), all
-with `T = Float32`; "difference" is the change caused by the storage format alone, relative to `Float32`
-storage. Result file: `benchmark/results/storage16-Metal-20261217-195157.json`.
+Measured with `scripts/62_storage16.jl` (see `notebooks/62_storage16.md`), all with `T = Float32`, on
+an Apple M2 with Metal (`benchmark/results/storage16-Metal-20261217-195157.json`) and on a rented
+RTX 4090 (cloud GPU) with CUDA (`benchmark/results/storage16-CUDA-20261217-205226.json`).
+"Difference" is the change caused by the storage format alone, relative to `Float32` storage.
 
-| test | `Float32` storage | `Float16` | `FP16S` | `FP16C` |
-|---|---:|---:|---:|---:|
-| Poiseuille, D2Q9 BGK, `u_max = 0.05`, error / `u_max`, n = 10 | 8.1e-3 | 1.7e-2 | 1.7e-2 | 1.2e-2 |
-| same, n = 34 | 5.2e-4 | 0.10 | 0.098 | 0.055 |
-| same, n = 66 | 2.9e-4 | 0.26 | 0.30 | 0.19 |
-| 2D Taylor-Green, N = 128, U = 0.05, L2 error at 1/e decay | 1.72e-2 | 1.74e-2 | 1.74e-2 | 1.72e-2 |
-| same, difference | | 1.3e-3 | 2.1e-3 | 9.3e-4 |
-| Schäfer-Turek 2D-1 `C_D`, N = 20, difference | | −0.05% | −0.05% | +0.007% |
-| same, N = 40, difference | | +0.02% | −0.14% | −0.10% |
-| 3D Taylor-Green Re = 1600, D3Q27 `Cumulant`, 128³, `E(10)/E(0)` | 0.5968 | 0.5965 | 0.5966 | 0.5969 |
-| same, largest error of the dissipation rate / its maximum | 0.122 | 0.121 | 0.120 | 0.123 |
-| Shear layer (κ = 80, 128²), highest stable Re with `TRT` | 10⁴ | 3 × 10³ | 3 × 10³ | 10⁴ |
-| same, with BGK; with `Cumulant` | 10⁴; ≥ 10⁵ | 10⁴; ≥ 10⁵ | 10⁴; ≥ 10⁵ | 10⁴; ≥ 10⁵ |
+| test | GPU | `Float32` storage | `Float16` | `FP16S` | `FP16C` |
+|---|---|---:|---:|---:|---:|
+| Poiseuille, D2Q9 BGK, `u_max = 0.05`, error / `u_max`, n = 10 | Metal | 8.1e-3 | 1.7e-2 | 1.7e-2 | 1.2e-2 |
+| same, n = 34 | Metal | 5.2e-4 | 0.10 | 0.098 | 0.055 |
+| same, n = 66 | Metal | 2.9e-4 | 0.26 | 0.30 | 0.19 |
+| same, n = 66 | CUDA | 1.2e-4 | 0.30 | 0.31 | 0.16 |
+| 2D Taylor-Green, N = 128, U = 0.05, L2 error at 1/e decay | Metal | 1.72e-2 | 1.74e-2 | 1.74e-2 | 1.72e-2 |
+| same, difference | Metal | | 1.3e-3 | 2.1e-3 | 9.3e-4 |
+| same, difference | CUDA | | 1.7e-3 | 3.1e-3 | 9.4e-4 |
+| Schäfer-Turek 2D-1 `C_D`, N = 20, difference | Metal | | −0.05% | −0.05% | +0.007% |
+| same, N = 40, difference | Metal | | +0.02% | −0.14% | −0.10% |
+| same, N = 40, difference | CUDA | | +0.15% | −0.30% | −0.015% |
+| 3D Taylor-Green Re = 1600, D3Q27 `Cumulant`, 128³, `E(10)/E(0)` | Metal | 0.5968 | 0.5965 | 0.5966 | 0.5969 |
+| same | CUDA | 0.5968 | 0.5967 | 0.5966 | 0.5969 |
+| same, largest error of the dissipation rate against the reference / its maximum | Metal | 0.122 | 0.121 | 0.120 | 0.123 |
+| same, largest difference of the dissipation rate at t = 4, 6, …, 16 | both | | 2.3% | 2.3% | 0.5% |
+| Shear layer (κ = 80, 128²), highest stable Re with `TRT` | Metal | 10⁴ | 3 × 10³ | 3 × 10³ | 10⁴ |
+| same | CUDA | 10⁴ | 3 × 10³ | 3 × 10³ | 3 × 10³ |
+| same, with BGK; with `Cumulant` | both | 10⁴; ≥ 10⁵ | 10⁴; ≥ 10⁵ | 10⁴; ≥ 10⁵ | 10⁴; ≥ 10⁵ |
+
+On the CPU and on Metal the stored values agree bit for bit. On CUDA, some `Float32` results differ from
+the CPU (probably through fused multiply-add); after rounding to 16 bits only a few stored values differ
+(after one step on 48², none with `Float16`, 12 of 20736 with `FP16S` and 6 with `FP16C`).
 
 Where 16-bit storage can be used:
 
 - Unsteady flows driven by boundaries or initial conditions, at the usual lattice velocities
-  (0.01–0.1): vortex decay, wakes, transitional and turbulent flows. The storage changes the results by
-  about 10⁻³ of the velocity scale, less than the discretization error at practical resolutions, and
-  integral quantities (drag, kinetic energy, dissipation) by 0.1% or less. `FP16C` is the most accurate of
-  the three in nearly every test, and the only one that did not lower the stability limit of `TRT`.
-- Chaotic flows lose their trajectory sooner (the velocity difference in the shear layer at Re = 10⁵
-  grows to 6–27% of `U`), but statistics such as the energy decay are kept.
+  (0.01–0.1): vortex decay, wakes, transitional and turbulent flows. In the 2D Taylor-Green vortex the
+  storage changes the velocity field by about 10⁻³ (relative L2), less than the discretization error;
+  the drag changes by 0.3% or less (`FP16C` 0.1% or less) and the kinetic energy of the 3D Taylor-Green
+  vortex by less than 3 × 10⁻⁴. The dissipation rate at given times changes by up to 2.3% with
+  `Float16` and `FP16S` and 0.5% with `FP16C`, small against its 12% error from the reference at this
+  resolution. `FP16C` is the closest to `Float32` storage in nearly every test.
+- With BGK and `Cumulant` the stability limit in the shear layer did not change. With `TRT`, Re = 10⁴ is
+  at the edge of stability with `Float32` storage, and 16-bit storage diverged there, except `FP16C` on
+  Metal. At the edge of stability the outcome can change between backends (probably through fused
+  multiply-add and similar differences), so keep a margin.
+- In flows that are sensitive to small perturbations the trajectory separates: in the shear layer the
+  velocity field differs from the one with `Float32` storage by 1% or less (relative L2) at Re = 10³,
+  1–11% at 10⁴ and 6–27% at 10⁵, while the decay of the kinetic energy stays within 1%.
 
 Where it cannot be used:
 
 - Slow flows driven by a small body force, and steady flows on fine grids. A distribution changes per
   step by about the force density, which for Poiseuille flow is `8 ν u_max / H²`; once this falls below
   the rounding step of the stored value, the increments are lost. The error then grows with the
-  resolution instead of falling (second-order convergence is lost from n ≈ 18), up to 20–30% at
+  resolution instead of falling (second-order convergence is lost from n ≈ 18), up to 16–31% at
   n = 66. The paper reports the same rise with the channel radius.
-- Convergence to tight steady-state tolerances: the rounding noise sets a floor (at N = 10, the drag on
-  the cylinder kept changing by more than 10⁻⁴ per flow-through with `Float16` and `FP16C`).
+- Convergence to tight steady-state tolerances: the rounding noise sets a floor (the drag on the
+  cylinder kept changing by more than 10⁻⁴ per flow-through after 40 flow-throughs with `Float16` and
+  `FP16C` at N = 10 on Metal, and with `Float16` at N = 20 on CUDA).
 - Densities near or above 2 with `FP16S` and `FP16C` (compressible flows, large pressure differences).
 
 ### Speed
 
-Median MLUPS on an Apple M2 with Metal (`scripts/62_storage16.jl`, protocol of `benchmark/PROTOCOL.md`,
-`benchmark/results/storage16-Metal-20261217-200928.json`; other programs were running, so compare the
-ratios rather than the absolute values). The last column is the speed relative to `Float32` storage.
-The copy bandwidth of the machine is 90 GB/s; with `Float32` storage these kernels reach 96–97% of it.
+Median MLUPS, measured with `scripts/62_storage16.jl` under the protocol of `benchmark/PROTOCOL.md`;
+the speed relative to `Float32` storage is in parentheses. Metal: Apple M2, copy bandwidth 90 GB/s,
+`benchmark/results/storage16-Metal-20261217-200928.json` (other programs were running, so compare the
+ratios rather than the absolute values). CUDA: a rented RTX 4090 (cloud GPU), copy bandwidth 879 GB/s,
+`benchmark/results/storage16-CUDA-20261217-205226.json`. The sizes do not fit in the 72 MB L2 cache of
+the RTX 4090 with `Float32` storage (D2Q9 1024², which does, is in the result files only).
 
-| case | `Float32` | `Float16` | `FP16S` | `FP16C` |
-|---|---:|---:|---:|---:|
-| D2Q9 BGK 1024², `TwoGrid` | 1195 | 1944 (1.63×) | 1894 (1.58×) | 1493 (1.25×) |
-| D2Q9 BGK 4096², `TwoGrid` | 1192 | 1948 (1.63×) | 1906 (1.60×) | 1510 (1.27×) |
-| D2Q9 BGK 4096², `EsotericPull` | 1179 | 1759 (1.49×) | 1737 (1.47×) | 1386 (1.18×) |
-| D3Q19 BGK 128³, `TwoGrid` | 566 | 883 (1.56×) | 860 (1.52×) | 690 (1.22×) |
-| D3Q19 BGK 128³, `EsotericPull` | 566 | 828 (1.46×) | 804 (1.42×) | 637 (1.13×) |
-| D3Q19 TRT 128³, `TwoGrid` | 563 | 819 (1.46×) | 788 (1.40×) | 647 (1.15×) |
+| case | GPU | `Float32` | `Float16` | `FP16S` | `FP16C` |
+|---|---|---:|---:|---:|---:|
+| D2Q9 BGK 4096², `TwoGrid` | Metal | 1192 | 1948 (1.63×) | 1906 (1.60×) | 1510 (1.27×) |
+| same | CUDA | 12404 | 24626 (1.99×) | 24617 (1.98×) | 24713 (1.99×) |
+| D2Q9 BGK 4096², `EsotericPull` | Metal | 1179 | 1759 (1.49×) | 1737 (1.47×) | 1386 (1.18×) |
+| same | CUDA | 12381 | 24392 (1.97×) | 24339 (1.97×) | 24526 (1.98×) |
+| D3Q19 BGK 128³, `TwoGrid` | Metal | 566 | 883 (1.56×) | 860 (1.52×) | 690 (1.22×) |
+| same | CUDA | 5893 | 11403 (1.93×) | 11454 (1.94×) | 9455 (1.60×) |
+| D3Q19 BGK 128³, `EsotericPull` | Metal | 566 | 828 (1.46×) | 804 (1.42×) | 637 (1.13×) |
+| same | CUDA | 5854 | 12988 (2.22×) | 12992 (2.22×) | 12992 (2.22×) |
+| D3Q19 TRT 128³, `TwoGrid` | Metal | 563 | 819 (1.46×) | 788 (1.40×) | 647 (1.15×) |
+| same | CUDA | 5888 | 11424 (1.94×) | 11309 (1.92×) | 9148 (1.55×) |
 
-The memory traffic halves, but the speed does not double: the 16-bit kernels run at 70–80% of the copy
-bandwidth (`FP16C` at 55–62%), so the arithmetic, and for `FP16C` the conversion in software, become
-visible. The paper reports the same for `FP16C` on GPUs with little arithmetic throughput per byte. On
-CUDA GPUs, whose ratio of arithmetic to bandwidth is higher, the gain may be larger; this has not been
-measured yet.
+- On the RTX 4090 all kernels with `Float32` storage, and the D2Q9 kernels with every 16-bit format,
+  run at 102–104% of the copy bandwidth, so there the conversion of `FP16C` is hidden behind the memory
+  traffic. In D3Q19 `TwoGrid`, `Float16` and `FP16S` stay at 99–100% but `FP16C` drops to 80–83%,
+  consistent with the conversion of 19 values per node in software no longer being hidden (instruction
+  counts and register use were not measured).
+- D3Q19 `EsotericPull` with 16-bit storage is more than twice as fast, at 114% of the copy bandwidth,
+  probably because part of its single 80 MB array stays in the 72 MB L2 cache.
+- On the M2 the 16-bit kernels reach only 68–80% of the copy bandwidth (`FP16C` 55–62%), against 96–97%
+  with `Float32` storage, so the arithmetic, and for `FP16C` the conversion, become visible. The paper
+  reports the same for `FP16C` on GPUs with little arithmetic throughput per byte of bandwidth.
 
 ## Kernel tuning
 

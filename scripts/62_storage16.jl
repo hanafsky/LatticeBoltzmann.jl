@@ -13,6 +13,85 @@
 # - `FP16C`: 符号 1、指数 4(バイアス 15)、仮数 11 ビット。範囲 ±1.9995、丸めの誤差は `Float16` の半分。
 #   無限大と NaN は無く、範囲を超えた値は最大値に張り付く。変換は整数と浮動小数点の演算(GPU でも同じ)。
 #
+# ## 結論
+#
+# - **使える**: 境界や初期条件で駆動される非定常流(渦の減衰、後流、遷移・乱流)。Float32 保存との差は、
+#   2 次元の Taylor–Green 渦の速度場で L2 の相対差 1e-3 程度、抵抗係数で 0.3% 以下(FP16C は 0.1% 以下)、
+#   3 次元の Taylor–Green 渦の E(10) で 3e-4 以下。散逸率は時刻ごとに見ると Float16・FP16S で最大 2.3%、
+#   FP16C で 0.5% 違う(参照解との誤差 12% に比べれば小さい)。せん断層のように軌道が不安定な流れでは、
+#   速度場そのものの差は Re とともに大きくなる(Re = 10³ で 1% 以下、10⁴ で 1〜11%、10⁵ で 6〜27%)が、
+#   エネルギーの減衰は 1% 以内で保たれる。3 形式の中では FP16C がほとんどの場合で最も Float32 保存に近い。
+# - **使えない**: 弱い体積力で駆動される遅い流れと、細かい格子の定常流。1 ステップに分布が変わる量
+#   (Poiseuille 流では `8 ν u_max / H²`)が保存の刻みより小さくなると、その増分が失われ、誤差が格子とともに
+#   増える(2 次収束が n ≈ 18 から崩れ、n = 66 で 16〜31%)。論文の Poiseuille 流で、半径とともに誤差が
+#   増えるのと同じ傾向。厳しい定常収束の判定も、丸めの揺らぎで満たせないことがある。
+# - **安定性**: BGK と Cumulant では、発散する Re は Float32 保存と同じだった。TRT の Re = 10⁴ は
+#   Float32 保存が安定する境目で、16 ビットでは発散した(Metal では FP16C だけ安定、CUDA では 3 形式とも
+#   発散)。境目では FMA などのわずかな違いで結果が入れ替わるとみられる。
+# - **速さ**: RTX 4090 では、キャッシュに載らない大きさで Float16・FP16S が 1.92〜1.99 倍。FP16C は D2Q9 では
+#   1.98〜1.99 倍(変換が帯域に隠れるとみられる)、D3Q19 TwoGrid では 1.55〜1.60 倍(コピー比 80〜83%、
+#   隠れきらない)。Apple M2 では 1.13〜1.63 倍にとどまり、16 ビットのカーネルはコピー帯域の 55〜80% しか
+#   出ない(帯域に対して演算の速さが小さく、変換と演算が表に出るとみられる)。
+#
+# 機械は Apple M2(Metal、コピー帯域 90 GB/s)と、クラウドで借りた RTX 4090(CUDA、879 GB/s)。
+# 計算はどちらも Float32。出どころ: Metal の精度は `benchmark/results/storage16-Metal-20261217-195157.json`、
+# Metal の速さは `storage16-Metal-20261217-200928.json`(他の作業が動いていて負荷平均 4〜6。倍率で比べる)、
+# CUDA は `storage16-CUDA-20261217-205226.json`(コミット b9c3b3d、精度と速さの両方)。
+#
+# ### 精度(Float32 保存との比較)
+#
+# | テスト | 機械 | Float32 保存 | Float16 | FP16S | FP16C |
+# |---|---|---:|---:|---:|---:|
+# | Poiseuille D2Q9 BGK、誤差 / u_max、n = 10 | Metal | 8.1e-3 | 1.7e-2 | 1.7e-2 | 1.2e-2 |
+# | 同、n = 66 | Metal | 2.9e-4 | 0.26 | 0.30 | 0.19 |
+# | 同、n = 10 | CUDA | 8.1e-3 | 1.6e-2 | 1.7e-2 | 1.3e-2 |
+# | 同、n = 66 | CUDA | 1.2e-4 | 0.30 | 0.31 | 0.16 |
+# | TGV2D N = 128 U = 0.05、Float32 保存との速度の差 | Metal | – | 1.3e-3 | 2.1e-3 | 9.3e-4 |
+# | 同 | CUDA | – | 1.7e-3 | 3.1e-3 | 9.4e-4 |
+# | Schäfer–Turek 2D-1 の C_D、Float32 保存との差、N = 40 | Metal | – | +0.02% | −0.14% | −0.10% |
+# | 同 | CUDA | – | +0.15% | −0.30% | −0.015% |
+# | TGV3D Re = 1600 D3Q27 Cumulant 128³、E(10)/E(0) | Metal | 0.5968 | 0.5965 | 0.5966 | 0.5969 |
+# | 同 | CUDA | 0.5968 | 0.5967 | 0.5966 | 0.5969 |
+# | せん断層 128²、TRT で安定な最大の Re | Metal | 10⁴ | 3 × 10³ | 3 × 10³ | 10⁴ |
+# | 同 | CUDA | 10⁴ | 3 × 10³ | 3 × 10³ | 3 × 10³ |
+# | 同、BGK / Cumulant | 両方 | 10⁴ / ≥ 10⁵ | 同じ | 同じ | 同じ |
+#
+# - Float32 保存の Poiseuille の n = 66 は Metal で 2.9e-4(n = 34 からの比 1.76)、CUDA では 1.2e-4
+#   (比 4.14)。原因は調べていない。
+# - Schäfer–Turek で、流れ 1 回分の C_D の変化が 1e-4 を下回らなかった(40 回で打ち切り)のは
+#   Metal の N = 10 の Float16 と FP16C、CUDA の N = 20 の Float16。
+# - CPU と GPU の一致(48²、1 ステップ後に違う保存値): Metal は全形式で 0。CUDA は Float32 で 11920 / 20736、
+#   Float16 で 0、FP16S で 12、FP16C で 6。Float32 の違いは FMA によるとみられ、16 ビットに丸めると
+#   ほとんど消える(違いの大きさは記録していない)。
+# - 時刻ごとの散逸率(t = 4, 6, 8, 9, 10, 12, 16)の Float32 保存との差は、Float16・FP16S で最大 2.3%
+#   (t = 4)、FP16C で最大 0.5%(t = 16)。Metal と CUDA でほぼ同じ。
+#
+# ### 速さ(MLUPS の中央値、括弧は Float32 保存との比)
+#
+# | ケース | 機械 | Float32 | Float16 | FP16S | FP16C |
+# |---|---|---:|---:|---:|---:|
+# | D2Q9 BGK 4096² TwoGrid | Metal | 1192 | 1948 (1.63) | 1906 (1.60) | 1510 (1.27) |
+# | 同 | CUDA | 12404 | 24626 (1.99) | 24617 (1.98) | 24713 (1.99) |
+# | D2Q9 BGK 4096² EsotericPull | Metal | 1179 | 1759 (1.49) | 1737 (1.47) | 1386 (1.18) |
+# | 同 | CUDA | 12381 | 24392 (1.97) | 24339 (1.97) | 24526 (1.98) |
+# | D3Q19 BGK 128³ TwoGrid | Metal | 566 | 883 (1.56) | 860 (1.52) | 690 (1.22) |
+# | 同 | CUDA | 5893 | 11403 (1.93) | 11454 (1.94) | 9455 (1.60) |
+# | D3Q19 BGK 128³ EsotericPull | Metal | 566 | 828 (1.46) | 804 (1.42) | 637 (1.13) |
+# | 同 | CUDA | 5854 | 12988 (2.22) | 12992 (2.22) | 12992 (2.22) |
+# | D3Q19 TRT 128³ TwoGrid | Metal | 563 | 819 (1.46) | 788 (1.40) | 647 (1.15) |
+# | 同 | CUDA | 5888 | 11424 (1.94) | 11309 (1.92) | 9148 (1.55) |
+#
+# - CUDA の D2Q9 4096² は 3 形式ともコピー帯域の 102〜104%、Float32 保存も 103%。FP16C の変換は帯域に
+#   隠れている。D3Q19 TwoGrid では Float16・FP16S が 99〜100%、FP16C は 80〜83% で、変換(節点あたり 19 個)
+#   が隠れきらないとみられる(命令数やレジスタの使用量は測っていないので、原因の内訳は分けられない)。
+# - CUDA の D3Q19 EsotericPull が 2 倍を超えるのは、16 ビットの配列 1 つ(80 MB)の一部が L2(72 MB)に
+#   載るためとみられる(コピー比 114%)。
+# - D2Q9 1024² は RTX 4090 では L2 に載る(Float32 保存でコピー比 195%)ので、JSON には残すが比較には
+#   使わない。
+# - Metal の 16 ビットのカーネルはコピー帯域の 68〜80%(FP16C は 55〜62%)。Float32 保存は 96〜97%。
+#   M2 では帯域に対して演算の速さが小さく、変換と演算が表に出るとみられる。論文も、FP16C は帯域に比べて
+#   演算の速さが小さい GPU で遅くなると報告している。
+#
 # ## 使い方
 #
 # バックエンドは環境変数 `LBM_STORAGE_BACKEND`(`Metal`、`CUDA`、`CPU`。既定は macOS で Metal、
@@ -26,9 +105,13 @@
 # とすると、1 形式の性質、2 CPU と GPU の一致、3 精度、4 速さを順に表にし、結果を
 # `benchmark/results/storage16-<backend>-<時刻>.json` に書く。`LBM_STORAGE_QUICK=1` で小さく短い
 # 試し運転、`LBM_STORAGE_NO_AUTORUN=1` で関数の定義だけを読み込む。`LBM_STORAGE_SKIP` に
-# `accuracy` や `speed` をカンマ区切りで書くと、その部分を飛ばす。1 つのケースが失敗しても警告を出して
+# `accuracy` や `speed` をカンマ区切りで書くと、その部分を飛ばす。`LBM_STORAGE_NO_JSON=1` で JSON を
+# 書かない(この notebook を作るときに使った)。1 つのケースが失敗しても警告を出して
 # 次に進み、失敗は JSON に残る。速さの計測は `benchmark/PROTOCOL.md` の約束(静かな機械、
 # 3 回 × 5 サンプルを交互に、中央値と最良値)に従う。
+#
+# 下の 1〜4 節の出力は、この notebook を作ったときの Metal での実行(Apple M2)。上の結論の表は、
+# 記録した JSON から写した。
 
 using LatticeBoltzmann, KernelAbstractions
 using LatticeBoltzmann: encode_storage, decode_storage, storage_floatmax
@@ -42,6 +125,9 @@ const BACKEND = BACKEND_NAME == "CPU" ? CPU() : getfield(@__MODULE__, Symbol(BAC
 const QUICK = get(ENV, "LBM_STORAGE_QUICK", "0") == "1"
 const RUN = get(ENV, "LBM_STORAGE_NO_AUTORUN", "0") != "1"
 const SKIP = split(get(ENV, "LBM_STORAGE_SKIP", ""), ',')
+const DO_ACCURACY = RUN && !("accuracy" in SKIP)
+const DO_SPEED = RUN && !("speed" in SKIP)
+const WRITE_JSON = get(ENV, "LBM_STORAGE_NO_JSON", "0") != "1"
 
 MLUPS_NO_AUTORUN = true
 ACCURACY_NO_AUTORUN = true
@@ -65,10 +151,18 @@ function safely(f, what)
 end
 failed(r) = hasproperty(r, :error)
 
-# 結果の行(JSON に書く)
+# 結果の行(JSON に書く)。各節が行を足していくので、notebook で節を実行し直すと行が重複する
+# (JSON を書くときは全体を 1 回で実行する)
 const ROWS = Dict{String,Any}[]
 record!(test; kwargs...) = push!(ROWS, Dict{String,Any}("test" => test, "backend" => BACKEND_NAME,
                                                        (string(k) => v for (k, v) in kwargs)...))
+
+# 機械とソフトウェアの記録(JSON にも入る)
+const ENVIRONMENT = RUN ? environment() : nothing
+if RUN
+    print_environment(stdout, ENVIRONMENT)
+    println("backend: ", BACKEND_NAME, QUICK ? " (quick)" : "")
+end
 
 # ## 1. 形式の性質
 #
@@ -91,6 +185,8 @@ function format_table(io = stdout)
                 tiny, next1 - 1)
     end
 end
+
+RUN && format_table();
 
 # ## 2. CPU と GPU の一致
 #
@@ -126,6 +222,8 @@ function agreement(io = stdout)
         record!("agreement"; storage = label(S), r...)
     end
 end
+
+RUN && agreement();
 
 # ## 3. 精度
 #
@@ -164,6 +262,8 @@ function accuracy_poiseuille(io = stdout)
                 mass_drift = [failed(r) ? NaN : r.mass_drift for r in rs])
     end
 end
+
+DO_ACCURACY && (println("\n## 3. 精度"); accuracy_poiseuille());
 
 # ### 3.2 2 次元の Taylor–Green 渦
 #
@@ -208,6 +308,8 @@ function accuracy_tgv2d(io = stdout)
         end
     end
 end
+
+DO_ACCURACY && accuracy_tgv2d();
 
 # ### 3.3 低い粘性での安定性(二重周期の薄いせん断層)
 #
@@ -261,6 +363,8 @@ function accuracy_shear(io = stdout)
     end
 end
 
+DO_ACCURACY && accuracy_shear();
+
 # ### 3.4 Schäfer–Turek 2D-1 の抵抗係数
 #
 # `benchmark/accuracy.jl` の `measure_cylinder`(流入、圧力の流出、円柱の補間バウンスバック、TRT、Re = 20)を
@@ -288,6 +392,8 @@ function accuracy_cylinder(io = stdout)
         end
     end
 end
+
+DO_ACCURACY && accuracy_cylinder();
 
 # ### 3.5 3 次元の Taylor–Green 渦(Re = 1600)
 #
@@ -317,6 +423,8 @@ function accuracy_tgv3d(io = stdout)
         end
     end
 end
+
+DO_ACCURACY && accuracy_tgv3d();
 
 # ## 4. 速さ
 #
@@ -397,31 +505,19 @@ function speed(io = stdout)
     return (; copy_bandwidth_GBps = Dict("kernel" => Dict(pairs(bw.kernel)), "copyto" => Dict(pairs(bw.copyto))))
 end
 
-# ## 実行
+const SPEED = DO_SPEED ? speed() : nothing;
 
-function main(io = stdout)
-    env = environment()
-    print_environment(io, env)
-    println(io, "backend: ", BACKEND_NAME, QUICK ? " (quick)" : "")
-    format_table(io)
-    agreement(io)
-    if !("accuracy" in SKIP)
-        println(io, "\n## 3. 精度")
-        accuracy_poiseuille(io)
-        accuracy_tgv2d(io)
-        accuracy_shear(io)
-        accuracy_cylinder(io)
-        accuracy_tgv3d(io)
-    end
+# ## 結果の保存
+#
+# 表にした行を `benchmark/results/` の JSON に書く(`LBM_STORAGE_NO_JSON=1` のときは書かない)。
+
+function save_results(io = stdout)
     settings = Dict{String,Any}("quick" => QUICK, "formats" => [label(S) for S in FORMATS])
-    if !("speed" in SKIP)
-        sp = speed(io)
-        settings["copy_bandwidth_GBps"] = sp.copy_bandwidth_GBps
-    end
+    SPEED === nothing || (settings["copy_bandwidth_GBps"] = SPEED.copy_bandwidth_GBps)
     path = default_result_path("storage16"; tag = BACKEND_NAME * (QUICK ? "-quick" : ""))
-    write_results(path, "storage16", env, ROWS; settings)
+    write_results(path, "storage16", ENVIRONMENT, ROWS; settings)
     println(io, "\nwrote ", path)
     return path
 end
 
-RUN && main()
+RUN && WRITE_JSON && save_results();

@@ -1,0 +1,8 @@
+# benchmark/mpi_weak_scaling.jl on 2× RTX 4090 (cloud GPU, PCIe, no NVLink), Open MPI 5.0.6 built with CUDA support,
+# Julia 1.12.7, CUDA.jl runtime 13.5, Float32, TRT, TwoGrid, 200 timed steps, JULIA_CUDA_MEMORY_POOL=none. Issue #45, commit 1583086.
+RESULT backend=CUDA lattice=D3Q19 ranks=1 n=256 path=none_(one_block) mlups=5914.0 mlups_per_rank=5914.0 halo_share=0.0 check=true
+RESULT backend=CUDA lattice=D3Q19 ranks=2 n=256 path=host-staged mlups=8298.7 mlups_per_rank=4149.4 halo_share=0.298 check=true
+RESULT backend=CUDA lattice=D3Q19 ranks=2 n=256 path=direct mlups=7524.8 mlups_per_rank=3762.4 halo_share=0.352 check=true
+RESULT backend=CUDA lattice=D2Q9 ranks=1 n=4096 path=none_(one_block) mlups=12290.9 mlups_per_rank=12290.9 halo_share=0.0 check=true
+RESULT backend=CUDA lattice=D2Q9 ranks=2 n=4096 path=host-staged mlups=23043.0 mlups_per_rank=11521.5 halo_share=0.052 check=true
+RESULT backend=CUDA lattice=D2Q9 ranks=2 n=4096 path=direct mlups=22709.7 mlups_per_rank=11354.9 halo_share=0.064 check=true

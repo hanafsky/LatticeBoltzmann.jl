@@ -1,0 +1,3879 @@
+{
+  "environment": {
+    "arch": "aarch64",
+    "cpu": "Apple M2",
+    "cpu_cores": {
+      "efficiency": 4,
+      "performance": 4,
+      "physical": 8
+    },
+    "cpu_threads_logical": 4,
+    "date_utc": "2026-12-18T07:33:34.511",
+    "git_commit": "6eba239b27d7e0f8d542eb3558dceddba0b75ae3",
+    "git_dirty": false,
+    "gpu": {
+      "metal": {
+        "Metal.jl": "1.13.0",
+        "device": "Apple M2",
+        "working_set_bytes": 19069665280
+      }
+    },
+    "julia": "1.12.5",
+    "julia_threads_default": 8,
+    "julia_threads_interactive": 1,
+    "ka_cpu_backend": "POCLBackend",
+    "ka_cpu_workers": 8,
+    "loadavg_end": [
+      7.1181640625,
+      7.19091796875,
+      6.416015625
+    ],
+    "loadavg_start": [
+      5.79052734375,
+      5.46875,
+      5.35546875
+    ],
+    "machine": "arm64-apple-darwin24.0.0",
+    "memory_bytes": 25769803776,
+    "note": "Mac mini M2 (4 performance + 4 efficiency cores), mains power, low-power mode off. Issue #119: current KA (PoCL) kernels at -t 8, sizes for the power-of-two check (#59). Idle julia-mcp REPL of this session holds memory (0% CPU); no other computation. The load average at the start includes the benchmark processes run just before.",
+    "os": "Darwin 27.0.0",
+    "packages": {
+      "JSON": "1.13.4",
+      "KernelAbstractions": "0.10.9",
+      "LatticeBoltzmann": "0.4.0"
+    },
+    "python": null
+  },
+  "kind": "mlups",
+  "protocol": "benchmark/PROTOCOL.md",
+  "results": [
+    {
+      "T": "Float32",
+      "allocated_bytes_per_node": 85.0,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 27.020874550963033,
+        "median": 26.62481255858416
+      },
+      "boundary": "periodic",
+      "collision": "BGK",
+      "collision_parameters": "BGK{Float32}(1.5384616f0)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        1000,
+        1000
+      ],
+      "fraction_of_copy": {
+        "best": 0.3477572141399218,
+        "median": 0.34265991742450236
+      },
+      "lattice": "D2Q9",
+      "loadavg_1min_per_round": [
+        5.79052734375,
+        6.11572265625,
+        6.11572265625
+      ],
+      "max_edge_estimate": 17411,
+      "max_nodes_estimate": 303174162,
+      "mlups": {
+        "best": 370.1489664515484,
+        "median": 364.7234597066323,
+        "nsamples": 15,
+        "q1": 361.01083063865667,
+        "q3": 367.35653774782133,
+        "spread": 0.017398680946569423,
+        "worst": 349.41252189514955
+      },
+      "nodes": 1000000,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.136691167,
+        0.136262042,
+        0.135953417,
+        0.138504083,
+        0.136969333,
+        0.135541917,
+        0.138495917,
+        0.140519667,
+        0.135181,
+        0.137788208,
+        0.13508075,
+        0.138787667,
+        0.143097333,
+        0.137090167,
+        0.137094917
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 50,
+      "streaming": "TwoGrid",
+      "traffic_bytes_per_update": 73,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float32",
+      "allocated_bytes_per_node": 49.0,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 28.1280314937778,
+        "median": 27.844997593925196
+      },
+      "boundary": "periodic",
+      "collision": "BGK",
+      "collision_parameters": "BGK{Float32}(1.5384616f0)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        1000,
+        1000
+      ],
+      "fraction_of_copy": {
+        "best": 0.362006264936659,
+        "median": 0.35836363374297725
+      },
+      "lattice": "D2Q9",
+      "loadavg_1min_per_round": [
+        5.64697265625,
+        6.11572265625,
+        5.9462890625
+      ],
+      "max_edge_estimate": 22932,
+      "max_nodes_estimate": 525914362,
+      "mlups": {
+        "best": 385.3154999147644,
+        "median": 381.4383232044548,
+        "nsamples": 15,
+        "q1": 379.1011291182805,
+        "q3": 384.23242537120063,
+        "spread": 0.013452492685612308,
+        "worst": 357.83413646342586
+      },
+      "nodes": 1000000,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.129973708,
+        0.130172667,
+        0.1300865,
+        0.131018416,
+        0.131794083,
+        0.131828292,
+        0.130677458,
+        0.129763791,
+        0.131082791,
+        0.12989925,
+        0.131953625,
+        0.132679958,
+        0.139729542,
+        0.134761583,
+        0.131268292
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 50,
+      "streaming": "EsotericPull",
+      "traffic_bytes_per_update": 73,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float64",
+      "allocated_bytes_per_node": 169.0,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 29.051551978986712,
+        "median": 28.78793368649841
+      },
+      "boundary": "periodic",
+      "collision": "BGK",
+      "collision_parameters": "BGK{Float64}(1.5384615384615383)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        1000,
+        1000
+      ],
+      "fraction_of_copy": {
+        "best": 0.3738919243194325,
+        "median": 0.37049917095687385
+      },
+      "lattice": "D2Q9",
+      "loadavg_1min_per_round": [
+        5.64697265625,
+        6.212890625,
+        5.9462890625
+      ],
+      "max_edge_estimate": 12348,
+      "max_nodes_estimate": 152484046,
+      "mlups": {
+        "best": 200.35553088956354,
+        "median": 198.53747369998902,
+        "nsamples": 15,
+        "q1": 198.10273680329635,
+        "q3": 198.9909874924016,
+        "spread": 0.004473969939032641,
+        "worst": 194.47666814793064
+      },
+      "nodes": 1000000,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.252181709,
+        0.250535,
+        0.25710025,
+        0.250593667,
+        0.2551435,
+        0.252249209,
+        0.251230708,
+        0.251965375,
+        0.251553417,
+        0.251304625,
+        0.25133575,
+        0.249556375,
+        0.251841625,
+        0.252539542,
+        0.25260575
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 50,
+      "streaming": "TwoGrid",
+      "traffic_bytes_per_update": 145,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float64",
+      "allocated_bytes_per_node": 97.0,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 25.70849053927548,
+        "median": 25.322346927504302
+      },
+      "boundary": "periodic",
+      "collision": "BGK",
+      "collision_parameters": "BGK{Float64}(1.5384615384615383)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        1000,
+        1000
+      ],
+      "fraction_of_copy": {
+        "best": 0.3308669019138887,
+        "median": 0.3258972542278301
+      },
+      "lattice": "D2Q9",
+      "loadavg_1min_per_round": [
+        5.5146484375,
+        6.212890625,
+        5.9501953125
+      ],
+      "max_edge_estimate": 16299,
+      "max_nodes_estimate": 265668080,
+      "mlups": {
+        "best": 177.29993475362403,
+        "median": 174.63687536209864,
+        "nsamples": 15,
+        "q1": 174.42089998211338,
+        "q3": 174.9499716611798,
+        "spread": 0.00302955305384056,
+        "worst": 171.88027258849942
+      },
+      "nodes": 1000000,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.286064042,
+        0.286434666,
+        0.286308375,
+        0.286551542,
+        0.287149916,
+        0.285971958,
+        0.290900167,
+        0.283916583,
+        0.286774333,
+        0.285737417,
+        0.286439083,
+        0.288053583,
+        0.282008,
+        0.284260583,
+        0.285854583
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 50,
+      "streaming": "EsotericPull",
+      "traffic_bytes_per_update": 145,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float32",
+      "allocated_bytes_per_node": 85.0,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 24.581324814608994,
+        "median": 24.0924157609838
+      },
+      "boundary": "periodic",
+      "collision": "TRT",
+      "collision_parameters": "TRT{Float32}(1.5384616f0, 0.5714286f0)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        1000,
+        1000
+      ],
+      "fraction_of_copy": {
+        "best": 0.31636033916201606,
+        "median": 0.3100681057209477
+      },
+      "lattice": "D2Q9",
+      "loadavg_1min_per_round": [
+        5.15283203125,
+        6.212890625,
+        5.9501953125
+      ],
+      "max_edge_estimate": 17411,
+      "max_nodes_estimate": 303174162,
+      "mlups": {
+        "best": 336.730476912452,
+        "median": 330.0330926162165,
+        "nsamples": 15,
+        "q1": 328.0423783641187,
+        "q3": 331.68274085843825,
+        "spread": 0.011030295372691025,
+        "worst": 324.58065672222506
+      },
+      "nodes": 1000000,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.154044916,
+        0.150995958,
+        0.151467792,
+        0.152404,
+        0.152434666,
+        0.1517575,
+        0.153191334,
+        0.151499959,
+        0.149971458,
+        0.151837083,
+        0.15130275,
+        0.148486708,
+        0.149561292,
+        0.152511292,
+        0.150497791
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 50,
+      "streaming": "TwoGrid",
+      "traffic_bytes_per_update": 73,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float32",
+      "allocated_bytes_per_node": 49.0,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 25.180409354534493,
+        "median": 24.825491756263563
+      },
+      "boundary": "periodic",
+      "collision": "TRT",
+      "collision_parameters": "TRT{Float32}(1.5384616f0, 0.5714286f0)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        1000,
+        1000
+      ],
+      "fraction_of_copy": {
+        "best": 0.3240705252348559,
+        "median": 0.3195027546769066
+      },
+      "lattice": "D2Q9",
+      "loadavg_1min_per_round": [
+        5.15283203125,
+        5.79638671875,
+        5.9501953125
+      ],
+      "max_edge_estimate": 22932,
+      "max_nodes_estimate": 525914362,
+      "mlups": {
+        "best": 344.937114445678,
+        "median": 340.07522953785707,
+        "nsamples": 15,
+        "q1": 338.2959897803722,
+        "q3": 341.70491498956255,
+        "spread": 0.010024032664251569,
+        "worst": 334.0313653581495
+      },
+      "nodes": 1000000,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.14633475,
+        0.146315417,
+        0.145968167,
+        0.146861083,
+        0.145426333,
+        0.148751166,
+        0.147999,
+        0.147026292,
+        0.147563041,
+        0.146929625,
+        0.147284875,
+        0.147600666,
+        0.144953958,
+        0.148689708,
+        0.149686542
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 50,
+      "streaming": "EsotericPull",
+      "traffic_bytes_per_update": 73,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float64",
+      "allocated_bytes_per_node": 169.0,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 27.159254375449528,
+        "median": 26.744938070417422
+      },
+      "boundary": "periodic",
+      "collision": "TRT",
+      "collision_parameters": "TRT{Float64}(1.5384615384615383, 0.5714285714285715)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        1000,
+        1000
+      ],
+      "fraction_of_copy": {
+        "best": 0.34953815509969094,
+        "median": 0.34420592635413483
+      },
+      "lattice": "D2Q9",
+      "loadavg_1min_per_round": [
+        5.15283203125,
+        5.79638671875,
+        6.3544921875
+      ],
+      "max_edge_estimate": 12348,
+      "max_nodes_estimate": 152484046,
+      "mlups": {
+        "best": 187.3052025893071,
+        "median": 184.44784876149947,
+        "nsamples": 15,
+        "q1": 183.12382058596756,
+        "q3": 185.61369375069685,
+        "spread": 0.01349906318478576,
+        "worst": 182.41673024680188
+      },
+      "nodes": 1000000,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.273882458,
+        0.27103275,
+        0.269080084,
+        0.269672042,
+        0.268545958,
+        0.2710845,
+        0.273691292,
+        0.274097666,
+        0.266944,
+        0.2728065,
+        0.271043458,
+        0.271079334,
+        0.269081958,
+        0.272239458,
+        0.2732725
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 50,
+      "streaming": "TwoGrid",
+      "traffic_bytes_per_update": 145,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float64",
+      "allocated_bytes_per_node": 97.0,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 33.941245858887115,
+        "median": 33.513193945688506
+      },
+      "boundary": "periodic",
+      "collision": "TRT",
+      "collision_parameters": "TRT{Float64}(1.5384615384615383, 0.5714285714285715)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        1000,
+        1000
+      ],
+      "fraction_of_copy": {
+        "best": 0.4368220237306888,
+        "median": 0.4313130184407062
+      },
+      "lattice": "D2Q9",
+      "loadavg_1min_per_round": [
+        5.22021484375,
+        5.8662109375,
+        6.3544921875
+      ],
+      "max_edge_estimate": 16299,
+      "max_nodes_estimate": 265668080,
+      "mlups": {
+        "best": 234.07755764749731,
+        "median": 231.12547548750695,
+        "nsamples": 15,
+        "q1": 230.425602520667,
+        "q3": 232.2173740397076,
+        "spread": 0.007752375696626507,
+        "worst": 228.54060823797477
+      },
+      "nodes": 1000000,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.216860208,
+        0.216264,
+        0.215315708,
+        0.2187795,
+        0.216332708,
+        0.215315292,
+        0.216750083,
+        0.216425334,
+        0.2171195,
+        0.216246583,
+        0.217139292,
+        0.213604416,
+        0.214415417,
+        0.21498675,
+        0.218294625
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 50,
+      "streaming": "EsotericPull",
+      "traffic_bytes_per_update": 145,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float32",
+      "allocated_bytes_per_node": 85.35183715820312,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 26.503977190292513,
+        "median": 26.052338750194266
+      },
+      "boundary": "periodic",
+      "collision": "BGK",
+      "collision_parameters": "BGK{Float32}(1.5384616f0)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        1024,
+        1024
+      ],
+      "fraction_of_copy": {
+        "best": 0.34110477268011524,
+        "median": 0.3352922100470724
+      },
+      "lattice": "D2Q9",
+      "loadavg_1min_per_round": [
+        5.2021484375,
+        5.8662109375,
+        6.40576171875
+      ],
+      "max_edge_estimate": 17375,
+      "max_nodes_estimate": 301924418,
+      "mlups": {
+        "best": 363.0681806889386,
+        "median": 356.8813527423872,
+        "nsamples": 15,
+        "q1": 355.31638982027926,
+        "q3": 359.0074622068996,
+        "spread": 0.010342575643857588,
+        "worst": 347.6636916105923
+      },
+      "nodes": 1048576,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.147677083,
+        0.1467555,
+        0.148037709,
+        0.146131416,
+        0.148209625,
+        0.147163458,
+        0.146908208,
+        0.146945792,
+        0.144404833,
+        0.145945083,
+        0.145119209,
+        0.144932834,
+        0.146390458,
+        0.150803208,
+        0.147433625
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 50,
+      "streaming": "TwoGrid",
+      "traffic_bytes_per_update": 73,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float32",
+      "allocated_bytes_per_node": 49.17591857910156,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 28.25983463669153,
+        "median": 27.700754165279445
+      },
+      "boundary": "periodic",
+      "collision": "BGK",
+      "collision_parameters": "BGK{Float32}(1.5384616f0)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        1024,
+        1024
+      ],
+      "fraction_of_copy": {
+        "best": 0.363702564355396,
+        "median": 0.35650722851045125
+      },
+      "lattice": "D2Q9",
+      "loadavg_1min_per_round": [
+        5.2021484375,
+        5.8662109375,
+        6.40576171875
+      ],
+      "max_edge_estimate": 22891,
+      "max_nodes_estimate": 524032992,
+      "mlups": {
+        "best": 387.1210224204319,
+        "median": 379.4623858257458,
+        "nsamples": 15,
+        "q1": 377.96227401139356,
+        "q3": 383.12233947472816,
+        "spread": 0.01359835824598482,
+        "worst": 363.5886388952699
+      },
+      "nodes": 1048576,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.144198125,
+        0.139750458,
+        0.136898083,
+        0.138161958,
+        0.135432583,
+        0.138729375,
+        0.138699375,
+        0.137110375,
+        0.138538541,
+        0.138321583,
+        0.139500667,
+        0.136612875,
+        0.136794167,
+        0.136190667,
+        0.138166
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 50,
+      "streaming": "EsotericPull",
+      "traffic_bytes_per_update": 73,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float64",
+      "allocated_bytes_per_node": 169.56304931640625,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 30.415694499898304,
+        "median": 30.23976952753443
+      },
+      "boundary": "periodic",
+      "collision": "BGK",
+      "collision_parameters": "BGK{Float64}(1.5384615384615383)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        1024,
+        1024
+      ],
+      "fraction_of_copy": {
+        "best": 0.3914483657983083,
+        "median": 0.3891842207880675
+      },
+      "lattice": "D2Q9",
+      "loadavg_1min_per_round": [
+        5.2021484375,
+        5.41943359375,
+        6.40576171875
+      ],
+      "max_edge_estimate": 12327,
+      "max_nodes_estimate": 151977709,
+      "mlups": {
+        "best": 209.7634103441262,
+        "median": 208.55013467265127,
+        "nsamples": 15,
+        "q1": 207.0757334325412,
+        "q3": 209.0356969394648,
+        "spread": 0.009398044791484015,
+        "worst": 198.37386838370122
+      },
+      "nodes": 1048576,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.253809625,
+        0.250304125,
+        0.250982125,
+        0.252516042,
+        0.253142166,
+        0.250719708,
+        0.264292875,
+        0.250784792,
+        0.252829,
+        0.251068041,
+        0.253363416,
+        0.251396625,
+        0.253231041,
+        0.250840542,
+        0.249942542
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 50,
+      "streaming": "TwoGrid",
+      "traffic_bytes_per_update": 145,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float64",
+      "allocated_bytes_per_node": 97.28152465820312,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 25.51609127557102,
+        "median": 25.067510978397287
+      },
+      "boundary": "periodic",
+      "collision": "BGK",
+      "collision_parameters": "BGK{Float64}(1.5384615384615383)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        1024,
+        1024
+      ],
+      "fraction_of_copy": {
+        "best": 0.3283907336528562,
+        "median": 0.32261752915612624
+      },
+      "lattice": "D2Q9",
+      "loadavg_1min_per_round": [
+        5.505859375,
+        5.41943359375,
+        6.693359375
+      ],
+      "max_edge_estimate": 16275,
+      "max_nodes_estimate": 264899258,
+      "mlups": {
+        "best": 175.97304327980015,
+        "median": 172.8793860579123,
+        "nsamples": 15,
+        "q1": 172.23946718031743,
+        "q3": 175.46269918164938,
+        "spread": 0.01864439754692448,
+        "worst": 169.75659174218018
+      },
+      "nodes": 1048576,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.301286792,
+        0.298872625,
+        0.3040565,
+        0.298219167,
+        0.303268083,
+        0.308846917,
+        0.308683666,
+        0.304733875,
+        0.297936542,
+        0.303894584,
+        0.303416584,
+        0.298550875,
+        0.298733625,
+        0.3085075,
+        0.30110325
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 50,
+      "streaming": "EsotericPull",
+      "traffic_bytes_per_update": 145,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float32",
+      "allocated_bytes_per_node": 85.35183715820312,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 24.03242200446939,
+        "median": 23.731345439889626
+      },
+      "boundary": "periodic",
+      "collision": "TRT",
+      "collision_parameters": "TRT{Float32}(1.5384616f0, 0.5714286f0)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        1024,
+        1024
+      ],
+      "fraction_of_copy": {
+        "best": 0.3092959892747575,
+        "median": 0.305421149948458
+      },
+      "lattice": "D2Q9",
+      "loadavg_1min_per_round": [
+        5.505859375,
+        5.369140625,
+        6.693359375
+      ],
+      "max_edge_estimate": 17375,
+      "max_nodes_estimate": 301924418,
+      "mlups": {
+        "best": 329.2112603351971,
+        "median": 325.0869238341045,
+        "nsamples": 15,
+        "q1": 322.2340083303968,
+        "q3": 327.7850749096126,
+        "spread": 0.017075637844014165,
+        "worst": 317.37106000128927
+      },
+      "nodes": 1048576,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.1602405,
+        0.162569625,
+        0.160262917,
+        0.1642795,
+        0.16286925,
+        0.162526666,
+        0.15962275,
+        0.15968925,
+        0.160110916,
+        0.159255792,
+        0.162838833,
+        0.16127625,
+        0.161419708,
+        0.165197167,
+        0.159786833
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 50,
+      "streaming": "TwoGrid",
+      "traffic_bytes_per_update": 73,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float32",
+      "allocated_bytes_per_node": 49.17591857910156,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 25.527907532164704,
+        "median": 25.00740035112922
+      },
+      "boundary": "periodic",
+      "collision": "TRT",
+      "collision_parameters": "TRT{Float32}(1.5384616f0, 0.5714286f0)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        1024,
+        1024
+      ],
+      "fraction_of_copy": {
+        "best": 0.3285428082449213,
+        "median": 0.3218439085895705
+      },
+      "lattice": "D2Q9",
+      "loadavg_1min_per_round": [
+        5.505859375,
+        5.369140625,
+        6.6376953125
+      ],
+      "max_edge_estimate": 22891,
+      "max_nodes_estimate": 524032992,
+      "mlups": {
+        "best": 349.697363454311,
+        "median": 342.56712809766054,
+        "nsamples": 15,
+        "q1": 340.1971786960159,
+        "q3": 344.5344617282376,
+        "spread": 0.012661118585158625,
+        "worst": 330.6207162929652
+      },
+      "nodes": 1048576,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.152796042,
+        0.153046792,
+        0.154402916,
+        0.152076375,
+        0.151995875,
+        0.153714583,
+        0.155715583,
+        0.155099375,
+        0.153477917,
+        0.153019125,
+        0.158576875,
+        0.150207333,
+        0.1522695,
+        0.153824125,
+        0.149926209
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 50,
+      "streaming": "EsotericPull",
+      "traffic_bytes_per_update": 73,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float64",
+      "allocated_bytes_per_node": 169.56304931640625,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 27.222557763573057,
+        "median": 26.978037348293928
+      },
+      "boundary": "periodic",
+      "collision": "TRT",
+      "collision_parameters": "TRT{Float64}(1.5384615384615383, 0.5714285714285715)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        1024,
+        1024
+      ],
+      "fraction_of_copy": {
+        "best": 0.35035286632815016,
+        "median": 0.3472059016265663
+      },
+      "lattice": "D2Q9",
+      "loadavg_1min_per_round": [
+        5.38525390625,
+        5.314453125,
+        6.6376953125
+      ],
+      "max_edge_estimate": 12327,
+      "max_nodes_estimate": 151977709,
+      "mlups": {
+        "best": 187.7417776798142,
+        "median": 186.05542998823398,
+        "nsamples": 15,
+        "q1": 185.31923448516386,
+        "q3": 186.77050085809014,
+        "spread": 0.007800182843457249,
+        "worst": 180.55880471840058
+      },
+      "nodes": 1048576,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.283097791,
+        0.284386333,
+        0.284898791,
+        0.282723917,
+        0.281412667,
+        0.281791292,
+        0.279811709,
+        0.279260166,
+        0.281570042,
+        0.280650542,
+        0.281850459,
+        0.290369667,
+        0.282304792,
+        0.280774333,
+        0.280046583
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 50,
+      "streaming": "TwoGrid",
+      "traffic_bytes_per_update": 145,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float64",
+      "allocated_bytes_per_node": 97.28152465820312,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 33.627791607180576,
+        "median": 33.1022207091677
+      },
+      "boundary": "periodic",
+      "collision": "TRT",
+      "collision_parameters": "TRT{Float64}(1.5384615384615383, 0.5714285714285715)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        1024,
+        1024
+      ],
+      "fraction_of_copy": {
+        "best": 0.43278788423131076,
+        "median": 0.4260238148085666
+      },
+      "lattice": "D2Q9",
+      "loadavg_1min_per_round": [
+        5.38525390625,
+        5.314453125,
+        6.6376953125
+      ],
+      "max_edge_estimate": 16275,
+      "max_nodes_estimate": 264899258,
+      "mlups": {
+        "best": 231.91580418745227,
+        "median": 228.29117730460482,
+        "nsamples": 15,
+        "q1": 227.20956001770548,
+        "q3": 229.73343305096157,
+        "spread": 0.011055499660806087,
+        "worst": 183.77222753708327
+      },
+      "nodes": 1048576,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.229553,
+        0.228261292,
+        0.231315416,
+        0.2278365,
+        0.227596167,
+        0.229556709,
+        0.230189041,
+        0.229657583,
+        0.228170333,
+        0.22606825,
+        0.229662584,
+        0.229749667,
+        0.233734834,
+        0.285292292,
+        0.231784792
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 50,
+      "streaming": "EsotericPull",
+      "traffic_bytes_per_update": 145,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float32",
+      "allocated_bytes_per_node": 85.0,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 28.29926386249132,
+        "median": 27.64246237596989
+      },
+      "boundary": "periodic",
+      "collision": "BGK",
+      "collision_parameters": "BGK{Float32}(1.5384616f0)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        2000,
+        2000
+      ],
+      "fraction_of_copy": {
+        "best": 0.36421001638822964,
+        "median": 0.3557570162914023
+      },
+      "lattice": "D2Q9",
+      "loadavg_1min_per_round": [
+        5.75439453125,
+        5.51611328125,
+        6.34619140625
+      ],
+      "max_edge_estimate": 17411,
+      "max_nodes_estimate": 303174162,
+      "mlups": {
+        "best": 387.66114880125093,
+        "median": 378.66386816397113,
+        "nsamples": 15,
+        "q1": 375.1918862054895,
+        "q3": 381.7739765170802,
+        "spread": 0.01738240921560677,
+        "worst": 370.47892584118244
+      },
+      "nodes": 4000000,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.213626875,
+        0.213127667,
+        0.206594459,
+        0.206365792,
+        0.212643916,
+        0.211332167,
+        0.211269167,
+        0.209980583,
+        0.215936709,
+        0.214617416,
+        0.213320875,
+        0.209600041,
+        0.21104825,
+        0.207879167,
+        0.209496125
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 20,
+      "streaming": "TwoGrid",
+      "traffic_bytes_per_update": 73,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float32",
+      "allocated_bytes_per_node": 49.0,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 28.893416722570564,
+        "median": 28.273318381815155
+      },
+      "boundary": "periodic",
+      "collision": "BGK",
+      "collision_parameters": "BGK{Float32}(1.5384616f0)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        2000,
+        2000
+      ],
+      "fraction_of_copy": {
+        "best": 0.37185673200451086,
+        "median": 0.3638760994358954
+      },
+      "lattice": "D2Q9",
+      "loadavg_1min_per_round": [
+        6.09423828125,
+        5.6484375,
+        6.958984375
+      ],
+      "max_edge_estimate": 22932,
+      "max_nodes_estimate": 525914362,
+      "mlups": {
+        "best": 395.8002290763091,
+        "median": 387.30573125774185,
+        "nsamples": 15,
+        "q1": 380.3128003579587,
+        "q3": 390.4571186283095,
+        "spread": 0.02619201693041832,
+        "worst": 362.8978533085951
+      },
+      "nodes": 4000000,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.202122167,
+        0.205632542,
+        0.204237208,
+        0.213075334,
+        0.207235375,
+        0.205445041,
+        0.213423292,
+        0.206555167,
+        0.207699667,
+        0.216539625,
+        0.207568292,
+        0.204334083,
+        0.220447708,
+        0.206325958,
+        0.203574875
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 20,
+      "streaming": "EsotericPull",
+      "traffic_bytes_per_update": 73,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float64",
+      "allocated_bytes_per_node": 169.0,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 31.293739914479495,
+        "median": 30.937884667422527
+      },
+      "boundary": "periodic",
+      "collision": "BGK",
+      "collision_parameters": "BGK{Float64}(1.5384615384615383)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        2000,
+        2000
+      ],
+      "fraction_of_copy": {
+        "best": 0.4027487634478064,
+        "median": 0.39816892539999627
+      },
+      "lattice": "D2Q9",
+      "loadavg_1min_per_round": [
+        6.16650390625,
+        5.705078125,
+        7.3623046875
+      ],
+      "max_edge_estimate": 12348,
+      "max_nodes_estimate": 152484046,
+      "mlups": {
+        "best": 215.81889596192755,
+        "median": 213.36472184429329,
+        "nsamples": 15,
+        "q1": 211.4131677166802,
+        "q3": 214.69960290647327,
+        "spread": 0.01540289866752863,
+        "worst": 200.34511499595482
+      },
+      "nodes": 4000000,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.380100667,
+        0.379228833,
+        0.380369667,
+        0.377524666,
+        0.370681166,
+        0.371886,
+        0.377586625,
+        0.374944833,
+        0.371753833,
+        0.372775833,
+        0.375751208,
+        0.399310959,
+        0.372451583,
+        0.373826542,
+        0.374165041
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 20,
+      "streaming": "TwoGrid",
+      "traffic_bytes_per_update": 145,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float64",
+      "allocated_bytes_per_node": 97.0,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 26.562120298354436,
+        "median": 26.12432666603057
+      },
+      "boundary": "periodic",
+      "collision": "BGK",
+      "collision_parameters": "BGK{Float64}(1.5384615384615383)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        2000,
+        2000
+      ],
+      "fraction_of_copy": {
+        "best": 0.34185307137943804,
+        "median": 0.33621869068395016
+      },
+      "lattice": "D2Q9",
+      "loadavg_1min_per_round": [
+        6.63330078125,
+        6.02783203125,
+        8.2138671875
+      ],
+      "max_edge_estimate": 16299,
+      "max_nodes_estimate": 265668080,
+      "mlups": {
+        "best": 183.1870365403754,
+        "median": 180.16777011055564,
+        "nsamples": 15,
+        "q1": 178.04409320338797,
+        "q3": 181.04141808327802,
+        "spread": 0.016636298923224768,
+        "worst": 175.81557824919548
+      },
+      "nodes": 4000000,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.446821292,
+        0.45236475,
+        0.441561666,
+        0.444254334,
+        0.444030583,
+        0.440355583,
+        0.450204417,
+        0.450706292,
+        0.441892917,
+        0.448452792,
+        0.44188275,
+        0.443334875,
+        0.436712125,
+        0.443244333,
+        0.45502225
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 20,
+      "streaming": "EsotericPull",
+      "traffic_bytes_per_update": 145,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float32",
+      "allocated_bytes_per_node": 85.0,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 25.347538516376883,
+        "median": 24.895142321287093
+      },
+      "boundary": "periodic",
+      "collision": "TRT",
+      "collision_parameters": "TRT{Float32}(1.5384616f0, 0.5714286f0)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        2000,
+        2000
+      ],
+      "fraction_of_copy": {
+        "best": 0.3262214686328659,
+        "median": 0.3203991537335016
+      },
+      "lattice": "D2Q9",
+      "loadavg_1min_per_round": [
+        6.90283203125,
+        6.0302734375,
+        8.4365234375
+      ],
+      "max_edge_estimate": 17411,
+      "max_nodes_estimate": 303174162,
+      "mlups": {
+        "best": 347.2265550188614,
+        "median": 341.0293468669465,
+        "nsamples": 15,
+        "q1": 338.47874310655027,
+        "q3": 343.96248311385636,
+        "spread": 0.01607996513404341,
+        "worst": 324.8662244541597
+      },
+      "nodes": 4000000,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.236557125,
+        0.232885166,
+        0.230397125,
+        0.236227417,
+        0.231302625,
+        0.246255209,
+        0.233618792,
+        0.236769833,
+        0.231868125,
+        0.235241625,
+        0.234583917,
+        0.236475958,
+        0.232282625,
+        0.234168291,
+        0.23550175
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 20,
+      "streaming": "TwoGrid",
+      "traffic_bytes_per_update": 73,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float32",
+      "allocated_bytes_per_node": 49.0,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 26.02137517843746,
+        "median": 25.31153636158445
+      },
+      "boundary": "periodic",
+      "collision": "TRT",
+      "collision_parameters": "TRT{Float32}(1.5384616f0, 0.5714286f0)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        2000,
+        2000
+      ],
+      "fraction_of_copy": {
+        "best": 0.33489371053020217,
+        "median": 0.32575812282109223
+      },
+      "lattice": "D2Q9",
+      "loadavg_1min_per_round": [
+        7.630859375,
+        6.20751953125,
+        8.6416015625
+      ],
+      "max_edge_estimate": 22932,
+      "max_nodes_estimate": 525914362,
+      "mlups": {
+        "best": 356.45719422517067,
+        "median": 346.73337481622536,
+        "nsamples": 15,
+        "q1": 344.5472782197917,
+        "q3": 348.97451782851203,
+        "spread": 0.012768426492162368,
+        "worst": 339.4269306630334
+      },
+      "nodes": 4000000,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.231403042,
+        0.230685167,
+        0.229494833,
+        0.232688875,
+        0.227876125,
+        0.235658459,
+        0.235691375,
+        0.230724833,
+        0.228964,
+        0.232063291,
+        0.228991917,
+        0.230227583,
+        0.231874833,
+        0.232314334,
+        0.224430875
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 20,
+      "streaming": "EsotericPull",
+      "traffic_bytes_per_update": 73,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float64",
+      "allocated_bytes_per_node": 169.0,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 28.99041504402607,
+        "median": 28.427293720093953
+      },
+      "boundary": "periodic",
+      "collision": "TRT",
+      "collision_parameters": "TRT{Float64}(1.5384615384615383, 0.5714285714285715)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        2000,
+        2000
+      ],
+      "fraction_of_copy": {
+        "best": 0.37310509522761803,
+        "median": 0.36585775382628516
+      },
+      "lattice": "D2Q9",
+      "loadavg_1min_per_round": [
+        7.98046875,
+        6.48681640625,
+        8.91015625
+      ],
+      "max_edge_estimate": 12348,
+      "max_nodes_estimate": 152484046,
+      "mlups": {
+        "best": 199.9338968553522,
+        "median": 196.05030151788932,
+        "nsamples": 15,
+        "q1": 195.72588127131672,
+        "q3": 198.34533202965284,
+        "spread": 0.01336111568334973,
+        "worst": 192.39849607290378
+      },
+      "nodes": 4000000,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.402702458,
+        0.40013225,
+        0.403005541,
+        0.408058541,
+        0.414096917,
+        0.415803666,
+        0.4074565,
+        0.413992792,
+        0.408928791,
+        0.408541208,
+        0.40830175,
+        0.403037333,
+        0.408535792,
+        0.403637,
+        0.404664459
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 20,
+      "streaming": "TwoGrid",
+      "traffic_bytes_per_update": 145,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float64",
+      "allocated_bytes_per_node": 97.0,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 35.003219873775734,
+        "median": 34.622641192660446
+      },
+      "boundary": "periodic",
+      "collision": "TRT",
+      "collision_parameters": "TRT{Float64}(1.5384615384615383, 0.5714285714285715)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        2000,
+        2000
+      ],
+      "fraction_of_copy": {
+        "best": 0.4504895726551366,
+        "median": 0.44559154532977824
+      },
+      "lattice": "D2Q9",
+      "loadavg_1min_per_round": [
+        8.30224609375,
+        6.70361328125,
+        8.9970703125
+      ],
+      "max_edge_estimate": 16299,
+      "max_nodes_estimate": 265668080,
+      "mlups": {
+        "best": 241.40151637086714,
+        "median": 238.77683581145135,
+        "nsamples": 15,
+        "q1": 235.40885050820503,
+        "q3": 239.87093557053842,
+        "spread": 0.018687261045107595,
+        "worst": 232.51614806482985
+      },
+      "nodes": 4000000,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.334631,
+        0.34273275,
+        0.335040875,
+        0.344062125,
+        0.335021458,
+        0.339102375,
+        0.33634525,
+        0.340569375,
+        0.342889,
+        0.338838917,
+        0.332109125,
+        0.331398084,
+        0.333248209,
+        0.332754167,
+        0.333777583
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 20,
+      "streaming": "EsotericPull",
+      "traffic_bytes_per_update": 145,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float32",
+      "allocated_bytes_per_node": 85.21107482910156,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 28.30750646955144,
+        "median": 27.686025062083374
+      },
+      "boundary": "periodic",
+      "collision": "BGK",
+      "collision_parameters": "BGK{Float32}(1.5384616f0)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        2048,
+        2048
+      ],
+      "fraction_of_copy": {
+        "best": 0.3643160983014213,
+        "median": 0.3563176657379886
+      },
+      "lattice": "D2Q9",
+      "loadavg_1min_per_round": [
+        8.59814453125,
+        7.2001953125,
+        9.1572265625
+      ],
+      "max_edge_estimate": 17390,
+      "max_nodes_estimate": 302423174,
+      "mlups": {
+        "best": 387.7740612267321,
+        "median": 379.26061728881336,
+        "nsamples": 15,
+        "q1": 373.27197229208537,
+        "q3": 382.75596025954303,
+        "spread": 0.025006519356676173,
+        "worst": 342.7564294094183
+      },
+      "nodes": 4194304,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.221435541,
+        0.22380775,
+        0.221649791,
+        0.218223666,
+        0.2256635,
+        0.244739625,
+        0.219012458,
+        0.228059833,
+        0.218782875,
+        0.230627334,
+        0.221183208,
+        0.220982708,
+        0.219971292,
+        0.216327208,
+        0.219314458
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 20,
+      "streaming": "TwoGrid",
+      "traffic_bytes_per_update": 73,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float32",
+      "allocated_bytes_per_node": 49.10553741455078,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 28.83627714857991,
+        "median": 28.39620871751209
+      },
+      "boundary": "periodic",
+      "collision": "BGK",
+      "collision_parameters": "BGK{Float32}(1.5384616f0)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        2048,
+        2048
+      ],
+      "fraction_of_copy": {
+        "best": 0.3711213487351554,
+        "median": 0.36545769150117374
+      },
+      "lattice": "D2Q9",
+      "loadavg_1min_per_round": [
+        8.7099609375,
+        7.740234375,
+        9.224609375
+      ],
+      "max_edge_estimate": 22908,
+      "max_nodes_estimate": 524784069,
+      "mlups": {
+        "best": 395.01749518602617,
+        "median": 388.9891605138642,
+        "nsamples": 15,
+        "q1": 385.4435032024876,
+        "q3": 391.2724644920563,
+        "spread": 0.01498489387691041,
+        "worst": 376.5760459687556
+      },
+      "nodes": 4194304,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.214801875,
+        0.215651459,
+        0.214107625,
+        0.21791025,
+        0.214647042,
+        0.215886459,
+        0.217349625,
+        0.222491833,
+        0.217360875,
+        0.22276,
+        0.214611667,
+        0.212360417,
+        0.214174791,
+        0.213575292,
+        0.220520167
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 20,
+      "streaming": "EsotericPull",
+      "traffic_bytes_per_update": 73,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float64",
+      "allocated_bytes_per_node": 169.35176849365234,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 30.164971034044918,
+        "median": 29.87556520284117
+      },
+      "boundary": "periodic",
+      "collision": "BGK",
+      "collision_parameters": "BGK{Float64}(1.5384615384615383)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        2048,
+        2048
+      ],
+      "fraction_of_copy": {
+        "best": 0.388221568166713,
+        "median": 0.3844969305564297
+      },
+      "lattice": "D2Q9",
+      "loadavg_1min_per_round": [
+        8.81298828125,
+        7.80517578125,
+        9.44677734375
+      ],
+      "max_edge_estimate": 12335,
+      "max_nodes_estimate": 152167314,
+      "mlups": {
+        "best": 208.03428299341323,
+        "median": 206.03838070924948,
+        "nsamples": 15,
+        "q1": 203.15365139502686,
+        "q3": 207.07305259159182,
+        "spread": 0.019022675207760513,
+        "worst": 196.60448630919623
+      },
+      "nodes": 4194304,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.403232,
+        0.406627708,
+        0.41188625,
+        0.418205708,
+        0.426674292,
+        0.404318,
+        0.404848708,
+        0.413957708,
+        0.405359209,
+        0.406675958,
+        0.407138125,
+        0.403869042,
+        0.407611042,
+        0.409443375,
+        0.416625875
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 20,
+      "streaming": "TwoGrid",
+      "traffic_bytes_per_update": 145,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float64",
+      "allocated_bytes_per_node": 97.17588424682617,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 25.33025883411215,
+        "median": 25.166700495431048
+      },
+      "boundary": "periodic",
+      "collision": "BGK",
+      "collision_parameters": "BGK{Float64}(1.5384615384615383)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        2048,
+        2048
+      ],
+      "fraction_of_copy": {
+        "best": 0.32599908004384104,
+        "median": 0.32389409294944416
+      },
+      "lattice": "D2Q9",
+      "loadavg_1min_per_round": [
+        8.90771484375,
+        8.13671875,
+        9.49072265625
+      ],
+      "max_edge_estimate": 16284,
+      "max_nodes_estimate": 265187232,
+      "mlups": {
+        "best": 174.69144023525624,
+        "median": 173.56345169262795,
+        "nsamples": 15,
+        "q1": 172.48718807793813,
+        "q3": 173.85472304861432,
+        "spread": 0.007879164405522564,
+        "worst": 166.84266582757598
+      },
+      "nodes": 4194304,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.487554542,
+        0.502785541,
+        0.484987042,
+        0.486410791,
+        0.480821083,
+        0.485761917,
+        0.482965209,
+        0.4833165,
+        0.482088583,
+        0.486253708,
+        0.482169917,
+        0.482933459,
+        0.482844084,
+        0.488682166,
+        0.480195709
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 20,
+      "streaming": "EsotericPull",
+      "traffic_bytes_per_update": 145,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float32",
+      "allocated_bytes_per_node": 85.21107482910156,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 25.479421544163703,
+        "median": 25.066143159463124
+      },
+      "boundary": "periodic",
+      "collision": "TRT",
+      "collision_parameters": "TRT{Float32}(1.5384616f0, 0.5714286f0)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        2048,
+        2048
+      ],
+      "fraction_of_copy": {
+        "best": 0.3279187961656584,
+        "median": 0.3225999253994049
+      },
+      "lattice": "D2Q9",
+      "loadavg_1min_per_round": [
+        8.4345703125,
+        8.41015625,
+        9.53125
+      ],
+      "max_edge_estimate": 17390,
+      "max_nodes_estimate": 302423174,
+      "mlups": {
+        "best": 349.03317183785896,
+        "median": 343.37182410223454,
+        "nsamples": 15,
+        "q1": 339.88510637841785,
+        "q3": 346.7574435301932,
+        "spread": 0.02001427219528998,
+        "worst": 336.5997284485504
+      },
+      "nodes": 4194304,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.248394417,
+        0.240893959,
+        0.247424792,
+        0.244589833,
+        0.244301,
+        0.24258725,
+        0.249216125,
+        0.244271,
+        0.24670525,
+        0.241247917,
+        0.244364709,
+        0.240338417,
+        0.243547625,
+        0.240393416,
+        0.246909167
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 20,
+      "streaming": "TwoGrid",
+      "traffic_bytes_per_update": 73,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float32",
+      "allocated_bytes_per_node": 49.10553741455078,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 25.87782761239994,
+        "median": 25.328162707716082
+      },
+      "boundary": "periodic",
+      "collision": "TRT",
+      "collision_parameters": "TRT{Float32}(1.5384616f0, 0.5714286f0)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        2048,
+        2048
+      ],
+      "fraction_of_copy": {
+        "best": 0.3330462610123258,
+        "median": 0.3259721030089339
+      },
+      "lattice": "D2Q9",
+      "loadavg_1min_per_round": [
+        8.1591796875,
+        8.70703125,
+        9.087890625
+      ],
+      "max_edge_estimate": 22908,
+      "max_nodes_estimate": 524784069,
+      "mlups": {
+        "best": 354.49078921095804,
+        "median": 346.9611329824121,
+        "nsamples": 15,
+        "q1": 343.2726872626282,
+        "q3": 349.766778235557,
+        "spread": 0.01871705604920882,
+        "worst": 337.80576066477033
+      },
+      "nodes": 4194304,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.244205791,
+        0.241773709,
+        0.245967584,
+        0.240370583,
+        0.240101792,
+        0.239224875,
+        0.242479292,
+        0.246227917,
+        0.248326375,
+        0.2440225,
+        0.244537542,
+        0.239567458,
+        0.24018825,
+        0.23663825,
+        0.238702416
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 20,
+      "streaming": "EsotericPull",
+      "traffic_bytes_per_update": 73,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float64",
+      "allocated_bytes_per_node": 169.35176849365234,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 27.49851859094606,
+        "median": 27.239219328951503
+      },
+      "boundary": "periodic",
+      "collision": "TRT",
+      "collision_parameters": "TRT{Float64}(1.5384615384615383, 0.5714285714285715)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        2048,
+        2048
+      ],
+      "fraction_of_copy": {
+        "best": 0.35390446745630694,
+        "median": 0.3505672997858197
+      },
+      "lattice": "D2Q9",
+      "loadavg_1min_per_round": [
+        7.82568359375,
+        8.5078125,
+        8.60009765625
+      ],
+      "max_edge_estimate": 12335,
+      "max_nodes_estimate": 152167314,
+      "mlups": {
+        "best": 189.64495579962798,
+        "median": 187.85668502725176,
+        "nsamples": 15,
+        "q1": 187.22351377137036,
+        "q3": 188.64527886989242,
+        "spread": 0.007568349767887195,
+        "worst": 185.3213334228149
+      },
+      "nodes": 4194304,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.448875042,
+        0.452652042,
+        0.446542959,
+        0.444593291,
+        0.444383834,
+        0.45127925,
+        0.447234208,
+        0.445754583,
+        0.446910709,
+        0.45008225,
+        0.444759291,
+        0.446971833,
+        0.44233225,
+        0.44439375,
+        0.445891375
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 20,
+      "streaming": "TwoGrid",
+      "traffic_bytes_per_update": 145,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float64",
+      "allocated_bytes_per_node": 97.17588424682617,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 34.10464185780579,
+        "median": 33.44214324643082
+      },
+      "boundary": "periodic",
+      "collision": "TRT",
+      "collision_parameters": "TRT{Float64}(1.5384615384615383, 0.5714285714285715)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        2048,
+        2048
+      ],
+      "fraction_of_copy": {
+        "best": 0.43892492152100265,
+        "median": 0.4303985997312027
+      },
+      "lattice": "D2Q9",
+      "loadavg_1min_per_round": [
+        7.51904296875,
+        8.291015625,
+        8.2314453125
+      ],
+      "max_edge_estimate": 16284,
+      "max_nodes_estimate": 265187232,
+      "mlups": {
+        "best": 235.20442660555713,
+        "median": 230.63547066504012,
+        "nsamples": 15,
+        "q1": 229.7095921913336,
+        "q3": 232.13036389576564,
+        "spread": 0.010496094540235801,
+        "worst": 226.88625955392257
+      },
+      "nodes": 4194304,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.362490958,
+        0.361665791,
+        0.361084416,
+        0.360710833,
+        0.363717167,
+        0.356651791,
+        0.366930083,
+        0.363334125,
+        0.365224542,
+        0.365119125,
+        0.363998083,
+        0.36071575,
+        0.369727458,
+        0.365141833,
+        0.36584725
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 20,
+      "streaming": "EsotericPull",
+      "traffic_bytes_per_update": 145,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float32",
+      "allocated_bytes_per_node": 169.0,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 20.5999160658452,
+        "median": 17.477962196826557
+      },
+      "boundary": "periodic",
+      "collision": "BGK",
+      "collision_parameters": "BGK{Float32}(1.5384616f0)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        120,
+        120,
+        120
+      ],
+      "fraction_of_copy": {
+        "best": 0.26511982093929765,
+        "median": 0.22494044117438255
+      },
+      "lattice": "D3Q19",
+      "loadavg_1min_per_round": [
+        7.23681640625,
+        8.0556640625,
+        7.8125
+      ],
+      "max_edge_estimate": 534,
+      "max_nodes_estimate": 152484046,
+      "mlups": {
+        "best": 134.63997428656992,
+        "median": 114.23504703808207,
+        "nsamples": 15,
+        "q1": 113.35974447144025,
+        "q3": 115.18542851075534,
+        "spread": 0.015981820699093086,
+        "worst": 109.81909322190424
+      },
+      "nodes": 1728000,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.309738083,
+        0.304054708,
+        0.302534125,
+        0.299690792,
+        0.303851792,
+        0.304798584,
+        0.300973792,
+        0.300385916,
+        0.302495667,
+        0.27703425,
+        0.307744334,
+        0.314699375,
+        0.304941709,
+        0.256684541,
+        0.271195167
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 20,
+      "streaming": "TwoGrid",
+      "traffic_bytes_per_update": 153,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float32",
+      "allocated_bytes_per_node": 93.0,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 24.618163745371884,
+        "median": 24.064643473770023
+      },
+      "boundary": "periodic",
+      "collision": "BGK",
+      "collision_parameters": "BGK{Float32}(1.5384616f0)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        120,
+        120,
+        120
+      ],
+      "fraction_of_copy": {
+        "best": 0.3168344542358947,
+        "median": 0.3097106778659187
+      },
+      "lattice": "D3Q19",
+      "loadavg_1min_per_round": [
+        6.9775390625,
+        8.49609375,
+        7.4267578125
+      ],
+      "max_edge_estimate": 651,
+      "max_nodes_estimate": 277094664,
+      "mlups": {
+        "best": 160.9030310155025,
+        "median": 157.28525146254918,
+        "nsamples": 15,
+        "q1": 155.0222841457351,
+        "q3": 157.92119717990687,
+        "spread": 0.01843092729429885,
+        "worst": 151.10607812831338
+      },
+      "nodes": 1728000,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.219728167,
+        0.21478775,
+        0.222632583,
+        0.223367875,
+        0.218420084,
+        0.223239625,
+        0.218999458,
+        0.221572125,
+        0.223684333,
+        0.2287135,
+        0.219394416,
+        0.221425583,
+        0.218687416,
+        0.219203917,
+        0.214803583
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 20,
+      "streaming": "EsotericPull",
+      "traffic_bytes_per_update": 153,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float64",
+      "allocated_bytes_per_node": 339.53333333333336,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 25.768572651434532,
+        "median": 22.787615773947888
+      },
+      "boundary": "periodic",
+      "collision": "BGK",
+      "collision_parameters": "BGK{Float64}(1.5384615384615383)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        120,
+        120,
+        120
+      ],
+      "fraction_of_copy": {
+        "best": 0.33164015549251236,
+        "median": 0.29327539948763875
+      },
+      "lattice": "D3Q19",
+      "loadavg_1min_per_round": [
+        6.81884765625,
+        8.8876953125,
+        7.712890625
+      ],
+      "max_edge_estimate": 423,
+      "max_nodes_estimate": 75897713,
+      "mlups": {
+        "best": 84.48712344732633,
+        "median": 74.71349434081274,
+        "nsamples": 15,
+        "q1": 68.21437378233287,
+        "q3": 81.74228740506922,
+        "spread": 0.1810638592411095,
+        "worst": 63.039417382116476
+      },
+      "nodes": 1728000,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.546906833,
+        0.424520291,
+        0.421078084,
+        0.502751166,
+        0.411012625,
+        0.425193916,
+        0.47128675,
+        0.460169541,
+        0.409056417,
+        0.414385584,
+        0.510585583,
+        0.524831625,
+        0.548228417,
+        0.462567041,
+        0.466837666
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 20,
+      "streaming": "TwoGrid",
+      "traffic_bytes_per_update": 305,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float64",
+      "allocated_bytes_per_node": 186.26666666666668,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 24.60265152808157,
+        "median": 24.04399212961633
+      },
+      "boundary": "periodic",
+      "collision": "BGK",
+      "collision_parameters": "BGK{Float64}(1.5384615384615383)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        120,
+        120,
+        120
+      ],
+      "fraction_of_copy": {
+        "best": 0.31663481282681155,
+        "median": 0.30944489616823206
+      },
+      "lattice": "D3Q19",
+      "loadavg_1min_per_round": [
+        6.5126953125,
+        8.8876953125,
+        7.712890625
+      ],
+      "max_edge_estimate": 517,
+      "max_nodes_estimate": 138348982,
+      "mlups": {
+        "best": 80.6644312396117,
+        "median": 78.83276108070929,
+        "nsamples": 15,
+        "q1": 77.95913579805159,
+        "q3": 79.58609559088431,
+        "spread": 0.020638117586253685,
+        "worst": 77.28661231193446
+      },
+      "nodes": 1728000,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.434434083,
+        0.440113167,
+        0.434263667,
+        0.446272583,
+        0.43422975,
+        0.438568916,
+        0.44707125,
+        0.4287665,
+        0.447166708,
+        0.438396417,
+        0.428441625,
+        0.433282459,
+        0.443009584,
+        0.443609167,
+        0.43518625
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 20,
+      "streaming": "EsotericPull",
+      "traffic_bytes_per_update": 305,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float32",
+      "allocated_bytes_per_node": 169.0,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 20.274234434063775,
+        "median": 19.819187693968427
+      },
+      "boundary": "periodic",
+      "collision": "TRT",
+      "collision_parameters": "TRT{Float32}(1.5384616f0, 0.5714286f0)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        120,
+        120,
+        120
+      ],
+      "fraction_of_copy": {
+        "best": 0.2609283157105812,
+        "median": 0.25507188843837914
+      },
+      "lattice": "D3Q19",
+      "loadavg_1min_per_round": [
+        6.15087890625,
+        8.8779296875,
+        7.33544921875
+      ],
+      "max_edge_estimate": 534,
+      "max_nodes_estimate": 152484046,
+      "mlups": {
+        "best": 132.51133617035146,
+        "median": 129.53717447038187,
+        "nsamples": 15,
+        "q1": 110.92277567289699,
+        "q3": 131.1848356764784,
+        "spread": 0.15641888196514775,
+        "worst": 105.75932089393996
+      },
+      "nodes": 1728000,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.266796,
+        0.268926375,
+        0.263573375,
+        0.261853375,
+        0.265980083,
+        0.326779708,
+        0.322543167,
+        0.316118583,
+        0.320153375,
+        0.307146792,
+        0.269008541,
+        0.263316917,
+        0.261443667,
+        0.264374208,
+        0.260807875
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 20,
+      "streaming": "TwoGrid",
+      "traffic_bytes_per_update": 153,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float32",
+      "allocated_bytes_per_node": 93.0,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 22.844770186648617,
+        "median": 22.466043110416635
+      },
+      "boundary": "periodic",
+      "collision": "TRT",
+      "collision_parameters": "TRT{Float32}(1.5384616f0, 0.5714286f0)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        120,
+        120,
+        120
+      ],
+      "fraction_of_copy": {
+        "best": 0.2940109737304014,
+        "median": 0.28913677646112396
+      },
+      "lattice": "D3Q19",
+      "loadavg_1min_per_round": [
+        5.978515625,
+        9.12890625,
+        6.98779296875
+      ],
+      "max_edge_estimate": 651,
+      "max_nodes_estimate": 277094664,
+      "mlups": {
+        "best": 149.31222344214783,
+        "median": 146.83688307461853,
+        "nsamples": 15,
+        "q1": 145.30376839010012,
+        "q3": 147.93029928758295,
+        "spread": 0.01788740568776651,
+        "worst": 144.20273522629938
+      },
+      "nodes": 1728000,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.2356345,
+        0.237901292,
+        0.235363209,
+        0.231875333,
+        0.237348292,
+        0.239587541,
+        0.239399375,
+        0.237791833,
+        0.239662583,
+        0.231461291,
+        0.233834583,
+        0.2350355,
+        0.233010958,
+        0.233412875,
+        0.233946666
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 20,
+      "streaming": "EsotericPull",
+      "traffic_bytes_per_update": 153,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float64",
+      "allocated_bytes_per_node": 339.53333333333336,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 24.484531655319703,
+        "median": 23.779561676542748
+      },
+      "boundary": "periodic",
+      "collision": "TRT",
+      "collision_parameters": "TRT{Float64}(1.5384615384615383, 0.5714285714285715)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        120,
+        120,
+        120
+      ],
+      "fraction_of_copy": {
+        "best": 0.3151146163650444,
+        "median": 0.30604169034226264
+      },
+      "lattice": "D3Q19",
+      "loadavg_1min_per_round": [
+        5.81982421875,
+        9.66259765625,
+        7.38916015625
+      ],
+      "max_edge_estimate": 423,
+      "max_nodes_estimate": 75897713,
+      "mlups": {
+        "best": 80.27715296826132,
+        "median": 77.96577598866475,
+        "nsamples": 15,
+        "q1": 77.29639834205804,
+        "q3": 79.32974182858032,
+        "spread": 0.0260799493205571,
+        "worst": 69.72772945802377
+      },
+      "nodes": 1728000,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.482852084,
+        0.443325834,
+        0.448514625,
+        0.443271417,
+        0.443554166,
+        0.445714334,
+        0.442321292,
+        0.435153292,
+        0.434930459,
+        0.452242625,
+        0.436147792,
+        0.436898125,
+        0.495642125,
+        0.430508541,
+        0.435024125
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 20,
+      "streaming": "TwoGrid",
+      "traffic_bytes_per_update": 305,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float64",
+      "allocated_bytes_per_node": 186.26666666666668,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 31.70382334430401,
+        "median": 31.349083019692806
+      },
+      "boundary": "periodic",
+      "collision": "TRT",
+      "collision_parameters": "TRT{Float64}(1.5384615384615383, 0.5714285714285715)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        120,
+        120,
+        120
+      ],
+      "fraction_of_copy": {
+        "best": 0.40802651531522827,
+        "median": 0.40346102625982366
+      },
+      "lattice": "D3Q19",
+      "loadavg_1min_per_round": [
+        6.634765625,
+        9.66259765625,
+        7.59814453125
+      ],
+      "max_edge_estimate": 517,
+      "max_nodes_estimate": 138348982,
+      "mlups": {
+        "best": 103.94696178460332,
+        "median": 102.78387875309117,
+        "nsamples": 15,
+        "q1": 101.64363458385793,
+        "q3": 103.27423206547346,
+        "spread": 0.015864331074064323,
+        "worst": 100.12800884992531
+      },
+      "nodes": 1728000,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.334855125,
+        0.334431166,
+        0.33247725,
+        0.340417542,
+        0.3362395,
+        0.339606334,
+        0.335565583,
+        0.338519875,
+        0.335976833,
+        0.342277625,
+        0.332483625,
+        0.345158167,
+        0.3385825,
+        0.332691375,
+        0.341010583
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 20,
+      "streaming": "EsotericPull",
+      "traffic_bytes_per_update": 305,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float32",
+      "allocated_bytes_per_node": 171.38427734375,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 22.84243818557173,
+        "median": 22.574675402146703
+      },
+      "boundary": "periodic",
+      "collision": "BGK",
+      "collision_parameters": "BGK{Float32}(1.5384616f0)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        128,
+        128,
+        128
+      ],
+      "fraction_of_copy": {
+        "best": 0.293980961000934,
+        "median": 0.29053486826109265
+      },
+      "lattice": "D3Q19",
+      "loadavg_1min_per_round": [
+        6.34326171875,
+        10.15576171875,
+        7.59814453125
+      ],
+      "max_edge_estimate": 531,
+      "max_nodes_estimate": 150362706,
+      "mlups": {
+        "best": 149.296981605044,
+        "median": 147.5468980532464,
+        "nsamples": 15,
+        "q1": 131.48499409784608,
+        "q3": 148.34108927494935,
+        "spread": 0.11424228770312934,
+        "worst": 125.06018756183624
+      },
+      "nodes": 2097152,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.321107417,
+        0.3313825,
+        0.333347375,
+        0.29196825,
+        0.283149542,
+        0.335382833,
+        0.281439583,
+        0.280936959,
+        0.283486791,
+        0.316909959,
+        0.283176958,
+        0.28455675,
+        0.284269209,
+        0.281180167,
+        0.282346166
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 20,
+      "streaming": "TwoGrid",
+      "traffic_bytes_per_update": 153,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float32",
+      "allocated_bytes_per_node": 94.192138671875,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 24.86925000150848,
+        "median": 24.52154830178455
+      },
+      "boundary": "periodic",
+      "collision": "BGK",
+      "collision_parameters": "BGK{Float32}(1.5384616f0)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        128,
+        128,
+        128
+      ],
+      "fraction_of_copy": {
+        "best": 0.3200659209590831,
+        "median": 0.31559101863052763
+      },
+      "lattice": "D3Q19",
+      "loadavg_1min_per_round": [
+        6.9560546875,
+        9.734375,
+        7.3896484375
+      ],
+      "max_edge_estimate": 649,
+      "max_nodes_estimate": 273587627,
+      "mlups": {
+        "best": 162.54411765691816,
+        "median": 160.2715575280036,
+        "nsamples": 15,
+        "q1": 159.05486473106734,
+        "q3": 160.8276174229042,
+        "spread": 0.011060931329173145,
+        "worst": 157.78848789938607
+      },
+      "nodes": 2097152,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.26355625,
+        0.260477875,
+        0.264292791,
+        0.26496425,
+        0.265818125,
+        0.261550875,
+        0.262918583,
+        0.261699834,
+        0.263083916,
+        0.261544791,
+        0.259168625,
+        0.263847333,
+        0.258595084,
+        0.261112917,
+        0.258040959
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 20,
+      "streaming": "EsotericPull",
+      "traffic_bytes_per_update": 153,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float64",
+      "allocated_bytes_per_node": 344.1808090209961,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 26.64714765758112,
+        "median": 19.171610881160724
+      },
+      "boundary": "periodic",
+      "collision": "BGK",
+      "collision_parameters": "BGK{Float64}(1.5384615384615383)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        128,
+        128,
+        128
+      ],
+      "fraction_of_copy": {
+        "best": 0.342947368957208,
+        "median": 0.2467376094001905
+      },
+      "lattice": "D3Q19",
+      "loadavg_1min_per_round": [
+        7.19970703125,
+        9.53759765625,
+        7.1982421875
+      ],
+      "max_edge_estimate": 421,
+      "max_nodes_estimate": 74872866,
+      "mlups": {
+        "best": 87.36769723797089,
+        "median": 62.85774059396958,
+        "nsamples": 15,
+        "q1": 60.04723175093255,
+        "q3": 70.992394184218,
+        "spread": 0.17412592832418,
+        "worst": 56.267941082242935
+      },
+      "nodes": 2097152,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.480074917,
+        0.662142334,
+        0.688448916,
+        0.692428875,
+        0.692640667,
+        0.745416292,
+        0.667269291,
+        0.503243375,
+        0.49628375,
+        0.57144625,
+        0.704460959,
+        0.638701375,
+        0.716684666,
+        0.72047275,
+        0.611532791
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 20,
+      "streaming": "TwoGrid",
+      "traffic_bytes_per_update": 305,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float64",
+      "allocated_bytes_per_node": 188.59040451049805,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 23.194838758826418,
+        "median": 22.858956208665035
+      },
+      "boundary": "periodic",
+      "collision": "BGK",
+      "collision_parameters": "BGK{Float64}(1.5384615384615383)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        128,
+        128,
+        128
+      ],
+      "fraction_of_copy": {
+        "best": 0.2985163375811859,
+        "median": 0.2941935470770506
+      },
+      "lattice": "D3Q19",
+      "loadavg_1min_per_round": [
+        7.583984375,
+        9.9765625,
+        8.06298828125
+      ],
+      "max_edge_estimate": 515,
+      "max_nodes_estimate": 136644299,
+      "mlups": {
+        "best": 76.04865166828333,
+        "median": 74.94739740545914,
+        "nsamples": 15,
+        "q1": 74.65146998849708,
+        "q3": 75.53076150941496,
+        "spread": 0.011732115475084225,
+        "worst": 74.15980528666206
+      },
+      "nodes": 2097152,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.562499166,
+        0.561603875,
+        0.559582125,
+        0.565576458,
+        0.561034375,
+        0.562099333,
+        0.563746625,
+        0.551529042,
+        0.557292167,
+        0.552444666,
+        0.553365333,
+        0.55268875,
+        0.557269792,
+        0.559633042,
+        0.561274625
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 20,
+      "streaming": "EsotericPull",
+      "traffic_bytes_per_update": 305,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float32",
+      "allocated_bytes_per_node": 171.38427734375,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 21.405684646264845,
+        "median": 20.955124532515683
+      },
+      "boundary": "periodic",
+      "collision": "TRT",
+      "collision_parameters": "TRT{Float32}(1.5384616f0, 0.5714286f0)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        128,
+        128,
+        128
+      ],
+      "fraction_of_copy": {
+        "best": 0.27549001958848346,
+        "median": 0.2696913349580339
+      },
+      "lattice": "D3Q19",
+      "loadavg_1min_per_round": [
+        8.177734375,
+        9.9765625,
+        7.5771484375
+      ],
+      "max_edge_estimate": 531,
+      "max_nodes_estimate": 150362706,
+      "mlups": {
+        "best": 139.90643559650226,
+        "median": 136.9615982517365,
+        "nsamples": 15,
+        "q1": 135.72557249698696,
+        "q3": 138.6786878602589,
+        "spread": 0.021561630420259003,
+        "worst": 130.13512874113317
+      },
+      "nodes": 2097152,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.31412125,
+        0.32230375,
+        0.306496625,
+        0.2997935,
+        0.302640958,
+        0.309540625,
+        0.300465042,
+        0.308517625,
+        0.302254542,
+        0.300777167,
+        0.310100625,
+        0.30662325,
+        0.305192708,
+        0.305202833,
+        0.306239417
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 20,
+      "streaming": "TwoGrid",
+      "traffic_bytes_per_update": 153,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float32",
+      "allocated_bytes_per_node": 94.192138671875,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 23.380848938430557,
+        "median": 22.928213926330667
+      },
+      "boundary": "periodic",
+      "collision": "TRT",
+      "collision_parameters": "TRT{Float32}(1.5384616f0, 0.5714286f0)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        128,
+        128,
+        128
+      ],
+      "fraction_of_copy": {
+        "best": 0.3009102786706499,
+        "median": 0.29508489020910444
+      },
+      "lattice": "D3Q19",
+      "loadavg_1min_per_round": [
+        8.5634765625,
+        9.8876953125,
+        7.13037109375
+      ],
+      "max_edge_estimate": 649,
+      "max_nodes_estimate": 273587627,
+      "mlups": {
+        "best": 152.81600613353305,
+        "median": 149.85760736163834,
+        "nsamples": 15,
+        "q1": 148.7382888103361,
+        "q3": 150.75722509865676,
+        "spread": 0.013472364358844663,
+        "worst": 145.44306216778713
+      },
+      "nodes": 2097152,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.278650625,
+        0.27506925,
+        0.274467584,
+        0.278496208,
+        0.279990708,
+        0.2772965,
+        0.280066041,
+        0.287172833,
+        0.281897625,
+        0.279885958,
+        0.282111083,
+        0.27798475,
+        0.282086875,
+        0.288381167,
+        0.278447208
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 20,
+      "streaming": "EsotericPull",
+      "traffic_bytes_per_update": 153,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float64",
+      "allocated_bytes_per_node": 344.1808090209961,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 24.336899237820795,
+        "median": 23.775416222459853
+      },
+      "boundary": "periodic",
+      "collision": "TRT",
+      "collision_parameters": "TRT{Float64}(1.5384615384615383, 0.5714285714285715)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        128,
+        128,
+        128
+      ],
+      "fraction_of_copy": {
+        "best": 0.3132145950267516,
+        "median": 0.30598833856934005
+      },
+      "lattice": "D3Q19",
+      "loadavg_1min_per_round": [
+        8.83837890625,
+        9.791015625,
+        6.87939453125
+      ],
+      "max_edge_estimate": 421,
+      "max_nodes_estimate": 74872866,
+      "mlups": {
+        "best": 79.79311225515013,
+        "median": 77.95218433593395,
+        "nsamples": 15,
+        "q1": 75.18318620937211,
+        "q3": 78.39070459224561,
+        "spread": 0.041147254694631034,
+        "worst": 56.4452087851146
+      },
+      "nodes": 2097152,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.536430125,
+        0.542606542,
+        0.538895167,
+        0.532640459,
+        0.535281625,
+        0.525647375,
+        0.536599708,
+        0.538061125,
+        0.545215459,
+        0.598733416,
+        0.53094825,
+        0.534820959,
+        0.62213575,
+        0.743075292,
+        0.571142542
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 20,
+      "streaming": "TwoGrid",
+      "traffic_bytes_per_update": 305,
+      "warmup_steps": 10
+    },
+    {
+      "T": "Float64",
+      "allocated_bytes_per_node": 188.59040451049805,
+      "backend": "CPU",
+      "bandwidth_GBps": {
+        "best": 30.963294842687745,
+        "median": 30.607559603732692
+      },
+      "boundary": "periodic",
+      "collision": "TRT",
+      "collision_parameters": "TRT{Float64}(1.5384615384615383, 0.5714285714285715)",
+      "device_memory_bytes": 25769803776,
+      "dims": [
+        128,
+        128,
+        128
+      ],
+      "fraction_of_copy": {
+        "best": 0.3984959530002456,
+        "median": 0.39391765945030577
+      },
+      "lattice": "D3Q19",
+      "loadavg_1min_per_round": [
+        9.57177734375,
+        9.68603515625,
+        7.12890625
+      ],
+      "max_edge_estimate": 515,
+      "max_nodes_estimate": 136644299,
+      "mlups": {
+        "best": 101.51899948422212,
+        "median": 100.35265443846785,
+        "nsamples": 15,
+        "q1": 99.91044132870651,
+        "q3": 100.80137545117293,
+        "spread": 0.008878032449183526,
+        "worst": 99.1045597427379
+      },
+      "nodes": 2097152,
+      "rounds": 3,
+      "sample_round": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "sample_times_s": [
+        0.415632,
+        0.422752,
+        0.413615666,
+        0.418248917,
+        0.417956458,
+        0.416477166,
+        0.413154584,
+        0.419774042,
+        0.41642425,
+        0.423220083,
+        0.423030916,
+        0.418559209,
+        0.416266,
+        0.419838709,
+        0.415925958
+      ],
+      "samples_per_round": 5,
+      "steps_per_sample": 20,
+      "streaming": "EsotericPull",
+      "traffic_bytes_per_update": 305,
+      "warmup_steps": 10
+    }
+  ],
+  "schema": "LatticeBoltzmann.jl benchmark v1",
+  "settings": {
+    "copy_bandwidth_GBps": {
+      "CPU": {
+        "bytes": 268435456,
+        "copyto": {
+          "best": 77.7003997394891,
+          "median": 74.53369656769627
+        },
+        "kernel": {
+          "best": 58.268447917514585,
+          "median": 56.86765357005005
+        }
+      }
+    },
+    "gpu_step_factor": 5,
+    "rounds": 3,
+    "samples": 5,
+    "warmup": 10
+  }
+}

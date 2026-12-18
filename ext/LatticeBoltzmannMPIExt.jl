@@ -9,13 +9,16 @@
 # waits for them. Every rank handles the same axes in the same order and no send blocks, so there is no
 # deadlock. On an axis with 2 blocks both neighbours are the same rank, so the tags differ by direction
 # (`2d` for what is sent in the positive direction, `2d + 1` for the negative one).
-# The buffers are host arrays. For GPUs (issue #45), copy to the host here or pass them directly to a
-# GPU-aware MPI.
+# GPU backends (issue #45): the halo buffers are device arrays. With a GPU-aware MPI library they are
+# passed to MPI as they are; otherwise `exchange_halos!` copies them through host mirrors (see
+# `host_staging` in src/distributed.jl). The pack kernel has finished before the sends are posted
+# (`pack_axis!` synchronizes), and `Waitall` returns only when the receive buffers are filled.
 module LatticeBoltzmannMPIExt
 
 using LatticeBoltzmann
 using LatticeBoltzmann: DistributedSimulation, HaloBuffers, Decomposition, local_field
-import LatticeBoltzmann: distributed_comm, exchange!, global_any, global_sum, gather, check_backend
+import LatticeBoltzmann: distributed_comm, exchange!, global_any, global_sum, gather, host_staging,
+                         node_local_rank
 using LatticeBoltzmann: SVector
 using MPI
 
@@ -60,9 +63,31 @@ global_any(x::MPIExchange, b::Bool) = MPI.Allreduce(b, |, x.comm)
 # Sum of the forces (`wall_force`). Every rank receives the same value
 global_sum(x::MPIExchange, v::SVector{D,T}) where {D,T} = SVector{D,T}(MPI.Allreduce(Vector(v), +, x.comm))
 
-# The buffers are passed to MPI as they are, so only backends running in host memory for now (GPUs: issue #45)
-check_backend(::MPIExchange, backend) = backend isa LatticeBoltzmann.CPU || throw(ArgumentError(
-    "DistributedSimulation with MPI supports only the CPU backend for now (GPUs: issue #45)"))
+# Whether the halo buffers go through host memory. `gpu_aware = :auto` passes device arrays to MPI only
+# when the MPI library reports support for that GPU vendor. The backend is recognized by the name of its
+# type, so that the package does not depend on CUDA.jl or AMDGPU.jl. MPI.jl has no support for other
+# device arrays (e.g. Metal), so they are always staged
+function host_staging(::MPIExchange, backend, gpu_aware)
+    gpu_aware isa Bool && return !gpu_aware
+    backend isa LatticeBoltzmann.CPU && return false
+    return !gpu_aware_mpi(backend)
+end
+
+function gpu_aware_mpi(backend)
+    name = nameof(typeof(backend))
+    name === :CUDABackend && return MPI.has_cuda()
+    name === :ROCBackend && return MPI.has_rocm()
+    return false
+end
+
+# Rank among the processes that share memory with this one (the same node)
+function node_local_rank(comm::MPI.Comm)
+    MPI.Initialized() || MPI.Init()
+    shared = MPI.Comm_split_type(comm, MPI.COMM_TYPE_SHARED, MPI.Comm_rank(comm))
+    r = MPI.Comm_rank(shared)
+    MPI.free(shared)
+    return r
+end
 
 function gather(field, dsim::DistributedSimulation{D,S,<:MPIExchange}; root::Integer = 0) where {D,S}
     comm = dsim.comm.comm

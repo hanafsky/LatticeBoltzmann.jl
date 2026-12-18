@@ -623,9 +623,12 @@ const NODE_UPDATE_CASES = [
     end
 
     @testset "domain-decomposed simulation (exchange within one process)" begin
-        for lat in (D2Q9(), D3Q19()), T in (Float32, Float64), streaming in (TwoGrid(), EsotericPull())
+        ## gpu_aware = false: halos staged through host buffers (the path of GPUs without a GPU-aware MPI)
+        for lat in (D2Q9(), D3Q19()), T in (Float32, Float64), streaming in (TwoGrid(), EsotericPull()),
+            gpu_aware in (:auto, false)
+
             D = spacedim(lat)
-            dsim = DistributedSimulation(lat, ntuple(_ -> 6, D); comm = LocalExchange(), halo = :all,
+            dsim = DistributedSimulation(lat, ntuple(_ -> 6, D); comm = LocalExchange(), halo = :all, gpu_aware,
                                          collision = TRT(ν = 0.1), T, streaming, solid = (I...) -> I[end] == 1)
             ## kernel launches (inside KernelAbstractions) are not checked
             @test_opt target_modules = (LatticeBoltzmann,) LatticeBoltzmann.exchange_halos!(dsim)

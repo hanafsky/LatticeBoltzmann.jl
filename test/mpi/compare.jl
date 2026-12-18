@@ -48,12 +48,14 @@ end
 const FORCE_RTOL = 1e-12
 const MAX_FORCE_DIFF = Ref(0.0)
 
-function compare(lat, streaming, case, collision, T, procs)
+function compare(lat, streaming, case, collision, T, procs; gpu_aware = :auto)
     dims = distributed_dims(lat)
     kw = (; collision, streaming, T, case.kw...)
-    dsim = DistributedSimulation(lat, dims; procs, kw...)
+    dsim = DistributedSimulation(lat, dims; procs, gpu_aware, kw...)
     ref = rank == 0 ? Simulation(lat, dims; kw...) : nothing
-    ok = true
+    ## On the CPU the halo buffers go through host mirrors only when that is forced (issue #45)
+    ok = (dsim.host_buffers !== nothing) == (gpu_aware === false)
+    ok || println("wrong halo path: gpu_aware = ", gpu_aware, " host buffers ", typeof(dsim.host_buffers))
     ## Compare after an even and an odd number of steps
     for n in (2, 5)
         step!(dsim, n)
@@ -81,7 +83,8 @@ function compare(lat, streaming, case, collision, T, procs)
                bit_equal_fluid(f, post_collision(ref), solid)
         if !same
             println("mismatch: ", nameof(typeof(lat)), " ", nameof(typeof(streaming)), " ", case.name, " ",
-                    nameof(typeof(collision)), " ", T, " procs = ", procs, " step ", ref.nsteps,
+                    nameof(typeof(collision)), " ", T, " procs = ", procs, " gpu_aware = ", gpu_aware,
+                    " step ", ref.nsteps,
                     " max velocity difference ", maximum(abs, u - uref),
                     " max density difference ", maximum(abs, ρ - ρref))
         end
@@ -176,12 +179,33 @@ function time_dependent_open()
     return ok
 end
 
+# Device selection (issue #45): the node-local ranks are a permutation of 0:n-1 when every rank runs on
+# this machine, and the CPU has one device
+function device_selection()
+    lr = LatticeBoltzmann.node_local_rank(comm)
+    ok = sort(MPI.Allgather(lr, comm)) == 0:nranks-1 && select_device!(CPU()) == 1
+    ok = MPI.Allreduce(ok, &, comm)
+    rank == 0 && !ok && println("mismatch: node-local ranks or device selection")
+    return ok
+end
+
 let total = 0, failed = 0
     t0 = time()
     ok = collective_failures()
     total += 1
     failed += !ok
     rank == 0 && !ok && println("mismatch: a failed check on one rank only does not make every rank throw")
+    ok = device_selection()
+    total += 1
+    failed += !ok
+    ## The halo buffers staged through host mirrors (the path of GPUs without a GPU-aware MPI), forced on
+    ## the CPU: the first case of each lattice and streaming
+    for lat in (D2Q9(), D3Q19()), streaming in (TwoGrid(), EsotericPull())
+        k, case = first(applicable_cases(lat, streaming))
+        ok = compare(lat, streaming, case, TRT(ν = 0.05), Float64, first(procs_choices(lat)); gpu_aware = false)
+        total += 1
+        failed += !ok
+    end
     ok = time_dependent_open()
     total += 1
     failed += !ok

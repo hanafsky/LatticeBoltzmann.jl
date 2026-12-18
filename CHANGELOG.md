@@ -8,6 +8,20 @@ before 1.0, a change of the minor version (0.2 → 0.3) may break code.
 
 Numbers in parentheses are GitHub issues and pull requests.
 
+## [Unreleased]
+
+### Added
+
+- `DistributedSimulation` on GPU backends (CUDA, AMDGPU, Metal): `gpu_aware = :auto | true | false`
+  passes the halo buffers to a GPU-aware MPI directly or stages them through host buffers allocated
+  once; `:auto` uses `MPI.has_cuda()` / `MPI.has_rocm()`. `select_device!(backend)` gives each rank
+  the GPU of its node-local rank. `benchmark/mpi_weak_scaling.jl` checks against a single domain and
+  prints MLUPS for weak scaling, and `test/gpu/mpi.jl` checks both halo paths on a GPU. (#45)
+
+### Changed
+
+- `DistributedSimulation` has one more type parameter, added at the end (the host buffers). (#45)
+
 ## [0.4.0] - 2026-12-18
 
 ### Breaking changes

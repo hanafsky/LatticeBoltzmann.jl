@@ -10,6 +10,10 @@ named next to the table.
 - `mlups.jl`: speed in MLUPS (million lattice updates per second), with the median and best of
   interleaved samples, the effective memory bandwidth and its fraction of a plain copy, and the memory
   per node.
+- `mpi_weak_scaling.jl`: weak scaling of `DistributedSimulation` over several GPUs (or CPU
+  processes) with MPI, run with `mpiexecjl -n <ranks>`: fixed block per rank, a bit-for-bit check
+  against a single domain, MLUPS in total and per rank, and the share of the halo exchange. Options
+  are listed at the top of the file; see "Multi-GPU" in the MPI manual page.
 - `accuracy.jl`: cost per accuracy, error against verified references versus run time
   (Schäfer–Turek 2D-1 and the 3D Taylor–Green vortex at Re = 1600).
 - `common.jl`: shared helpers (statistics, environment record, JSON output).

@@ -29,7 +29,7 @@ export Smagorinsky, WALE, eddy_viscosity
 export TwoGrid, EsotericPull
 export FP16S, FP16C, storage_format
 export AbstractOutflow, RegularizedOutflow, AveragedOutflow, ExtrapolatedOutflow
-export DistributedSimulation, LocalExchange, gather, local_field
+export DistributedSimulation, LocalExchange, gather, local_field, select_device!
 export ScalarField, scalar, diffusivity, set_source!, set_scalar!, boundary_flux
 export set_wall_value!, set_wall_flux!, set_inflow!
 export PhaseField, mobility, interface_width, interface_profile

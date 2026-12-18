@@ -354,8 +354,81 @@ global_any(::LocalExchange, x::Bool) = x
 # Sum over all ranks (`wall_force`). Every rank receives the same value
 global_sum(::LocalExchange, x::SVector) = x
 
-# Whether the communicator supports the backend
-check_backend(comm, backend) = nothing
+# ---------------------------------------------------------------------------------------
+# Host staging (issue #45)
+# ---------------------------------------------------------------------------------------
+#
+# On a GPU backend the halo buffers are device arrays. A GPU-aware MPI library reads and writes them
+# directly; otherwise they are staged through host mirrors: device → host after the pack kernel, MPI on
+# the host buffers, host → device before the unpack kernel. The mirrors are a second `HaloBuffers` on the
+# CPU, allocated once. Whether they exist is decided at construction and is part of the type of the
+# `DistributedSimulation`, so the step loop has no branch on it.
+
+"""
+    host_staging(comm, backend, gpu_aware) -> Bool
+
+Whether the halo buffers are copied through host memory around the exchange. `gpu_aware = false`
+always stages. Without MPI (`LocalExchange`) nothing else needs it: `copyto!` works between device
+arrays. The MPI method (in `LatticeBoltzmannMPIExt`) also decides `gpu_aware = :auto`.
+"""
+host_staging(comm, backend, gpu_aware) = gpu_aware === false
+
+# Exchange axis `d`, through the host mirrors `host` when there are any
+exchange_axis!(comm, hb::HaloBuffers, ::Nothing, d::Int) = exchange!(comm, hb, d)
+function exchange_axis!(comm, hb::HaloBuffers, host::HaloBuffers, d::Int)
+    ## The pack kernel has finished (`pack_axis!` synchronizes). Device → host copies are blocking
+    copyto!(host.send_minus[d], hb.send_minus[d])
+    copyto!(host.send_plus[d], hb.send_plus[d])
+    exchange!(comm, host, d)
+    ## Host → device. The unpack kernel runs after these copies (same queue) and `unpack_axis!`
+    ## synchronizes before the host buffers are written again
+    copyto!(hb.recv_minus[d], host.recv_minus[d])
+    copyto!(hb.recv_plus[d], host.recv_plus[d])
+    return nothing
+end
+
+# ---------------------------------------------------------------------------------------
+# Device selection (issue #45)
+# ---------------------------------------------------------------------------------------
+
+"""
+    node_local_rank(comm) -> Int
+
+Rank of this process among the processes on the same node (0-based). The MPI method (in
+`LatticeBoltzmannMPIExt`) splits `comm` with `MPI.COMM_TYPE_SHARED`. `LocalExchange` is a single process,
+so it returns 0.
+"""
+node_local_rank(::LocalExchange) = 0
+node_local_rank(comm) = throw(ArgumentError(
+    "no method to find the node-local rank for $(typeof(comm)); load MPI.jl (using MPI) or pass an MPI communicator"))
+
+"""
+    select_device!(backend; comm = MPI.COMM_WORLD) -> Int
+
+Make each rank use its own GPU: rank `r` among the ranks on the same node (the node-local rank) takes
+device `r % ndevices + 1` of `backend` (`KernelAbstractions.device!`; device ids start at 1). Returns the
+device id. Call it on every rank, after `MPI.Init()` and before the simulation (or any other array) is
+created on the device.
+
+```julia
+using MPI, CUDA, LatticeBoltzmann
+MPI.Init()
+select_device!(CUDABackend())
+dsim = DistributedSimulation(D3Q19(), (256, 256, 256); backend = CUDABackend(), collision = TRT(ν = 0.02))
+```
+
+With more ranks than GPUs on a node, several ranks share a device. The node-local rank needs MPI.jl
+(`using MPI`); `comm` defaults to `MPI.COMM_WORLD` once it is loaded. On the CPU, or a backend with one
+device, it selects device 1.
+"""
+function select_device!(backend; comm = nothing)
+    comm = comm === nothing ? DEFAULT_COMM[] : comm
+    comm === nothing && throw(ArgumentError(
+        "no communicator: load MPI.jl (using MPI) or pass comm = LocalExchange()"))
+    id = node_local_rank(comm) % KA.ndevices(backend) + 1
+    KA.device!(backend, id)
+    return id
+end
 
 # ---------------------------------------------------------------------------------------
 # DistributedSimulation
@@ -390,6 +463,12 @@ mpiexec -n 4 julia --project script.jl
   equal the number of ranks
 - `halo = :split`: axes that get a halo. `:split` gives one only to the axes that are split, `:all` to
   every axis (an axis with one block then exchanges with the rank itself; for checking)
+- `gpu_aware = :auto`: how the halo buffers of a GPU backend reach MPI. `true` passes the device arrays
+  to MPI directly (needs a GPU-aware MPI library, see `MPI.has_cuda()`); `false` copies them through
+  host buffers allocated once (works with any MPI library; on the CPU it only adds a copy). `:auto`
+  passes them directly on the CPU, on `CUDABackend` when `MPI.has_cuda()` is true and on `ROCBackend`
+  when `MPI.has_rocm()` is true, and copies through the host otherwise (e.g. on Metal).
+  `dsim.host_buffers` is `nothing` when the buffers are passed directly
 - The rest are the same as for `Simulation`: `collision`, `T`, `backend`, `streaming`, `force`, `solid`,
   `wall_velocity`, `density`, `velocity`, `nonequilibrium`, `sponge`, `velocity_bc`, `density_bc`,
   `brinkman`, `shape`, `grid`, `interpolated`
@@ -405,18 +484,22 @@ global indices; change it with `set_force!(dsim, force)` on every rank.
 Not supported (they throw an `ArgumentError`): the turbulence model `WALE` (it reads the velocities of
 neighbouring nodes, which would need a halo exchange of the velocity), mesh and CAD shapes
 (`TriangleMesh`, `read_geometry`; `shape` must be a signed-distance shape), and arguments not listed
-above. Backends other than the CPU together with MPI are not supported either (issue #45).
+above.
+
+On GPUs, pick the device of each rank with [`select_device!`](@ref) before building the simulation.
 
 With both `TwoGrid` and `EsotericPull` the result matches, bit for bit, a single `Simulation` of the
 whole lattice (each node computes from the same values in the same order). The force on a body is
 `wall_force(dsim, body)` (the sums of the ranks are added up, so the order of summation changes and the
 result differs from the single-domain one by rounding errors).
 """
-mutable struct DistributedSimulation{D,S<:Simulation,X,H<:HaloBuffers}
+mutable struct DistributedSimulation{D,S<:Simulation,X,H<:HaloBuffers,B<:Union{Nothing,HaloBuffers}}
     const sim::S
     const decomposition::Decomposition{D}
     const comm::X
     const buffers::H
+    ## Host mirrors of `buffers` when the exchange goes through host memory, otherwise `nothing`
+    const host_buffers::B
 end
 
 # Loading MPI.jl makes the extension store `MPI.COMM_WORLD` here
@@ -431,7 +514,8 @@ function distributed_comm(c::LocalExchange, ::Val{D}, procs) where {D}
 end
 
 function DistributedSimulation(lattice::AbstractLattice{D,Q}, dims; comm = nothing, procs = nothing,
-                               halo::Symbol = :split, collision::AbstractCollision,
+                               halo::Symbol = :split, gpu_aware = :auto,
+                               collision::AbstractCollision,
                                solid = nothing, velocity = nothing, density = 1, wall_velocity = nothing,
                                sponge = nothing, velocity_bc = nothing, density_bc = nothing,
                                brinkman = nothing, shape = nothing, grid = nothing,
@@ -445,6 +529,8 @@ function DistributedSimulation(lattice::AbstractLattice{D,Q}, dims; comm = nothi
     ## different simulation, so they are rejected
     isempty(kwargs) || throw(ArgumentError(
         "DistributedSimulation does not support the arguments $(join(keys(kwargs), ", ")) yet"))
+    gpu_aware isa Bool || gpu_aware === :auto ||
+        throw(ArgumentError("gpu_aware must be :auto, true or false, got $(repr(gpu_aware))"))
     gdims = ntuple(d -> Int(dims[d]), Val(D))
     shape === nothing || shape isa AbstractShape || throw(ArgumentError(
         "the shape of a DistributedSimulation must be an SDF shape (Sphere, Box and their combinations); " *
@@ -471,7 +557,7 @@ function DistributedSimulation(lattice::AbstractLattice{D,Q}, dims; comm = nothi
     ## Without a shape, grid is passed on as is (Simulation then throws the "together with shape" error)
     wgrid = grid === nothing ? (shape === nothing ? nothing : WindowGrid(Grid(gdims), dec)) :
             WindowGrid(grid, dec)
-    return _distributed(lattice, dec, xcomm; collision, solid, velocity, density, wall_velocity, sponge,
+    return _distributed(lattice, dec, xcomm, gpu_aware; collision, solid, velocity, density, wall_velocity, sponge,
                         velocity_bc, density_bc, brinkman, shape, grid = wgrid, interpolated,
                         T, backend, streaming, force, nonequilibrium)
 end
@@ -491,10 +577,9 @@ function collectively(f, xcomm)
     return result
 end
 
-function _distributed(lattice::AbstractLattice{D}, dec::Decomposition{D}, xcomm; collision, solid, velocity,
-                      density, wall_velocity, sponge, velocity_bc, density_bc, brinkman, force,
+function _distributed(lattice::AbstractLattice{D}, dec::Decomposition{D}, xcomm, gpu_aware; collision, solid,
+                      velocity, density, wall_velocity, sponge, velocity_bc, density_bc, brinkman, force,
                       kwargs...) where {D}
-    check_backend(xcomm, get(kwargs, :backend, CPU()))
     T = get(kwargs, :T, Float32)
     ## If the sponge factor differs from 1 anywhere in the global lattice, every rank uses
     ## LocalViscosity. As in `Simulation`, the factors are rounded to precision `T` before the test
@@ -516,11 +601,11 @@ function _distributed(lattice::AbstractLattice{D}, dec::Decomposition{D}, xcomm;
                          velocity_bc = _localize(velocity_bc, dec), density_bc = _localize(density_bc, dec),
                          brinkman = _localize(brinkman, dec), force = _localize_force(force, dec), kwargs...)
     end
-    return _distributed(sim::Simulation, dec, xcomm)
+    return _distributed(sim::Simulation, dec, xcomm, gpu_aware)
 end
 
 # Function barrier: the types are concrete from here on
-function _distributed(sim::Simulation{D}, dec::Decomposition{D}, xcomm) where {D}
+function _distributed(sim::Simulation{D}, dec::Decomposition{D}, xcomm, gpu_aware) where {D}
     ## Whether there are moving walls and open boundaries is made the same on all ranks (so that the
     ## kernel variants agree and the result equals the global setup)
     sim.moving_walls = global_any(xcomm, sim.moving_walls)
@@ -530,7 +615,8 @@ function _distributed(sim::Simulation{D}, dec::Decomposition{D}, xcomm) where {D
                           sim.openings, sim.moving_walls, true, sim.open_values, sim.outflow, sim.nsteps)
     end
     hb = HaloBuffers(sim.backend, eltype(sim), sim.lattice, dec)
-    return DistributedSimulation{D,typeof(sim),typeof(xcomm),typeof(hb)}(sim, dec, xcomm, hb)
+    host = host_staging(xcomm, sim.backend, gpu_aware) ? HaloBuffers(CPU(), eltype(sim), sim.lattice, dec) : nothing
+    return DistributedSimulation{D,typeof(sim),typeof(xcomm),typeof(hb),typeof(host)}(sim, dec, xcomm, hb, host)
 end
 
 Base.size(dsim::DistributedSimulation) = dsim.decomposition.dims
@@ -539,7 +625,8 @@ Base.eltype(dsim::DistributedSimulation) = eltype(dsim.sim)
 function Base.show(io::IO, dsim::DistributedSimulation)
     dec = dsim.decomposition
     print(io, "DistributedSimulation(", join(dec.dims, "×"), " split into ", join(dec.procs, "×"),
-          ", this rank ", join(dec.n, "×"), " (position ", dec.coords, "), ", dsim.sim, ")")
+          ", this rank ", join(dec.n, "×"), " (position ", dec.coords, "), ",
+          dsim.host_buffers === nothing ? "" : "halos staged through the host, ", dsim.sim, ")")
 end
 
 """
@@ -556,7 +643,7 @@ function exchange_halos!(dsim::DistributedSimulation{D}) where {D}
     for d in 1:D
         dec.halo[d] == 0 && continue
         pack_axis!(hb, sim.f, sim, dec, d, P)
-        exchange!(dsim.comm, hb, d)
+        exchange_axis!(dsim.comm, hb, dsim.host_buffers, d)
         unpack_axis!(hb, sim.f, sim, dec, d, P)
     end
     return nothing

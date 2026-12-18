@@ -2,7 +2,7 @@
 name: latticeboltzmann-troubleshooting
 description: Diagnosing a LatticeBoltzmann.jl simulation that behaves wrongly. Divergence (NaN), results that do not match an analytical solution or reference values, divergence and the pressure reference in two-phase flow (TwoPhase), slowness (MLUPS), GPU (Metal / CUDA) compile errors, ArgumentError, Enzyme or MPI extensions that do not load, mpiexec that does not start. Use when a LatticeBoltzmann.jl / LBM simulation diverges, gives wrong results, runs slowly or fails to compile on GPU.
 metadata:
-  compat: "LatticeBoltzmann 0.4"
+  compat: "LatticeBoltzmann 0.5"
 ---
 
 # LatticeBoltzmann.jl: troubleshooting

@@ -8,7 +8,7 @@ before 1.0, a change of the minor version (0.2 → 0.3) may break code.
 
 Numbers in parentheses are GitHub issues and pull requests.
 
-## [Unreleased]
+## [0.5.0] - 2026-12-19
 
 ### Breaking changes
 
@@ -21,15 +21,19 @@ Numbers in parentheses are GitHub issues and pull requests.
   passes the halo buffers to a GPU-aware MPI directly or stages them through host buffers allocated
   once; `:auto` uses `MPI.has_cuda()` / `MPI.has_rocm()`. `select_device!(backend)` gives each rank
   the GPU of its node-local rank. `benchmark/mpi_weak_scaling.jl` checks against a single domain and
-  prints MLUPS for weak scaling, and `test/gpu/mpi.jl` checks both halo paths on a GPU. (#45)
+  prints MLUPS for weak scaling, and `test/gpu/mpi.jl` checks both halo paths on a GPU. On two
+  rented RTX 4090s (cloud GPU, no NVLink), weak scaling from one to two GPUs keeps 92–94 %
+  efficiency for D2Q9 at 4096² per rank and 64–70 % for D3Q19 at 256³ per rank, where the halo
+  exchange takes 30–35 % of the step; the results are in `benchmark/README.md`. (#45)
 - `scripts/63_cpu_kernels.jl` and a section of `benchmark/README.md` on the CPU kernels: the PoCL
   kernels vectorize the arithmetic but load the upstream values lane by lane; a plain Julia loop
   gives the same bits but only 1.24–1.38 times the speed for D2Q9 Float32 (0.96–1.47 for D3Q19
   Float32, and slower for D3Q19 Float64), so it is not used. Skipping the Guo force term when there
-  is no force gives 1.6–1.9 times the current kernel for D2Q9 BGK Float32 (1.25–1.49 times the
-  plain loop) but can flip the sign of zeros; it is left open. On an Apple M2, running with all 8 cores instead of the 4 performance cores of `-t auto`
-  makes the current kernels 1.1–1.5 times faster in most cases; the troubleshooting page says so.
-  (#119, #59)
+  is no force was tried in the kernels themselves and dropped: no change on Metal, mixed results on
+  the CPU (0.57–1.70 times), and wrong results for D3Q19 open boundaries on Linux x86_64 CI that
+  were not caused by out-of-bounds reads (#198). On an Apple M2, running with all 8 cores instead of
+  the 4 performance cores of `-t auto` makes the current kernels 1.1–1.5 times faster in most cases;
+  the troubleshooting page says so. (#119, #59)
 
 ## [0.4.0] - 2026-12-18
 
@@ -190,6 +194,7 @@ tag `v0.1.0`.
   collision operators other than BGK and TRT.
 - Bundled Agent Skills (`LatticeBoltzmann.install_skills()`).
 
+[0.5.0]: https://github.com/hanafsky/LatticeBoltzmann.jl/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/hanafsky/LatticeBoltzmann.jl/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/hanafsky/LatticeBoltzmann.jl/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/hanafsky/LatticeBoltzmann.jl/releases/tag/v0.2.0

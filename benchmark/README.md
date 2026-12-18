@@ -617,10 +617,11 @@ Units are MLUPS, median / best of 15 samples (3 interleaved rounds × 5), period
 ## CPU kernels and thread count on the Apple M2 (issue #119)
 
 Same Mac mini M2 as the baseline, mains power, low-power mode off, Julia 1.12.5, KernelAbstractions
-0.10.9 (POCL), measured 2026-12-18 (UTC 07:10–10:51) with no other computation. The 1-minute load
-average at the start of each file is 2.9–5.8: on this Mac it stays near 3 even when idle, and it
-includes the benchmark process run just before (`top` showed no other program above a few percent
-of one core). The study, with the prototype kernels, is `scripts/63_cpu_kernels.jl` (notes in
+0.10.9 (POCL), measured 2026-12-18 (UTC 07:22–10:51) with no other computation. The 1-minute load
+average at the start of each file is 2.9–5.8; it did not fall below 1.5 within 10 minutes between
+runs, and it includes the benchmark process run just before. Besides the benchmark, the window
+server and an animated desktop wallpaper with its video decoder used roughly 5–20 % of one core
+each. The study, with the prototype kernels, is `scripts/63_cpu_kernels.jl` (notes in
 `notebooks/63_cpu_kernels.md`). Rows whose spread `(q3 − q1) / median` is above 10 % are not quoted
 here; they are marked † where a table needs them.
 
@@ -729,7 +730,8 @@ Over all cases with spreads of 10 % or less, 8 / 4 is 1.08–1.42 for D2Q9 `TwoG
 D2Q9 `EsotericPull`, 1.25–1.44 for D3Q19 `EsotericPull` and 1.30–1.36 for D3Q19 `TwoGrid`. In both
 runs, five of the eight D3Q19 `TwoGrid` cases have spreads above 10 % with 4 or 8 threads (not
 quite the same five; the samples switch between levels, for example 89 and 105 MLUPS at 120³ BGK
-Float32 with 4 threads), so the cause is likely in these cases rather than in other load. Among them,
+Float32 with 4 threads). That they recur suggests a cause in these cases, but the light background
+load above is not ruled out. Among them,
 128³ BGK Float64 was slower with 8 threads in both runs (69 MLUPS with 4; 63 and 64 with 8, both
 with spreads above 10 %).
 

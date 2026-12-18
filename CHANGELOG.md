@@ -24,10 +24,11 @@ Numbers in parentheses are GitHub issues and pull requests.
   prints MLUPS for weak scaling, and `test/gpu/mpi.jl` checks both halo paths on a GPU. (#45)
 - `scripts/63_cpu_kernels.jl` and a section of `benchmark/README.md` on the CPU kernels: the PoCL
   kernels vectorize the arithmetic but load the upstream values lane by lane; a plain Julia loop
-  gives the same bits but mostly only 1.2–1.3 times the speed in Float32 (0.95–1.46 over all cases,
-  and slower for D3Q19 Float64), so it is not used. On an Apple M2, running with all 8 cores instead
-  of the 4 performance cores of `-t auto` makes the current kernels 1.1–1.5 times faster in most
-  cases (0.91–1.49 over all); the troubleshooting page says so.
+  gives the same bits but only 1.24–1.38 times the speed for D2Q9 Float32 (0.96–1.47 for D3Q19
+  Float32, and slower for D3Q19 Float64), so it is not used. Skipping the Guo force term when there
+  is no force gives 1.6–1.9 times for D2Q9 BGK Float32 but can flip the sign of zeros; it is left
+  open. On an Apple M2, running with all 8 cores instead of the 4 performance cores of `-t auto`
+  makes the current kernels 1.1–1.5 times faster in most cases; the troubleshooting page says so.
   (#119, #59)
 
 ## [0.4.0] - 2026-12-18

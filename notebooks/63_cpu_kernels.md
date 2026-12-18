@@ -10,53 +10,66 @@ Julia の素直なループ(LLVM の自動ベクトル化、スレッドは外�
 
 ## 結論
 
-**CPU 専用のカーネルは入れない。** 同じ演算(ビット単位で同じ結果)のままでは、速くなるのは Float32 で
-多くの場合 1.2〜1.3 倍(最大 1.46 倍、8 スレッドの D3Q19 では 0.95 倍)、Float64 の 3 次元ではかえって遅くなる。issue の目標(2〜4 倍)には遠く、
-判断の基準(1.3 倍に届かなければ止める)に当たる。
+**ビット単位で同じ結果のままでは、CPU 専用のカーネルを入れる価値は小さい。** 速くなるのは D2Q9 Float32 で
+1.24〜1.38 倍、D3Q19 Float32 で 0.96〜1.47 倍、D2Q9 Float64 で 1.07〜1.30 倍で、D3Q19 Float64 はかえって
+遅くなる(0.72〜0.99 倍)。issue の目標(2〜4 倍)には遠く、判断の基準(1.3 倍に届かなければ止める)に
+おおむね当たる。大きく効くのは、体積力がゼロのときに Guo の力の項を省くこと(noforce)だけで、
+D2Q9 BGK Float32 で KA の 1.6〜1.9 倍になる(省くことだけの効果は select の 1.25〜1.49 倍)。ただしゼロの符号が変わりうるので、ビット単位の一致はやめることになる。
+これは入れるかどうかの判断が要る。
+
+数字はすべて `benchmark/results/cpu-kernels-t{1,4,8}-*.json` から取り、ばらつき(四分位の幅 / 中央値、
+JSON の `spread`)が 10% を超える組は使わない。
 
 - **原因**: KA の CPU バックエンド(PoCL)のカーネルは、計算は 4 節点ずつベクトル化されている。ただし
   上流の分布とフラグはレーンごとに 1 つずつ読んで組み立てている(D2Q9 Float32 で 1 回のループに
-  `ld1.s` 27 個と `ld1.b` 36 個、D3Q19 で 57 個と 76 個。1 節)。上流の位置が周期境界の折り返しを含むので、
-  連続していることが PoCL に分からないため。レジスタも足りず、スタックへの退避が多い。
+  `ld1.s` 27 個と `ld1.b` 36 個、D3Q19 で 57 個と 76 個。1 節、JSON の `pocl_instructions`)。上流の位置が
+  周期境界の折り返しを含むので、連続していることが PoCL に分からないため。レジスタも足りず、スタックへの
+  退避が多い。
 - **1 コアの速さは計算で決まる**: 1 スレッドの KA は D2Q9 Float32 BGK で 102 MLUPS、同じ読み書きの形で
-  計算だけを抜いた shift の 534 MLUPS の 1/5。x を最内側にした素直なループ(select)にすると上流の読み込みが
-  16 バイトのベクトルになり、1 スレッドで Float32 は 1.20〜1.28 倍、Float64 は 0.97〜1.14 倍。キャッシュに
-  収まる小さな格子でも 1 コアで 120〜150 MLUPS で、残りは浮動小数点の演算の数で決まる(D2Q9 BGK で
-  4 節点あたりベクトル演算が約 220。そのおよそ半分は Guo の力の項で、力がゼロでも計算している)。
-  演算を減らすと結果が変わるので、ビット単位の一致を保つ限りこれ以上は縮まない。
+  計算だけを抜いた shift の 535 MLUPS の 1/5。x を最内側にした素直なループ(select)にすると上流の読み込みが
+  16 バイトのベクトルになるが、キャッシュに収まる小さな格子(D2Q9 256×64、BGK、1 スレッド)でも KA 96、
+  select 114 MLUPS(Float32)で、残りは浮動小数点の演算の数で決まる(D2Q9 BGK で 4 節点あたりベクトル演算が
+  約 220。そのおよそ半分は Guo の力の項で、力がゼロでも計算している)。
 - **帯域の上限はコピーより低い**: 分布の配列 `f[x, y, (z,) q]` を上流から読んで書く形では、2Q 本の流れを
-  同時に進める。流れが多いとコピーの帯域が落ち(1 スレッドで 1 本 75、9 本 48、19 本 28 GB/s。3 節)、
-  計算をしない shift でも 4 スレッドで D2Q9 Float32 628 MLUPS(46 GB/s、コピーの 59%)、D3Q19 Float32
-  221〜231 MLUPS(34〜35 GB/s、43〜45%)が上限。今の KA は 4 スレッドでその 54%(D2Q9)と 43〜48%(D3Q19)なので、
+  同時に進める。流れが多いとコピーの帯域が落ち(1 スレッドで 1 本 74、9 本 48、19 本 27 GB/s。3 節)、
+  計算をしない shift でも 4 スレッドで D2Q9 Float32 627 MLUPS(46 GB/s、コピーの 59%)、D3Q19 Float32
+  221〜231 MLUPS(34〜35 GB/s、44〜46%)が上限(BGK)。今の KA は 4 スレッドでその 54%(D2Q9)と 43〜49%(D3Q19)なので、
   計算が無料になっても D3Q19 で 2 倍強が限度。
 - **試作の速さ**(このプロセスの中で KA と交互に測った中央値の比、6 節の表):
 
   | スレッド | D2Q9 Float32 | D2Q9 Float64 | D3Q19 Float32 | D3Q19 Float64 |
   |---|---|---|---|---|
-  | 1 | 1.24〜1.28 | 1.07〜1.14 | 1.20〜1.28 | 0.97〜0.98 |
-  | 4 | 1.28〜1.36 | 1.17〜1.30 | 1.10〜1.46 | 0.71〜0.89 |
-  | 8 | 1.24〜1.29 | 1.04〜1.08 | 0.95〜1.21 | 0.80〜0.95 |
+  | 1 | 1.24〜1.29 | 1.09〜1.14 | 1.20〜1.28 | 0.97〜0.99 |
+  | 4 | 1.29〜1.38 | 1.19〜1.30 | 1.10〜1.47 | 0.72〜0.87 |
+  | 8 | 1.25〜1.29 | 1.07〜1.11 | 0.96〜1.14 | 0.91 |
 
-  D3Q19 の 4、8 スレッドには、サンプルのばらつき(四分位の幅 / 中央値)が 10% を超えた組がある
-  (JSON の `spread`)。8 スレッドでは試作の `Threads.@threads` がスレッド数と同じ数の塊に分けるので、
-  高効率コアに当たった塊が遅れ、高性能コアが待つ(PoCL はワークグループを細かく分けて配る)。
+  8 スレッドで伸びが小さいのは、試作の `Threads.@threads` がスレッド数と同じ数の塊に分けるので、
+  高効率コアに当たった塊が遅れ、高性能コアが待つためだろう(コアごとには測っていない。PoCL は
+  ワークグループを細かく分けて配る)。D3Q19 の 4、8 スレッドには、ばらつきが 10% を超える組がいくつか
+  残った(測り直しても、サンプルの速さが 2 つの値の間を行き来する)。
+- **力の項を省く(noforce)**: 体積力がゼロなら、Guo の力の項はゼロを足すだけなので、省いても値は
+  変わらない。変わりうるのはゼロの符号(`-0.0 + 0.0 = +0.0`)と、発散した後の NaN / Inf だけで、
+  確かめた組ではすべて `isequal` まで一致した(5 節)が、保証はない。速さは KA の 1.6〜1.9 倍(D2Q9 BGK
+  Float32。4 スレッドで 611 MLUPS、shift の 97%)、Float64 で 1.3〜1.6 倍。D2Q9 の TRT では 1.15〜1.37 倍、
+  D3Q19 Float32 では 1.05〜1.52 倍(スレッドが多いほど小さい)、D3Q19 Float64 は 4 スレッドで KA より遅い
+  (0.76〜0.90 倍)。同じ省略は CPU 専用のカーネルでなくても、力の場を持たないシミュレーションとして
+  共通のカーネルでもできる(こちらは測っていない)。
 - **結果は同じ**: 試作の select、interleave2、reload は D2Q9 と D3Q19、Float32 と Float64、BGK と TRT、
   周期の箱と静止壁 + 体積力の流路の 16 組すべてで、20 ステップ後の分布が `step!` と `isequal` で一致した
   (5 節。初期の速度は x、y、z のすべてに依存させ、格子の大きさに奇数も使う。上流の x の向きを逆にした
   誤った試作は違いが出る)。Julia の LLVM と PoCL の LLVM で、FMA の融合や並べ替えの違いは出なかった。
 - **試して入れなかったもの**(4 節):
-  - clean(固体の無い行でフラグと逆向きの値を読まない): キャッシュに収まる格子では select より速いが、
-    1000² では 1 スレッドで 110 と select(126)より遅い。理由は分からない。
+  - clean(固体の無い行でフラグと逆向きの値を読まない): KA の 0.84〜1.48 倍。キャッシュに収まる格子と
+    Float32 の TRT では select より速いが、大きな格子の BGK では select より遅い。理由は分からない。
   - interleave2(離れた 2 節点を 1 回の繰り返しで計算する): 変わらないか少し遅い。依存の鎖の長さは律速でない。
-  - reload(衝突の前に分布を読み直してスタックへの退避を減らす): D2Q9 BGK では Float32 で 1.5 倍
-    (1 スレッド 150、4 スレッド 525〜533 MLUPS)だが、TRT では select より遅く、D3Q19 では LLVM が
-    ベクトル化しない(コストモデルが「得にならない」と判断する)。
-  - ソフトウェアのプリフェッチ: ベクトル化が崩れて半分の速さになった。
+  - reload(衝突の前に分布を読み直してスタックへの退避を減らす): D2Q9 BGK Float32 では KA の 1.45〜1.61 倍
+    だが、TRT では select より遅く、D3Q19 では LLVM がベクトル化しない(コストモデルが「得にならない」と判断する)。
+  - ソフトウェアのプリフェッチ: ベクトル化が崩れて半分の速さになった(このスクリプトには残していない)。
 - **ストリーミング書き込み(non-temporal store)**: LLVM の `!nontemporal` はループの中では消えて普通の
-  `str q` になる。インラインアセンブリで `STNP` を書くと、9 本の流れのコピーは 48 → 65 GB/s
-  (1 スレッド)、45 → 69 GB/s(4 スレッド)になるが、19 本では 28 → 32(1 スレッド)、45 → 33 GB/s
-  (4 スレッド、遅くなる)。カーネルは帯域より計算で律速されているうえ、インラインアセンブリと手書きの
-  ベクトル化が要るので入れない。
+  `str q` になる。インラインアセンブリで `STNP` を書くと、9 本の流れのコピーは 48 → 66 GB/s
+  (1 スレッド)、42 → 68 GB/s(4 スレッド)になるが、19 本では 27 → 32(1 スレッド)、43 → 33 GB/s
+  (4 スレッド、遅くなる)。カーネルは帯域の上限から遠いうえ、インラインアセンブリと手書きの
+  ベクトル化が要るので、カーネルには入れて試していない。
 - **2 の冪の寸法(#59)**: 原因(L1 キャッシュのセットの衝突)と対策(分布の配列の余白、#61)は前に
   確かめた。今の KA のカーネルを `benchmark/mlups.jl` で測り直すと(`mlups-CPU-t4-20261218-072241.json`、
   `mlups-CPU-t8-20261218-073331.json`)、4 スレッドの TwoGrid、BGK、Float32 で 1000² 339、1024² 330、
@@ -64,11 +77,12 @@ Julia の素直なループ(LLVM の自動ベクトル化、スレッドは外�
   2 の冪でも半分になる現象は出ていない。この試作も同じ余白つきの配列を使い、1024² と 1000² は同じ速さ。
   余白の定数は M2 のキャッシュに合わせたもので、x86 では測っていない。
 - **スレッド数(高性能コアと高効率コア)**: M2 の Julia 1.12 では `-t auto` が 4(高性能コアだけ)になる。
-  今の KA のカーネルは `-t 8`(高効率コア 4 つも使う)にすると、同じファイルで D2Q9 の TwoGrid が
-  1.08〜1.42 倍、EsotericPull が 1.31〜1.49 倍、D3Q19 の EsotericPull が 1.23〜1.43 倍になる(中央値の比)。
-  PoCL はワークグループを細かく分けて空いたスレッドに配るので、遅いコアが全体を待たせない。D3Q19 の
-  TwoGrid(0.91〜1.39 倍)は、ばらつき(10% 超)が大きい組が多く、はっきりしない。計算で律速されているので、コアを増やすほうが CPU 専用の
-  カーネルより効く。
+  今の KA のカーネルは `-t 8`(高効率コア 4 つも使う)にすると、D2Q9 の TwoGrid が 1.08〜1.42 倍、
+  EsotericPull が 1.31〜1.49 倍、D3Q19 の EsotericPull が 1.25〜1.44 倍、TwoGrid が 1.30〜1.36 倍になる
+  (`mlups.jl` の中央値の比。D3Q19 は `mlups-CPU-D3Q19-t{4,8}-*.json` で測り直した。D3Q19 の TwoGrid の
+  8 組のうち 5 組はばらつきが 10% を超え、128³ BGK Float64 は 2 回とも 8 スレッドのほうが遅かった)。
+  PoCL はワークグループを細かく分けて空いたスレッドに配るので、遅いコアが全体を待たせない。
+  コードを変えずに得られるので、まずこちらを勧める。
 
 ## 使い方
 
@@ -78,6 +92,11 @@ Apple silicon の macOS 専用(PoCL のオブジェクトを `otool` で読み�
 スレッド数は起動時の Julia のスレッド数で決まる):
 
     julia -t 1 --project=scripts scripts/63_cpu_kernels.jl
+    LBM_CPU63_STEPS_SCALE=2 julia -t 4 --project=scripts scripts/63_cpu_kernels.jl
+
+4、8 スレッドの結果は `LBM_CPU63_STEPS_SCALE=2`(1 サンプルのステップ数を 2 倍)で測った。速い形
+(shift、noforce)のサンプルが PROTOCOL.md の 0.1 秒を超えるように。1 スレッドの D2Q9 Float32 の shift は
+1 サンプル 0.09 秒。
 
 `benchmark/results/cpu-kernels-t<N>-<時刻>.json` に結果を書く。`CPU63_NO_AUTORUN = true` を定義してから
 `include` すると関数だけを読み込む。環境変数 `LBM_CPU63_QUICK=1` で小さな格子の短い確認になる
@@ -391,6 +410,46 @@ function row_reload!(fnew, f, flags, lat, op, F, rows, R, nx)
 end
 ````
 
+**力の項を省く(noforce)**: ビット単位の一致をやめると何が得られるかを見るための形。体積力がゼロのとき、
+Guo の力の項(`moments` の `+ F/2` と `collide` の `(1 - ω/2)(S⁺ + S⁻)`)はゼロを足すだけなので、省いても
+値は変わらない。ただしゼロの符号だけは変わりうる(`-0.0 + 0.0 = +0.0`)。体積力がゼロの周期の箱でだけ使える。
+
+````@example 63_cpu_kernels
+@inline function collide_noforce(op::BGK{T}, fl::NTuple{Q,T}, δρ::T, u, lat) where {Q,T}
+    ω = op.ω
+    return ntuple(@inline(q -> fl[q] - ω * (fl[q] - LB.equilibrium(δρ, u, lat, q))), Val(Q))
+end
+
+@inline function collide_noforce(op::TRT{T}, fl::NTuple{Q,T}, δρ::T, u, lat) where {Q,T}
+    ωp, ωm = op.ωp, op.ωm
+    return ntuple(Val(Q)) do q
+        @inline
+        qb = LB.opposite(q)
+        feq, feqb = LB.equilibrium(δρ, u, lat, q), LB.equilibrium(δρ, u, lat, qb)
+        np = (fl[q] + fl[qb]) / 2 - (feq + feqb) / 2
+        nm = (fl[q] - fl[qb]) / 2 - (feq - feqb) / 2
+        fl[q] - ωp * np - ωm * nm
+    end
+end
+
+function row_noforce!(fnew, f, flags, lat::AbstractLattice{D,Q}, op, F, rows, R, nx) where {D,Q}
+    c = velocities(lat)
+    @inbounds @simd ivdep for x in 2:nx-1
+        I = CartesianIndex(x, Tuple(R)...)
+        fl = ntuple(Val(Q)) do q
+            @inline
+            J = CartesianIndex(x - c[q][1], Tuple(rows[q])...)
+            @inbounds ifelse(flags[J] != LB.SOLID, f[J, q], f[I, LB.opposite(q)])
+        end
+        δρ = LB.tuplesum(fl)
+        v = LB.tuplesum(ntuple(@inline(q -> fl[q] * c[q]), Val(Q))) / (1 + δρ)
+        fo = collide_noforce(op, fl, δρ, v, lat)
+        fluid = @inbounds(flags[I]) == LB.FLUID
+        LB.store!(fnew, I, ntuple(@inline(q -> ifelse(fluid, fo[q], zero(fo[q]))), Val(Q)))
+    end
+end
+````
+
 ## 5. 結果が同じことの確認
 
 試作の各形で 20 ステップ進めた分布が、`step!`(KA のカーネル)の結果と `isequal` で一致するか
@@ -413,16 +472,17 @@ function check_sim(lat, dims, T, op; walls)
 end
 ````
 
-試作 `row!` で 20 ステップ進めた分布が、`step!` で 20 ステップ進めたものと `isequal` で一致するか
+試作 `row!` で 20 ステップ進めた分布が、`step!` で 20 ステップ進めたものと `cmp`(既定は `isequal`)で
+一致するか
 
 ````@example 63_cpu_kernels
-function same_as_step(row!, lat, dims, T, op; walls)
+function same_as_step(row!, lat, dims, T, op; walls, cmp = isequal)
     ref = Array(step!(check_sim(lat, dims, T, op; walls), 20).f)
     sim = check_sim(lat, dims, T, op; walls)
     for _ in 1:20
         proto_step!(row!, sim)
     end
-    return isequal(Array(sim.f), ref)
+    return cmp(Array(sim.f), ref)
 end
 
 const VARIANTS_CHECKED = ("select" => row_select!, "interleave2" => row_interleave2!, "reload" => row_reload!)
@@ -437,6 +497,14 @@ function equality_report(io = stdout)
         println(io, "- ", nameof(typeof(lat)), " ", T, " ", nameof(typeof(op)), walls ? " walls+force" : " periodic", ": ",
                 join(("$(k) $(v ? "same" : "DIFFERENT")" for (k, v) in r), ", "))
         all(last, r) || error("a prototype does not reproduce step!")
+    end
+    # noforce は体積力がゼロのときだけ値が同じ(`==`)。ゼロの符号まで同じか(`isequal`)も見る
+    for (lat, dims) in ((D2Q9(), (41, 24)), (D3Q19(), (21, 12, 9))), T in (Float32, Float64), op in (BGK(ν = 0.05), TRT(ν = 0.05))
+        eq = same_as_step(row_noforce!, lat, dims, T, op; walls = false, cmp = ==)
+        ieq = same_as_step(row_noforce!, lat, dims, T, op; walls = false)
+        println(io, "- noforce, ", nameof(typeof(lat)), " ", T, " ", nameof(typeof(op)), " periodic: ",
+                eq ? "same values (==)" : "DIFFERENT values", ", ", ieq ? "same bits (isequal)" : "differs in the sign of zeros")
+        eq || error("noforce changes values")
     end
     # 確認の確認: 上流の x の向きを逆にした(`x + c_x` から読む)誤った試作は、この初期値で違いが出る
     for (lat, dims) in ((D2Q9(), (41, 24)), (D3Q19(), (21, 12, 9)))
@@ -464,15 +532,32 @@ RUN && equality_report()
 
 PROTOCOL.md の速さの条件(周期の箱、ν = 0.05 のせん断波から開始、10 ステップの予備、3 回の交互の
 ラウンド × 5 サンプル、中央値と最大)で、KA のカーネル(`step!`)と試作を同じプロセスの中で交互に測る。
-1 サンプルは CPU の既定(D2Q9 は 50 ステップ、D3Q19 は 20 ステップ)。試作の 1 ステップは
-`proto_step!` を呼ぶ(同期は要らない)。KA は 1 ステップずつ `step!(sim, 1)` を呼ぶ。CPU の PoCL は
-起動のたびに終わりを待つので同期の回数は効かず、4 スレッドの KA は `mlups.jl`(1 回で 50 ステップ)の
-値と 1% 以内で一致した。shift はとても速いので、1 サンプルが PROTOCOL.md の 0.1 秒より短い。
+1 サンプルは CPU の既定(D2Q9 は 50 ステップ、D3Q19 は 20 ステップ)の `LBM_CPU63_STEPS_SCALE` 倍。
+試作の 1 ステップは `proto_step!` を呼ぶ(同期は要らない)。KA は 1 ステップずつ `step!(sim, 1)` を呼ぶ。
+CPU の PoCL は起動のたびに終わりを待つので同期の回数は効かず、KA は `mlups.jl`(1 回で D2Q9 は 50、
+D3Q19 は 20 ステップ)の値と、ばらつきが 10% 以下の組で 4 スレッドでは 1.4% 以内、8 スレッドでは
+4% 以内で一致した。
 
 ````@example 63_cpu_kernels
-const CASES = QUICK ? ((D2Q9(), (128, 128), 20), (D3Q19(), (24, 24, 24), 10)) :
-              ((D2Q9(), (1000, 1000), 50), (D2Q9(), (1024, 1024), 50),
-               (D3Q19(), (120, 120, 120), 20), (D3Q19(), (128, 128, 128), 20))
+const ALL_CASES = QUICK ? ((D2Q9(), (128, 128), 20), (D3Q19(), (24, 24, 24), 10)) :
+                  ((D2Q9(), (1000, 1000), 50), (D2Q9(), (1024, 1024), 50),
+                   (D3Q19(), (120, 120, 120), 20), (D3Q19(), (128, 128, 128), 20))
+````
+
+環境変数で絞る: `LBM_CPU63_LATTICES=D3Q19`、`LBM_CPU63_TYPES=Float32`(どちらもカンマ区切り。既定はすべて)
+
+````@example 63_cpu_kernels
+_only(var) = filter(!isempty, strip.(split(get(ENV, var, ""), ",")))
+const CASES = Tuple(c for c in ALL_CASES
+                    if isempty(_only("LBM_CPU63_LATTICES")) || string(nameof(typeof(c[1]))) in _only("LBM_CPU63_LATTICES"))
+const TYPES = Tuple(T for T in (Float32, Float64) if isempty(_only("LBM_CPU63_TYPES")) || string(T) in _only("LBM_CPU63_TYPES"))
+````
+
+`LBM_CPU63_STEPS_SCALE=2` で 1 サンプルのステップ数を 2 倍にする(速い形でもサンプルが 0.1 秒を超えるように)
+
+````@example 63_cpu_kernels
+const STEPS_SCALE = parse(Int, get(ENV, "LBM_CPU63_STEPS_SCALE", "1"))
+STEPS_SCALE >= 1 || error("LBM_CPU63_STEPS_SCALE must be a positive integer")
 ````
 
 形ごとの 1 ステップ。reload は D3Q19 ではベクトル化されない(LLVM のコストモデルが「得にならない」と判断する)
@@ -480,7 +565,7 @@ const CASES = QUICK ? ((D2Q9(), (128, 128), 20), (D3Q19(), (24, 24, 24), 10)) :
 
 ````@example 63_cpu_kernels
 variants(lat) = (("KA", sim -> step!(sim, 1)), ("select", sim -> proto_step!(row_select!, sim)),
-                 ("shift", sim -> proto_step!(row_shift!, sim)),
+                 ("shift", sim -> proto_step!(row_shift!, sim)), ("noforce", sim -> proto_step!(row_noforce!, sim)),
                  (lat isa D2Q9 ? (("clean", sim -> proto_step!(row_clean!, sim)),
                                   ("interleave2", sim -> proto_step!(row_interleave2!, sim)),
                                   ("reload", sim -> proto_step!(row_reload!, sim))) : ())...)
@@ -496,7 +581,7 @@ function time_variant(stepfun, lat, dims, T, op, steps; warmup = 10, samples = 5
 end
 
 function speed(; rounds = 3, samples = 5)
-    configs = [(; lat, dims, steps, T, op, name, stepfun) for (lat, dims, steps) in CASES for T in (Float32, Float64)
+    configs = [(; lat, dims, steps = STEPS_SCALE * steps, T, op, name, stepfun) for (lat, dims, steps) in CASES for T in TYPES
                for op in (BGK(ν = 0.05), TRT(ν = 0.05)) for (name, stepfun) in variants(lat)]
     times = [Float64[] for _ in configs]
     loads = [Float64[] for _ in configs]
@@ -551,15 +636,17 @@ function run_all(io = stdout)
     ceiling = max(bw.kernel.best, bw.copyto.best)
     @printf(io, "copy bandwidth (GB/s, median / best): kernel %.1f / %.1f, copyto! %.1f / %.1f\n",
             bw.kernel.median, bw.kernel.best, bw.copyto.median, bw.copyto.best)
-    # PoCL の生成コード(キャッシュにあれば作り直されず、見つからない)
-    for (lat, T) in ((D2Q9(), Float32), (D3Q19(), Float32), (D2Q9(), Float64))
-        for (wg, n) in inspect_pocl(benchmark_simulation(lat, QUICK ? ntuple(_ -> 24, spacedim(lat)) :
-                                                                 (lat isa D2Q9 ? (1000, 1000) : (120, 120, 120));
-                                                         collision = BGK(ν = 0.05), T))
+    rows = Dict{String,Any}[]
+    # PoCL の生成コード(この実行の PoCL のキャッシュは空のディレクトリなので、そこにできたものを数える)
+    for (lat, T) in ((D2Q9(), Float32), (D2Q9(), Float64), (D3Q19(), Float32), (D3Q19(), Float64))
+        dims = QUICK ? ntuple(_ -> 24, spacedim(lat)) : (lat isa D2Q9 ? (1000, 1000) : (120, 120, 120))
+        for (wg, n) in inspect_pocl(benchmark_simulation(lat, dims; collision = BGK(ν = 0.05), T))
             println(io, "PoCL ", nameof(typeof(lat)), " ", T, " BGK (workgroup ", wg, "): ", n)
+            push!(rows, Dict{String,Any}("test" => "pocl_instructions", "lattice" => string(nameof(typeof(lat))),
+                                         "dims" => collect(dims), "T" => string(T), "collision" => "BGK",
+                                         "workgroup" => wg, "counts" => Dict(pairs(n))))
         end
     end
-    rows = Dict{String,Any}[]
     # 流れの数ごとのコピー
     println(io, "\n## 流れの数とコピーの帯域(GB/s、中央値 / 最大)\n")
     for ns in (1, 9, 19), nt in (false, true)
@@ -571,7 +658,23 @@ function run_all(io = stdout)
     speed_rows = speed(; rounds = QUICK ? 1 : 3, samples = QUICK ? 2 : 5)
     speed_table(io, speed_rows, ceiling)
     append!(rows, speed_rows)
-    settings = Dict{String,Any}("quick" => QUICK, "copy_bandwidth_GBps" => Dict("kernel" => Dict(pairs(bw.kernel)),
+    # キャッシュに収まる格子(D2Q9 256×64、2 つの配列で 1.2 MB)での 1 スレッドあたりの速さ: 計算だけの上限
+    if Threads.nthreads() == 1 && (isempty(CASES) || any(c -> c[1] isa D2Q9, CASES))
+        println(io, "\n## キャッシュに収まる格子(D2Q9 256×64、BGK、MLUPS の中央値)\n")
+        for T in TYPES, (name, stepfun) in variants(D2Q9())
+            name in ("KA", "select", "clean", "noforce", "reload") || continue
+            ts = time_variant(stepfun, D2Q9(), (256, 64), T, BGK(ν = 0.05), 1000; samples = 5)
+            s = sample_stats(ts, 256 * 64 * 1000)
+            @printf(io, "- %s %s: %.0f\n", T, name, s.median)
+            push!(rows, Dict{String,Any}("test" => "in_cache", "variant" => name, "lattice" => "D2Q9",
+                                         "dims" => [256, 64], "T" => string(T), "collision" => "BGK",
+                                         "steps_per_sample" => 1000,
+                                         "mlups" => Dict("median" => s.median, "best" => s.best, "spread" => s.spread),
+                                         "sample_times_s" => s.times))
+        end
+    end
+    settings = Dict{String,Any}("quick" => QUICK, "lattices" => [string(nameof(typeof(c[1]))) for c in CASES],
+                                "types" => string.(collect(TYPES)), "steps_scale" => STEPS_SCALE, "copy_bandwidth_GBps" => Dict("kernel" => Dict(pairs(bw.kernel)),
                                                                               "copyto" => Dict(pairs(bw.copyto))))
     dir = QUICK ? mktempdir() : get(ENV, "LBM_BENCH_OUTDIR", joinpath(@__DIR__, "..", "benchmark", "results"))
     path = write_results(default_result_path("cpu-kernels"; tag = "t$(Threads.nthreads())", dir), "cpu-kernels", env,

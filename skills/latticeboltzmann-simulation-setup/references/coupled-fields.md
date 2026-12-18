@@ -208,7 +208,8 @@ u, c = velocity(sim), scalar(cation)
   for the new concentrations (warm start; with `poisson_interval = k`, only every k-th step). First
   order in time; steady states do not depend on it. Needs `poisson_interval × D / λ_D² ≲ 1`.
 - Keywords: `applied_field` (uniform E₀, not periodic as a potential), `body_force` (uniform, added to
-  ρ_e E), `poisson_interval = 1`, `tol`, `max_velocity = 0.1`, `check_interval = 10`.
+  ρ_e E), `poisson_interval = 1`, `tol`, `max_velocity = 0.1`, `check_interval = 10`, `reactions = ()`
+  (a tuple of `ButlerVolmerElectrode`s, updated with `react!` at the start of every step; see the next section).
 - Another Poisson solver (non-uniform `ε`, dielectric solids, a finite-element package): subtype
   `AbstractPoissonSolver{D,T}` and define `Base.size`, `LatticeBoltzmann.issolid`,
   `LatticeBoltzmann.solve_poisson!(s, ψ, f; tol)` (returns a NamedTuple with at least `converged`
@@ -231,6 +232,51 @@ u, c = velocity(sim), scalar(cation)
   adjoint does not cover the coupled system (the ions and the Poisson equation); it differentiates
   only a `Simulation` with its force held fixed.
 - Manual page "Electrokinetics (Nernst–Planck–Poisson)" also shows the same loop written from the parts.
+
+## Electrode reactions: ButlerVolmerElectrode (Butler–Volmer kinetics)
+
+A redox couple `O + n e⁻ ⇌ R` reacts on the walls of chosen solid nodes; the reaction enters the species
+(`ScalarField`s, or fixed concentrations) as a flux through those walls. Net oxidation rate per unit area
+`r = j₀/(nF) [(c_R,w/c_R*) exp(α_a n η/V_T) - (c_O,w/c_O*) exp(-α_c n η/V_T)]`, current `i = nF r`
+(positive = anodic). O enters the fluid with flux `r`, R with `-r`.
+
+```julia
+# reduction of O at the wall i = 1, R in large excess (fixed), a reservoir of O at i = N + 2
+N = 32
+O = ScalarField(D2Q5(), (N + 2, 1); κ = 0.1, T = Float64, solid = (i, j) -> i == 1 || i == N + 2,
+                initial = 1.0, wall_value = (i, j) -> i == N + 2 ? 1.0 : nothing)
+el = ButlerVolmerElectrode(; nodes = (i, j) -> i == 1, oxidized = O, reduced = 1.0,
+                           exchange_current = 1e-3, overpotential = -2.0)
+step!(el, 100_000)                  # react!(el), then step!(O), every step
+i = sum(electrode_current(el))      # negative: cathodic. Matches the exact steady rate
+                                    # (k_a - k_c)/(1 + k_c N/κ) to 1e-12, k_a,c = j₀ exp(±η/2)
+set_overpotential!(el, -4.0)        # a potential step
+```
+
+- Keywords: `nodes` (function of the indices or `Bool` array, solid nodes only; selected nodes without an
+  axial fluid neighbour are skipped, so `nodes = issolid(sim)` works for a body), `oxidized`, `reduced` (a
+  `ScalarField` or a number; at least one field), `exchange_current` (`j₀` at the reference
+  concentrations), `overpotential = 0` (number, array or function of the indices), `αa = 0.5`,
+  `αc = 0.5`, `electrons = 1`, `reference = (1, 1)` (`(c_O*, c_R*)`), `thermal_voltage = 1`, `charge = 1`.
+- The fields must be built with boundary conditions (any boundary keyword, e.g.
+  `wall_flux = (i, j) -> nothing`), and the electrode nodes must not have a `wall_value`. An electrode node
+  may not neighbour an `inflow` / `outflow` node of a species.
+- Stepping: `react!(el)` sets the wall flux of the next step from the current concentrations; call it once
+  before advancing the species. `step!(el, n)` (fields with their own velocity) and `step!(el, sim, n)`
+  (fields in a flow) do both. In `NernstPlanckPoisson(sim, ions, poisson; reactions = (el,))` the system
+  calls `react!` itself; the species must be among the ions, the `thermal_voltage` and `charge` must be
+  the system's, and one node carries at most one reaction per species.
+- `η` is given (change it with `set_overpotential!`); it does not follow the solution potential `ψ`. To include
+  the ohmic drop, compute `η` from `potential(sys)` before each step. No Frumkin or double-layer corrections.
+- Keep `κ ≤ 1/2` (`τ ≤ 2` on D2Q5 / D3Q7) for the reacting species (the diffusion-limited flux `2κ c` empties
+  the wall node in one step at `κ = 1/2`; the constructor warns). Large `|η|` is safe: the rate is bounded by
+  the diffusion limit and does not overflow in Float32. A fixed species is never depleted.
+- Accuracy (scripts/58_butler_volmer.jl, notebooks/58): the whole steady current–overpotential curve in 1D to
+  1e-11; potential-step transients second order (Cottrell and irreversible kinetics); Lévêque mass transfer in
+  Poiseuille flow within 1.0% to 0.46% (electrode length 32 to 256 nodes, `Pe = 800`). Validated only on flat walls along the lattice axes: on curved or staircase walls
+  every link passes the flux `r` (no area correction; a cylinder of radius 4–16 nodes was off by 0.6–1.9%).
+- With the migration velocity of `NernstPlanckPoisson` at the wall the surface extrapolation (purely diffusive)
+  is approximate. Porous electrodes are not modeled.
 
 ## PhaseField (interface transport, conservative Allen-Cahn)
 
@@ -255,7 +301,8 @@ Guidelines for `width` and `mobility` (notebooks/16; `U` is the speed at which t
 - `mobility = 0.005` to `0.02` (`Pe = U W / M` of 10–40 at `U = 0.05`, `W = 4`). `M ≥ 0.05` rounds the corners
   and the shape error accumulates. `M ≤ 0.002` increases the error and the overshoot at stretched interfaces. `M = 0.0005` diverged.
 - Collision is BGK (the default `Λ = nothing`). Keep the default lattices for the distributions and the gradients (D2Q9 / D3Q19).
-- `|u| ≲ 0.1`. A velocity toward a wall makes `φ` pile up next to the wall. Contact angle 90° only.
+- `|u| ≲ 0.1`. A velocity toward a wall makes `φ` pile up next to the wall. Walls are neutral (90°). A contact angle
+  needs surface tension: use `TwoPhase(…; contact_angle = θ)` (references/two-phase.md).
 - `φ` does not stay strictly within 0–1 (1e-3 or less within these guidelines).
 
 Read the settings with `mobility(phase)`, `interface_width(phase)`. Example: scripts/scalar_and_phase.jl.

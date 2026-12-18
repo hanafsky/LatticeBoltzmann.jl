@@ -1,6 +1,6 @@
 ---
 name: latticeboltzmann-simulation-setup
-description: Choices and constraints when setting up a LatticeBoltzmann.jl simulation. Lattices (D2Q9, D3Q19, D3Q27, D2Q5, D3Q7), collision operators (BGK, TRT, Cumulant and others, Smagorinsky, WALE), streaming, walls and shapes (shape, STL, build123d read_geometry), open boundaries (velocity_bc, density_bc, sponge_layer), wall_force, ScalarField with boundary conditions and sources (wall_flux, set_source!), PhaseField, two-phase flow (TwoPhase), the adjoint (adjoint_gradient, steady_adjoint, VelocityMisfit), per-node force (set_force!, buoyancy), electric potential (PoissonSolver, NernstPlanckPoisson), Brinkman porosity and topology optimization (brinkman, TopologyDesign, topology_optimize!), shape optimization (FourierShape, ShapeDesign), MPI (DistributedSimulation, LocalExchange), unsupported combinations, coarse-graining reference data (coarse_grain, energy_spectrum, read_fields). Use when choosing the lattice, collision operator, boundaries or coupled fields of a Simulation, or splitting it across MPI ranks.
+description: Choices and constraints when setting up a LatticeBoltzmann.jl simulation. Lattices (D2Q9, D3Q19, D3Q27, D2Q5, D3Q7), collision operators (BGK, TRT, Cumulant, Smagorinsky, WALE), streaming, 16-bit storage (FP16S, FP16C), walls and shapes (shape, STL, read_geometry), open boundaries (velocity_bc, density_bc, sponge_layer), wall_force, ScalarField boundary conditions and sources, PhaseField, two-phase flow (TwoPhase, contact_angle), the adjoint (adjoint_gradient, steady_adjoint, VelocityMisfit), per-node force (set_force!), electric potential and electrokinetics (PoissonSolver, NernstPlanckPoisson), Butler-Volmer electrode reactions (ButlerVolmerElectrode), Brinkman porosity and topology optimization (TopologyDesign), shape optimization (ShapeDesign), MPI and multi-GPU (DistributedSimulation), unsupported combinations, coarse-grained reference data (coarse_grain). Use when choosing the lattice, collision operator, boundaries or coupled fields of a Simulation, or splitting it across MPI ranks.
 metadata:
   compat: "LatticeBoltzmann 0.4"
 ---
@@ -24,9 +24,10 @@ hanafsky/LatticeBoltzmann.jl on GitHub).
 4. To transport temperature, concentration or an interface, see [references/coupled-fields.md](references/coupled-fields.md).
    The electric potential (Poisson equation, `PoissonSolver`) and the electric body force, and the coupling
    of ions, potential and flow (`NernstPlanckPoisson`, electric double layer, electroosmotic flow) are in
-   the same file.
+   the same file, as are electrode reactions with Butler–Volmer kinetics (`ButlerVolmerElectrode`).
    Two-phase flow where surface tension and density differences act on the fluid is `TwoPhase`
-   (experimental; a separate type from `Simulation`). It has many limits, so read
+   (experimental; a separate type from `Simulation`; walls can be given a contact angle with
+   `contact_angle`). It has many limits, so read
    [references/two-phase.md](references/two-phase.md) first.
    For gradients (optimization, sensitivity analysis), see [references/adjoint.md](references/adjoint.md)
    (`checkpoints = :auto` if memory runs short for long rollouts or 3D).
@@ -72,6 +73,10 @@ All are given by `ν = …` or `τ = …` (`τ = 3ν + 1/2`). The detailed compa
 - `EsotericPull()`: one array (half the memory for the distributions). Cannot be combined with
   interpolated bounce-back, `wall_force` or the adjoint. Slower than `TwoGrid` on the CPU in Float64
   (benchmark/README.md).
+- `storage = Float16`, `FP16S` or `FP16C` (with `T = Float32`): the distributions in 16 bits, arithmetic in
+  Float32. 1.6–2.2× faster on a rented RTX 4090 and 1.1–1.6× on Apple M2 (Metal) for unsteady flows; wrong
+  for slow flows driven by a weak body force and for tight steady convergence. Combines with
+  `EsotericPull`. When to use it: `latticeboltzmann-quickstart`, "16-bit storage".
 
 ## Combination constraints
 
@@ -98,6 +103,8 @@ bounce-back" is the default when `shape` is given (`interpolated = true`). With 
 | `Simulation` on `D2Q5()` / `D3Q7()` | No |
 | Nesting turbulence models (`Smagorinsky(WALE(…))` and so on) | No |
 | `wall_force` + `EsotericPull()` or moving walls | No |
+| 16-bit `storage` (`Float16`, `FP16S`, `FP16C`) with `T = Float64`, the adjoint (also topology and shape optimization), `steady_state!`, `DistributedSimulation`, `TwoPhase` | No |
+| 16-bit `storage` with open boundaries, `shape`, moving walls, `sponge`, turbulence models, `EsotericPull`, `ScalarField` | Yes |
 | `sponge` + the six operators and the turbulence models | Yes |
 | `Smagorinsky` / `WALE` + `EsotericPull`, open boundaries, `shape`, `sponge`, `force` | Yes |
 | `ScalarField` / `PhaseField` + open boundaries, `shape`, moving walls | Yes. The scalar's domain ends stay periodic (`ScalarField` can set inflow and outflow with `inflow` / `outflow`), walls are halfway, and the wall velocity is ignored (references/coupled-fields.md) |
@@ -116,13 +123,13 @@ bounce-back" is the default when `shape` is given (`interpolated = true`). With 
 | Multi-time `VelocityMisfit(targets, times)` + `time = :mean`, `steady_adjoint`, `objective_value` | No |
 | Adjoint + `AnalyticVJP()` + anything other than BGK and TRT | No (use `EnzymeVJP()` and `using Enzyme`) |
 | `TwoPhase` + open boundaries, `shape` (interpolated bounce-back), moving walls, `EsotericPull`, `sponge`, `D2Q5()` / `D3Q7()` | No |
-| `TwoPhase` with solid-node walls (`solid`), `gravity`, `force`, GPU | Yes. Walls are halfway, contact angle 90° (references/two-phase.md) |
+| `TwoPhase` with solid-node walls (`solid`), `gravity`, `force`, GPU | Yes. Walls are halfway and neutral (90°) by default; `contact_angle = θ` sets the angle on flat walls along the lattice axes (edges and corners stay neutral; references/two-phase.md) |
 | `DistributedSimulation` + `WALE`, mesh and CAD shapes (`TriangleMesh`, `read_geometry`) | No |
 | `DistributedSimulation` + `EsotericPull`, moving walls, `sponge`, `force`, `Smagorinsky`, open boundaries, `brinkman`, SDF `shape` (interpolated bounce-back), GPU backends (`select_device!`, `gpu_aware`) | Yes. The fields match a single domain bit for bit. `wall_force(dsim, body)` differs only in the order of summation (references/distributed.md) |
 | `PoissonSolver` + `DistributedSimulation` | No |
 | `NernstPlanckPoisson` + `DistributedSimulation` | No |
 | `PoissonSolver` + `Simulation` / `ScalarField` (shares the solid nodes), `shape` wall distances, GPU | Yes. Uniform `ε`; solid nodes are boundaries (references/coupled-fields.md) |
-| `NernstPlanckPoisson` + `ScalarField` boundary conditions and sources, `wall_value` / `wall_flux` of the potential, GPU | Yes. The flow needs a per-node force array, which excludes open boundaries; the adjoint does not cover the coupling (references/coupled-fields.md) |
+| `NernstPlanckPoisson` + `ScalarField` boundary conditions and sources, `wall_value` / `wall_flux` of the potential, electrode `reactions` (`ButlerVolmerElectrode`), GPU | Yes. The flow needs a per-node force array, which excludes open boundaries; the adjoint does not cover the coupling (references/coupled-fields.md) |
 | per-node `force` + every collision operator, turbulence models, `EsotericPull`, moving and interpolated walls, `sponge`, `brinkman`, `DistributedSimulation` (global indices), GPU | Yes. A uniform force given as an array gives bit-identical results (references/coupled-fields.md) |
 
 ## Initialization

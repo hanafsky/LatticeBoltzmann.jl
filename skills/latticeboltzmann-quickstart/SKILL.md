@@ -136,7 +136,8 @@ sim = Simulation(D3Q19(), (128, 128, 128); collision = TRT(ν = 0.01), backend =
 
 - Use `Float32` (the default) on the GPU. Metal cannot handle Float64 (notebooks/01_d2q9_poiseuille.md).
 - Metal.jl / CUDA.jl are not dependencies of LatticeBoltzmann. The user installs them in their environment.
-- The CPU and Metal are the tested paths. Few results are recorded for the CUDA path (`latticeboltzmann-troubleshooting`).
+- The CPU, Metal and CUDA have speed records (benchmark/README.md). Float32 D3Q19 128³ BGK: about 570 MLUPS on
+  Apple M2 (Metal), 1070 on an RTX A2000 Laptop and 5990 on a rented RTX 4090 (cloud GPU), all at the memory bandwidth.
 - `streaming = EsotericPull()` halves the memory for the distributions (constraints in `latticeboltzmann-simulation-setup`).
 
 ### 16-bit storage (`storage`)

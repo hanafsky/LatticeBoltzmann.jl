@@ -269,8 +269,10 @@ set_overpotential!(el, -4.0)        # a potential step
 - `η` is given (change it with `set_overpotential!`); it does not follow the solution potential `ψ`. To include
   the ohmic drop, compute `η` from `potential(sys)` before each step. No Frumkin or double-layer corrections.
 - Keep `κ ≤ 1/2` (`τ ≤ 2` on D2Q5 / D3Q7) for the reacting species (the diffusion-limited flux `2κ c` empties
-  the wall node in one step at `κ = 1/2`; the constructor warns). Large `|η|` is safe: the rate is bounded by
-  the diffusion limit and does not overflow in Float32. A fixed species is never depleted.
+  the wall node in one step at `κ = 1/2`; the constructor warns). When the consumed species is a field, large `|η|` is
+  safe: the rate is bounded by its diffusion limit. A fixed (number) species is never depleted, so when it is the one
+  consumed (R fixed and `η > 0`, or O fixed and `η < 0`) the rate grows as `exp(α n η / V_T)` with nothing to bound it,
+  and the other species receives that flux. The rate does not overflow unless its value exceeds the precision.
 - Accuracy (scripts/58_butler_volmer.jl, notebooks/58): the whole steady current–overpotential curve in 1D to
   1e-11; potential-step transients second order (Cottrell and irreversible kinetics); Lévêque mass transfer in
   Poiseuille flow within 1.0% to 0.46% (electrode length 32 to 256 nodes, `Pe = 800`). Validated only on flat walls along the lattice axes: on curved or staircase walls

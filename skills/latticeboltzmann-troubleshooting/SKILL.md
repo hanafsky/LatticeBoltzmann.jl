@@ -147,10 +147,10 @@ an `OutOfMemoryError`.
 - **Compile error (Float64)**: Metal cannot handle Float64. Use `T = Float32` (the default). Your own functions
   (`solid`, `velocity` and so on) are evaluated on the host and are fine, but if you write your own kernels or
   collision operators, make floating-point literals with `T(…)` (notebooks/01).
-- **Slow on CUDA**: a fix for the problem where the do block of `ntuple` was left as a separate function and
-  D3Q19 ran at about 1/10 of the CPU went in with #70, but there is no record in the repository of CUDA speed
-  since then. If CUDA is slow, measure MLUPS with `benchmark/mlups.jl` and compare with the records in GitHub
-  issue #23 (values from old commits).
+- **Slow on CUDA**: Float32 runs at the copy bandwidth of the GPU. D3Q19 128³ BGK `TwoGrid` gave about 1070 MLUPS
+  on an RTX A2000 Laptop and about 5990 on a rented RTX 4090 (cloud GPU) (benchmark/README.md). Float64 is limited by
+  arithmetic on consumer GPUs (RTX 4090: 33–49% of the copy bandwidth). If CUDA is much slower, measure MLUPS
+  with `benchmark/mlups.jl` under the same conditions and compare.
 - The result arrays (`velocity` and so on) are returned as host `Array`s. Fields such as `sim.u` are device arrays.
 
 ## ArgumentError
@@ -165,7 +165,7 @@ The message gives the reason. Common ones:
 - The range of `brinkman` (`0 ≤ α < 2`, 0 at open-boundary nodes); `brinkman` combined with `WALE` (it can be combined with `Smagorinsky`).
 - Open boundaries, `shape`, moving walls, `EsotericPull`, `sponge` or 16-bit `storage` passed to `TwoPhase` (none are supported).
 - 16-bit `storage` with `T = Float64`, the adjoint (also topology and shape optimization) or `steady_state!`;
-  the distributions out of the ±2 range of `FP16S` / `FP16C` (an initial density near 2).
+  initial distributions out of the ±2 range of `FP16S` / `FP16C` (an initial density far above 1; keep it well below 2–3).
 - Outside the scope of `DistributedSimulation` (`WALE`, mesh and CAD shapes, 16-bit `storage`). A mistake in
   the placement of open boundaries gives the same message as for a single domain, but the node indices are
   those of the rank's window (including the halo).

@@ -8,6 +8,31 @@ LatticeBoltzmann.jl is a lattice Boltzmann solver for fluid flow written in Juli
 The same [KernelAbstractions.jl](https://github.com/JuliaGPU/KernelAbstractions.jl)
 kernels run in two and three dimensions, on the CPU and on GPUs.
 
+```@raw html
+<figure style="margin: 1em 0;">
+  <img src="assets/gallery/wake.webp" style="width: 100%;"
+       alt="Vorticity behind a circular cylinder at Re = 100">
+  <figcaption>Vortex shedding behind a cylinder (D2Q9, Re = 100, TRT).</figcaption>
+</figure>
+<div style="display: flex; gap: 0.5em; flex-wrap: wrap;">
+  <figure style="flex: 1 1 30%; margin: 0;">
+    <img src="assets/gallery/tgv.jpg" style="width: 100%;" alt="Taylor–Green vortex">
+    <figcaption>Taylor–Green vortex (D3Q27, Re = 1600, 96³ on Metal)</figcaption>
+  </figure>
+  <figure style="flex: 1 1 30%; margin: 0;">
+    <img src="assets/gallery/drop.jpg" style="width: 100%;" alt="Two merging droplets">
+    <figcaption>Two droplets merging by surface tension (TwoPhase, D3Q19, 96³)</figcaption>
+  </figure>
+  <figure style="flex: 1 1 30%; margin: 0;">
+    <img src="assets/gallery/topology.jpg" style="width: 100%;" alt="Topology optimization of a double pipe">
+    <figcaption>Topology optimization of a double pipe (D2Q9, 90×60)</figcaption>
+  </figure>
+</div>
+```
+
+The fields were computed with this package and rendered with the scripts in the
+[`demo/`](https://github.com/hanafsky/LatticeBoltzmann.jl/tree/main/demo) folder of the repository.
+
 !!! note "Version 0.x"
     Version 0.2 was a complete rewrite; the legacy implementation is kept at the git tag
     `v0.1.0`. The API may still change between 0.x releases; see the

@@ -1,6 +1,6 @@
 ---
 name: latticeboltzmann-troubleshooting
-description: Diagnosing a LatticeBoltzmann.jl simulation that behaves wrongly. Divergence (NaN), results that do not match an analytical solution or reference values, divergence and the pressure reference in two-phase flow (TwoPhase), slowness (MLUPS), GPU (Metal / CUDA) compile errors, ArgumentError, Enzyme or MPI extensions that do not load, mpiexec that does not start. Use when a LatticeBoltzmann.jl / LBM simulation diverges, gives wrong results, runs slowly or fails to compile on GPU.
+description: Diagnosing a LatticeBoltzmann.jl simulation that behaves wrongly. Divergence (NaN), results that do not match an analytical solution or reference values, divergence and the pressure reference in two-phase flow (TwoPhase), errors from 16-bit storage (FP16S, FP16C), slowness (MLUPS, CPU threads), GPU (Metal / CUDA) compile errors, ArgumentError, Enzyme or MPI extensions that do not load, mpiexec that does not start. Use when a LatticeBoltzmann.jl / LBM simulation diverges, gives wrong results, runs slowly or fails to compile on GPU.
 metadata:
   compat: "LatticeBoltzmann 0.4"
 ---
@@ -54,6 +54,10 @@ In this order:
    can be the cause. With `:trt`, switch to `:regularized` and lower the velocity (notebooks/27).
    `bulk_relaxation = nothing` is not recommended: with different densities, sound waves at the interface grow.
 
+8. **16-bit storage**: with `storage = FP16C` a diverging run saturates instead of turning into NaN, so watch
+   `maximum(abs, velocity(sim))` and the density. In a shear layer at Re = 10⁴, the edge of stability for `TRT` with
+   Float32 storage, `TRT` with 16-bit storage diverged (except `FP16C` on Metal): keep a margin, or omit `storage`.
+
 Stopping the divergence and getting a correct solution are different things. Once the run finishes,
 compare the maximum vorticity or the total energy with another operator and a finer lattice.
 
@@ -63,6 +67,10 @@ compare the maximum vorticity or the total energy with another operator and a fi
   the difference. The error of Poiseuille (n = 34) is 3.5e-15 in Float64 and 2.1e-5 in Float32 (notebooks/03).
   The distributions are stored with the weights subtracted, so the Float32 rounding error does not depend on
   the size of the velocity.
+- **16-bit storage** (`storage = Float16`, `FP16S`, `FP16C`): in slow flows driven by a weak body force the
+  per-step change of the distributions falls below the 16-bit rounding step and is lost; the error then *grows*
+  with resolution (Poiseuille: second order lost from about 18 nodes across, 16–31% of `u_max` at 66). Steady
+  runs stall at a noise floor. Rerun with `storage` omitted (Float32 storage) to see whether it is the cause.
 - **Moving walls and the initial density**: the moving-wall correction uses the reference density 1. If the
   fluid density is uniformly ρ0, the velocity the wall gives the fluid becomes `U/ρ0` (5% smaller for
   ρ0 = 1.05 in a measured Couette flow; notebooks/25). Keep the initial density close to 1 in simulations
@@ -98,14 +106,20 @@ compare the maximum vorticity or the total energy with another operator and a fi
 
 ## Slow
 
-- **Number of CPU threads**: the KernelAbstractions CPU backend runs in parallel on Julia threads.
-  Start with `julia -t auto` and check `Threads.nthreads()`.
+- **Number of CPU threads**: the KernelAbstractions CPU backend runs in parallel on Julia threads. Check
+  `Threads.nthreads()` against the number of cores. On Apple silicon with Julia 1.12, `julia -t auto` starts
+  one thread per performance core only (4 on an Apple M2); giving every core with `julia -t 8` made the CPU
+  kernels 1.1–1.5× faster in most cases, but some were slower (D3Q19 128³ BGK Float64: 69 → 63 MLUPS).
+  Measure both for your case (benchmark/README.md, issue #119).
 - **Dims**: dims where the read and write streams of the directions fall on the same cache sets (powers of 2,
   96³ and so on) are slow. On the CPU the arrays get automatic padding to avoid this (constants tuned for the
   Apple M2; not measured on other CPUs; benchmark/README.md).
 - **Moving walls**: on the CPU they add a branch that prevents vectorization, slower than stationary walls.
 - **`EsotericPull` and Float64**: slower than `TwoGrid` on the CPU in Float64 (benchmark/README.md).
 - **Float64 on the GPU**: use Float32 on the GPU (Metal cannot handle Float64).
+- **GPU memory bandwidth**: `step!` on a GPU is limited by memory traffic. For unsteady flows, 16-bit storage
+  (`storage = FP16C`, `Float16` or `FP16S`) was 1.6–2.2× faster on a rented RTX 4090 and 1.1–1.6× on Apple M2
+  (limits in `latticeboltzmann-quickstart`, "16-bit storage"). Not measured on the CPU.
 - **Copies to the host**: `velocity`, `density`, `wall_force`, `eddy_viscosity` and `write_vti` copy to the
   host every time. Do not call them every step; advance in batches with `step!(sim, n)`.
 - **WALE**: adds one velocity kernel; 0.3 to 0.7 times the speed without a model (benchmark/README.md).
@@ -133,10 +147,10 @@ an `OutOfMemoryError`.
 - **Compile error (Float64)**: Metal cannot handle Float64. Use `T = Float32` (the default). Your own functions
   (`solid`, `velocity` and so on) are evaluated on the host and are fine, but if you write your own kernels or
   collision operators, make floating-point literals with `T(…)` (notebooks/01).
-- **Slow on CUDA**: a fix for the problem where the do block of `ntuple` was left as a separate function and
-  D3Q19 ran at about 1/10 of the CPU went in with #70, but there is no record in the repository of CUDA speed
-  since then. If CUDA is slow, measure MLUPS with `benchmark/mlups.jl` and compare with the records in GitHub
-  issue #23 (values from old commits).
+- **Slow on CUDA**: Float32 runs at the copy bandwidth of the GPU. D3Q19 128³ BGK `TwoGrid` gave about 1070 MLUPS
+  on an RTX A2000 Laptop and about 5990 on a rented RTX 4090 (cloud GPU) (benchmark/README.md). Float64 is limited by
+  arithmetic on consumer GPUs (RTX 4090: 33–49% of the copy bandwidth). If CUDA is much slower, measure MLUPS
+  with `benchmark/mlups.jl` under the same conditions and compare.
 - The result arrays (`velocity` and so on) are returned as host `Array`s. Fields such as `sim.u` are device arrays.
 
 ## ArgumentError
@@ -149,8 +163,10 @@ The message gives the reason. Common ones:
   interpolated bounce-back and `Smagorinsky` are supported. Not allowed: open boundaries with a body force,
   and `steady_adjoint` for a fluid region connected only to velocity boundaries.
 - The range of `brinkman` (`0 ≤ α < 2`, 0 at open-boundary nodes); `brinkman` combined with `WALE` (it can be combined with `Smagorinsky`).
-- Open boundaries, `shape`, moving walls, `EsotericPull` or `sponge` passed to `TwoPhase` (none are supported).
-- Outside the scope of `DistributedSimulation` (`WALE`, mesh and CAD shapes). A mistake in
+- Open boundaries, `shape`, moving walls, `EsotericPull`, `sponge` or 16-bit `storage` passed to `TwoPhase` (none are supported).
+- 16-bit `storage` with `T = Float64`, the adjoint (also topology and shape optimization) or `steady_state!`;
+  initial distributions out of the ±2 range of `FP16S` / `FP16C` (an initial density far above 1; keep it well below 2–3).
+- Outside the scope of `DistributedSimulation` (`WALE`, mesh and CAD shapes, 16-bit `storage`). A mistake in
   the placement of open boundaries gives the same message as for a single domain, but the node indices are
   those of the rank's window (including the halo).
 

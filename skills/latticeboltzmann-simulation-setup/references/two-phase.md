@@ -35,7 +35,9 @@ gauge, and the changes it caused).
 - **`interpolation = :dynamic` (default) converges at first order in shear flows along the interface**. In a layered two-phase Poiseuille flow
   (channel width 64, viscosity ratio 100) the error is 0.33 with `:dynamic` and 0.025 with `:harmonic`.
 - **Moving interfaces in 3D are not validated** (in 3D only a static droplet, and agreement between CPU and Metal).
-- **Contact angle 90° only** (neutral wetting). Momentum is not in conservative form (the total of `φ` is conserved).
+- **Contact angle only on flat walls along the lattice axes** (`contact_angle`, section below; neutral 90° by default).
+  Next to edges and corners the angle applies only partly, and staircase walls of curved bodies do not get it accurately.
+  Momentum is not in conservative form (the total of `φ` is conserved).
 - The reference values of the rising bubble (Hysing et al. 2009) were checked against the tables of the original paper (docs/references.md). The centroid height (t = 3) with the default form is
   1.0762 at N = 160 and 1.0783 at N = 320 for case 1 (reference 1.0799–1.0817), and 1.1055 at N = 160 and
   1.1163 at N = 320 for case 2 (reference 1.1249–1.1380); both are slightly below the reference range (notebooks/27).
@@ -60,6 +62,8 @@ jump = p[32, 32] - p[1, 1]   # ≈ σ/R (R = 16); a few % smaller at W = 4
 
 - Lattices: `D2Q9()`, `D3Q19()`, `D3Q27()`. Give the initial interface the tanh profile with `interface_profile`.
 - `solid` gives solid nodes (halfway bounce-back, no slip). The edges of the domain are periodic.
+- `contact_angle = 90`: the contact angle of the solid-node walls in degrees, in (0, 180), measured inside the `φ = 1`
+  phase (below 90° the `φ = 1` phase wets the walls). See "Contact angle" below.
 - `gravity = (0, -g)` is the body force `ρ g`. `force` is a uniform body force independent of the density (flows driven by a pressure gradient).
 - `pressure` is the initial pressure (a number, an array, or a function of the indices). With gravity, give the hydrostatic pressure (limitations above).
 - `velocity` is the initial velocity. `backend` and `T` as in `Simulation` (default Float32).
@@ -67,6 +71,32 @@ jump = p[32, 32] - p[1, 1]   # ≈ σ/R (R = 16); a few % smaller at W = 4
   `PhaseField` (read only; do not advance the interface alone with `step!(tp.phase)`).
 
 Example: scripts/two_phase_droplet.jl.
+
+## Contact angle
+
+```julia
+N = 120
+tp = TwoPhase(D2Q9(), (N, 40); density = (1, 1), viscosity = (0.1, 0.1),
+              surface_tension = 0.01, width = 4, mobility = 0.02, contact_angle = 60,
+              solid = (i, j) -> j == 1 || j == 40,
+              phase = (i, j) -> interface_profile(20 - hypot(i - N / 2, j - 1.5), 4))
+step!(tp, 40_000)   # the half-circle droplet (φ = 1) on the wall j = 1 spreads towards 60°
+```
+
+- The wall condition is `∂φ/∂n = (4/W) φ(1 - φ) cos θ` (Benioug 2025), imposed through the value of `φ` that the
+  differences read at solid neighbours. The phase-field populations still bounce back, so the total of `φ` is conserved.
+- Applied per stencil direction where exactly one component points into a solid axial neighbour: flat walls along the
+  lattice axes get the angle; nodes next to edges and corners get it only partly (the other directions stay neutral);
+  staircase walls of curved bodies do not get it accurately. `shape` and `EsotericPull()` are rejected as without it.
+- Validation (scripts/57_contact_angle.jl, notebooks/57): a 2D droplet on a flat wall (density ratio 1, `W = 4`)
+  relaxed to within 1.8° of the set angle for 30°–150° (within 0.6° for 60°–150°) at initial radii 20 and 40; slightly
+  too small on the wetting side (28.3°–28.5° for 30°), which a wider interface reduces but a larger droplet does not.
+  Density ratio 1000 (heavy droplet, kinematic viscosities 0.002 / 0.1) and 3D (D3Q19, radius 12) came within 0.7° for
+  60° and 120°. Below 30° and above 150° it was not checked.
+- The angle relaxes slowly: with `M = 0.02`, `ν = 0.1`, `σ = 0.01`, 25,000–170,000 steps for an initial radius of
+  20 nodes (longer for smaller angles), about twice as many for 40 nodes. Check that the angle has stopped moving.
+- `PhaseField(lattice, dims; …)` also takes `contact_angle` (`PhaseField(sim; …)` does not), but without surface tension it only changes the normal of the
+  sharpening flux at walls; the angle itself is reached through the flow of `TwoPhase`.
 
 ## Parameter guidelines
 
@@ -88,6 +118,6 @@ Example: scripts/two_phase_droplet.jl.
 
 All of these throw an `ArgumentError` at construction: open boundaries (`velocity_bc` / `density_bc`), interpolated bounce-back
 (`shape`, `interpolated`), moving walls (`wall_velocity`), `EsotericPull()`, sponge layers (`sponge`),
-`D2Q5()` / `D3Q7()`. Collision operators of `Simulation` (`TRT(ν = …)` etc.) and turbulence models cannot be passed either
+`D2Q5()` / `D3Q7()`, 16-bit storage (`storage`). Collision operators of `Simulation` (`TRT(ν = …)` etc.) and turbulence models cannot be passed either
 (`collision` is one of the symbols `:regularized`, `:trt`, `:bgk`).
 MPI decomposition (`DistributedSimulation`) splits a `Simulation`; `TwoPhase` cannot be split.

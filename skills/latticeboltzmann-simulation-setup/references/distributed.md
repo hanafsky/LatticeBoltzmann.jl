@@ -46,6 +46,7 @@ Main keyword arguments:
 | `comm` | Default `MPI.COMM_WORLD` (after `using MPI`). `LocalExchange()` exchanges within one process |
 | `procs` | Tuple of the number of blocks along each axis. Default from `MPI.Dims_create`. The product must equal the number of ranks |
 | `halo` | `:split` (default; only the split axes) or `:all` (all axes; an axis with 1 block exchanges with itself) |
+| `gpu_aware` | `:auto` (default), `true` or `false`: how the halo buffers of a GPU backend reach MPI ("GPUs" below) |
 
 `T`, `backend`, `streaming`, `force`, `nonequilibrium` and `interpolated` are the same as for `Simulation`.
 
@@ -95,7 +96,7 @@ For a new setup, first compare this with a single domain to check that the decom
 Supported: `TwoGrid()` and `EsotericPull()`, stationary and moving walls (halfway bounce-back), a uniform `force` and a per-node `force` (global indices),
 `sponge`, open boundaries (`velocity_bc` / `density_bc`), `brinkman`, SDF shapes (`Sphere`, `Box`, `Cylinder`
 and others, and their combinations) with interpolated bounce-back, `wall_force`, `BGK`, `TRT`, `Regularized`, `RecursiveRegularized`,
-`CentralMoment`, `Cumulant`, `Smagorinsky`, CPU. All fields match a single domain bit for bit (2D and 3D,
+`CentralMoment`, `Cumulant`, `Smagorinsky`, the CPU and GPU backends. All fields match a single domain bit for bit (2D and 3D,
 whether the split axis is normal or parallel to the open boundary; notebooks/23 records checks with 2–4 ranks).
 
 The placement constraints for open boundaries (a well-defined normal, no fluid outside, no body force) are the same as in a
@@ -107,8 +108,8 @@ These throw an `ArgumentError`:
 
 - `WALE` (it needs an exchange of the velocities of neighbouring nodes)
 - Mesh and CAD shapes (`TriangleMesh`, `read_geometry`; the voxelization cannot be built window by window)
-- Any other argument not listed above
-- `gpu_aware` other than `:auto`, `true` or `false`
+- 16-bit storage (`storage`), and any other argument not listed above (the message is "does not support the arguments …")
+- `gpu_aware` other than `:auto`, `true` or `false`, and `gpu_aware = true` on Metal (Metal arrays are always staged)
 
 ## GPUs
 
@@ -120,9 +121,29 @@ configured with `MPIPreferences.use_system_binary()`); `false` forces the copy. 
 The results match a single-domain run on the same backend bit for bit on both paths. See "Multi-GPU" in the MPI manual page and
 `benchmark/mpi_weak_scaling.jl`.
 
+```julia
+using MPI, CUDA, LatticeBoltzmann
+MPI.Init()
+select_device!(CUDABackend())     # node-local rank r takes device r % ndevices + 1; before any device allocation
+dims = (512, 256, 256)
+dsim = DistributedSimulation(D3Q19(), dims; backend = CUDABackend(), collision = TRT(ν = 0.02),
+                             solid = (i, j, k) -> k == 1 || k == dims[3], force = (1e-6, 0, 0))
+step!(dsim, 10_000)
+```
+
+- The MPI that MPI.jl installs by default (MPICH, from MPICH_jll) is not GPU-aware, so `:auto` stages through the host. For the
+  direct path the user configures a system MPI built with CUDA (`MPIPreferences.use_system_binary()`, then restart Julia
+  and check `MPI.has_cuda()`), and launches with the matching `mpiexec` (or `mpiexecjl`). If a CUDA-aware MPI fails with
+  `cuIpcGetMemHandle`, set `JULIA_CUDA_MEMORY_POOL=none` before starting Julia.
+- Weak scaling on two RTX 4090 (rented cloud GPUs, PCIe without peer access; Float32, TRT, `TwoGrid`; benchmark/README.md):
+  2 ranks reached 93.7% (host-staged) / 92.4% (direct) of twice the 1-rank speed for D2Q9 with 4096² per rank, and 70.4% /
+  63.8% for D3Q19 with 256³ per rank, where the halo exchange took about 30–35% of a step (it does not overlap with the
+  collision). Without peer access, host staging was faster than the GPU-aware path; with NVLink or PCIe peer access the
+  direct path is expected to win (not measured).
+
 ## Rough speed
 
-Records on an Apple M2, one thread per rank, Float32, TRT, with a fixed global lattice and a varying number of ranks (notebooks/21).
+CPU records on an Apple M2, one thread per rank, Float32, TRT, with a fixed global lattice and a varying number of ranks (notebooks/21).
 These are rough numbers under load, with other computations running on the same machine (load average 7–8); the range over two measurements:
 
 | Lattice | 1 rank | 2 ranks | 4 ranks |

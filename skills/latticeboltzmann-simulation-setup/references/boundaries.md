@@ -183,6 +183,11 @@ sim = Simulation(D2Q9(), (nx, ny); collision = BGK(ν = ν), solid = wall,
 - With TRT (Λ = 3/16), if the inflow limit is also exceeded, put a layer on the inflow side too. `sponge` also accepts an array of factors or
   your own function (taking indices and returning the factor).
 - The viscosity differs inside the layer, so place the bodies or cross-sections you want to measure outside it. The layer makes the run 5–10% slower (notebooks/14).
+- Recommended (docstring of `sponge_layer`, scripts/59_sponge_reflection.jl): `width` 2–4 times the size of the body whose wake
+  leaves through the outlet, `factor` 5–20, the default `power = 2`. The layer damps by viscosity only: it removes vortices and
+  short waves but is not an acoustic absorber (a plane pressure pulse of half width 10 nodes was still reflected with amplitude
+  0.67 with `width = 80`, `factor = 50`). Raising `factor * ν` above about 0.16 adds little damping. In Schäfer–Turek 2D-2 the
+  drag and lift maxima changed by less than 0.3% with or without a layer.
 
 ### Treatment of the outflow: `outflow`
 

@@ -366,6 +366,31 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                 @test_throws r"wall_force is only available with streaming = TwoGrid\(\)" wall_force(flow(; solid = wall, streaming = EsotericPull()), body)
                 @test_throws r"walls are stationary" wall_force(flow(; solid = wall, wall_velocity = moving_wall), body)
             end,
+            "16-bit `storage` (`Float16`" => function ()
+                for S in (Float16, FP16S, FP16C)
+                    @test_throws r"requires T = Float32" flow(; solid = wall, storage = S, T = Float64)
+                    sim = flow(; solid = wall, storage = S)
+                    @test storage_format(sim) === S
+                    @test_throws r"adjoint is not available with 16-bit storage" adjoint_gradient(sim, KineticEnergy(), 1)
+                    @test_throws r"steady_state! is not available with 16-bit storage" steady_state!(sim; maxsteps = 10)
+                    @test_throws r"does not support the arguments storage" DistributedSimulation(D2Q9(), (16, 8);
+                        comm = LocalExchange(), collision = TRT(ν = 0.1), solid = wall, storage = S)
+                    @test_throws r"TwoPhase does not support 16-bit storage" TwoPhase(D2Q9(), (16, 8);
+                        density = (1, 1), viscosity = (0.1, 0.1), surface_tension = 1e-3, width = 4,
+                        mobility = 0.02, storage = S)
+                end
+                ## the "Yes" row next to it: open boundaries, shape, moving walls, sponge, a turbulence model,
+                ## EsotericPull and a ScalarField
+                for kw in ((; open..., sponge = sponge_layer(16, 4, 3), collision = Smagorinsky(TRT(ν = 0.1))),
+                           (; shape = circle, solid = wall),
+                           (; solid = wall, wall_velocity = moving_wall, streaming = EsotericPull()))
+                    sim = flow(; kw..., storage = FP16C)
+                    field = ScalarField(sim; κ = 0.05, initial = 1)
+                    step!(sim, 3)
+                    @test all(isfinite, velocity(sim))
+                    @test all(isfinite, scalar(step!(field, sim)))
+                end
+            end,
             "Adjoint + `EsotericPull`" => function ()
                 obj = KineticEnergy()
                 for (pattern, kw) in ((r"TwoGrid", (; streaming = EsotericPull(), solid = wall)),

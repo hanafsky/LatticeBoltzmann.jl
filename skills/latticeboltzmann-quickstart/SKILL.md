@@ -1,6 +1,6 @@
 ---
 name: latticeboltzmann-quickstart
-description: Introduction for writing a first flow simulation with LatticeBoltzmann.jl (lattice Boltzmann method, LBM). Building a Simulation, step!, velocity / density, write_vti, plots with Makie (fieldplot, animate!), lattice units (ν and τ, Re, Mach number), conversion from physical units (UnitConverter, to_lattice / to_physical), switching between CPU and GPU (Metal / CUDA). Use when writing a first lattice Boltzmann simulation with LatticeBoltzmann.jl.
+description: Introduction for writing a first flow simulation with LatticeBoltzmann.jl (lattice Boltzmann method, LBM). Building a Simulation, step!, velocity / density, write_vti, plots with Makie (fieldplot, animate!), lattice units (ν and τ, Re, Mach number), conversion from physical units (UnitConverter, to_lattice / to_physical), switching between CPU and GPU (Metal / CUDA), precision and 16-bit storage (storage = Float16, FP16S, FP16C). Use when writing a first lattice Boltzmann simulation with LatticeBoltzmann.jl.
 metadata:
   compat: "LatticeBoltzmann 0.4"
 ---
@@ -56,6 +56,7 @@ A version checked against the analytical solution is
 | `collision` | required | `BGK(ν = …)`, `TRT(ν = …)` and so on. Can also be given by `τ = …` (`τ = 3ν + 1/2`) |
 | `T` | `Float32` | Precision of the simulation. Use `T = Float64` to compare with analytical solutions or to validate |
 | `backend` | `CPU()` | `MetalBackend()`, `CUDABackend()` |
+| `storage` | `T` | Format the distributions are stored in. With `T = Float32`, `Float16`, `FP16S` or `FP16C` store them in 16 bits (arithmetic stays Float32); see "Backends and precision" |
 | `force` | zero | Body force. A tuple of length `D` is uniform; an array `(dims..., D)` or a function of the indices returning a tuple is per node. Change it between steps with `set_force!(sim, F)` |
 | `solid` | none | Solid nodes. A `Bool` array, or a function that takes the indices `(i, j[, k])` and returns a `Bool` |
 | `wall_velocity` | stationary | Velocity of the walls at solid nodes. A function that takes the indices and returns a velocity tuple |
@@ -135,8 +136,36 @@ sim = Simulation(D3Q19(), (128, 128, 128); collision = TRT(ν = 0.01), backend =
 
 - Use `Float32` (the default) on the GPU. Metal cannot handle Float64 (notebooks/01_d2q9_poiseuille.md).
 - Metal.jl / CUDA.jl are not dependencies of LatticeBoltzmann. The user installs them in their environment.
-- The CPU and Metal are the tested paths. Few results are recorded for the CUDA path (`latticeboltzmann-troubleshooting`).
+- The CPU, Metal and CUDA have speed records (benchmark/README.md). Float32 D3Q19 128³ BGK: about 570 MLUPS on
+  Apple M2 (Metal), 1070 on an RTX A2000 Laptop and 5990 on a rented RTX 4090 (cloud GPU), all at the memory bandwidth.
 - `streaming = EsotericPull()` halves the memory for the distributions (constraints in `latticeboltzmann-simulation-setup`).
+
+### 16-bit storage (`storage`)
+
+With `T = Float32`, `storage = Float16`, `FP16S` or `FP16C` stores the distributions in 16 bits while the
+arithmetic stays in Float32. It halves their memory and the memory traffic of `step!`, which limits GPUs:
+
+```julia
+sim = Simulation(D3Q19(), (256, 256, 256); collision = TRT(ν = 0.001), backend = CUDABackend(),
+                 storage = FP16C)
+storage_format(sim)   # FP16C (the default is T itself)
+```
+
+- **Use it** for bandwidth-bound unsteady flows driven by boundaries or initial conditions at the usual
+  lattice velocities (vortex decay, wakes, transitional and turbulent flows). Faster than Float32 storage
+  by 1.6–2.2× on a rented RTX 4090 (cloud GPU) and 1.1–1.6× on Apple M2 (Metal); the speed was measured
+  on GPUs only. Drag changed by 0.3% or less and the velocity field by about 1e-3 (relative L2), below the
+  discretization error. `FP16C` is the closest to Float32 storage; `Float16` and `FP16S` are faster than `FP16C` on
+  the M2 and for D3Q19 `TwoGrid` on the RTX 4090.
+- **Do not use it** for slow flows driven by a weak body force (Poiseuille: the per-step change falls below
+  the 16-bit rounding step, and the error *grows* with resolution, up to 16–31% at 66 nodes across), for
+  convergence to tight steady tolerances (rounding noise sets a floor), or with densities near 2
+  (`FP16S` and `FP16C` reach only ±2). With `FP16C` a diverging run saturates instead of producing NaN.
+- Refused (`ArgumentError`): `T = Float64`, the adjoint (and topology and shape optimization),
+  `steady_state!`, `DistributedSimulation`, `TwoPhase`. Open boundaries, `shape`, moving walls, sponge
+  layers, turbulence models, `EsotericPull` and `ScalarField` work as with Float32 storage.
+- Validate as usual: compare a short run with Float32 storage (`storage` omitted) before relying on it.
+  Records: "16-bit storage" in the GPU manual page, notebooks/62.
 
 ## Moving walls
 

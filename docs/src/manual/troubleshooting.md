@@ -181,7 +181,10 @@ documentation of Metal.jl or CUDA.jl.
   conservation and forces in [Complex geometries: troubleshooting](@ref).
 - **The run is slow:** start Julia with threads (`julia -t auto`), call [`velocity`](@ref),
   [`wall_force`](@ref) and [`write_vti`](@ref) only every few tens of steps or less often (they
-  copy data to the host), and see [GPU backends](@ref).
+  copy data to the host), and see [GPU backends](@ref). On Apple silicon, `-t auto` starts one
+  thread per performance core only; the CPU kernels are limited by arithmetic rather than memory
+  bandwidth, and giving them every core (`julia -t 8` on an M2 with 4 performance and 4 efficiency
+  cores) made them 1.1–1.5 times faster in most cases (`benchmark/README.md`, issue #119).
 - **An `ArgumentError` about a combination of features:** some features cannot be combined
   (for example interpolated bounce-back and moving walls, or open boundaries and a body
   force); the message says which. For the collision operators, see

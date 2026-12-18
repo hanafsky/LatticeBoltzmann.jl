@@ -22,6 +22,13 @@ Numbers in parentheses are GitHub issues and pull requests.
   once; `:auto` uses `MPI.has_cuda()` / `MPI.has_rocm()`. `select_device!(backend)` gives each rank
   the GPU of its node-local rank. `benchmark/mpi_weak_scaling.jl` checks against a single domain and
   prints MLUPS for weak scaling, and `test/gpu/mpi.jl` checks both halo paths on a GPU. (#45)
+- `scripts/63_cpu_kernels.jl` and a section of `benchmark/README.md` on the CPU kernels: the PoCL
+  kernels vectorize the arithmetic but load the upstream values lane by lane; a plain Julia loop
+  gives the same bits but mostly only 1.2–1.3 times the speed in Float32 (0.95–1.46 over all cases,
+  and slower for D3Q19 Float64), so it is not used. On an Apple M2, running with all 8 cores instead
+  of the 4 performance cores of `-t auto` makes the current kernels 1.1–1.5 times faster in most
+  cases (0.91–1.49 over all); the troubleshooting page says so.
+  (#119, #59)
 
 ## [0.4.0] - 2026-12-18
 

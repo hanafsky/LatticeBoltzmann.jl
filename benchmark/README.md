@@ -111,7 +111,8 @@ Metal, Float32:
 | D3Q19 | 120³ | BGK | 588 / 591 | 101 % | 586 / 589 | 100 % |
 | D3Q19 | 120³ | TRT | 588 / 591 | 101 % | 585 / 588 | 100 % |
 
-† Spread `(q3 − q1) / median` above 10 %. This is not other load: measured again with 6 rounds
+† Spread `(q3 − q1) / median` above 10 %. A few other rows of the files exceed 10 % too (D3Q19 with
+4 and 8 threads); they were not measured again, since no row changes the conclusion below. This is not other load: measured again with 6 rounds
 (`results/mlups-Metal-D3Q19-6rounds-20261214-004857.json`), Metal D3Q19 128³ with `TwoGrid` again
 had spreads of 16–23 % (medians 465–528, best 569–585 MLUPS), while 120³ and `EsotericPull` at 128³,
 interleaved with it, stayed within 0.1–2.4 %. Within a round (one newly built simulation, 5
@@ -612,6 +613,96 @@ Units are MLUPS, median / best of 15 samples (3 interleaved rounds × 5), period
 - **D3Q19 loses 30 % to the halo**: a face of 256² nodes carries 5 directions (1.3 MB per side) and the
   exchange does not overlap with the collision. Overlapping the interior update with the exchange is
   the next step for multi-GPU speed.
+
+## CPU kernels and thread count on the Apple M2 (issue #119)
+
+Same Mac mini M2 as the baseline, mains power, low-power mode off, Julia 1.12.5, KernelAbstractions
+0.10.9 (POCL), commit 6eba239, measured 2026-12-18 (UTC 06:36–07:45) with no other computation. The
+1-minute load average at the start of each file is 2.5–5.8; it includes the benchmark processes run
+just before (`top` showed no other program above a few percent of one core). The study, with the
+prototype kernels, is `scripts/63_cpu_kernels.jl` (notes in `notebooks/63_cpu_kernels.md`).
+
+**Where the CPU time goes.** The CPU backend compiles the kernels through PoCL, which vectorizes
+across the work-items in `x` (4 nodes per vector in Float32, 2 in Float64). Disassembling the
+kernel objects that PoCL caches shows that the arithmetic is vectorized, but every upstream
+distribution and flag is loaded lane by lane (D2Q9 Float32: 27 `ld1.s` and 36 `ld1.b` per loop
+iteration; D3Q19: 57 and 76), because the periodic wrap of the upstream index hides that the
+addresses are contiguous; registers also spill heavily. A plain Julia loop with `x` innermost and the
+wrap done once per row turns these into 16-byte vector loads and gives **bit-for-bit the same
+distributions** (16 combinations of D2Q9/D3Q19, Float32/Float64, BGK/TRT, periodic box and walls
+with a force, odd and even sizes, an initial velocity that varies along every axis; checked with
+`isequal`, and a deliberately wrong prototype fails the check). It is still limited by the arithmetic of the node update, not
+by memory, so it is only modestly faster.
+
+Speed of the current kernel (KA) and of the prototype (`select`: the same reads as the current CPU
+form, so it also handles static walls), interleaved in the same process; `shift` is the same reads
+and writes of the distributions without the flag reads, the reads of the opposite slot and the
+arithmetic (a rough upper bound for this array layout; the two end nodes of each row still run the
+full update, and its samples are shorter than the 0.1 s of PROTOCOL.md). Median MLUPS, TwoGrid,
+periodic box, BGK. The KA kernel is called one step at a time there; its speed agrees with
+`mlups.jl` (below) within 1 %. Files: `results/cpu-kernels-t1-20261218-065824.json`,
+`results/cpu-kernels-t4-20261218-070919.json`, `results/cpu-kernels-t8-20261218-071940.json`
+(TRT and 1024² / 128³ are in the files and give the same picture).
+
+| Case | Threads | KA | select | select / KA | shift | KA % copy |
+|---|---|---|---|---|---|---|
+| D2Q9 1000² Float32 | 1 | 102 | 126 | 1.24 | 534 | 9 % |
+| D2Q9 1000² Float32 | 4 | 341 | 436 | 1.28 | 628 | 32 % |
+| D2Q9 1000² Float32 | 8 | 365 | 454 | 1.24 | 658 | 35 % |
+| D2Q9 1000² Float64 | 1 | 51 | 54 | 1.07 | 257 | 9 % |
+| D2Q9 1000² Float64 | 4 | 159 | 189 | 1.18 | 331 | 30 % |
+| D3Q19 120³ Float32 | 1 | 34 | 44 | 1.28 | 112 | 7 % |
+| D3Q19 120³ Float32 | 4 | 95 † | 116 † | 1.22 | 221 | 19 % |
+| D3Q19 120³ Float64 | 1 | 22 | 21 | 0.98 | 63 | 9 % |
+| D3Q19 120³ Float64 | 4 | 62 | 52 | 0.84 | 120 | 24 % |
+
+† Spread `(q3 − q1) / median` above 10 %. A few other rows of the files exceed 10 % too (D3Q19 with
+4 and 8 threads); they were not measured again, since no row changes the conclusion below.
+
+- **Not adopted.** Over all cases of the files (BGK and TRT, both sizes) the prototype is 1.20–1.28×
+  faster in Float32 on one thread, 1.10–1.46× with 4 threads and 0.95–1.29× with 8; in Float64
+  0.97–1.14×, 0.71–1.30× and 0.80–1.08× (slower for D3Q19). This is far from the 2–4× aimed at in
+  #119, so the library keeps the KernelAbstractions kernel on the CPU.
+- **The bound is the arithmetic per node.** Even on grids that fit in cache the prototype runs at
+  120–150 MLUPS per core for D2Q9 Float32 BGK: about 220 vector floating-point operations per 4
+  nodes, half of them the Guo force term, which is evaluated even when the force is zero.
+  Removing operations would change the results, so bit equality fixes this cost.
+- **The bandwidth ceiling of this layout is below the copy.** The kernel moves `2Q` streams at
+  once. A copy split over 1, 9 and 19 concurrent streams runs at 75, 48 and 28 GB/s on one thread,
+  and `shift` reaches 46 GB/s for D2Q9 (59 % of the copy) and 34–35 GB/s for D3Q19 (43–45 %) with 4
+  threads. The current kernel is at 54 % (D2Q9) and 43–48 % (D3Q19 Float32) of `shift`.
+- **Non-temporal stores do not help.** LLVM drops `!nontemporal` inside the loop. With `STNP` written
+  as inline assembly, the 9-stream copy rises from 45–48 to 65–69 GB/s, but the 19-stream copy falls
+  from 45 to 33 GB/s with 4 threads; and the kernels are limited by arithmetic. Not used.
+- Variants tried and dropped (all bit-identical where they apply): skipping the flag reads where no solid node is
+  near (faster in cache, unexplainedly slower at 1000²), two nodes per iteration (no gain), reloading
+  the distributions before the collision to cut spills (D2Q9 BGK Float32 1.5×, but slower with TRT
+  and not vectorized by LLVM for D3Q19), software prefetch (slower).
+
+**Thread count: use all cores.** On the M2, `julia -t auto` gives 4 threads (the performance cores).
+With `-t 8` the efficiency cores join; PoCL hands its many work-groups to whichever thread is free,
+so the slower cores do not hold up the fast ones. The current kernels, `mlups.jl` on the same day
+(`results/mlups-CPU-t4-20261218-072241.json` and `results/mlups-CPU-t8-20261218-073331.json`), median
+MLUPS:
+
+| Case | T | Streaming | `-t 4` | `-t 8` | 8 / 4 |
+|---|---|---|---|---|---|
+| D2Q9 1000² BGK | Float32 | TwoGrid | 339 | 365 | 1.08 |
+| D2Q9 2048² BGK | Float32 | TwoGrid | 289 | 379 | 1.31 |
+| D2Q9 1000² BGK | Float64 | TwoGrid | 161 | 199 | 1.23 |
+| D2Q9 1000² BGK | Float32 | EsotericPull | 284 | 381 | 1.34 |
+| D3Q19 128³ TRT | Float32 | TwoGrid | 104 | 137 | 1.32 |
+| D3Q19 120³ BGK | Float32 | EsotericPull | 128 | 157 | 1.23 |
+| D3Q19 120³ TRT | Float64 | EsotericPull | 77 | 103 | 1.33 |
+
+Over all cases of the two files, 8 / 4 is 1.08–1.42 for D2Q9 `TwoGrid`, 1.31–1.49 for D2Q9
+`EsotericPull`, 1.23–1.43 for D3Q19 `EsotericPull`; D3Q19 `TwoGrid` gives 0.91–1.39 with several
+spreads above 10 % at 8 threads, so it is not settled.
+
+**Power-of-two sizes (#59).** With the padding of the distribution array (#61), the same files give
+339, 330, 300 and 289 MLUPS for 1000², 1024², 2000² and 2048² (D2Q9 BGK Float32 `TwoGrid`, 4
+threads) and 365, 357, 379 and 379 with 8 threads; unpadded 2048² ran at 174 before. The padding
+constants are tuned to the M2 and have not been measured on x86 CPUs.
 
 ## Earlier findings (before PROTOCOL.md)
 

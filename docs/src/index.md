@@ -20,14 +20,17 @@ kernels run in two and three dimensions, on the CPU and on GPUs.
   central-moment and cumulant, with Smagorinsky and WALE eddy-viscosity models
 - Walls by halfway bounce-back, curved walls by interpolated bounce-back,
   velocity inlets, pressure outlets, inclined and partial velocity openings and sponge
-  layers; open-boundary values and body forces that change between steps
+  layers; outflow treatments for low relaxation times; open-boundary values and body
+  forces that change between steps
 - Geometry from signed distance functions, STL files and CAD exports
 - Advection–diffusion of scalars, a conservative phase field and two-phase flow
-  (experimental)
-- A Poisson solver and Nernst–Planck–Poisson coupling (electrokinetics)
+  with a contact angle on flat walls (experimental)
+- A Poisson solver and Nernst–Planck–Poisson coupling with Butler–Volmer electrode
+  reactions (electrokinetics)
 - Conversion between physical and lattice units, with a Unitful.jl extension
 - Discrete adjoint gradients, topology optimization and shape optimization
-- Domain decomposition with MPI (package extension)
+- 16-bit storage of the distributions, faster on GPUs
+- Domain decomposition with MPI (package extension), also across several GPUs
 - Output of forces and of ParaView `.vti` / `.pvd` files
 
 ## Where to go next

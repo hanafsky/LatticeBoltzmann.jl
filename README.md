@@ -40,7 +40,9 @@ three dimensions, on the CPU and on GPUs.
 - Curved walls at their true position by interpolated (linear Bouzidi) bounce-back.
 - Open boundaries: velocity inlets (`velocity_bc`) and density/pressure outlets (`density_bc`),
   changeable between steps for pulsating flow or a ramped start (`set_velocity_bc!`, `set_density_bc!`).
-  Sponge layers (`sponge`, `sponge_layer`) stabilize outflows when the relaxation time is close to 1/2.
+  Sponge layers (`sponge`, `sponge_layer`) stabilize outflows when the relaxation time is close to 1/2,
+  and `outflow = AveragedOutflow()` or `ExtrapolatedOutflow()` removes the growth of the outflow mode
+  at low relaxation times.
 - Velocity openings as sets of links (`openings`, `VelocityOpening`) for inclined inlets and openings
   that cover only part of a face.
 - Porous media by a Brinkman drag `-α ρ u` with a per-node inverse permeability (`brinkman`).
@@ -63,6 +65,9 @@ three dimensions, on the CPU and on GPUs.
 - Any KernelAbstractions backend through the `backend` keyword: `CPU()` (default),
   `MetalBackend()` (Metal.jl) or `CUDABackend()` (CUDA.jl). Metal.jl and CUDA.jl are not dependencies
   of this package; install the one you need.
+- 16-bit storage of the distributions with `Float32` arithmetic (`storage = Float16`, `FP16S` or
+  `FP16C`): 1.6–2.2 times faster than `Float32` storage on a rented RTX 4090 and 1.1–1.6 times on an
+  Apple M2 (Metal) when the run is limited by memory bandwidth.
 
 **MPI** (package extension, enabled by `using MPI`)
 
@@ -78,10 +83,12 @@ three dimensions, on the CPU and on GPUs.
 - `ScalarField`: advection–diffusion of a temperature or a concentration, driven one way by the
   velocity of the flow, with fixed values, fluxes, inflow and outflow on its boundaries and a source term.
 - `PoissonSolver` for the electric potential, and `NernstPlanckPoisson`, which couples ion
-  concentrations, the potential and the flow (electric double layers, electroosmotic flow).
+  concentrations, the potential and the flow (electric double layers, electroosmotic flow), with
+  Butler–Volmer reactions on electrode walls (`ButlerVolmerElectrode`).
 - `PhaseField`: interface transport by the conservative Allen–Cahn equation (D2Q9 / D3Q19 by default).
 - `TwoPhase` (**experimental**): a phase field coupled with a pressure- and velocity-based flow
-  solver, with surface tension, gravity, and density ratios up to 1000 tested.
+  solver, with surface tension, gravity, a contact angle on flat walls (`contact_angle`), and density
+  ratios up to 1000 tested.
 
 **Adjoint and optimization**
 
@@ -296,10 +303,10 @@ The skill texts are in English.
 ## Status and limitations
 
 - **GPU**: the GPU tests (`test/gpu`) are run by hand and not in CI. They pass on Metal (Apple M2).
-  CUDA has been run by a user on one NVIDIA GPU (performance in `benchmark/README.md`); the test
-  adjustments made after that run have not been re-run on CUDA yet. The adjoint runs on the CPU
-  only. MPI on GPUs has been checked on Metal (halos staged through the host); the direct path to a
-  GPU-aware MPI on CUDA has not been run yet.
+  On CUDA they pass on a rented RTX 4090 (cloud GPU), and the speed was also measured on an RTX A2000
+  Laptop (`benchmark/README.md`). The adjoint runs on the CPU only. MPI on GPUs has been checked on
+  Metal (halos staged through the host) and on two rented RTX 4090s with a CUDA-aware Open MPI, both
+  through the host and directly to the GPU-aware MPI.
 - **Combinations rejected by `Simulation`** (with an `ArgumentError`): interpolated bounce-back
   (`shape`) with moving walls or `EsotericPull()`; open boundaries with a body force or with moving
   walls touching them; `brinkman` with `WALE` (Smagorinsky is allowed); `CentralMoment` and `Cumulant` on D3Q19;

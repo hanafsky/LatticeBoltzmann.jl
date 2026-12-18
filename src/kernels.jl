@@ -49,12 +49,13 @@ Adapt.adapt_structure(to, nf::NodeForce{D,T}) where {D,T} = NodeForce{D,T}(Adapt
 """
     node_force(F, I)
 
-The force acting on node `I`: `F` itself for a uniform force (`SVector`), the `I`-th entry of
-the array for a [`NodeForce`](@ref). The array is read unconditionally (no branch), so the node
+The force acting on node `I`: `F` itself for a uniform force (`SVector`) and for no force
+([`NoForce`](@ref)), the `I`-th entry of the array for a [`NodeForce`](@ref). The array is read unconditionally (no branch), so the node
 loop can still be vectorized on the CPU.
 """
 @inline node_force(F::SVector, I) = F
 @inline node_force(F::NodeForce{D,T}, I) where {D,T} = node_velocity(F.F, I, T)
+@inline node_force(F::NoForce, I) = F
 
 # Wall treatment. The kernel variant is chosen by type.
 #

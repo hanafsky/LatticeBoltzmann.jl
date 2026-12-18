@@ -722,18 +722,29 @@ end
 _branch_gather(::KA.CPU) = Val(false)
 _branch_gather(::KA.Backend) = Val(true)
 
-function _step_gather!(sim::Simulation, ::Val{B}, n::Int) where {B}
+# The force passed to the kernels: `NoForce` when the simulation has no body force (a uniform force of
+# zero), so that the kernels leave out the force terms (issue #119); otherwise the force itself. Chosen at
+# every `step!`, so `set_force!` switches between the two. The force cannot change within one `step!` call.
+_kernel_force(sim::Simulation{D,Q,T}) where {D,Q,T} = _kernel_force(sim.force, Val(D), T)
+_kernel_force(F::SVector, ::Val{D}, ::Type{T}) where {D,T} = iszero(F) ? NoForce{D,T}() : F
+_kernel_force(F::NodeForce, ::Val, ::Type) = F
+
+# The call with the union of the two results is split into two calls with concrete types
+_step_gather!(sim::Simulation, gather::Val, n::Int) = _step_gather!(sim, gather, n, _kernel_force(sim))
+
+# With the force `F` for the kernels given. Tests pass `sim.force` to run the kernels with a zero force.
+function _step_gather!(sim::Simulation, ::Val{B}, n::Int, F) where {B}
     ## The wall treatment is chosen by type. Branching here makes the types concrete from here on.
     if sim.openings !== nothing
-        _step!(sim, InterpolatedOpenings(), n)
+        _step!(sim, InterpolatedOpenings(), n, F)
     elseif !isempty(sim.qw)
-        _step!(sim, InterpolatedWalls(), n)
+        _step!(sim, InterpolatedWalls(), n, F)
     elseif sim.open_boundaries
-        _step!(sim, OpenBoundaries(sim.outflow), n)
+        _step!(sim, OpenBoundaries(sim.outflow), n, F)
     elseif sim.moving_walls
-        _step!(sim, MovingWalls{B}(), n)
+        _step!(sim, MovingWalls{B}(), n, F)
     else
-        _step!(sim, StaticWalls{B}(), n)
+        _step!(sim, StaticWalls{B}(), n, F)
     end
     return sim
 end
@@ -946,18 +957,18 @@ _layout(::EsotericPull, fh, lattice) = esoteric_layout(fh, lattice)
 _scratch_size(::TwoGrid, sz) = sz
 _scratch_size(::EsotericPull, sz) = map(_ -> 0, sz)
 
-function _step!(sim::Simulation{D,Q,T,L,C,EsotericPull}, walls, n::Int) where {D,Q,T,L,C}
+function _step!(sim::Simulation{D,Q,T,L,C,EsotericPull}, walls, n::Int, F) where {D,Q,T,L,C}
     kernel! = esoteric_step_kernel!(sim.backend)
     nd = size(sim.flags)
     for k in 0:n-1
         _before_kernel!(sim, sim.nsteps + k)
         ## The parity is passed as a type. With an explicit branch, both calls have concrete types
         if isodd(sim.nsteps + k)
-            kernel!(sim.f, sim.flags, sim.ρ, sim.u, sim.lattice, sim.collision, sim.force, walls,
+            kernel!(sim.f, sim.flags, sim.ρ, sim.u, sim.lattice, sim.collision, F, walls,
                     Val(true);
                     ndrange = nd)
         else
-            kernel!(sim.f, sim.flags, sim.ρ, sim.u, sim.lattice, sim.collision, sim.force, walls,
+            kernel!(sim.f, sim.flags, sim.ρ, sim.u, sim.lattice, sim.collision, F, walls,
                     Val(false);
                     ndrange = nd)
         end
@@ -967,13 +978,13 @@ function _step!(sim::Simulation{D,Q,T,L,C,EsotericPull}, walls, n::Int) where {D
     return nothing
 end
 
-function _step!(sim::Simulation{D,Q,T,L,C,TwoGrid}, ::InterpolatedWalls, n::Int) where {D,Q,T,L,C}
+function _step!(sim::Simulation{D,Q,T,L,C,TwoGrid}, ::InterpolatedWalls, n::Int, F) where {D,Q,T,L,C}
     kernel! = stream_collide_interpolated_kernel!(sim.backend)
     nd = size(sim.flags)
     for _ in 1:n
         _before_kernel!(sim, sim.nsteps)
         kernel!(sim.ftmp, sim.f, sim.flags, sim.ρ, sim.u, sim.qw, sim.lattice, sim.collision,
-                sim.force, sim.outflow;
+                F, sim.outflow;
                 ndrange = nd)
         sim.f, sim.ftmp = sim.ftmp, sim.f
     end
@@ -982,13 +993,13 @@ function _step!(sim::Simulation{D,Q,T,L,C,TwoGrid}, ::InterpolatedWalls, n::Int)
     return nothing
 end
 
-function _step!(sim::Simulation{D,Q,T,L,C,TwoGrid}, ::InterpolatedOpenings, n::Int) where {D,Q,T,L,C}
+function _step!(sim::Simulation{D,Q,T,L,C,TwoGrid}, ::InterpolatedOpenings, n::Int, F) where {D,Q,T,L,C}
     kernel! = stream_collide_openings_kernel!(sim.backend)
     nd = size(sim.flags)
     for _ in 1:n
         _before_kernel!(sim, sim.nsteps)
         kernel!(sim.ftmp, sim.f, sim.flags, sim.ρ, sim.u, sim.qw, sim.openings, sim.lattice, sim.collision,
-                sim.force, sim.outflow;
+                F, sim.outflow;
                 ndrange = nd)
         sim.f, sim.ftmp = sim.ftmp, sim.f
     end
@@ -997,12 +1008,12 @@ function _step!(sim::Simulation{D,Q,T,L,C,TwoGrid}, ::InterpolatedOpenings, n::I
     return nothing
 end
 
-function _step!(sim::Simulation{D,Q,T,L,C,TwoGrid}, walls, n::Int) where {D,Q,T,L,C}
+function _step!(sim::Simulation{D,Q,T,L,C,TwoGrid}, walls, n::Int, F) where {D,Q,T,L,C}
     kernel! = stream_collide_kernel!(sim.backend)
     nd = size(sim.flags)
     for _ in 1:n
         _before_kernel!(sim, sim.nsteps)
-        kernel!(sim.ftmp, sim.f, sim.flags, sim.ρ, sim.u, sim.lattice, sim.collision, sim.force,
+        kernel!(sim.ftmp, sim.f, sim.flags, sim.ρ, sim.u, sim.lattice, sim.collision, F,
                 walls;
                 ndrange = nd)
         sim.f, sim.ftmp = sim.ftmp, sim.f

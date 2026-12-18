@@ -1,0 +1,977 @@
+{
+  "environment": {
+    "arch": "aarch64",
+    "cpu": "Apple M2",
+    "cpu_cores": {
+      "efficiency": 4,
+      "performance": 4,
+      "physical": 8
+    },
+    "cpu_threads_logical": 4,
+    "date_utc": "2026-12-18T13:26:40.192",
+    "git_commit": "cabeb1eaf279d56b3edad823e671ae89dfdbaccb",
+    "git_dirty": false,
+    "gpu": {
+      "metal": {
+        "Metal.jl": "1.13.0",
+        "device": "Apple M2",
+        "working_set_bytes": 19069665280
+      }
+    },
+    "julia": "1.12.5",
+    "julia_threads_default": 4,
+    "julia_threads_interactive": 1,
+    "ka_cpu_backend": "POCLBackend",
+    "ka_cpu_workers": 4,
+    "loadavg_end": [
+      3.0546875,
+      3.11865234375,
+      3.64501953125
+    ],
+    "loadavg_start": [
+      3.0546875,
+      3.11865234375,
+      3.64501953125
+    ],
+    "machine": "arm64-apple-darwin24.0.0",
+    "memory_bytes": 25769803776,
+    "note": "Mac mini M2. Issue #119, force skip: instruction counts of the PoCL kernel objects (scripts/64_no_force.jl, section 4, LBM_NF_INSPECT=1), fresh POCL_CACHE_DIR, julia -t 4. D2Q9 1000x1000, D3Q19 120x120x120, periodic box.",
+    "os": "Darwin 27.0.0",
+    "packages": {
+      "JSON": "1.13.4",
+      "KernelAbstractions": "0.10.9",
+      "LatticeBoltzmann": "0.4.0"
+    },
+    "python": null
+  },
+  "kind": "no-force-pocl",
+  "protocol": "benchmark/PROTOCOL.md",
+  "results": [
+    {
+      "T": "Float32",
+      "collision": "BGK",
+      "counts": {
+        "lane_loads": 63,
+        "lane_stores": 0,
+        "lines": 990,
+        "scalar_fp": 24,
+        "stack": 165,
+        "vector_fp": 216,
+        "vector_loads": 9,
+        "vector_stores": 9
+      },
+      "lattice": "D2Q9",
+      "path": "force",
+      "streaming": "TwoGrid",
+      "test": "pocl_instructions",
+      "workgroup": "1000-4-1"
+    },
+    {
+      "T": "Float32",
+      "collision": "BGK",
+      "counts": {
+        "lane_loads": 63,
+        "lane_stores": 0,
+        "lines": 839,
+        "scalar_fp": 0,
+        "stack": 123,
+        "vector_fp": 147,
+        "vector_loads": 9,
+        "vector_stores": 9
+      },
+      "lattice": "D2Q9",
+      "path": "noforce",
+      "streaming": "TwoGrid",
+      "test": "pocl_instructions",
+      "workgroup": "1000-4-1"
+    },
+    {
+      "T": "Float32",
+      "collision": "BGK",
+      "counts": {
+        "lane_loads": 24,
+        "lane_stores": 24,
+        "lines": 1129,
+        "scalar_fp": 24,
+        "stack": 166,
+        "vector_fp": 216,
+        "vector_loads": 1,
+        "vector_stores": 1
+      },
+      "lattice": "D2Q9",
+      "path": "force",
+      "streaming": "EsotericPull",
+      "test": "pocl_instructions",
+      "workgroup": "1000-4-1"
+    },
+    {
+      "T": "Float32",
+      "collision": "BGK",
+      "counts": {
+        "lane_loads": 24,
+        "lane_stores": 24,
+        "lines": 1132,
+        "scalar_fp": 24,
+        "stack": 169,
+        "vector_fp": 216,
+        "vector_loads": 1,
+        "vector_stores": 1
+      },
+      "lattice": "D2Q9",
+      "path": "force",
+      "streaming": "EsotericPull",
+      "test": "pocl_instructions",
+      "workgroup": "1000-4-1"
+    },
+    {
+      "T": "Float32",
+      "collision": "BGK",
+      "counts": {
+        "lane_loads": 0,
+        "lane_stores": 0,
+        "lines": 384,
+        "scalar_fp": 146,
+        "stack": 29,
+        "vector_fp": 0,
+        "vector_loads": 0,
+        "vector_stores": 0
+      },
+      "lattice": "D2Q9",
+      "path": "noforce",
+      "streaming": "EsotericPull",
+      "test": "pocl_instructions",
+      "workgroup": "1000-4-1"
+    },
+    {
+      "T": "Float32",
+      "collision": "BGK",
+      "counts": {
+        "lane_loads": 0,
+        "lane_stores": 0,
+        "lines": 384,
+        "scalar_fp": 146,
+        "stack": 29,
+        "vector_fp": 0,
+        "vector_loads": 0,
+        "vector_stores": 0
+      },
+      "lattice": "D2Q9",
+      "path": "noforce",
+      "streaming": "EsotericPull",
+      "test": "pocl_instructions",
+      "workgroup": "1000-4-1"
+    },
+    {
+      "T": "Float32",
+      "collision": "TRT",
+      "counts": {
+        "lane_loads": 63,
+        "lane_stores": 0,
+        "lines": 1107,
+        "scalar_fp": 35,
+        "stack": 172,
+        "vector_fp": 291,
+        "vector_loads": 9,
+        "vector_stores": 9
+      },
+      "lattice": "D2Q9",
+      "path": "force",
+      "streaming": "TwoGrid",
+      "test": "pocl_instructions",
+      "workgroup": "1000-4-1"
+    },
+    {
+      "T": "Float32",
+      "collision": "TRT",
+      "counts": {
+        "lane_loads": 63,
+        "lane_stores": 0,
+        "lines": 923,
+        "scalar_fp": 0,
+        "stack": 132,
+        "vector_fp": 222,
+        "vector_loads": 9,
+        "vector_stores": 9
+      },
+      "lattice": "D2Q9",
+      "path": "noforce",
+      "streaming": "TwoGrid",
+      "test": "pocl_instructions",
+      "workgroup": "1000-4-1"
+    },
+    {
+      "T": "Float32",
+      "collision": "TRT",
+      "counts": {
+        "lane_loads": 24,
+        "lane_stores": 24,
+        "lines": 1225,
+        "scalar_fp": 35,
+        "stack": 175,
+        "vector_fp": 291,
+        "vector_loads": 1,
+        "vector_stores": 1
+      },
+      "lattice": "D2Q9",
+      "path": "force",
+      "streaming": "EsotericPull",
+      "test": "pocl_instructions",
+      "workgroup": "1000-4-1"
+    },
+    {
+      "T": "Float32",
+      "collision": "TRT",
+      "counts": {
+        "lane_loads": 24,
+        "lane_stores": 24,
+        "lines": 1229,
+        "scalar_fp": 35,
+        "stack": 175,
+        "vector_fp": 291,
+        "vector_loads": 1,
+        "vector_stores": 1
+      },
+      "lattice": "D2Q9",
+      "path": "force",
+      "streaming": "EsotericPull",
+      "test": "pocl_instructions",
+      "workgroup": "1000-4-1"
+    },
+    {
+      "T": "Float32",
+      "collision": "TRT",
+      "counts": {
+        "lane_loads": 48,
+        "lane_stores": 48,
+        "lines": 2107,
+        "scalar_fp": 0,
+        "stack": 362,
+        "vector_fp": 444,
+        "vector_loads": 2,
+        "vector_stores": 2
+      },
+      "lattice": "D2Q9",
+      "path": "noforce",
+      "streaming": "EsotericPull",
+      "test": "pocl_instructions",
+      "workgroup": "1000-4-1"
+    },
+    {
+      "T": "Float32",
+      "collision": "TRT",
+      "counts": {
+        "lane_loads": 48,
+        "lane_stores": 48,
+        "lines": 2130,
+        "scalar_fp": 0,
+        "stack": 372,
+        "vector_fp": 444,
+        "vector_loads": 2,
+        "vector_stores": 2
+      },
+      "lattice": "D2Q9",
+      "path": "noforce",
+      "streaming": "EsotericPull",
+      "test": "pocl_instructions",
+      "workgroup": "1000-4-1"
+    },
+    {
+      "T": "Float64",
+      "collision": "BGK",
+      "counts": {
+        "lane_loads": 27,
+        "lane_stores": 0,
+        "lines": 824,
+        "scalar_fp": 24,
+        "stack": 129,
+        "vector_fp": 216,
+        "vector_loads": 9,
+        "vector_stores": 9
+      },
+      "lattice": "D2Q9",
+      "path": "force",
+      "streaming": "TwoGrid",
+      "test": "pocl_instructions",
+      "workgroup": "1000-4-1"
+    },
+    {
+      "T": "Float64",
+      "collision": "BGK",
+      "counts": {
+        "lane_loads": 0,
+        "lane_stores": 0,
+        "lines": 525,
+        "scalar_fp": 146,
+        "stack": 65,
+        "vector_fp": 0,
+        "vector_loads": 0,
+        "vector_stores": 0
+      },
+      "lattice": "D2Q9",
+      "path": "noforce",
+      "streaming": "TwoGrid",
+      "test": "pocl_instructions",
+      "workgroup": "1000-4-1"
+    },
+    {
+      "T": "Float64",
+      "collision": "BGK",
+      "counts": {
+        "lane_loads": 0,
+        "lane_stores": 0,
+        "lines": 546,
+        "scalar_fp": 239,
+        "stack": 73,
+        "vector_fp": 0,
+        "vector_loads": 0,
+        "vector_stores": 0
+      },
+      "lattice": "D2Q9",
+      "path": "force",
+      "streaming": "EsotericPull",
+      "test": "pocl_instructions",
+      "workgroup": "1000-4-1"
+    },
+    {
+      "T": "Float64",
+      "collision": "BGK",
+      "counts": {
+        "lane_loads": 0,
+        "lane_stores": 0,
+        "lines": 546,
+        "scalar_fp": 239,
+        "stack": 73,
+        "vector_fp": 0,
+        "vector_loads": 0,
+        "vector_stores": 0
+      },
+      "lattice": "D2Q9",
+      "path": "force",
+      "streaming": "EsotericPull",
+      "test": "pocl_instructions",
+      "workgroup": "1000-4-1"
+    },
+    {
+      "T": "Float64",
+      "collision": "BGK",
+      "counts": {
+        "lane_loads": 0,
+        "lane_stores": 0,
+        "lines": 390,
+        "scalar_fp": 146,
+        "stack": 29,
+        "vector_fp": 0,
+        "vector_loads": 0,
+        "vector_stores": 0
+      },
+      "lattice": "D2Q9",
+      "path": "noforce",
+      "streaming": "EsotericPull",
+      "test": "pocl_instructions",
+      "workgroup": "1000-4-1"
+    },
+    {
+      "T": "Float64",
+      "collision": "BGK",
+      "counts": {
+        "lane_loads": 0,
+        "lane_stores": 0,
+        "lines": 390,
+        "scalar_fp": 146,
+        "stack": 29,
+        "vector_fp": 0,
+        "vector_loads": 0,
+        "vector_stores": 0
+      },
+      "lattice": "D2Q9",
+      "path": "noforce",
+      "streaming": "EsotericPull",
+      "test": "pocl_instructions",
+      "workgroup": "1000-4-1"
+    },
+    {
+      "T": "Float64",
+      "collision": "TRT",
+      "counts": {
+        "lane_loads": 27,
+        "lane_stores": 0,
+        "lines": 945,
+        "scalar_fp": 35,
+        "stack": 156,
+        "vector_fp": 291,
+        "vector_loads": 9,
+        "vector_stores": 9
+      },
+      "lattice": "D2Q9",
+      "path": "force",
+      "streaming": "TwoGrid",
+      "test": "pocl_instructions",
+      "workgroup": "1000-4-1"
+    },
+    {
+      "T": "Float64",
+      "collision": "TRT",
+      "counts": {
+        "lane_loads": 27,
+        "lane_stores": 0,
+        "lines": 770,
+        "scalar_fp": 0,
+        "stack": 99,
+        "vector_fp": 222,
+        "vector_loads": 9,
+        "vector_stores": 9
+      },
+      "lattice": "D2Q9",
+      "path": "noforce",
+      "streaming": "TwoGrid",
+      "test": "pocl_instructions",
+      "workgroup": "1000-4-1"
+    },
+    {
+      "T": "Float64",
+      "collision": "TRT",
+      "counts": {
+        "lane_loads": 8,
+        "lane_stores": 8,
+        "lines": 854,
+        "scalar_fp": 35,
+        "stack": 105,
+        "vector_fp": 291,
+        "vector_loads": 1,
+        "vector_stores": 1
+      },
+      "lattice": "D2Q9",
+      "path": "force",
+      "streaming": "EsotericPull",
+      "test": "pocl_instructions",
+      "workgroup": "1000-4-1"
+    },
+    {
+      "T": "Float64",
+      "collision": "TRT",
+      "counts": {
+        "lane_loads": 8,
+        "lane_stores": 8,
+        "lines": 867,
+        "scalar_fp": 35,
+        "stack": 112,
+        "vector_fp": 291,
+        "vector_loads": 1,
+        "vector_stores": 1
+      },
+      "lattice": "D2Q9",
+      "path": "force",
+      "streaming": "EsotericPull",
+      "test": "pocl_instructions",
+      "workgroup": "1000-4-1"
+    },
+    {
+      "T": "Float64",
+      "collision": "TRT",
+      "counts": {
+        "lane_loads": 0,
+        "lane_stores": 0,
+        "lines": 475,
+        "scalar_fp": 221,
+        "stack": 35,
+        "vector_fp": 0,
+        "vector_loads": 0,
+        "vector_stores": 0
+      },
+      "lattice": "D2Q9",
+      "path": "noforce",
+      "streaming": "EsotericPull",
+      "test": "pocl_instructions",
+      "workgroup": "1000-4-1"
+    },
+    {
+      "T": "Float64",
+      "collision": "TRT",
+      "counts": {
+        "lane_loads": 0,
+        "lane_stores": 0,
+        "lines": 475,
+        "scalar_fp": 221,
+        "stack": 35,
+        "vector_fp": 0,
+        "vector_loads": 0,
+        "vector_stores": 0
+      },
+      "lattice": "D2Q9",
+      "path": "noforce",
+      "streaming": "EsotericPull",
+      "test": "pocl_instructions",
+      "workgroup": "1000-4-1"
+    },
+    {
+      "T": "Float32",
+      "collision": "BGK",
+      "counts": {
+        "lane_loads": 133,
+        "lane_stores": 0,
+        "lines": 2382,
+        "scalar_fp": 54,
+        "stack": 594,
+        "vector_fp": 482,
+        "vector_loads": 19,
+        "vector_stores": 19
+      },
+      "lattice": "D3Q19",
+      "path": "force",
+      "streaming": "TwoGrid",
+      "test": "pocl_instructions",
+      "workgroup": "120-30-1"
+    },
+    {
+      "T": "Float32",
+      "collision": "BGK",
+      "counts": {
+        "lane_loads": 133,
+        "lane_stores": 0,
+        "lines": 1997,
+        "scalar_fp": 0,
+        "stack": 463,
+        "vector_fp": 340,
+        "vector_loads": 19,
+        "vector_stores": 19
+      },
+      "lattice": "D3Q19",
+      "path": "noforce",
+      "streaming": "TwoGrid",
+      "test": "pocl_instructions",
+      "workgroup": "120-30-1"
+    },
+    {
+      "T": "Float32",
+      "collision": "BGK",
+      "counts": {
+        "lane_loads": 54,
+        "lane_stores": 54,
+        "lines": 2612,
+        "scalar_fp": 54,
+        "stack": 520,
+        "vector_fp": 482,
+        "vector_loads": 1,
+        "vector_stores": 1
+      },
+      "lattice": "D3Q19",
+      "path": "force",
+      "streaming": "EsotericPull",
+      "test": "pocl_instructions",
+      "workgroup": "120-30-1"
+    },
+    {
+      "T": "Float32",
+      "collision": "BGK",
+      "counts": {
+        "lane_loads": 54,
+        "lane_stores": 54,
+        "lines": 2578,
+        "scalar_fp": 54,
+        "stack": 501,
+        "vector_fp": 482,
+        "vector_loads": 1,
+        "vector_stores": 1
+      },
+      "lattice": "D3Q19",
+      "path": "force",
+      "streaming": "EsotericPull",
+      "test": "pocl_instructions",
+      "workgroup": "120-30-1"
+    },
+    {
+      "T": "Float32",
+      "collision": "BGK",
+      "counts": {
+        "lane_loads": 0,
+        "lane_stores": 0,
+        "lines": 908,
+        "scalar_fp": 339,
+        "stack": 117,
+        "vector_fp": 0,
+        "vector_loads": 0,
+        "vector_stores": 0
+      },
+      "lattice": "D3Q19",
+      "path": "noforce",
+      "streaming": "EsotericPull",
+      "test": "pocl_instructions",
+      "workgroup": "120-30-1"
+    },
+    {
+      "T": "Float32",
+      "collision": "BGK",
+      "counts": {
+        "lane_loads": 0,
+        "lane_stores": 0,
+        "lines": 906,
+        "scalar_fp": 339,
+        "stack": 117,
+        "vector_fp": 0,
+        "vector_loads": 0,
+        "vector_stores": 0
+      },
+      "lattice": "D3Q19",
+      "path": "noforce",
+      "streaming": "EsotericPull",
+      "test": "pocl_instructions",
+      "workgroup": "120-30-1"
+    },
+    {
+      "T": "Float32",
+      "collision": "TRT",
+      "counts": {
+        "lane_loads": 133,
+        "lane_stores": 0,
+        "lines": 2581,
+        "scalar_fp": 75,
+        "stack": 625,
+        "vector_fp": 637,
+        "vector_loads": 19,
+        "vector_stores": 19
+      },
+      "lattice": "D3Q19",
+      "path": "force",
+      "streaming": "TwoGrid",
+      "test": "pocl_instructions",
+      "workgroup": "120-30-1"
+    },
+    {
+      "T": "Float32",
+      "collision": "TRT",
+      "counts": {
+        "lane_loads": 133,
+        "lane_stores": 0,
+        "lines": 2153,
+        "scalar_fp": 0,
+        "stack": 468,
+        "vector_fp": 495,
+        "vector_loads": 19,
+        "vector_stores": 19
+      },
+      "lattice": "D3Q19",
+      "path": "noforce",
+      "streaming": "TwoGrid",
+      "test": "pocl_instructions",
+      "workgroup": "120-30-1"
+    },
+    {
+      "T": "Float32",
+      "collision": "TRT",
+      "counts": {
+        "lane_loads": 54,
+        "lane_stores": 54,
+        "lines": 2740,
+        "scalar_fp": 75,
+        "stack": 496,
+        "vector_fp": 637,
+        "vector_loads": 1,
+        "vector_stores": 1
+      },
+      "lattice": "D3Q19",
+      "path": "force",
+      "streaming": "EsotericPull",
+      "test": "pocl_instructions",
+      "workgroup": "120-30-1"
+    },
+    {
+      "T": "Float32",
+      "collision": "TRT",
+      "counts": {
+        "lane_loads": 54,
+        "lane_stores": 54,
+        "lines": 2725,
+        "scalar_fp": 75,
+        "stack": 497,
+        "vector_fp": 637,
+        "vector_loads": 1,
+        "vector_stores": 1
+      },
+      "lattice": "D3Q19",
+      "path": "force",
+      "streaming": "EsotericPull",
+      "test": "pocl_instructions",
+      "workgroup": "120-30-1"
+    },
+    {
+      "T": "Float32",
+      "collision": "TRT",
+      "counts": {
+        "lane_loads": 54,
+        "lane_stores": 54,
+        "lines": 2373,
+        "scalar_fp": 0,
+        "stack": 430,
+        "vector_fp": 495,
+        "vector_loads": 1,
+        "vector_stores": 1
+      },
+      "lattice": "D3Q19",
+      "path": "noforce",
+      "streaming": "EsotericPull",
+      "test": "pocl_instructions",
+      "workgroup": "120-30-1"
+    },
+    {
+      "T": "Float32",
+      "collision": "TRT",
+      "counts": {
+        "lane_loads": 54,
+        "lane_stores": 54,
+        "lines": 2352,
+        "scalar_fp": 0,
+        "stack": 395,
+        "vector_fp": 495,
+        "vector_loads": 1,
+        "vector_stores": 1
+      },
+      "lattice": "D3Q19",
+      "path": "noforce",
+      "streaming": "EsotericPull",
+      "test": "pocl_instructions",
+      "workgroup": "120-30-1"
+    },
+    {
+      "T": "Float64",
+      "collision": "BGK",
+      "counts": {
+        "lane_loads": 57,
+        "lane_stores": 0,
+        "lines": 1954,
+        "scalar_fp": 54,
+        "stack": 474,
+        "vector_fp": 482,
+        "vector_loads": 19,
+        "vector_stores": 19
+      },
+      "lattice": "D3Q19",
+      "path": "force",
+      "streaming": "TwoGrid",
+      "test": "pocl_instructions",
+      "workgroup": "120-30-1"
+    },
+    {
+      "T": "Float64",
+      "collision": "BGK",
+      "counts": {
+        "lane_loads": 0,
+        "lane_stores": 0,
+        "lines": 1278,
+        "scalar_fp": 339,
+        "stack": 311,
+        "vector_fp": 0,
+        "vector_loads": 0,
+        "vector_stores": 0
+      },
+      "lattice": "D3Q19",
+      "path": "noforce",
+      "streaming": "TwoGrid",
+      "test": "pocl_instructions",
+      "workgroup": "120-30-1"
+    },
+    {
+      "T": "Float64",
+      "collision": "BGK",
+      "counts": {
+        "lane_loads": 0,
+        "lane_stores": 0,
+        "lines": 1188,
+        "scalar_fp": 535,
+        "stack": 231,
+        "vector_fp": 0,
+        "vector_loads": 0,
+        "vector_stores": 0
+      },
+      "lattice": "D3Q19",
+      "path": "force",
+      "streaming": "EsotericPull",
+      "test": "pocl_instructions",
+      "workgroup": "120-30-1"
+    },
+    {
+      "T": "Float64",
+      "collision": "BGK",
+      "counts": {
+        "lane_loads": 0,
+        "lane_stores": 0,
+        "lines": 1160,
+        "scalar_fp": 535,
+        "stack": 201,
+        "vector_fp": 0,
+        "vector_loads": 0,
+        "vector_stores": 0
+      },
+      "lattice": "D3Q19",
+      "path": "force",
+      "streaming": "EsotericPull",
+      "test": "pocl_instructions",
+      "workgroup": "120-30-1"
+    },
+    {
+      "T": "Float64",
+      "collision": "BGK",
+      "counts": {
+        "lane_loads": 0,
+        "lane_stores": 0,
+        "lines": 904,
+        "scalar_fp": 339,
+        "stack": 110,
+        "vector_fp": 0,
+        "vector_loads": 0,
+        "vector_stores": 0
+      },
+      "lattice": "D3Q19",
+      "path": "noforce",
+      "streaming": "EsotericPull",
+      "test": "pocl_instructions",
+      "workgroup": "120-30-1"
+    },
+    {
+      "T": "Float64",
+      "collision": "BGK",
+      "counts": {
+        "lane_loads": 0,
+        "lane_stores": 0,
+        "lines": 910,
+        "scalar_fp": 339,
+        "stack": 114,
+        "vector_fp": 0,
+        "vector_loads": 0,
+        "vector_stores": 0
+      },
+      "lattice": "D3Q19",
+      "path": "noforce",
+      "streaming": "EsotericPull",
+      "test": "pocl_instructions",
+      "workgroup": "120-30-1"
+    },
+    {
+      "T": "Float64",
+      "collision": "TRT",
+      "counts": {
+        "lane_loads": 57,
+        "lane_stores": 0,
+        "lines": 2149,
+        "scalar_fp": 75,
+        "stack": 534,
+        "vector_fp": 637,
+        "vector_loads": 19,
+        "vector_stores": 19
+      },
+      "lattice": "D3Q19",
+      "path": "force",
+      "streaming": "TwoGrid",
+      "test": "pocl_instructions",
+      "workgroup": "120-30-1"
+    },
+    {
+      "T": "Float64",
+      "collision": "TRT",
+      "counts": {
+        "lane_loads": 57,
+        "lane_stores": 0,
+        "lines": 1773,
+        "scalar_fp": 0,
+        "stack": 390,
+        "vector_fp": 495,
+        "vector_loads": 19,
+        "vector_stores": 19
+      },
+      "lattice": "D3Q19",
+      "path": "noforce",
+      "streaming": "TwoGrid",
+      "test": "pocl_instructions",
+      "workgroup": "120-30-1"
+    },
+    {
+      "T": "Float64",
+      "collision": "TRT",
+      "counts": {
+        "lane_loads": 18,
+        "lane_stores": 18,
+        "lines": 1887,
+        "scalar_fp": 75,
+        "stack": 357,
+        "vector_fp": 637,
+        "vector_loads": 1,
+        "vector_stores": 1
+      },
+      "lattice": "D3Q19",
+      "path": "force",
+      "streaming": "EsotericPull",
+      "test": "pocl_instructions",
+      "workgroup": "120-30-1"
+    },
+    {
+      "T": "Float64",
+      "collision": "TRT",
+      "counts": {
+        "lane_loads": 18,
+        "lane_stores": 18,
+        "lines": 1864,
+        "scalar_fp": 75,
+        "stack": 331,
+        "vector_fp": 637,
+        "vector_loads": 1,
+        "vector_stores": 1
+      },
+      "lattice": "D3Q19",
+      "path": "force",
+      "streaming": "EsotericPull",
+      "test": "pocl_instructions",
+      "workgroup": "120-30-1"
+    },
+    {
+      "T": "Float64",
+      "collision": "TRT",
+      "counts": {
+        "lane_loads": 0,
+        "lane_stores": 0,
+        "lines": 1080,
+        "scalar_fp": 494,
+        "stack": 149,
+        "vector_fp": 0,
+        "vector_loads": 0,
+        "vector_stores": 0
+      },
+      "lattice": "D3Q19",
+      "path": "noforce",
+      "streaming": "EsotericPull",
+      "test": "pocl_instructions",
+      "workgroup": "120-30-1"
+    },
+    {
+      "T": "Float64",
+      "collision": "TRT",
+      "counts": {
+        "lane_loads": 0,
+        "lane_stores": 0,
+        "lines": 1082,
+        "scalar_fp": 494,
+        "stack": 149,
+        "vector_fp": 0,
+        "vector_loads": 0,
+        "vector_stores": 0
+      },
+      "lattice": "D3Q19",
+      "path": "noforce",
+      "streaming": "EsotericPull",
+      "test": "pocl_instructions",
+      "workgroup": "120-30-1"
+    }
+  ],
+  "schema": "LatticeBoltzmann.jl benchmark v1",
+  "settings": {
+    "dims": {
+      "D2Q9": [
+        1000,
+        1000
+      ],
+      "D3Q19": [
+        120,
+        120,
+        120
+      ]
+    }
+  }
+}

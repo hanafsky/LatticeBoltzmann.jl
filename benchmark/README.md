@@ -742,6 +742,55 @@ threads; 25, 24, 22 and 21 GB/s, 27–32 % of the copy) and 365, 357, 379 and 37
 unpadded 2048² ran at 174 before. The padding constants are tuned to the M2 and have not been
 measured on x86 CPUs.
 
+## Leaving out the force terms without a body force (issue #119)
+
+`step!` passes `NoForce` to the kernels when the uniform force is zero, and `moments` and the BGK and
+TRT collisions then leave out the Guo force terms (a change in the shared kernels, so CPU and GPUs).
+The two paths were measured interleaved in one process with `scripts/64_no_force.jl` (`force`: the
+kernels run with the zero force, as before; `noforce`: `step!`), on the same Mac mini M2 on
+2026-12-18 (UTC 12:01–13:27; 1-minute load average 1.9–2.4 at the start of each run), PROTOCOL.md cases (periodic box, both streamings, BGK and TRT).
+Files: `results/no-force-CPU-t4-20261218-122727.json`, `results/no-force-CPU-t8-20261218-130016.json`,
+`results/no-force-Metal-20261218-132210.json`, and the instruction counts of the PoCL kernels in
+`results/no-force-pocl-CPU-20261218-132640.json`.
+
+**Metal: no change** (`noforce / force` 0.99–1.03 in all 24 cases); the kernels are already at
+94–97 % of the copy bandwidth.
+
+**CPU: faster in some cases, much slower in others.** Of the cases with spreads of 10 % or less, 25
+were faster (> 1.05×), 2 the same and 16 slower (< 0.95×) with 4 threads; 22, 1 and 15 with 8
+threads. Ranges over 1000², 1024², 2000², 2048² (D2Q9) and 120³, 128³ (D3Q19), 4 and 8 threads, next
+to the floating-point vector instructions of the kernel PoCL builds (`vector_fp`, force → noforce;
+0 means that the kernel is not vectorized):
+
+| Lattice | Streaming | T | Collision | noforce / force | `vector_fp` |
+|---|---|---|---|---|---|
+| D2Q9 | TwoGrid | Float32 | BGK | 1.16–1.39 | 216 → 147 |
+| D2Q9 | TwoGrid | Float32 | TRT | 1.09–1.24 | 291 → 222 |
+| D2Q9 | TwoGrid | Float64 | BGK | 0.92–1.07 | 216 → **0** |
+| D2Q9 | TwoGrid | Float64 | TRT | 1.13–1.28 | 291 → 222 |
+| D2Q9 | EsotericPull | Float32 | BGK | **0.59–0.75** | 216 → **0** |
+| D2Q9 | EsotericPull | Float32 | TRT | 1.09–1.19 | 291 → 444 |
+| D2Q9 | EsotericPull | Float64 | BGK | 1.48–1.70 | 0 → 0 |
+| D2Q9 | EsotericPull | Float64 | TRT | **0.77–0.85** | 291 → **0** |
+| D3Q19 | TwoGrid | Float32 | TRT | 1.02 (one case; the others above 10 %) | 637 → 495 |
+| D3Q19 | TwoGrid | Float64 | BGK | **0.79–0.86** (4 threads) | 482 → **0** |
+| D3Q19 | TwoGrid | Float64 | TRT | 1.09–1.12 (4 threads) | 637 → 495 |
+| D3Q19 | EsotericPull | Float32 | BGK | **0.57–0.65** | 482 → **0** |
+| D3Q19 | EsotericPull | Float32 | TRT | 0.95–1.11 | 637 → 495 |
+| D3Q19 | EsotericPull | Float64 | BGK | 1.24–1.31 | 0 → 0 |
+| D3Q19 | EsotericPull | Float64 | TRT | **0.73–0.77** | 637 → **0** |
+
+(D3Q19 `TwoGrid` Float32 BGK has spreads above 10 % in every row; 1.01–1.15.)
+
+Every slower case is one where PoCL vectorizes the kernel with the force terms but not without
+them: its vectorizer decides per kernel whether to vectorize the loop over the work-items, and with
+less arithmetic it more often keeps the scalar loop. Every large gain is a kernel that stays
+vectorized, or one that was scalar already: `EsotericPull` Float64 BGK, the slow case of #59, is
+not vectorized with or without the force terms (this confirms the guess in #59 from the
+disassembly), and without them it does fewer scalar operations (D2Q9: 239 → 146). The prototype of
+`scripts/63_cpu_kernels.jl` gained 1.6–1.9× from the same change because Julia's LLVM vectorized it
+in every case; the shared kernels depend on PoCL's choice.
+
 ## Earlier findings (before PROTOCOL.md)
 
 These come from `scripts/13_cpu_performance.jl` (issue #59). **The numbers were measured before

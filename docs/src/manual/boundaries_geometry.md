@@ -277,6 +277,13 @@ the simulation's own array type (such as `similar(sim.u)`) is copied on the devi
 going through the host. A per-node force keeps two arrays of `D` numbers per node, so that
 `velocity(sim)` still refers to the force of the last step until the next `step!`.
 
+Without a body force (no `force`, or a uniform force of zero), `step!` leaves the force terms
+out of the update of [`BGK`](@ref) and [`TRT`](@ref). Adding a zero force could only change the
+sign of an exact zero (and a NaN after a divergence), so the results are the same as with the
+force terms, up to that sign. How this changes the speed is in `benchmark/README.md`.
+The choice is made at every `step!`: after `set_force!` with a non-zero force, the force terms
+are computed again. A per-node force always computes them, even where it is zero.
+
 A per-node force works with every collision operator, the turbulence models, both streaming
 schemes, moving and interpolated walls, sponge layers, porosity and `DistributedSimulation`
 (where the array or function uses global indices). Two combinations throw an

@@ -31,6 +31,15 @@ Numbers in parentheses are GitHub issues and pull requests.
   makes the current kernels 1.1–1.5 times faster in most cases; the troubleshooting page says so.
   (#119, #59)
 
+### Changed
+
+- Without a body force (no `force`, or a uniform force of zero), `step!` leaves the Guo force terms
+  out of `BGK` and `TRT`. The results can differ only in the sign of exact zeros (and NaN after a
+  divergence). On an Apple M2 this makes the CPU kernels 1.09–1.70 times faster in 7 of the 16
+  combinations of lattice, streaming, precision and collision, 0.57–0.86 times as fast in 5, where
+  PoCL stops vectorizing the kernel, and 0.92–1.15 times in the other 4; Metal is unchanged
+  (`benchmark/README.md`). (#119)
+
 ## [0.4.0] - 2026-12-18
 
 ### Breaking changes

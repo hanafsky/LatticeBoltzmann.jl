@@ -69,6 +69,8 @@ Julia で書いた格子ボルツマン法(LBM)の流体ソルバーです。
   交換する。流れの場は1つの `Simulation` で進めた計算とビット単位で一致する。
 - 対応: 2通りの streaming、静止壁と動く壁、体積力、開境界、スポンジ層、多孔度(`brinkman`)、
   `Smagorinsky`、符号付き距離関数の形状での補間 bounce-back。
+- GPU でも動く: `select_device!` で各ランクに GPU を割り当て、halo は GPU-aware MPI に直接渡すか、
+  ホストのバッファを経由して送る(`gpu_aware`)。
 
 **スカラーと気液二相流**
 
@@ -282,7 +284,8 @@ LatticeBoltzmann.install_skills(joinpath(pwd(), ".agents", "skills"))  # Codex a
 
 - **GPU**: GPU のテスト(`test/gpu`)は手動で走らせ、CI では走りません。Metal(Apple M2)で通っています。
   CUDA は利用者が NVIDIA の GPU 1台で走らせました(速さは `benchmark/README.md`)。その後に行ったテストの
-  調整は、まだ CUDA で走らせていません。随伴と MPI は CPU だけです。
+  調整は、まだ CUDA で走らせていません。随伴は CPU だけです。GPU での MPI は Metal で確かめました
+  (halo はホスト経由)。CUDA で GPU-aware MPI に直接渡す経路は、まだ走らせていません。
 - **`Simulation` が受け付けない組み合わせ**(`ArgumentError`): 補間 bounce-back(`shape`)と動く壁または
   `EsotericPull()`、開境界と体積力、開境界に接する動く壁、`brinkman` と `WALE`(Smagorinsky とは併用できる)、D3Q19 での
   `CentralMoment` と `Cumulant`、`EsotericPull()` か動く壁での `wall_force`。逆透過率 `brinkman` は

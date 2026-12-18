@@ -117,8 +117,8 @@ bounce-back" is the default when `shape` is given (`interpolated = true`). With 
 | Adjoint + `AnalyticVJP()` + anything other than BGK and TRT | No (use `EnzymeVJP()` and `using Enzyme`) |
 | `TwoPhase` + open boundaries, `shape` (interpolated bounce-back), moving walls, `EsotericPull`, `sponge`, `D2Q5()` / `D3Q7()` | No |
 | `TwoPhase` with solid-node walls (`solid`), `gravity`, `force`, GPU | Yes. Walls are halfway, contact angle 90° (references/two-phase.md) |
-| `DistributedSimulation` + `WALE`, mesh and CAD shapes (`TriangleMesh`, `read_geometry`), non-CPU backends (with MPI) | No |
-| `DistributedSimulation` + `EsotericPull`, moving walls, `sponge`, `force`, `Smagorinsky`, open boundaries, `brinkman`, SDF `shape` (interpolated bounce-back) | Yes. The fields match a single domain bit for bit. `wall_force(dsim, body)` differs only in the order of summation (references/distributed.md) |
+| `DistributedSimulation` + `WALE`, mesh and CAD shapes (`TriangleMesh`, `read_geometry`) | No |
+| `DistributedSimulation` + `EsotericPull`, moving walls, `sponge`, `force`, `Smagorinsky`, open boundaries, `brinkman`, SDF `shape` (interpolated bounce-back), GPU backends (`select_device!`, `gpu_aware`) | Yes. The fields match a single domain bit for bit. `wall_force(dsim, body)` differs only in the order of summation (references/distributed.md) |
 | `PoissonSolver` + `DistributedSimulation` | No |
 | `NernstPlanckPoisson` + `DistributedSimulation` | No |
 | `PoissonSolver` + `Simulation` / `ScalarField` (shares the solid nodes), `shape` wall distances, GPU | Yes. Uniform `ε`; solid nodes are boundaries (references/coupled-fields.md) |

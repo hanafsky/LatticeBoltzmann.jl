@@ -10,6 +10,10 @@ named next to the table.
 - `mlups.jl`: speed in MLUPS (million lattice updates per second), with the median and best of
   interleaved samples, the effective memory bandwidth and its fraction of a plain copy, and the memory
   per node.
+- `mpi_weak_scaling.jl`: weak scaling of `DistributedSimulation` over several GPUs (or CPU
+  processes) with MPI, run with `mpiexecjl -n <ranks>`: fixed block per rank, a bit-for-bit check
+  against a single domain, MLUPS in total and per rank, and the share of the halo exchange. Options
+  are listed at the top of the file; see "Multi-GPU" in the MPI manual page.
 - `accuracy.jl`: cost per accuracy, error against verified references versus run time
   (Schäfer–Turek 2D-1 and the 3D Taylor–Green vortex at Re = 1600).
 - `common.jl`: shared helpers (statistics, environment record, JSON output).
@@ -581,6 +585,33 @@ Units are MLUPS, median / best of 15 samples (3 interleaved rounds × 5), period
   arithmetic. Data-centre GPUs (A100, H100) have a much higher Float64 rate.
 - Against the RTX A2000 Laptop (156.9 GB/s of copy bandwidth): D3Q19 Float32 is 5.6× faster
   (5986 against 1073 MLUPS for BGK 128³ `TwoGrid`), close to the ratio of the copy bandwidths (5.8×).
+
+## Multi-GPU weak scaling on 2× RTX 4090 (cloud GPU, issue #45)
+
+`mpi_weak_scaling.jl` on a rented machine with two RTX 4090 (cloud GPU) on PCIe, without NVLink
+(`nvidia-smi topo -m`: PHB). Open MPI 5.0.6 built with CUDA support (`MPI.has_cuda()` is true after
+`MPI.Init()`), Julia 1.12.7, CUDA.jl runtime 13.5, Float32, TRT, `TwoGrid`, 200 timed steps,
+`JULIA_CUDA_MEMORY_POOL=none`. Each rank holds the same block; the 2-rank runs split axis 1. The
+1-rank figure is the mean of two runs. Efficiency is the per-rank MLUPS of 2 ranks over the MLUPS of
+1 rank. Raw lines: `results/mpi-weak-scaling-CUDA-20261218.txt`.
+
+| Lattice | Block per rank | 1 rank (MLUPS) | 2 ranks, host-staged | 2 ranks, direct (GPU-aware) |
+|---|---|---|---|---|
+| D2Q9 | 4096² | 12 292 | 23 043 total, 93.7 %, halo 5.2 % | 22 710 total, 92.4 %, halo 6.4 % |
+| D3Q19 | 256³ | 5 898 | 8 299 total, 70.4 %, halo 29.8 % | 7 525 total, 63.8 %, halo 35.2 % |
+
+"halo" is the time of `exchange_halos!` alone, timed separately, relative to a step.
+
+- **Both paths are correct**: `test/gpu/mpi.jl` with 2 ranks on the two GPUs gave 13 of 13
+  combinations bit-identical to a single-domain run (D2Q9 and D3Q19, `TwoGrid` and `EsotericPull`,
+  `gpu_aware = :auto`, `true` and `false`; `:auto` picked the direct path), and every benchmark run
+  passed its bit-for-bit check. `select_device!` gave the ranks devices 1 and 2.
+- **The direct path is slower here**: these consumer GPUs have no peer-to-peer access, so the
+  CUDA-aware MPI copies through the host anyway, with more overhead than the explicit staging. On
+  GPUs with NVLink or PCIe peer access the direct path is expected to win; it was not measured.
+- **D3Q19 loses 30 % to the halo**: a face of 256² nodes carries 5 directions (1.3 MB per side) and the
+  exchange does not overlap with the collision. Overlapping the interior update with the exchange is
+  the next step for multi-GPU speed.
 
 ## Earlier findings (before PROTOCOL.md)
 

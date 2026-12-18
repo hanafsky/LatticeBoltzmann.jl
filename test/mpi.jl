@@ -81,6 +81,46 @@ include(joinpath(@__DIR__, "mpi", "cases.jl"))
         end
     end
 
+    ## The halo buffers staged through host mirrors (the path of GPUs without a GPU-aware MPI, issue #45),
+    ## forced on the CPU
+    @testset "halos staged through the host $(nameof(typeof(lat))) $(nameof(typeof(streaming)))" for
+        lat in (D2Q9(), D3Q19()), streaming in (TwoGrid(), EsotericPull())
+
+        dims = distributed_dims(lat)
+        D = spacedim(lat)
+        kw = (; collision = TRT(ν = 0.05), streaming, T = Float64, solid = (I...) -> I[end] == 1,
+              force = (1e-5, ntuple(_ -> 0, D - 1)...))
+        ref = Simulation(lat, dims; kw...)
+        dsim = DistributedSimulation(lat, dims; comm = LocalExchange(), halo = :all, gpu_aware = false, kw...)
+        @test dsim.host_buffers isa LatticeBoltzmann.HaloBuffers{D,<:Any,Vector{Float64}}
+        @test occursin("staged through the host", sprint(show, dsim))
+        for gpu_aware in (:auto, true)
+            @test DistributedSimulation(lat, dims; comm = LocalExchange(), gpu_aware, kw...).host_buffers === nothing
+        end
+        for n in (2, 5)
+            step!(ref, n)
+            step!(dsim, n)
+            @test bit_equal(gather(velocity, dsim), velocity(ref))
+            @test bit_equal(gather(density, dsim), density(ref))
+            @test bit_equal_fluid(gather(post_collision, dsim), post_collision(ref), issolid(ref))
+        end
+        allocated(n) = (step!(dsim, n); step!(dsim, n); minimum(@allocated(step!(dsim, n)) for _ in 1:5))
+        if VERSION >= v"1.11"
+            @test allocated(3) == 0
+        end
+    end
+
+    @testset "gpu_aware argument and device selection" begin
+        kw = (; comm = LocalExchange(), collision = BGK(ν = 0.1))
+        for bad in (:yes, 1, nothing)
+            @test_throws r"gpu_aware must be :auto, true or false" DistributedSimulation(D2Q9(), (8, 8);
+                                                                                         gpu_aware = bad, kw...)
+        end
+        @test LatticeBoltzmann.node_local_rank(LocalExchange()) == 0
+        @test select_device!(CPU(); comm = LocalExchange()) == 1
+        @test_throws r"node-local rank" select_device!(CPU(); comm = :not_a_communicator)
+    end
+
     @testset "resetting the wall velocity $(nameof(typeof(streaming)))" for streaming in (TwoGrid(), EsotericPull())
         dims = (9, 8)
         kw = (; collision = TRT(ν = 0.05), streaming, solid = (i, j) -> j == 1 || j == 8)

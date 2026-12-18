@@ -108,7 +108,17 @@ These throw an `ArgumentError`:
 - `WALE` (it needs an exchange of the velocities of neighbouring nodes)
 - Mesh and CAD shapes (`TriangleMesh`, `read_geometry`; the voxelization cannot be built window by window)
 - Any other argument not listed above
-- A backend other than CPU when running with MPI (GPU is not supported)
+- `gpu_aware` other than `:auto`, `true` or `false`
+
+## GPUs
+
+Give `backend = CUDABackend()` (or another GPU backend) as for a `Simulation`, and call `select_device!(backend)` on every rank
+right after `MPI.Init()` so that each rank uses the GPU of its node-local rank. The halo buffers are device arrays; `gpu_aware`
+decides how they reach MPI: `:auto` (default) passes them directly when `MPI.has_cuda()` (CUDA) or `MPI.has_rocm()` (AMDGPU) is
+true and copies them through host buffers otherwise (always on Metal); `true` forces the direct path (needs a GPU-aware MPI,
+configured with `MPIPreferences.use_system_binary()`); `false` forces the copy. `dsim.host_buffers === nothing` means direct.
+The results match a single-domain run on the same backend bit for bit on both paths. See "Multi-GPU" in the MPI manual page and
+`benchmark/mpi_weak_scaling.jl`.
 
 ## Rough speed
 

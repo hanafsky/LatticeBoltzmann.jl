@@ -70,6 +70,8 @@ three dimensions, on the CPU and on GPUs.
   distributions that cross a block face. The flow fields match a single `Simulation` bit for bit.
 - Supports both streaming schemes, static and moving walls, body forces, open boundaries, sponge
   layers, porosity (`brinkman`), `Smagorinsky`, and interpolated bounce-back on signed-distance shapes.
+- Runs on GPUs too: `select_device!` gives each rank its GPU, and the halos go to a GPU-aware MPI
+  directly or through host buffers (`gpu_aware`).
 
 **Scalars and two-phase flow**
 
@@ -295,8 +297,9 @@ The skill texts are in English.
 
 - **GPU**: the GPU tests (`test/gpu`) are run by hand and not in CI. They pass on Metal (Apple M2).
   CUDA has been run by a user on one NVIDIA GPU (performance in `benchmark/README.md`); the test
-  adjustments made after that run have not been re-run on CUDA yet. The adjoint and MPI run on the
-  CPU only.
+  adjustments made after that run have not been re-run on CUDA yet. The adjoint runs on the CPU
+  only. MPI on GPUs has been checked on Metal (halos staged through the host); the direct path to a
+  GPU-aware MPI on CUDA has not been run yet.
 - **Combinations rejected by `Simulation`** (with an `ArgumentError`): interpolated bounce-back
   (`shape`) with moving walls or `EsotericPull()`; open boundaries with a body force or with moving
   walls touching them; `brinkman` with `WALE` (Smagorinsky is allowed); `CentralMoment` and `Cumulant` on D3Q19;
@@ -305,7 +308,7 @@ The skill texts are in English.
 - **Open boundaries** (`velocity_bc`, `density_bc`) must lie on flat faces: each open-boundary node needs exactly one ordinary fluid
   neighbour along an axis (the inward normal) and no ordinary fluid node on its outer side, and a node
   cannot have both `velocity_bc` and `density_bc`.
-- **MPI**: not supported yet are GPU backends, the `WALE` model, and triangle-mesh and CAD shapes
+- **MPI**: not supported yet are the `WALE` model and triangle-mesh and CAD shapes
   (`TriangleMesh`, `read_geometry`). The force on a body (`wall_force`) is summed over the ranks and
   matches a single `Simulation` only to rounding.
 - **Adjoint**: CPU `Array`s, `TwoGrid()`, static walls, periodic edges, open boundaries, `brinkman` and

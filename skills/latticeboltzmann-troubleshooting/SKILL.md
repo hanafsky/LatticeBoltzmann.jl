@@ -150,7 +150,7 @@ The message gives the reason. Common ones:
   and `steady_adjoint` for a fluid region connected only to velocity boundaries.
 - The range of `brinkman` (`0 ≤ α < 2`, 0 at open-boundary nodes); `brinkman` combined with `WALE` (it can be combined with `Smagorinsky`).
 - Open boundaries, `shape`, moving walls, `EsotericPull` or `sponge` passed to `TwoPhase` (none are supported).
-- Outside the scope of `DistributedSimulation` (`WALE`, mesh and CAD shapes, the GPU with MPI). A mistake in
+- Outside the scope of `DistributedSimulation` (`WALE`, mesh and CAD shapes). A mistake in
   the placement of open boundaries gives the same message as for a single domain, but the node indices are
   those of the rank's window (including the halo).
 

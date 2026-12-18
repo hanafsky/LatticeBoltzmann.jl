@@ -68,16 +68,18 @@ global_sum(x::MPIExchange, v::SVector{D,T}) where {D,T} = SVector{D,T}(MPI.Allre
 # type, so that the package does not depend on CUDA.jl or AMDGPU.jl. MPI.jl has no support for other
 # device arrays (e.g. Metal), so they are always staged
 function host_staging(::MPIExchange, backend, gpu_aware)
-    gpu_aware isa Bool && return !gpu_aware
-    backend isa LatticeBoltzmann.CPU && return false
-    return !gpu_aware_mpi(backend)
-end
-
-function gpu_aware_mpi(backend)
+    backend isa LatticeBoltzmann.CPU && return gpu_aware === false
+    gpu_aware === false && return true
     name = nameof(typeof(backend))
-    name === :CUDABackend && return MPI.has_cuda()
-    name === :ROCBackend && return MPI.has_rocm()
-    return false
+    if gpu_aware === true
+        name in (:CUDABackend, :ROCBackend, :oneAPIBackend) || throw(ArgumentError(
+            "gpu_aware = true: MPI.jl cannot pass the arrays of $(typeof(backend)) to MPI; " *
+            "use gpu_aware = :auto or false (halos staged through the host)"))
+        return false
+    end
+    name === :CUDABackend && return !MPI.has_cuda()
+    name === :ROCBackend && return !MPI.has_rocm()
+    return true
 end
 
 # Rank among the processes that share memory with this one (the same node)

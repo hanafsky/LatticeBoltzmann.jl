@@ -179,11 +179,17 @@ function time_dependent_open()
     return ok
 end
 
-# Device selection (issue #45): the node-local ranks are a permutation of 0:n-1 when every rank runs on
-# this machine, and the CPU has one device
+# Device selection (issue #45): on each node the node-local ranks are a permutation of 0:n-1, and the CPU has
+# one device
 function device_selection()
     lr = LatticeBoltzmann.node_local_rank(comm)
-    ok = sort(MPI.Allgather(lr, comm)) == 0:nranks-1 && select_device!(CPU()) == 1
+    all_lr = MPI.gather((gethostname(), lr), comm)
+    ok = select_device!(CPU()) == 1
+    if rank == 0
+        for host in unique(first.(all_lr))
+            ok &= sort([l for (h, l) in all_lr if h == host]) == 0:count(x -> x[1] == host, all_lr)-1
+        end
+    end
     ok = MPI.Allreduce(ok, &, comm)
     rank == 0 && !ok && println("mismatch: node-local ranks or device selection")
     return ok

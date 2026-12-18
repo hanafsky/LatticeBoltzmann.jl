@@ -68,7 +68,8 @@ chosen with the `gpu_aware` keyword of `DistributedSimulation`:
 
 The host buffers are allocated once, when the simulation is built. `sim.host_buffers` is
 `nothing` on the direct path, and `show(sim)` says "halos staged through the host" otherwise.
-Metal arrays are always staged (MPI.jl cannot pass them to MPI).
+Metal arrays are always staged (MPI.jl cannot pass them to MPI, so `gpu_aware = true` throws
+an `ArgumentError` there).
 
 The MPI library that MPI.jl installs by default (`MPICH_jll`) is not GPU-aware, so with it `:auto`
 stages through the host. For the direct path, configure MPI.jl to use a system MPI built with CUDA
@@ -109,7 +110,8 @@ LBM_TEST_BACKEND=CUDA mpiexecjl -n 2 julia --project=<env> test/gpu/mpi.jl
 
 `benchmark/mpi_weak_scaling.jl` keeps the block of each rank fixed (`--n` nodes along each axis),
 checks a small case against a single domain, and prints the speed in MLUPS in total and per rank,
-the halo path of each rank, and the share of the step spent in the halo exchange. Compare the
+the halo path of each rank, and the time of the halo exchange alone (timed separately) relative to
+a step. Compare the
 per-rank MLUPS with the one of `-n 1` for the weak-scaling efficiency:
 
 ```

@@ -4,7 +4,7 @@
 # the number of ranks. Each rank selects its own GPU with `select_device!`. Before timing, a small case is
 # checked bit for bit against a single-domain `Simulation` on rank 0 (same backend). Then the large case
 # runs and the speed is printed in MLUPS (million lattice updates per second), in total and per rank,
-# together with the share of the step spent in the halo exchange.
+# together with the time of the halo exchange alone (`exchange_halos!`, timed separately) relative to a step.
 #
 #     mpiexecjl -n 2 julia --project=<env> benchmark/mpi_weak_scaling.jl --backend=CUDA --lattice=D3Q19 --n=256
 #
@@ -54,6 +54,8 @@ const nranks = MPI.Comm_size(comm)
 # Before any array is created on the device
 const DEVICE = select_device!(BACKEND)
 
+option("lattice", "D3Q19") in ("D3Q19", "D2Q9") || error("unknown lattice $(OPTIONS["lattice"])")
+option("streaming", "TwoGrid") in ("TwoGrid", "EsotericPull") || error("unknown streaming $(OPTIONS["streaming"])")
 const LATTICE = option("lattice", "D3Q19") == "D2Q9" ? D2Q9() : D3Q19()
 const D = spacedim(LATTICE)
 const N = parse(Int, option("n", string(BACKEND isa CPU ? (D == 3 ? 64 : 512) : (D == 3 ? 256 : 4096))))
@@ -111,8 +113,8 @@ function main()
                 MPI.MPIPreferences.binary, "), MPI.has_cuda() = ", MPI.has_cuda(), ", MPI.has_rocm() = ",
                 MPI.has_rocm())
     end
-    ok = true
-    if parse(Bool, option("check", "true"))
+    ok, checked = true, parse(Bool, option("check", "true"))
+    if checked
         ok, cdims = check()
         rank == 0 && println("check (", join(cdims, "×"), ", 21 steps): ",
                              ok ? "bit-identical to a single-domain run" : "MISMATCH with the single-domain run")
@@ -132,13 +134,13 @@ function main()
     texchange = timed(() -> LatticeBoltzmann.exchange_halos!(dsim), max(STEPS ÷ 4, 10))
     mlups = prod(dims) / tstep / 1e6
     if rank == 0
-        @printf("global %s, %s nodes per rank, %d steps: %.2f ms per step, %.1f MLUPS total, %.1f MLUPS per rank, halo exchange %.1f %% of the step\n",
+        @printf("global %s, %s nodes per rank, %d steps: %.2f ms per step, %.1f MLUPS total, %.1f MLUPS per rank, halo exchange alone (timed separately) %.1f %% of a step\n",
                 join(dims, "×"), join(ntuple(_ -> N, D), "×"), STEPS, 1e3tstep, mlups, mlups / nranks,
                 100texchange / tstep)
         println("RESULT backend=", BACKEND_NAME, " lattice=", nameof(typeof(LATTICE)), " ranks=", nranks,
                 " n=", N, " path=", replace(path, " " => "_"), " mlups=", round(mlups; digits = 1), " mlups_per_rank=",
                 round(mlups / nranks; digits = 1), " halo_share=", round(texchange / tstep; digits = 3),
-                " check=", ok)
+                " check=", checked ? ok : "skipped")
     end
     return ok
 end

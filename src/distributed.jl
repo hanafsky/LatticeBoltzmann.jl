@@ -467,7 +467,8 @@ mpiexec -n 4 julia --project script.jl
   to MPI directly (needs a GPU-aware MPI library, see `MPI.has_cuda()`); `false` copies them through
   host buffers allocated once (works with any MPI library; on the CPU it only adds a copy). `:auto`
   passes them directly on the CPU, on `CUDABackend` when `MPI.has_cuda()` is true and on `ROCBackend`
-  when `MPI.has_rocm()` is true, and copies through the host otherwise (e.g. on Metal).
+  when `MPI.has_rocm()` is true, and copies through the host otherwise (e.g. on Metal, where `true`
+  throws an `ArgumentError`).
   `dsim.host_buffers` is `nothing` when the buffers are passed directly
 - The rest are the same as for `Simulation`: `collision`, `T`, `backend`, `streaming`, `force`, `solid`,
   `wall_velocity`, `density`, `velocity`, `nonequilibrium`, `sponge`, `velocity_bc`, `density_bc`,

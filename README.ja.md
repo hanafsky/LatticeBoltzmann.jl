@@ -43,6 +43,8 @@ Julia で書いた格子ボルツマン法(LBM)の流体ソルバーです。
 - 開境界: 速度を与える流入(`velocity_bc`)と、密度(圧力)を与える流出(`density_bc`)。
   ステップの合間に値を差し替えられる(脈動流、立ち上げのランプ: `set_velocity_bc!`、`set_density_bc!`)。
   スポンジ層(`sponge`、`sponge_layer`)は、緩和時間が 1/2 に近い計算の流出を安定にする。
+  緩和時間が小さいときに流出口のモードが育つのは、`outflow = AveragedOutflow()` か
+  `ExtrapolatedOutflow()` で抑えられる。
 - リンクの集合としての速度の開口(`openings`、`VelocityOpening`)。斜めの流入口や、面の一部だけの開口。
 - 多孔質: 節点ごとの逆透過率による Brinkman の抵抗 `-α ρ u`(`brinkman`)。
 - 形状: 符号付き距離関数(`Sphere`、`Box`、`HalfSpace`、`Cylinder` と、`∪`、`∩`、`\`、`!` による合成)、
@@ -62,6 +64,8 @@ Julia で書いた格子ボルツマン法(LBM)の流体ソルバーです。
 - `backend` キーワードで KernelAbstractions のバックエンドを選ぶ: `CPU()`(既定)、
   `MetalBackend()`(Metal.jl)、`CUDABackend()`(CUDA.jl)。Metal.jl と CUDA.jl はこのパッケージの
   依存ではないので、使うものを各自で入れる。
+- 分布関数の 16-bit での保存(計算は `Float32`。`storage = Float16`、`FP16S`、`FP16C`)。メモリ帯域で
+  決まる計算では、`Float32` で保存するより借りた RTX 4090 で 1.6〜2.2 倍、Apple M2(Metal)で 1.1〜1.6 倍速い。
 
 **MPI**(パッケージ拡張。`using MPI` で有効になる)
 
@@ -77,9 +81,10 @@ Julia で書いた格子ボルツマン法(LBM)の流体ソルバーです。
 - `ScalarField`: 温度や濃度の移流拡散。流体の速度を受け取る一方向の連成。境界での値の固定、流束、
   流入・流出と、生成項。
 - 電位の `PoissonSolver` と、イオンの濃度・電位・流れを連成する `NernstPlanckPoisson`(電気二重層、
-  電気浸透流)。
+  電気浸透流)。電極の壁での Butler–Volmer の反応(`ButlerVolmerElectrode`)。
 - `PhaseField`: conservative Allen–Cahn 方程式による界面の輸送(既定の格子は D2Q9 / D3Q19)。
-- `TwoPhase`(**実験的**): phase field と圧力・速度ベースの流体ソルバーの連成。表面張力、重力。
+- `TwoPhase`(**実験的**): phase field と圧力・速度ベースの流体ソルバーの連成。表面張力、重力、
+  平らな壁での接触角(`contact_angle`)。
   密度比は 1000 まで確かめてある。
 
 **随伴と最適化**
@@ -283,9 +288,10 @@ LatticeBoltzmann.install_skills(joinpath(pwd(), ".agents", "skills"))  # Codex a
 ## 現状と制約
 
 - **GPU**: GPU のテスト(`test/gpu`)は手動で走らせ、CI では走りません。Metal(Apple M2)で通っています。
-  CUDA は利用者が NVIDIA の GPU 1台で走らせました(速さは `benchmark/README.md`)。その後に行ったテストの
-  調整は、まだ CUDA で走らせていません。随伴は CPU だけです。GPU での MPI は Metal で確かめました
-  (halo はホスト経由)。CUDA で GPU-aware MPI に直接渡す経路は、まだ走らせていません。
+  CUDA では借りた RTX 4090(クラウドの GPU)で通っており、RTX A2000 Laptop でも速さを測りました
+  (`benchmark/README.md`)。随伴は CPU だけです。GPU での MPI は、Metal(halo はホスト経由)と、
+  CUDA-aware な Open MPI を入れた借りた RTX 4090 2 台(ホスト経由と、GPU-aware MPI に直接渡す経路の両方)で
+  確かめました。
 - **`Simulation` が受け付けない組み合わせ**(`ArgumentError`): 補間 bounce-back(`shape`)と動く壁または
   `EsotericPull()`、開境界と体積力、開境界に接する動く壁、`brinkman` と `WALE`(Smagorinsky とは併用できる)、D3Q19 での
   `CentralMoment` と `Cumulant`、`EsotericPull()` か動く壁での `wall_force`。逆透過率 `brinkman` は

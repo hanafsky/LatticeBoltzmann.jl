@@ -10,7 +10,8 @@
 #
 # Run it with `-n 1` as well: the per-rank MLUPS of n ranks divided by that of one rank is the weak-scaling
 # efficiency. The environment needs LatticeBoltzmann, MPI and the GPU package (CUDA, Metal or AMDGPU). For
-# the direct path on CUDA, MPI.jl must use a CUDA-aware system MPI (see "Multi-GPU" in the MPI manual page).
+# the direct path on CUDA, MPI.jl must use a CUDA-aware system MPI (see "Multi-GPU" in the MPI manual page);
+# if it fails with `cuIpcGetMemHandle` errors, set `JULIA_CUDA_MEMORY_POOL=none`.
 #
 # Options (`--name=value`):
 #

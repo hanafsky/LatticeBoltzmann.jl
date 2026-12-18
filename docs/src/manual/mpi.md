@@ -99,6 +99,11 @@ you know they are CUDA-aware. With a system binary, launch with the matching `mp
 mpiexecjl -n 2 julia -t 1 --project channel_gpu.jl
 ```
 
+If a CUDA-aware MPI fails with `cuIpcGetMemHandle` errors, set `JULIA_CUDA_MEMORY_POOL=none`
+before starting Julia (the stream-ordered allocator of CUDA.jl does not work with the legacy CUDA
+IPC that some MPI libraries use; see the known issues of MPI.jl). Open MPI refuses to run as root
+unless `OMPI_ALLOW_RUN_AS_ROOT=1 OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1` are set (as in many containers).
+
 ### Checks and weak scaling
 
 `test/gpu/mpi.jl` checks, with several ranks on a GPU, that the decomposed run matches a single

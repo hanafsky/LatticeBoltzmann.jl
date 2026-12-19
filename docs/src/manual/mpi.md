@@ -127,7 +127,8 @@ mpiexecjl -n 2 julia --project=<env> benchmark/mpi_weak_scaling.jl --backend=CUD
 On two RTX 4090 (cloud GPU, PCIe without peer access) the efficiency of 2 ranks was 93 % for D2Q9
 with 4096² per rank and 64–70 % for D3Q19 with 256³ per rank, where the halo exchange takes about a
 third of a step. Staging through the host was faster than the direct path there, because the GPUs
-cannot access each other's memory; see `benchmark/README.md` for the numbers.
+cannot access each other's memory; see [Performance](@ref) and `benchmark/README.md` for the
+numbers.
 
 ```@autodocs
 Modules = [LatticeBoltzmann]

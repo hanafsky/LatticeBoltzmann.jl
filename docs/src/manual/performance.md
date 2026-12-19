@@ -1,0 +1,297 @@
+```@meta
+CurrentModule = LatticeBoltzmann
+```
+
+# Performance
+
+This page collects the speed measurements of the package: how they are made, what a single CPU or
+GPU reaches, what two GPUs reach with MPI, and what is still open. Every number here comes from
+[`benchmark/README.md`](https://github.com/hanafsky/LatticeBoltzmann.jl/blob/main/benchmark/README.md)
+or from a result file in `benchmark/results/` that is named next to it; the full tables (every
+case, the best samples, the spreads and the environment of each run) are there.
+
+## How speed is measured
+
+The measurement rules are fixed in
+[`benchmark/PROTOCOL.md`](https://github.com/hanafsky/LatticeBoltzmann.jl/blob/main/benchmark/PROTOCOL.md),
+written before the measurements. In short:
+
+- **MLUPS** (million lattice updates per second) is `nodes × steps / time / 10⁶`. All nodes count,
+  solid ones included. Only [`step!`](@ref) is timed; it synchronizes the device before it returns.
+- **Statistics.** After 10 untimed warm-up steps, every case is measured in 3 interleaved rounds of
+  5 samples (every other round in reverse order). The tables give the **median** (and, where
+  shown, the best) of the 15 samples. If the spread `(q3 − q1) / median` is above 10 %, the cause
+  is looked for and the case measured again; such rows are marked † below.
+- **Cases.** D2Q9 at 1024² and 1000², D3Q19 at 128³ and 120³ (power-of-two and other sizes, because
+  cache-set conflicts can slow the CPU at power-of-two sizes); BGK and TRT; `Float32` everywhere and
+  `Float64` on the CPU and CUDA; `TwoGrid` and `EsotericPull`; a fully periodic box (the pure
+  kernel) and a box with walls. With walls the medians stayed within 5 % of the periodic box on
+  the Apple M2 (except one bimodal Metal case) and within 1.6 % on the RTX A2000 Laptop GPU.
+- **A quiet machine.** Nothing else heavy runs during a measurement; the load average is recorded
+  in every result file. Numbers measured on a busy machine are not published.
+
+### The copy-bandwidth ceiling
+
+The fused stream-and-collide kernel reads `Q` distributions and writes `Q` per node and step, and
+reads a one-byte node flag. The nominal traffic per node update is therefore
+
+```text
+B = 2 Q s + 1 bytes      (s = 4 for Float32, 8 for Float64)
+```
+
+that is 73 B for D2Q9 `Float32`, 145 B for D2Q9 `Float64`, 153 B for D3Q19 `Float32`, 305 B for
+D3Q19 `Float64` and 217 B for D3Q27 `Float32`, for both streaming patterns. `B × MLUPS × 10⁶` is
+the effective bandwidth, and "% copy" in the tables below divides it by the bandwidth of a plain
+copy between two 256 MiB arrays, measured on the same device just before the cases (the better of
+a KernelAbstractions kernel and `copyto!`). A kernel near 100 % is limited by memory bandwidth.
+The traffic is a nominal count, so a fraction somewhat above 100 % is possible; far above 100 %
+means the data stayed in a cache.
+
+### Running the benchmark
+
+From the repository root, in an environment with LatticeBoltzmann, KernelAbstractions and JSON
+(and Metal or CUDA to measure a GPU):
+
+```sh
+LBM_BENCH_QUICK=1 julia --project=<env> -t auto benchmark/run_baseline.jl   # smoke test, minutes
+julia --project=<env> -t auto benchmark/run_baseline.jl                      # the whole baseline
+```
+
+The whole baseline (speed on every backend, a CPU thread sweep and two cost-per-accuracy studies)
+takes about 2–2.5 hours on an Apple M2 and about 5.3 hours on the RTX A2000 Laptop machine below.
+`LBM_BASELINE_PARTS=mlups` runs the speed part alone, `LBM_BENCH_BACKENDS=CUDA` restricts the
+backends, and `LBM_BENCH_NOTE` stores a remark (machine, power mode) in every result file. One
+case can be measured on its own:
+
+```julia
+MLUPS_NO_AUTORUN = true
+include("benchmark/mlups.jl")
+measure_mlups(D3Q19(), (120, 120, 120); collision = TRT(ν = 0.05), streaming = EsotericPull())
+```
+
+`benchmark/mpi_weak_scaling.jl` measures several GPUs with MPI; see [Checks and weak scaling](@ref).
+
+## Single-device speed
+
+The machines:
+
+| Machine | Device | Copy bandwidth | Software | Result file |
+|---|---|---:|---|---|
+| Apple M2 (Mac mini, 4 performance + 4 efficiency cores, 24 GB) | CPU, 4 threads (`-t auto`) | 78.6 GB/s | Julia 1.12.5, LatticeBoltzmann 0.2.0 | `mlups-20261213-232859.json` |
+| same | Metal | 89.4 GB/s | Metal.jl 1.13.0 | same file |
+| An NVIDIA RTX A2000 Laptop GPU (4 GiB, Intel Core i7-11370H, WSL2) | CUDA | 156.9 GB/s | Julia 1.13.3, CUDA.jl 6.6.0, LatticeBoltzmann 0.2.0 | `mlups-20261214-053717.json` |
+| A rented RTX 4090 (cloud GPU; 24 GiB, 72 MB of L2 cache) | CUDA | 906 GB/s | Julia 1.12.7, CUDA.jl 6.6.0, LatticeBoltzmann 0.3.0 | `mlups-20261217-130011.json` |
+
+The tables show the median / best MLUPS of selected rows, periodic box; every case is in the result
+file and in `benchmark/README.md`.
+
+**Apple M2, CPU, 4 threads** (`benchmark/README.md`, "Baseline on Apple M2", Speed):
+
+| Lattice | Size | Op | T | TwoGrid | % copy | EsotericPull | % copy |
+|---|---|---|---|---|---|---|---|
+| D2Q9 | 1000² | BGK | Float32 | 341 / 343 | 32 % | 282 / 285 | 26 % |
+| D2Q9 | 1000² | TRT | Float32 | 281 / 293 | 26 % | 251 / 254 | 23 % |
+| D2Q9 | 1000² | BGK | Float64 | 159 / 162 | 29 % | 127 / 128 | 23 % |
+| D2Q9 | 1000² | TRT | Float64 | 145 / 147 | 27 % | 174 / 176 | 32 % |
+| D3Q19 | 120³ | BGK | Float32 | 101 / 113 | 20 % | 126 / 132 | 25 % |
+| D3Q19 | 120³ | TRT | Float32 | 90 / 107 | 18 % | 113 / 116 | 22 % |
+| D3Q19 | 120³ | BGK | Float64 | 63 / 64 | 24 % | 57 / 57 | 22 % |
+| D3Q19 | 120³ | TRT | Float64 | 57 / 59 | 22 % | 76 / 79 | 29 % |
+
+With all 8 cores (`-t 8`) the CPU is faster still; see [CPU kernels and threads](@ref).
+
+**Apple M2, Metal, `Float32`** (same section and file):
+
+| Lattice | Size | Op | TwoGrid | % copy | EsotericPull | % copy |
+|---|---|---|---|---|---|---|
+| D2Q9 | 1000² | BGK | 1229 / 1232 | 100 % | 1210 / 1214 | 99 % |
+| D2Q9 | 1000² | TRT | 1226 / 1230 | 100 % | 1208 / 1212 | 99 % |
+| D3Q19 | 120³ | BGK | 588 / 591 | 101 % | 586 / 589 | 100 % |
+| D3Q19 | 120³ | TRT | 588 / 591 | 101 % | 585 / 588 | 100 % |
+
+At 128³ with `TwoGrid`, Metal D3Q19 is bimodal (medians 465–528, best 569–585 MLUPS in repeated
+runs); use 120³ or `EsotericPull` for stable timings of that size.
+
+**NVIDIA RTX A2000 Laptop GPU, CUDA** (`benchmark/README.md`, "Baseline on an NVIDIA GPU", Speed):
+
+| Lattice | Size | Op | T | TwoGrid | % copy | EsotericPull | % copy |
+|---|---|---|---|---|---|---|---|
+| D2Q9 | 1000² | BGK | Float32 | 2248 / 2254 | 105 % | 2214 / 2239 | 103 % |
+| D2Q9 | 1000² | TRT | Float32 | 2249 / 2254 | 105 % | 2233 / 2239 | 104 % |
+| D2Q9 | 1000² | BGK | Float64 | 314 / 318 † | 29 % | 312 / 313 | 29 % |
+| D2Q9 | 1000² | TRT | Float64 | 218 / 218 | 20 % | 220 / 220 | 20 % |
+| D3Q19 | 120³ | BGK | Float32 | 1073 / 1074 | 105 % | 1069 / 1071 | 104 % |
+| D3Q19 | 120³ | TRT | Float32 | 1069 / 1070 | 104 % | 1070 / 1072 | 104 % |
+| D3Q19 | 120³ | BGK | Float64 | 141 / 141 | 27 % | 145 / 145 | 28 % |
+| D3Q19 | 120³ | TRT | Float64 | 102 / 103 | 20 % | 106 / 106 | 21 % |
+
+The 8-thread CPU of the same machine ran D3Q19 120³ BGK `Float32` at 66 MLUPS (25–42 % of its
+37.5 GB/s copy bandwidth over all cases, with large spreads).
+
+**A rented RTX 4090 (cloud GPU), CUDA** (`benchmark/README.md`, "CUDA speed on an RTX 4090"):
+
+| Lattice | Size | Op | T | TwoGrid | % copy | EsotericPull | % copy |
+|---|---|---|---|---|---|---|---|
+| D3Q19 | 128³ | BGK | Float32 | 5986 / 6019 | 101 % | 5980 / 5999 | 101 % |
+| D3Q19 | 120³ | BGK | Float32 | 5965 / 5990 | 101 % | 5931 / 5950 | 100 % |
+| D3Q19 | 120³ | TRT | Float32 | 5933 / 5943 | 100 % | 5936 / 5941 | 100 % |
+| D3Q19 | 120³ | BGK | Float64 | 1380 / 1381 | 46 % | 1421 / 1421 | 48 % |
+| D3Q19 | 120³ | TRT | Float64 | 1013 / 1013 | 34 % | 1041 / 1041 | 35 % |
+| D2Q9 | 1000² | BGK | Float32 | 29647 / 29739 ‡ | 239 % | 36508 / 36691 ‡ | 294 % |
+
+‡ One `Float32` copy of the D2Q9 distributions at 1024² is 38 MB (at 1000² slightly less), below the
+72 MB L2 cache of this GPU, so the protocol's D2Q9 sizes measure the cache, not the memory (188–308
+% of the copy bandwidth), and are not comparable with GPUs of a small L2 cache. On grids several
+times the cache, D2Q9 BGK `Float32` ran at **12 591 MLUPS at 2048² and 12 675 at 4096² with
+`TwoGrid`, 12 566 and 12 655 with `EsotericPull`**, about 920 GB/s or 101–102 % of the copy
+bandwidth (measured separately, outside the protocol: median of 5 samples, not in a result file).
+The 16-bit storage study measured the same case under the protocol at 4096²: 12 404 MLUPS with
+`TwoGrid` and 12 381 with `EsotericPull` (`storage16-CUDA-20261217-205226.json`, copy bandwidth 879
+GB/s in that run; see [16-bit storage](@ref)).
+
+What the tables show:
+
+- **GPUs in `Float32` are limited by memory bandwidth.** Metal, the RTX A2000 Laptop GPU and the
+  RTX 4090 all reach 97–105 % of their copy bandwidth for D2Q9 and D3Q19 (the 4090 for D2Q9 on
+  grids beyond its L2 cache). TRT costs nothing over BGK, the two streaming patterns run at the same
+  speed, and D2Q9 / D3Q19 ≈ 2.1, the ratio of the traffic per node. Across GPUs the speed follows
+  the copy bandwidth: D3Q19 `Float32` is 5.6× faster on the RTX 4090 than on the RTX A2000 Laptop
+  GPU (5986 against 1073 MLUPS for BGK 128³ `TwoGrid`), close to the ratio of the copy bandwidths
+  (5.8×).
+- **`Float64` on these consumer GPUs is limited by arithmetic**: 20–30 % of the copy bandwidth on
+  the RTX A2000 Laptop GPU and 33–49 % on the RTX 4090, both of which run `Float64` at 1/64 of
+  their `Float32` rate (on the RTX A2000 Laptop GPU this is the probable cause; it was not
+  confirmed with a profiler). TRT, which has more arithmetic, runs at 0.68–0.73 of the BGK speed in
+  `Float64` on the RTX A2000 Laptop GPU. Use `Float32` on such GPUs unless the problem needs
+  `Float64`. Data-centre GPUs with a high `Float64` rate have not been measured.
+- **The CPU is not limited by memory bandwidth**: 18–32 % of the copy bandwidth on the M2 with 4
+  threads; see [CPU kernels and threads](@ref).
+
+## Fewer bytes per update: 16-bit storage
+
+Since the GPU kernels are limited by memory traffic, storing the distributions in 16 bits
+(`storage = Float16`, `FP16S` or `FP16C`, with `Float32` arithmetic) makes them faster. On the
+RTX 4090 the measured cases run 1.55–2.22× faster than with `Float32` storage (D2Q9 4096² at
+1.97–1.99×, up to 24 713 MLUPS; `FP16C` in D3Q19 `TwoGrid` gains least, because its conversion is
+no longer hidden behind the memory traffic). On the Apple M2 with Metal the gain is 1.13–1.63×,
+because there the 16-bit kernels reach only 68–80 % of the copy bandwidth (`FP16C` 55–62 %). The
+full speed table, the accuracy tests and where 16-bit storage cannot be used are in
+[16-bit storage](@ref) (`storage16-Metal-20261217-200928.json`,
+`storage16-CUDA-20261217-205226.json`).
+
+## Collision operators and speed
+
+On a GPU in `Float32`, where the memory traffic sets the speed, the choice of the collision operator
+changes the speed little. Earlier measurements on the RTX A2000 Laptop GPU (before the protocol; no
+result files, for reference only) gave D2Q9 1024² at 2230 MLUPS with `BGK`, 2240 with `Cumulant` and
+2231 with `RecursiveRegularized`, and D3Q27 96³ at 758 with `BGK`, 751 with `RecursiveRegularized`
+and 635 with `Cumulant`. Under the protocol, the 3D Taylor–Green study ran D3Q27 at 128³ in
+`Float32` at 730 MLUPS with `BGK` (101 % of the copy bandwidth) and 603 with `Cumulant` on that GPU;
+on the M2 with Metal the same study ran D3Q27 at 274–298 MLUPS (about 70 % of the copy
+bandwidth). In `Float64` on the RTX A2000 Laptop GPU, `Cumulant` ran at only 39–46 MLUPS (11–13 %
+of the copy bandwidth), against 96–104 for `BGK` (`benchmark/README.md`, the two sections "Cost per
+accuracy: 3D Taylor–Green vortex").
+
+In the kernel tuning runs on the RTX 4090, D3Q27 at 128³ ran at 3444 MLUPS with `BGK` and 3443
+with `Cumulant`, 96 % of the copy bandwidth ([Kernel tuning](@ref); printed only, not in a result
+file). On the CPU, which is limited by arithmetic, the operators differ more. Which operator to
+use for accuracy and stability is in [Choosing a collision operator](@ref); how the GPU kernels
+read the bounce-back values, and the tuning that was tried and not adopted, in
+[Kernel tuning](@ref).
+
+## Weak scaling over two GPUs (MPI)
+
+[`DistributedSimulation`](@ref) on a rented machine with two RTX 4090 (cloud GPU) on PCIe, without
+NVLink or peer-to-peer access. Open MPI 5.0.6 built with CUDA support, Julia 1.12.7, `Float32`, TRT,
+`TwoGrid`, 200 timed steps. Each rank holds the same block; the 2-rank runs split axis 1.
+Efficiency is the per-rank MLUPS of 2 ranks over the MLUPS of 1 rank (the mean of two runs), and
+"halo" is the time of the halo exchange alone, timed separately, relative to a step
+(`benchmark/README.md`, "Multi-GPU weak scaling on 2× RTX 4090"; raw lines in
+`mpi-weak-scaling-CUDA-20261218.txt`):
+
+| Lattice | Block per rank | 1 rank (MLUPS) | 2 ranks, host-staged | 2 ranks, direct (GPU-aware) |
+|---|---|---|---|---|
+| D2Q9 | 4096² | 12 292 | 23 043 total, 93.7 %, halo 5.2 % | 22 710 total, 92.4 %, halo 6.4 % |
+| D3Q19 | 256³ | 5 898 | 8 299 total, 70.4 %, halo 29.8 % | 7 525 total, 63.8 %, halo 35.2 % |
+
+- Every run matched a single-domain run bit for bit.
+- Staging the halos through the host was faster than passing device buffers to the CUDA-aware MPI:
+  without peer-to-peer access, the MPI library copies through the host anyway, with more overhead.
+  On GPUs with NVLink or PCIe peer access the direct path is expected to win; this was not measured.
+- **D3Q19 loses 30–35 % of a step to the halo exchange**: a face of 256² nodes carries 5 directions
+  (1.3 MB per side), and the exchange does not yet overlap with the update of the interior.
+  Overlapping them is tracked in
+  [issue #196](https://github.com/hanafsky/LatticeBoltzmann.jl/issues/196).
+
+How to set up and run several GPUs is in [Multi-GPU](@ref).
+
+## CPU kernels and threads
+
+On the CPU the same KernelAbstractions kernels are compiled through PoCL. They use only 18–37 % of
+the copy bandwidth (M2, 4 and 8 threads; `benchmark/README.md`, "CPU kernels and thread count on the
+Apple M2", issue #119):
+
+- **Where the time goes.** PoCL vectorizes across the nodes in `x` and the arithmetic is vectorized,
+  but every upstream distribution and flag is loaded lane by lane, because the periodic wrap of the
+  upstream index hides that the addresses are contiguous; registers also spill heavily.
+- **A plain Julia loop was tried and not adopted.** With `x` innermost and the wrap done once per
+  row, the loads become vector loads and the result is bit-for-bit the same, but the gain is small,
+  because the bound is the arithmetic per node: 1.24–1.38× for D2Q9 `Float32`, 0.96–1.47× for D3Q19
+  `Float32`, 1.07–1.30× for D2Q9 `Float64`, and slower for D3Q19 `Float64` (0.72–0.99×). That is
+  mostly below the 1.3× set as the threshold, so the library keeps the KernelAbstractions kernel on
+  the CPU.
+- **This array layout cannot reach the copy bandwidth anyway.** The kernel moves `2Q` streams at
+  once, and a copy split over 1, 9 and 19 concurrent streams runs at 74, 48 and 27 GB/s on one
+  thread. A kernel that only moves the distributions (no flags, no arithmetic) reaches 59 % of the
+  copy for D2Q9 `Float32` and 44–46 % for D3Q19 `Float32` with 4 threads; the current kernel is at
+  54 % (D2Q9) and 43–49 % (D3Q19 `Float32`) of that.
+- **Skipping the force term when there is no force** was the one large lever in the prototype
+  (1.6–1.9× for D2Q9 BGK `Float32`), but it is not bit-identical (it can change the sign of exact
+  zeros). Tried in the kernels themselves, it was dropped: no change on Metal, 0.57–1.70× on the
+  CPU, and wrong results for D3Q19 open boundaries on Linux x86_64 CI (`CHANGELOG.md`, 0.5.0;
+  pull request #198).
+
+**Use all cores.** On Apple silicon, Julia 1.12's `-t auto` starts one thread per performance core
+(4 on an M2). With `julia -t 8` the efficiency cores join; PoCL hands its many work-groups to
+whichever thread is free, so the slower cores do not hold up the fast ones. Median MLUPS on the M2
+(`mlups-CPU-t4-20261218-072241.json`, `mlups-CPU-t8-20261218-073331.json`; D3Q19 from
+`mlups-CPU-D3Q19-t4-20261218-093153.json` and `mlups-CPU-D3Q19-t8-20261218-094605.json`):
+
+| Case | T | Streaming | `-t 4` | `-t 8` | 8 / 4 |
+|---|---|---|---|---|---|
+| D2Q9 1000² BGK | Float32 | TwoGrid | 339 | 365 | 1.08 |
+| D2Q9 2048² BGK | Float32 | TwoGrid | 289 | 379 | 1.31 |
+| D2Q9 1000² BGK | Float64 | TwoGrid | 161 | 199 | 1.23 |
+| D2Q9 1000² BGK | Float32 | EsotericPull | 284 | 381 | 1.34 |
+| D3Q19 128³ BGK | Float32 | TwoGrid | 113 | 148 | 1.31 |
+| D3Q19 120³ BGK | Float32 | EsotericPull | 127 | 158 | 1.25 |
+| D3Q19 120³ TRT | Float64 | EsotericPull | 78 | 101 | 1.30 |
+
+Over all cases with spreads of 10 % or less, 8 / 4 is 1.08–1.49. One case was slower with 8
+threads in both runs (D3Q19 128³ BGK `Float64` `TwoGrid`: 69 MLUPS with 4, 63 and 64 with 8, all
+with spreads above 10 %). On the Intel Core i7-11370H of the RTX A2000 Laptop machine (4 cores, 8
+hardware threads), going from 4 to 8 threads adds only the second hardware thread of each core and
+gave 0.84–1.22×, so there it does not reliably help. See also [Troubleshooting](@ref).
+
+The CPU arrays are padded against cache-set conflicts, so power-of-two sizes run about as fast as
+others (on the M2, 1024² and 128³ as fast as 1000² and 120³). The padding constants are tuned to the
+M2 and have not been measured on x86 CPUs.
+
+## What is left
+
+- **Bandwidth-bound GPU runs are at the limit of this algorithm.** In `Float32`, D2Q9 and D3Q19 run
+  at the copy bandwidth on every GPU measured, so faster code will not make them faster; only fewer
+  bytes per update will. 16-bit storage already does this (1.6–2.2× on the RTX 4090).
+- **`Float64` on consumer GPUs** is held back by their low double-precision rate (see above), not by
+  memory traffic.
+- **CPU kernels** use 18–37 % of the copy bandwidth. The known fixes gave too little (see above);
+  issue #119 stays open.
+- **Overlapping the halo exchange with the interior update** on several GPUs, which costs D3Q19
+  about a third of a step today
+  ([issue #196](https://github.com/hanafsky/LatticeBoltzmann.jl/issues/196)).
+- **Compute-heavy collision operators** fall below the copy bandwidth where arithmetic is scarce:
+  in `Float64` on the RTX A2000 Laptop GPU, D3Q27 `Cumulant` reaches 11–13 % of the copy bandwidth
+  against 27–29 % for `BGK`. In `Float32` on the RTX 4090 it keeps up with `BGK`
+  ([Kernel tuning](@ref)), so this matters on GPUs with little arithmetic per byte.
+- No comparison with other LBM codes has been measured yet; it will follow the rules of section 5
+  of `benchmark/PROTOCOL.md`.

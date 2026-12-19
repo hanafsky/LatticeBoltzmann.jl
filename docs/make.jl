@@ -34,6 +34,7 @@ makedocs(;
             "Visualization with Plots.jl" => "manual/visualization_plots.md",
             "GPU backends" => "manual/gpu.md",
             "MPI" => "manual/mpi.md",
+            "Performance" => "manual/performance.md",
             "Two-phase flow" => "manual/twophase.md",
             "Adjoint and optimization" => "manual/adjoint_optimization.md",
             "Learned closures" => "manual/learned_closure.md",

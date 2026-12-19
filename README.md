@@ -310,7 +310,9 @@ The skill texts are in English.
 - The validation runs are in [`scripts/`](scripts/), and their outputs with results in
   [`notebooks/`](notebooks/) (in Japanese). Literature values used in the validation and how they were
   checked: [docs/references.md](docs/references.md).
-- Performance records (MLUPS on CPU, Metal and CUDA): [benchmark/README.md](benchmark/README.md).
+- Performance records (MLUPS on CPU, Metal and CUDA): the
+  [Performance](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/performance/) page of the
+  documentation, and the full tables in [benchmark/README.md](benchmark/README.md).
 
 ## Status and limitations
 

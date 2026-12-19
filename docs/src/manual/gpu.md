@@ -30,8 +30,8 @@ needs no transfer either; see [Open boundaries that change in time](@ref).
 
 Two streaming schemes are available: `TwoGrid()` (two arrays, the default) and
 `EsotericPull()`, which updates a single array in place and halves the memory used by
-the distributions. Their docstrings are in the [API reference](@ref). Measured speeds on the CPU, Metal and CUDA are
-collected in [Performance](@ref).
+the distributions. Their docstrings are in the [API reference](@ref). Measured speeds on the
+CPU, Metal and CUDA are collected in [Performance](@ref).
 
 ## 16-bit storage
 

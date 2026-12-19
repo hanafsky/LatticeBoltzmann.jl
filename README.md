@@ -11,6 +11,18 @@ A lattice Boltzmann (LBM) solver for fluid flow in Julia. The same
 [KernelAbstractions.jl](https://github.com/JuliaGPU/KernelAbstractions.jl) kernels run in two and
 three dimensions, on the CPU and on GPUs.
 
+<p align="center">
+  <img src="docs/src/assets/gallery/wake.webp" width="100%"
+       alt="Vorticity behind a circular cylinder at Re = 100, computed with LatticeBoltzmann.jl">
+</p>
+
+| ![Taylor–Green vortex](docs/src/assets/gallery/tgv.jpg) | ![Two merging droplets](docs/src/assets/gallery/drop.jpg) | ![Topology optimization of a double pipe](docs/src/assets/gallery/topology.jpg) |
+|:---:|:---:|:---:|
+| Taylor–Green vortex, D3Q27, Re = 1600, 96³ on Metal | Two droplets merging by surface tension (`TwoPhase`, D3Q19, 96³) | Topology optimization of a double pipe for low pressure loss (D2Q9, 90×60) |
+
+Top: vortex shedding behind a cylinder (D2Q9, Re = 100, TRT). The fields were computed with this
+package and rendered with the scripts in [`demo/`](demo/).
+
 > [!NOTE]
 > Version 0.2 is a complete rewrite. The legacy implementation is kept at tag
 > [`v0.1.0`](https://github.com/hanafsky/LatticeBoltzmann.jl/tree/v0.1.0). The API may still change

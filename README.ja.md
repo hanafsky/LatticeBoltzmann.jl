@@ -11,6 +11,18 @@ Julia で書いた格子ボルツマン法(LBM)の流体ソルバーです。
 [KernelAbstractions.jl](https://github.com/JuliaGPU/KernelAbstractions.jl) で書いた同じカーネルが、
 2次元・3次元、CPU・GPU で動きます。
 
+<p align="center">
+  <img src="docs/src/assets/gallery/wake.webp" width="100%"
+       alt="LatticeBoltzmann.jl で計算した Re = 100 の円柱後流の渦度">
+</p>
+
+| ![Taylor–Green 渦](docs/src/assets/gallery/tgv.jpg) | ![2つの液滴の合体](docs/src/assets/gallery/drop.jpg) | ![二重管のトポロジー最適化](docs/src/assets/gallery/topology.jpg) |
+|:---:|:---:|:---:|
+| Taylor–Green 渦。D3Q27、Re = 1600、96³、Metal | 表面張力による2つの液滴の合体(`TwoPhase`、D3Q19、96³) | 圧力損失を小さくする二重管のトポロジー最適化(D2Q9、90×60) |
+
+上: 円柱後流の渦の放出(D2Q9、Re = 100、TRT)。どれもこのパッケージで計算した場を、
+[`demo/`](demo/) のスクリプトで描いたものです。
+
 > [!NOTE]
 > バージョン 0.2 は全面的な書き直しです。旧実装はタグ
 > [`v0.1.0`](https://github.com/hanafsky/LatticeBoltzmann.jl/tree/v0.1.0) に残してあります。

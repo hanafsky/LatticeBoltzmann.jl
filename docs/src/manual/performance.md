@@ -139,15 +139,15 @@ The 8-thread CPU of the same machine ran D3Q19 120³ BGK `Float32` at 66 MLUPS (
 | D3Q19 | 120³ | TRT | Float64 | 1013 / 1013 | 34 % | 1041 / 1041 | 35 % |
 | D2Q9 | 1000² | BGK | Float32 | 29647 / 29739 ‡ | 239 % | 36508 / 36691 ‡ | 294 % |
 
-‡ One `Float32` copy of the D2Q9 distributions at 1024² is 38 MB (at 1000² slightly less), below
-the 72 MB L2 cache of this GPU, so the protocol's D2Q9 sizes measure the cache, not the memory
-(188–308 % of the copy bandwidth), and are not comparable with GPUs of a small L2 cache. On grids
-several times the cache, D2Q9 BGK `Float32` ran at **12 591 MLUPS at 2048² and 12 675 at 4096²
-with `TwoGrid`, 12 566 and 12 655 with `EsotericPull`**, about 920 GB/s or 101–102 % of the copy
+‡ One `Float32` copy of the D2Q9 distributions at 1024² is 38 MB (at 1000² slightly less), below the
+72 MB L2 cache of this GPU, so the protocol's D2Q9 sizes measure the cache, not the memory (188–308
+% of the copy bandwidth), and are not comparable with GPUs of a small L2 cache. On grids several
+times the cache, D2Q9 BGK `Float32` ran at **12 591 MLUPS at 2048² and 12 675 at 4096² with
+`TwoGrid`, 12 566 and 12 655 with `EsotericPull`**, about 920 GB/s or 101–102 % of the copy
 bandwidth (measured separately, outside the protocol: median of 5 samples, not in a result file).
-The 16-bit storage study measured the same case under the protocol at 4096²: 12 404 MLUPS with `TwoGrid` and 12 381
-with `EsotericPull` (`storage16-CUDA-20261217-205226.json`, copy bandwidth 879 GB/s in that run;
-see [16-bit storage](@ref)).
+The 16-bit storage study measured the same case under the protocol at 4096²: 12 404 MLUPS with
+`TwoGrid` and 12 381 with `EsotericPull` (`storage16-CUDA-20261217-205226.json`, copy bandwidth 879
+GB/s in that run; see [16-bit storage](@ref)).
 
 What the tables show:
 

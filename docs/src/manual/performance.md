@@ -26,7 +26,7 @@ written before the measurements. In short:
   cache-set conflicts can slow the CPU at power-of-two sizes); BGK and TRT; `Float32` everywhere and
   `Float64` on the CPU and CUDA; `TwoGrid` and `EsotericPull`; a fully periodic box (the pure
   kernel) and a box with walls. With walls the medians stayed within 5 % of the periodic box on
-  the Apple M2 (except one bimodal Metal case) and within 1.6 % on CUDA.
+  the Apple M2 (except one bimodal Metal case) and within 1.6 % on the RTX A2000 Laptop GPU.
 - **A quiet machine.** Nothing else heavy runs during a measurement; the load average is recorded
   in every result file. Numbers measured on a busy machine are not published.
 
@@ -139,11 +139,11 @@ The 8-thread CPU of the same machine ran D3Q19 120³ BGK `Float32` at 66 MLUPS (
 | D3Q19 | 120³ | TRT | Float64 | 1013 / 1013 | 34 % | 1041 / 1041 | 35 % |
 | D2Q9 | 1000² | BGK | Float32 | 29647 / 29739 ‡ | 239 % | 36508 / 36691 ‡ | 294 % |
 
-‡ One `Float32` copy of the D2Q9 distributions at 1024² is 38 MB, below the 72 MB L2 cache of this
-GPU, so the protocol's D2Q9 sizes measure the cache, not the memory (188–308 % of the copy
-bandwidth), and are not comparable with GPUs of a small L2 cache. On grids several times the cache,
-D2Q9 BGK `Float32` ran at **12 591 MLUPS at 2048² and 12 675 at 4096² with `TwoGrid`, 12 566 and
-12 655 with `EsotericPull`**, about 920 GB/s or 101–102 % of the copy bandwidth (measured
+‡ One `Float32` copy of the D2Q9 distributions at 1024² is 38 MB (at 1000² slightly less), below
+the 72 MB L2 cache of this GPU, so the protocol's D2Q9 sizes measure the cache, not the memory
+(188–308 % of the copy bandwidth), and are not comparable with GPUs of a small L2 cache. On grids
+several times the cache, D2Q9 BGK `Float32` ran at **12 591 MLUPS at 2048² and 12 675 at 4096²
+with `TwoGrid`, 12 566 and 12 655 with `EsotericPull`**, about 920 GB/s or 101–102 % of the copy bandwidth (measured
 separately, outside the protocol: median of 5 samples, not in a result file). The 16-bit storage
 study measured the same case under the protocol at 4096²: 12 404 MLUPS with `TwoGrid` and 12 381
 with `EsotericPull` (`storage16-CUDA-20261217-205226.json`, copy bandwidth 879 GB/s in that run;
@@ -160,7 +160,8 @@ What the tables show:
   (5.8×).
 - **`Float64` on these consumer GPUs is limited by arithmetic**: 20–30 % of the copy bandwidth on
   the RTX A2000 Laptop GPU and 33–49 % on the RTX 4090, both of which run `Float64` at 1/64 of
-  their `Float32` rate. TRT, which has more arithmetic, runs at 0.68–0.73 of the BGK speed in
+  their `Float32` rate (on the RTX A2000 Laptop GPU this is the probable cause; it was not
+  confirmed with a profiler). TRT, which has more arithmetic, runs at 0.68–0.73 of the BGK speed in
   `Float64` on the RTX A2000 Laptop GPU. Use `Float32` on such GPUs unless the problem needs
   `Float64`. Data-centre GPUs with a high `Float64` rate have not been measured.
 - **The CPU is not limited by memory bandwidth**: 18–32 % of the copy bandwidth on the M2 with 4
@@ -191,9 +192,12 @@ bandwidth). In `Float64` on the RTX A2000 Laptop GPU, `Cumulant` ran at only 39�
 of the copy bandwidth), against 96–104 for `BGK` (`benchmark/README.md`, the two sections "Cost per
 accuracy: 3D Taylor–Green vortex").
 
-On the CPU, which is limited by arithmetic, the operators differ more. Which operator to use for
-accuracy and stability is in [Choosing a collision operator](@ref); how the GPU kernels read the
-bounce-back values, and the tuning that was tried and not adopted, in [Kernel tuning](@ref).
+In the kernel tuning runs on the RTX 4090, D3Q27 at 128³ ran at 3444 MLUPS with `BGK` and 3443
+with `Cumulant`, 96 % of the copy bandwidth ([Kernel tuning](@ref); printed only, not in a result
+file). On the CPU, which is limited by arithmetic, the operators differ more. Which operator to
+use for accuracy and stability is in [Choosing a collision operator](@ref); how the GPU kernels
+read the bounce-back values, and the tuning that was tried and not adopted, in
+[Kernel tuning](@ref).
 
 ## Weak scaling over two GPUs (MPI)
 
@@ -277,14 +281,17 @@ M2 and have not been measured on x86 CPUs.
 
 - **Bandwidth-bound GPU runs are at the limit of this algorithm.** In `Float32`, D2Q9 and D3Q19 run
   at the copy bandwidth on every GPU measured, so faster code will not make them faster; only fewer
-  bytes per update will. 16-bit storage already does this (up to about 2× on the RTX 4090).
-- **`Float64` on consumer GPUs** is limited by their low double-precision rate, not by the code.
+  bytes per update will. 16-bit storage already does this (1.6–2.2× on the RTX 4090).
+- **`Float64` on consumer GPUs** is held back by their low double-precision rate (see above), not by
+  memory traffic.
 - **CPU kernels** use 18–37 % of the copy bandwidth. The known fixes gave too little (see above);
   issue #119 stays open.
 - **Overlapping the halo exchange with the interior update** on several GPUs, which costs D3Q19
   about a third of a step today
   ([issue #196](https://github.com/hanafsky/LatticeBoltzmann.jl/issues/196)).
-- **Compute-heavy collision operators** (`Cumulant`, D3Q27) fall below the copy bandwidth where
-  arithmetic is scarce: about 70 % on the M2 with Metal, and far below in `Float64`.
+- **Compute-heavy collision operators** fall below the copy bandwidth where arithmetic is scarce:
+  in `Float64` on the RTX A2000 Laptop GPU, D3Q27 `Cumulant` reaches 11–13 % of the copy bandwidth
+  against 27–29 % for `BGK`. In `Float32` on the RTX 4090 it keeps up with `BGK`
+  ([Kernel tuning](@ref)), so this matters on GPUs with little arithmetic per byte.
 - No comparison with other LBM codes has been measured yet; it will follow the rules of section 5
   of `benchmark/PROTOCOL.md`.

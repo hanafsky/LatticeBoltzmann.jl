@@ -104,8 +104,8 @@ function _vtk_fields(fields, dims::NTuple{D,Int}, ::Type{T}) where {D,T}
         p isa Pair || throw(ArgumentError("fields must be name => value pairs, got $(repr(p))"))
         name = string(first(p))
         isempty(name) && throw(ArgumentError("the name of a field cannot be empty"))
-        (any(in("<>&\"'"), name) || any(iscntrl, name)) &&
-            throw(ArgumentError("the name of a field cannot contain the characters <>&\"' or control characters: $(repr(name))"))
+        isvalid(name) && !any(c -> c in "<>&\"'\ufffe\uffff" || iscntrl(c), name) || throw(ArgumentError(
+            "the name of a field must be valid UTF-8 without the characters <>&\"' or control characters: $(repr(name))"))
         name in names && throw(ArgumentError("the name $(repr(name)) is used twice or is reserved " *
             "(density, velocity and solid are always written, temperature for a ThermalFlow)"))
         push!(names, name)
@@ -116,19 +116,20 @@ end
 
 _vtk_field(name, field::ScalarField, dims, ::Type{T}) where {T} = _vtk_field(name, scalar(field), dims, T)
 function _vtk_field(name, value::AbstractArray, dims::NTuple{D,Int}, ::Type{T}) where {D,T}
-    a = Array(value)   # copy from a GPU before indexing
-    eltype(a) <: Real || throw(ArgumentError("the values of the field $name must be real numbers, got $(eltype(a))"))
+    eltype(value) <: Real || throw(ArgumentError("the values of the field $name must be real numbers, got $(eltype(value))"))
+    size(value) in (dims, (dims..., D)) || throw(ArgumentError(
+        "the size $(size(value)) of the field $name does not match the simulation: give an array of size " *
+        "$dims (a scalar per node) or $((dims..., D)) (a vector per node)"))
+    a = value isa Array ? value : Array(value)   # copy from a GPU before indexing
     if size(a) == dims
         return (name, 1, T.(vec(a)))
-    elseif size(a) == (dims..., D)
+    else
         v = zeros(T, 3, prod(dims))
         for d in 1:D, (k, I) in enumerate(CartesianIndices(dims))
             v[d, k] = T(a[I, d])
         end
         return (name, 3, v)
     end
-    throw(ArgumentError("the size $(size(a)) of the field $name does not match the simulation: give an " *
-                        "array of size $dims (a scalar per node) or $((dims..., D)) (a vector per node)"))
 end
 _vtk_field(name, value, dims, ::Type{T}) where {T} = throw(ArgumentError(
     "the field $name must be an array or a ScalarField, got $(typeof(value))"))

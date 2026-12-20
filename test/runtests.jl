@@ -133,8 +133,8 @@ if ingroup("core")
         @test BGK(τ = 0.8).ω === 1 / 0.8
         @test TRT(τ = 0.8, Λ = 1 / 4).ωm === 1 / ((1 / 4) / (0.8 - 0.5) + 0.5)
         ## The magic parameter of TRT must be positive: Λ ≤ 0 would put τ⁻ at or below 1/2
-        for bad in (0, -3 / 16, NaN, Inf)
-            @test_throws ArgumentError TRT(ν = 0.1, Λ = bad)
+        for bad in (0, -3 / 16, NaN, Inf, 1e-20, 1e308)   # the last two round τ⁻ to 1/2 or overflow it
+            @test_throws ArgumentError TRT(τ = 0.8, Λ = bad)
         end
     end
 

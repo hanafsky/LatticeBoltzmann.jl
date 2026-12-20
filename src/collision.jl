@@ -64,8 +64,9 @@ Collision operator. It is passed to the kernels, so it must be isbits.
 abstract type AbstractCollision end
 
 # The relaxation time from the keyword given by the user. `τ ≤ 1/2` (a zero or negative viscosity) and
-# non-finite values are rejected. The check is on the resulting `τ`, so that a positive `ν` too small to
-# move `3ν + 1/2` away from 1/2 in double precision is rejected as well.
+# non-finite values are rejected. The check is on the resulting floating-point `τ`, so that a positive `ν`
+# too small to move `3ν + 1/2` away from 1/2 in double precision (or a `τ` that rounds to 1/2) is rejected
+# as well.
 function _relaxation_time(ν, τ)
     if τ !== nothing && ν === nothing
         τ′ = float(τ)
@@ -98,8 +99,9 @@ BGK(; ν = nothing, τ = nothing) = BGK(1 / _relaxation_time(ν, τ))
     TRT(; ν, Λ = 3/16) / TRT(; τ, Λ = 3/16)
 
 Two-relaxation-time collision. The relaxation of the symmetric part sets the viscosity; the relaxation of
-the antisymmetric part follows from the magic parameter `Λ`. With `Λ = 3/16` the wall of the halfway
-bounce-back lies exactly halfway between nodes.
+the antisymmetric part follows from the magic parameter `Λ = (τ⁺ - 1/2)(τ⁻ - 1/2)`. With `Λ = 3/16` the
+wall of the halfway bounce-back lies exactly halfway between nodes. `Λ` must be positive and finite, and
+both relaxation times above 1/2 in double precision; otherwise an `ArgumentError` is thrown.
 """
 struct TRT{T<:AbstractFloat} <: AbstractCollision
     ωp::T
@@ -107,9 +109,12 @@ struct TRT{T<:AbstractFloat} <: AbstractCollision
 end
 function TRT(; ν = nothing, τ = nothing, Λ = 3 / 16)
     τp = _relaxation_time(ν, τ)
-    ## Λ ≤ 0 would put the relaxation time of the antisymmetric part at or below 1/2
+    ## Λ ≤ 0 would put the relaxation time of the antisymmetric part at or below 1/2. Extreme values can
+    ## also round it to 1/2 or overflow it
     isfinite(Λ) && Λ > 0 || throw(ArgumentError("the magic parameter Λ must be a positive finite number, got Λ = $Λ"))
     τm = Λ / (τp - 0.5) + 0.5
+    isfinite(τm) && τm > 0.5 || throw(ArgumentError(
+        "the relaxation time of the antisymmetric part, Λ / (τ - 1/2) + 1/2 = $τm, must be finite and above 1/2 (Λ = $Λ, τ = $τp)"))
     return TRT(1 / τp, 1 / τm)
 end
 

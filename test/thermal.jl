@@ -4,8 +4,9 @@ using LatticeBoltzmann, Test
 
 # The differentially heated cavity of scripts/30 and scripts/34: left wall hot, right wall cold, top and
 # bottom insulated, U₀ = √(gβΔT H) = 0.1, Pr = 0.71. The simulation starts with the buoyancy of the
-# initial (conduction) temperature as its force, as in those scripts.
-function cavity_setup(Ra, H; T = Float64, streaming = TwoGrid(), storage = nothing)
+# initial (conduction) temperature as its force, as in those scripts. With `shift`, every temperature (walls,
+# initial, T_ref) is shifted by that constant: the hot wall is at `shift + 1`, the cold one at `shift`.
+function cavity_setup(Ra, H; T = Float64, streaming = TwoGrid(), storage = nothing, shift = 0)
     Pr = 0.71
     ν = 0.1 * H * sqrt(Pr / Ra)
     κ = ν / Pr
@@ -16,38 +17,63 @@ function cavity_setup(Ra, H; T = Float64, streaming = TwoGrid(), storage = nothi
     F = zeros(T, N, N, 2)
     F[:, :, 2] .= [wall(i, j) ? 0.0 : gβ * (T0(i, j) - 0.5) for i in 1:N, j in 1:N]
     sim = Simulation(D2Q9(), (N, N); T, collision = TRT(ν = ν), solid = wall, force = F, streaming, storage)
-    return (; sim, ν, κ, gβ, N, T0, F)
+    Ti = iszero(shift) ? T0 : (i, j) -> shift + T0(i, j)
+    return (; sim, ν, κ, gβ, N, T0 = Ti, F, shift)
 end
 
 hot_wall(N) = (i, j) -> i == 1 && 1 < j < N
 cold_wall(N) = (i, j) -> i == N && 1 < j < N
 
-function thermal_cavity(Ra, H; kw...)
+function thermal_cavity(Ra, H; reference = nothing, kw...)
     c = cavity_setup(Ra, H; kw...)
-    tf = ThermalFlow(c.sim; κ = c.κ, Λ = 3 / 16, initial = c.T0, T_ref = 0.5, gravity = (0, -c.gβ),
-                     boundaries = (hot_wall(c.N) => WallTemperature(1.0), cold_wall(c.N) => WallTemperature(0.0)))
+    ref = reference === nothing ? (;) : (; reference)
+    tf = ThermalFlow(c.sim; κ = c.κ, Λ = 3 / 16, initial = c.T0, T_ref = c.shift + 0.5, gravity = (0, -c.gβ), ref...,
+                     boundaries = (hot_wall(c.N) => WallTemperature(c.shift + 1.0),
+                                   cold_wall(c.N) => WallTemperature(c.shift + 0.0)))
     return tf, c
 end
 
 @testset "ThermalFlow" begin
-    @testset "same order as the loop written by hand (bit for bit)" begin
-        H, n = 16, 400
-        tf, _ = thermal_cavity(1e4, H)
-        step!(tf, n)
-        ## the loop of scripts/34: set_force! from scalar(field), step!(sim), step!(field, sim)
-        c = cavity_setup(1e4, H)
-        hotcold = (i, j) -> j == 1 || j == c.N ? nothing : i == 1 ? 1.0 : i == c.N ? 0.0 : nothing
-        field = ScalarField(c.sim; κ = c.κ, Λ = 3 / 16, initial = c.T0, reference = 0.5, wall_value = hotcold)
+    ## the loop of scripts/34: set_force! from scalar(field), step!(sim), step!(field, sim)
+    function handwritten_cavity(H, n; shift, reference = shift + 0.5, kw...)
+        c = cavity_setup(1e4, H; shift)
+        Tm = shift + 0.5
+        hotcold = (i, j) -> j == 1 || j == c.N ? nothing : i == 1 ? shift + 1.0 : i == c.N ? shift + 0.0 : nothing
+        field = ScalarField(c.sim; κ = c.κ, Λ = 3 / 16, initial = c.T0, reference, wall_value = hotcold, kw...)
         for _ in 1:n
-            c.F[:, :, 2] .= c.gβ .* (scalar(field) .- 0.5)
+            c.F[:, :, 2] .= c.gβ .* (scalar(field) .- Tm)
             set_force!(c.sim, c.F)
             step!(c.sim)
             step!(field, c.sim)
         end
+        return c, field
+    end
+
+    @testset "same order as the loop written by hand (bit for bit)" begin
+        H, n = 16, 400
+        ## temperatures around 0 (hot 0.5, cold -0.5, T_ref = 0): the reference of the field is 0, where
+        ## carrying the deviation is the conservative form of a plain ScalarField
+        tf, _ = thermal_cavity(1e4, H; shift = -0.5)
+        step!(tf, n)
+        c, field = handwritten_cavity(H, n; shift = -0.5)
         @test tf.nsteps == n && tf.flow.nsteps == n && tf.field.nsteps == n
         @test temperature(tf) == scalar(field)
         @test velocity(tf.flow) == velocity(c.sim)
         @test density(tf.flow) == density(c.sim)
+        ## the same with T_ref = 0.1 and the reference of the field at 0: the force T - T_ref is computed as
+        ## (T - 0) + (0 - T_ref), the same number as the loop's (0 + (T - 0)) - T_ref
+        tf1, _ = thermal_cavity(1e4, H; shift = -0.4, reference = 0)
+        step!(tf1, n)
+        c1, field1 = handwritten_cavity(H, n; shift = -0.4, reference = 0)
+        @test temperature(tf1) == scalar(field1)
+        @test velocity(tf1.flow) == velocity(c1.sim)
+        ## with T_ref = 0.5 ThermalFlow carries T - 0.5 (advect_deviation) and computes the force from that
+        ## deviation; the loop by hand subtracts 0.5 from the temperature, which agrees to rounding
+        tf, _ = thermal_cavity(1e4, H)
+        step!(tf, n)
+        c5, field5 = handwritten_cavity(H, n; shift = 0, advect_deviation = true)
+        @test temperature(tf) ≈ scalar(field5) rtol = 1e-12
+        @test velocity(tf.flow) ≈ velocity(c5.sim) rtol = 1e-9
         ## per-wall sums agree with the column of boundary_flux next to the wall (D2Q5 has no diagonal links)
         fl = boundary_flux(tf.field)
         @test heat_flux(tf, hot_wall(c.N)) ≈ sum(fl[2, :]) rtol = 1e-12
@@ -87,6 +113,91 @@ end
         ts, _ = thermal_cavity(1e4, 32; T = Float32, storage = FP16C)
         step!(ts, 2000)
         @test all(isfinite, temperature(ts))
+    end
+
+    @testset "a shift of every temperature shifts the result (°C or kelvin), $T" for T in (Float64, Float32)
+        ## The lattice flow is weakly compressible (∇·u = O(Ma²)). Carried in the conservative form ∇·(T u),
+        ## an offset T₀ of the temperatures was a spurious source -T₀ ∇·u: Nu of this cavity dropped by 70 %
+        ## at T₀ = 30 and became NaN at 300 (scripts/69_thermal_offset.jl). ThermalFlow carries T - T_ref.
+        H, n = 16, 3000
+        N = H + 2
+        function cavity(shift)
+            tf, _ = thermal_cavity(1e4, H; T, shift)
+            step!(tf, n)
+            return tf
+        end
+        base = cavity(0)
+        fluid = .!issolid(base.flow)
+        θ0, u0 = temperature(base)[fluid], velocity(base.flow)
+        Nu0 = nusselt(base, hot_wall(N); L = H, ΔT = 1)
+        ## Float64: the shifted inputs are rounded, ulp(293) ≈ 6e-14. Float32: the deviations are the same to
+        ## rounding, but the temperature T₀ + (T - T₀) is returned in single precision, ulp(293) ≈ 3e-5
+        tolT, tolNu = T == Float64 ? (1e-12, 1e-12) : (1e-4, 1e-5)
+        for shift in (20, 293.15)
+            tf = cavity(shift)
+            @test tf.field.reference == T(shift + 0.5) && tf.field.advect_deviation
+            @test maximum(abs, temperature(tf)[fluid] .- shift .- θ0) < tolT
+            @test nusselt(tf, hot_wall(N); L = H, ΔT = 1) ≈ Nu0 rtol = tolNu
+            @test velocity(tf.flow) ≈ u0 rtol = tolNu
+        end
+        ## a reference of the field away from T_ref (the force then adds the constant T₀ - T_ref)
+        b7 = first(thermal_cavity(1e4, H; T, reference = 0.7))
+        s7 = first(thermal_cavity(1e4, H; T, shift = 293.15, reference = 293.85))
+        step!(b7, n)
+        step!(s7, n)
+        @test maximum(abs, temperature(s7)[fluid] .- 293.15 .- temperature(b7)[fluid]) < tolT
+        @test nusselt(s7, hot_wall(N); L = H, ΔT = 1) ≈ nusselt(b7, hot_wall(N); L = H, ΔT = 1) rtol = tolNu
+
+        ## a box at a uniform 293.15 (initial, walls and T_ref) stays at rest: the deviations of the initial
+        ## and the wall values, and the constant of the force, are taken from the same rounded reference
+        box = Simulation(D2Q9(), (N, N); T, collision = TRT(ν = 0.05), solid = (i, j) -> i in (1, N) || j in (1, N),
+                         force = zeros(T, N, N, 2))
+        iso = ThermalFlow(box; κ = 0.05, T_ref = 293.15, initial = 293.15, gravity = (0, -1e-3),
+                          boundaries = (((i, j) -> true) => WallTemperature(293.15),))
+        step!(iso, 100)
+        @test all(iszero, velocity(box))
+        @test heat_flux(iso, (i, j) -> true) == 0
+        ## set_scalar! takes the deviation of a host input in the same way
+        set_scalar!(iso.field, 293.15)
+        step!(iso, 10)
+        @test all(iszero, velocity(box))
+        @test heat_flux(iso, (i, j) -> true) == 0
+
+        ## forced convection without T_ref: the reference follows the uniform initial temperature (the inlet)
+        nx, M = 24, 10
+        wall = (i, j) -> j == 1 || j == M
+        inlet, outlet = (i, j) -> i == 1 && !wall(i, j), (i, j) -> i == nx && !wall(i, j)
+        function duct(shift; field = nothing)
+            sim = Simulation(D2Q9(), (nx, M); T, collision = TRT(ν = 0.05), solid = wall,
+                             velocity_bc = (i, j) -> inlet(i, j) ? (0.05, 0.0) : nothing,
+                             density_bc = (i, j) -> outlet(i, j) ? 1.0 : nothing,
+                             velocity = (i, j) -> wall(i, j) ? nothing : (0.05, 0.0))
+            bcs = (wall => WallTemperature(shift + 1.0), inlet => InletTemperature(shift + 0.0),
+                   outlet => OutletZeroGradient())
+            tf = field === nothing ? ThermalFlow(sim; κ = 0.02, initial = shift, boundaries = bcs) :
+                 ThermalFlow(sim, field(sim))
+            step!(tf, 2000)
+            return tf
+        end
+        d0 = duct(0)
+        dfluid = .!issolid(d0.flow)
+        for shift in (20, 293.15)
+            d = duct(shift)
+            @test d.field.reference == T(shift)
+            @test maximum(abs, temperature(d)[dfluid] .- shift .- temperature(d0)[dfluid]) < tolT
+            @test heat_flux(d, outlet) ≈ heat_flux(d0, outlet) rtol = 10tolNu
+            @test heat_flux(d, wall) ≈ heat_flux(d0, wall) rtol = 10tolNu
+        end
+        ## a field given to the second form keeps its own form: the conservative one depends on the offset
+        if T == Float64
+            hot = (i, j) -> j == 1 || j == M ? 294.15 : nothing
+            make_field(adv) = sim -> ScalarField(sim; κ = 0.02, initial = 293.15, reference = 293.15, wall_value = hot,
+                                            inflow = (i, j) -> inlet(i, j) ? 293.15 : nothing,
+                                            outflow = (i, j) -> outlet(i, j) ? true : nothing, advect_deviation = adv)
+            dev, cons = duct(293.15; field = make_field(true)), duct(293.15; field = make_field(false))
+            @test maximum(abs, temperature(dev)[dfluid] .- 293.15 .- temperature(d0)[dfluid]) < 1e-12
+            @test maximum(abs, temperature(cons)[dfluid] .- 293.15 .- temperature(d0)[dfluid]) > 1e-3
+        end
     end
 
     @testset "the example of the docstring and the manual" begin
@@ -246,8 +357,10 @@ end
                          velocity = (I...) -> (0.05, 0.0, 0.0),
                          velocity_bc = (I...) -> inlet[I...] ? (0.05, 0.0, 0.0) : nothing,
                          density_bc = (I...) -> outlet[I...] ? 1.0 : nothing, outflow = AveragedOutflow())
-        ## the air starts at 0.5, so that heat leaves through the outlet from the first step
-        tf = ThermalFlow(sim; κ = 0.07, geometry = geom, grid, initial = 0.5,
+        ## the air starts at 0.5, so that heat leaves through the outlet from the first step. The heat carried
+        ## through the open boundaries is counted from the reference of the field, here the inlet temperature
+        ## (by default it would be the initial temperature 0.5)
+        tf = ThermalFlow(sim; κ = 0.07, geometry = geom, grid, initial = 0.5, reference = 0.0,
                          boundaries = ("block" => WallTemperature(1.0), "inlet" => InletTemperature(0.0),
                                        "outlet" => OutletZeroGradient()))
         ## the heated solid nodes are those of the block (centres x 15..25, y 5..15, z below 5 mm)

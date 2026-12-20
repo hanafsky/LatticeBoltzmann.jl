@@ -190,9 +190,9 @@ available:
 
 ```@example heat
 ΔT = T_block - T_in
-tf = ThermalFlow(sim; κ = th.κ, geometry = geom, grid = grid,
-                 boundaries = ("block" => WallTemperature(ΔT),
-                               "inlet" => InletTemperature(0.0),
+tf = ThermalFlow(sim; κ = th.κ, geometry = geom, grid = grid, initial = T_in,
+                 boundaries = ("block" => WallTemperature(T_block),
+                               "inlet" => InletTemperature(T_in),
                                "outlet" => OutletZeroGradient()))
 ```
 
@@ -202,16 +202,15 @@ tf = ThermalFlow(sim; κ = th.κ, geometry = geom, grid = grid,
   temperature) lets the heat leave with the flow.
 - The region `wall` is not listed, so it is insulated: no heat crosses the duct walls.
 
-**The temperature is solved as the rise above the inlet, ``T - T_\text{in}``**, so the inlet
-is 0 and the block is ``\Delta T`` = 40 K. In forced convection the temperature does not act
-back on the flow, and its equation is linear, so this shift changes nothing physically. It
-matters numerically because the equation is solved in conservative form,
-``\partial_t T + \nabla\cdot(\mathbf{u} T) = \kappa \nabla^2 T``, while the lattice flow is
-weakly compressible. The density falls by about 2 %
-along this duct with the pressure, so ``\nabla\cdot\mathbf{u} \neq 0``. A temperature carried
-as ``T_\text{in} + \theta`` then has a spurious source ``-T_\text{in} \nabla\cdot\mathbf{u}``,
-which grows with the offset ``T_\text{in}``. Solving for ``\theta = T - T_\text{in}`` removes
-the source for the incoming air. The numbers are in section 7.
+**The temperatures are in °C**, and `initial = T_in` starts the air at the inlet temperature.
+Kelvin would give the same result: only temperature differences matter. That is not automatic
+for a lattice Boltzmann scheme. The lattice flow is weakly compressible: the density falls by
+about 2 % along this duct with the pressure, so ``\nabla\cdot\mathbf{u} \neq 0``. Carried in
+the conservative form ``\nabla\cdot(\mathbf{u} T)``, a temperature ``T_0 + \theta`` would get a
+spurious source ``-T_0 \nabla\cdot\mathbf{u}`` that grows with the offset ``T_0``. So the field
+carries the deviation ``T - T_0`` from its reference ``T_0``. `ThermalFlow` takes ``T_0`` from
+`T_ref` if given, otherwise from a uniform `initial`, here the inlet temperature (see
+[Heat transfer](../manual/heat_transfer.md)). Section 7 has the numbers.
 
 The heat in lattice units (temperature × volume per time step) becomes watts with
 ``\rho c_p \Delta x^3 / \Delta t``.
@@ -259,13 +258,13 @@ so `area` could be left out. For a curved surface, give the true area, as here.
 ### Outlet temperature
 
 ```@example heat
-T = temperature(tf)                     # T - T_in
+T = temperature(tf)                     # °C
 ux = velocity(sim)[:, :, :, 1]
 nodes = findall(outlet)
 T_bulk = sum(ux[I] * T[I] for I in nodes) / sum(ux[I] for I in nodes)
-T_nominal = Q * watts / (ρ_air * cp_air * U * 400e-6)
+T_nominal = T_in + Q * watts / (ρ_air * cp_air * U * 400e-6)
 @printf("outlet: mean %.2f °C, bulk (mixing-cup) %.2f °C, from Q / (ρ c_p U A) %.2f °C\n",
-        T_in + mean_temperature(tf, "outlet"), T_in + T_bulk, T_in + T_nominal)
+        mean_temperature(tf, "outlet"), T_bulk, T_nominal)
 ```
 
 [`mean_temperature`](@ref)`(tf, "outlet")` is the plain average over the outlet nodes. The
@@ -280,7 +279,7 @@ In a steady state, the heat leaving the block must leave through the outlet. Two
 
 ```@example heat
 Q_in, Q_out, Q_wall = heat_flux(tf, "inlet"), heat_flux(tf, "outlet"), heat_flux(tf, "wall")
-enthalpy = sum(ux[I] * T[I] for I in nodes)   # Σ uₓ (T - T_in) over the outlet nodes
+enthalpy = sum(ux[I] * (T[I] - T_in) for I in nodes)   # Σ uₓ (T - T_in) over the outlet nodes
 @printf("block %+.5f W, inlet %+.5f W, outlet %+.5f W, walls %+.5f W, sum %+.1e W\n",
         Q * watts, Q_in * watts, Q_out * watts, Q_wall * watts, (Q + Q_in + Q_out + Q_wall) * watts)
 @printf("heat carried out by the flow %.5f W, differs from the heat of the block by %+.2f %%\n",
@@ -289,7 +288,8 @@ enthalpy = sum(ux[I] * T[I] for I in nodes)   # Σ uₓ (T - T_in) over the outl
 
 The first line is the discrete balance. Away from the boundaries the scheme conserves the
 heat exactly, so the heat through all the boundaries is exactly the change of the heat
-content during the next step. The insulated walls let nothing through. The sum is not
+content during the next step. Through the inlet and the outlet, [`heat_flux`](@ref) counts
+the heat carried by the flow from the reference temperature, here ``T_\text{in}``. The insulated walls let nothing through. The sum is not
 quite zero, because after 2.5 flow-through times the air downstream is still warming up
 slowly.
 
@@ -312,12 +312,12 @@ fig = Figure(size = (800, 600))
 ax1 = Axis(fig[1, 1]; aspect = DataAspect(), ylabel = "z (mm)",
            title = "side view: the plane y = $(centres(2)[jy]) mm")
 p = fieldplot!(ax1, tf.field, :scalar; coordinates = grid, outline = geom, slice = 2 => jy,
-               colormap = :inferno, colorrange = (0, ΔT))
+               colormap = :inferno, colorrange = (T_in, T_block))
 ax2 = Axis(fig[2, 1]; aspect = DataAspect(), xlabel = "x (mm)", ylabel = "y (mm)",
            title = "top view: the plane z = $(centres(3)[kz]) mm")
 fieldplot!(ax2, tf.field, :scalar; coordinates = grid, outline = geom, slice = 3 => kz,
-           colormap = :inferno, colorrange = (0, ΔT))
-Colorbar(fig[1:2, 2], p; label = "T - T_in (K)")
+           colormap = :inferno, colorrange = (T_in, T_block))
+Colorbar(fig[1:2, 2], p; label = "T (°C)")
 fig
 ```
 
@@ -355,16 +355,16 @@ What this does and does not show:
   here the heated surface is exact only because it lies on the cell faces. For a curved part,
   the surface seen by the temperature, and the area that [`nusselt`](@ref) counts by default,
   depend on the grid.
-- **Give temperatures relative to the inlet.** The script also solves the case on the 1 mm
-  grid without the shift, with the temperatures in °C and in kelvin. In °C (inlet 20, block
-  60), part of the air ends up at 19.07 °C, colder than the inlet. The heat carried out by the
-  flow is then 7.7 % less than the heat of the block, and the heat of the block is 0.7 %
-  higher than with the shift. In kelvin, the result is useless: the coldest air is at 6.4 °C,
-  and the heat of the block is 11 % higher than with the shift. With the temperature measured from the inlet, the
-  coldest air is at 19.91 °C (20.00 °C on the 0.5 mm grid), and the balance closes to
-  0.03 %. The cause is the spurious source of section 4. It grows with the offset of the
-  temperature and with the change of the density along the flow, which in this duct comes
-  from the pressure drop between the inlet and the outlet.
+- **The temperature scale does not matter.** The script also solves the case on the 1 mm grid
+  with the temperatures measured from the inlet (inlet 0, block 40) and in kelvin. All three give
+  the same heat flow, Nusselt number and outlet temperatures to the digits shown, because the field
+  carries the deviation from the inlet temperature (section 4). The coldest air is at 19.91 °C on
+  the 1 mm grid, slightly below the inlet, and at 20.00 °C on the 0.5 mm grid. Carried in the
+  conservative form instead, the same run in °C had air at 19.07 °C and a heat balance off by
+  7.7 %, and in kelvin it was useless (`scripts/69_thermal_offset.jl` shows the same effect in a
+  cavity). The spurious source grows with the offset of the temperature and with the change of the
+  density along the flow, which in this duct comes from the pressure drop between the inlet and the
+  outlet.
 - **Use an outflow that damps the period-2 oscillation.** With the default
   `RegularizedOutflow`, the steady heat flow of the block is the same, but the heat through
   the outlet swings by about ±0.01 W from step to step. The heat carried out at the outlet

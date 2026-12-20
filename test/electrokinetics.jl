@@ -371,6 +371,11 @@ end
         @test_throws ArgumentError NernstPlanckPoisson((a => 1,), poisson; body_force = (1.0, 0.0))
         @test_throws ArgumentError NernstPlanckPoisson(simF, (a => 1,), poisson; thermal_voltage = 0)
         @test_throws r"valences" NernstPlanckPoisson(simF, (a => 1e100,), poisson)   # Inf in Float32
+        ## ions must carry their whole concentration (the electromigration velocity has a divergence)
+        dev = ScalarField(sim; κ = 0.1, reference = 1e-3, initial = 1e-3, advect_deviation = true)
+        @test_throws r"advect_deviation = false" NernstPlanckPoisson(simF, (dev => 1,), poisson)
+        @test NernstPlanckPoisson(simF, (ScalarField(sim; κ = 0.1, advect_deviation = true) => 1,), poisson) isa
+              NernstPlanckPoisson
         ## other size, precision or solid nodes
         c = ScalarField(D2Q5(), (4, n + 1); κ = 0.1)
         @test_throws ArgumentError NernstPlanckPoisson((c => 1,), poisson)

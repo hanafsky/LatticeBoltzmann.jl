@@ -90,8 +90,8 @@ _onwalls(::Union{InletTemperature,OutletZeroGradient}) = false
 # ---- the coupled system ----
 
 """
-    ThermalFlow(sim; κ, gravity = nothing, β = 1, T_ref = 0, body_force = nothing,
-                boundaries = (), geometry = nothing, grid = nothing, initial = T_ref, reference = T_ref,
+    ThermalFlow(sim; κ, gravity = nothing, β = 1, T_ref = nothing, body_force = nothing,
+                boundaries = (), geometry = nothing, grid = nothing, initial, reference,
                 Λ = nothing, lattice, nonequilibrium = true, source = nothing,
                 wall_value = nothing, wall_flux = nothing, inflow = nothing, outflow = nothing)
     ThermalFlow(sim, field; gravity = nothing, β = 1, T_ref = field.reference, body_force = nothing,
@@ -104,8 +104,22 @@ temperature one way) and mixed convection. [`step!`](@ref) advances both.
 The first form builds the temperature field with `ScalarField(sim; κ, …)`: `κ` is the thermal
 diffusivity in lattice units, and the keywords `Λ`, `lattice` (`D2Q5()` / `D3Q7()` by default),
 `initial`, `reference`, `nonequilibrium`, `source`, `wall_value`, `wall_flux`, `inflow` and `outflow` are
-those of [`ScalarField`](@ref). `initial` and `reference` default to `T_ref`. The last four give the
+those of [`ScalarField`](@ref). `initial` defaults to `T_ref` (0 when `T_ref` is not given), `reference` as
+described under "Temperature scale". The last four give the
 boundary conditions node by node; `boundaries` (below) gives them by region. The second form takes a field built with `ScalarField(sim; …)`.
+
+# Temperature scale
+Any temperature scale works: °C, kelvin, or a dimensionless temperature, with the same result up to
+rounding. The field is built with `advect_deviation = true`, so it carries the deviation `T - T₀` from its
+`reference` `T₀`, and the buoyancy is computed from that deviation too. The lattice flow is weakly
+compressible (`∇·u = O(Ma²)`), and in the conservative form `∇·(T u)` a temperature carried as `T₀ + θ`
+would get a spurious source `-T₀ ∇·u` that grows with the offset `T₀` (in kelvin, enough to ruin a natural
+convection run). `reference` defaults to `T_ref` when `T_ref` is given, otherwise to `initial` when that
+is a number, otherwise to 0. So nothing has to be done beyond giving the temperatures in one scale: with
+buoyancy, `T_ref` is needed anyway (and must be in that scale: it is 0 when not given); in forced
+convection, start the fluid at the inlet temperature with a uniform `initial`, or give `reference` (any
+temperature of the problem). A field passed to the second form keeps its own setting: build it with
+`ScalarField(sim; …, reference = T₀, advect_deviation = true)` for the same behaviour.
 
 # Buoyancy
 In the Boussinesq approximation the density varies only in the gravity term,
@@ -118,7 +132,7 @@ lattice reference density `ρ₀ = 1`, the force density on the flow is
   down; for example `(0, -g)`, so that hot fluid (`T > T_ref`) rises. Any direction, in 2D and 3D.
   `nothing` (or a zero vector): no buoyancy
 - `β`: the thermal expansion coefficient (per unit of temperature). Only the product `β g` enters
-- `T_ref`: the reference temperature, where the buoyancy vanishes
+- `T_ref`: the reference temperature, where the buoyancy vanishes (0 when not given)
 - `body_force`: a uniform force density added to the buoyancy (for example the pressure gradient that
   drives a periodic channel in mixed convection). Needs `gravity`; without buoyancy, give the force to
   `Simulation` itself
@@ -134,7 +148,8 @@ From dimensionless numbers: with the height `H` (in lattice spacings) and the te
 `ΔT`, `Ra = β |g| ΔT H³ / (ν κ)` and `Pr = ν / κ`, so choose `ν` and set `κ = ν / Pr`,
 `β |g| = Ra ν κ / (ΔT H³)`. Keep the velocity scale `√(β |g| ΔT H)` at or below about 0.1. From physical
 units, `gravity = to_lattice(uc, :acceleration, (0.0, -9.81))` with a [`UnitConverter`](@ref) `uc`,
-`β` in 1/K with the temperature kept in kelvin, and `κ = scalar_parameters(uc, κ_physical).κ`.
+`β` in 1/K (for an ideal gas `1/T_ref` with `T_ref` in kelvin), and `κ = scalar_parameters(uc, κ_physical).κ`;
+the temperatures themselves may be in °C or in kelvin (see "Temperature scale").
 
 # Thermal boundary conditions
 `boundaries` gives conditions as pairs `selector => condition`; the conditions are
@@ -166,8 +181,9 @@ wall or region). `tf.flow` and `tf.field` are the `Simulation` and the `ScalarFi
 
 # Time stepping
 One step: the force from the temperature `T^n`, the flow `n → n+1`, then the temperature `n → n+1` in the
-velocity `u^{n+1}`; the same order as the coupling written by hand with [`set_force!`](@ref) (in the
-`Float64` cavity of `scripts/64_thermal_flow_cavity.jl` both give identical arrays). Both
+velocity `u^{n+1}`; the same order as the coupling written by hand with [`set_force!`](@ref) (with
+`advect_deviation = true` for the field, the two agree to rounding; with the temperatures around
+`T_ref = 0` they give identical arrays). Both
 couplings are explicit: relative to the middle of the step, the force uses a temperature half a step
 earlier and the temperature a velocity half a step later. Each is an error of order `Δt` in the coupling
 (`O(Δx²)` in the diffusive scaling, `Δt ∝ Δx²`; a transient converges at second order in
@@ -203,6 +219,9 @@ mutable struct ThermalFlow{D,T<:AbstractFloat,S<:Simulation{D,<:Any,T},F<:Scalar
     const coefficient::SVector{D,T}
     const body_force::SVector{D,T}
     const T_ref::T
+    ## `T₀ - T_ref` (`T₀` the reference of the field), taken in double precision before rounding: the force
+    ## uses `T - T_ref = (T - T₀) + (T₀ - T_ref)`
+    const offset::T
     const buoyancy::Bool
     const geometry::G
     const grid::R
@@ -214,9 +233,10 @@ end
 ThermalFlow(::DistributedSimulation, args...; kwargs...) = throw(ArgumentError(
     "ThermalFlow is not available for DistributedSimulation (MPI)"))
 
-function ThermalFlow(sim::Simulation{D,Q,T}; κ, gravity = nothing, β::Real = 1, T_ref::Real = 0,
+function ThermalFlow(sim::Simulation{D,Q,T}; κ, gravity = nothing, β::Real = 1,
+                     T_ref::Union{Nothing,Real} = nothing,
                      body_force = nothing, boundaries = (), geometry = nothing, grid = nothing,
-                     initial = T_ref, reference = T_ref, Λ = nothing,
+                     initial = something(T_ref, 0), reference = _thermal_reference(T_ref, initial), Λ = nothing,
                      lattice::AbstractLattice = _default_scalar_lattice(Val(D)), nonequilibrium::Bool = true,
                      source = nothing, wall_value = nothing, wall_flux = nothing, inflow = nothing,
                      outflow = nothing) where {D,Q,T}
@@ -230,8 +250,9 @@ function ThermalFlow(sim::Simulation{D,Q,T}; κ, gravity = nothing, β::Real = 1
     _thermal_coefficients(sim, gravity, β, body_force)
     bc, owner = isempty(pairs) ? ((; wall_value, wall_flux, inflow, outflow), nothing) :
                 _thermal_boundary_arrays(sim, pairs, geometry, grid, lattice)
-    field = ScalarField(sim; κ, Λ, lattice, initial, reference, nonequilibrium, source, bc...)
-    tf = ThermalFlow(sim, field; gravity, β, T_ref, body_force, geometry, grid)
+    field = ScalarField(sim; κ, Λ, lattice, initial, reference, nonequilibrium, source, advect_deviation = true,
+                        bc...)
+    tf = ThermalFlow(sim, field; gravity, β, T_ref = something(T_ref, 0), body_force, geometry, grid)
     tf.owner = owner        # the regions of the solid nodes, if they were needed (reused by the outputs)
     return tf
 end
@@ -250,9 +271,16 @@ function ThermalFlow(sim::Simulation{D,Q,T}, field::ScalarField; gravity = nothi
     a, b, buoyant = _thermal_coefficients(sim, gravity, β, body_force)
     Tr = T(_finite_value(T_ref, "T_ref"))
     isfinite(Tr) || throw(ArgumentError("T_ref is not finite in precision $T"))
+    offset = T(Float64(field.reference) - Float64(T_ref))
     return ThermalFlow{D,T,typeof(sim),typeof(field),typeof(geometry),typeof(grid)}(
-        sim, field, a, b, Tr, buoyant, geometry, grid, nothing, 0)
+        sim, field, a, b, Tr, offset, buoyant, geometry, grid, nothing, 0)
 end
+
+# The default reference of the field (the origin of the advected deviation): `T_ref` when given, otherwise a
+# uniform initial temperature, otherwise 0
+_thermal_reference(T_ref::Real, initial) = T_ref
+_thermal_reference(::Nothing, initial::Real) = initial
+_thermal_reference(::Nothing, initial) = 0
 
 # (-β g, body_force, whether there is buoyancy), checked against the force of `sim`
 function _thermal_coefficients(sim::Simulation{D,Q,T}, gravity, β, body_force) where {D,Q,T}
@@ -440,8 +468,10 @@ function _update_buoyancy!(tf::ThermalFlow{D,T}) where {D,T}
     sim, field = tf.flow, tf.field
     target = sim.force_pending ? sim.force : sim.last_force
     src = field.source === nothing ? UniformSource{T}(zero(T)) : _macroscopic_source(field)
+    ## `T - T_ref = (T - T₀) + (T₀ - T_ref)`: the deviation from the reference `T₀` of the field plus a constant
+    ## (zero by default), so that the force does not lose digits to the offset of the temperatures
     buoyancy_kernel!(sim.backend)(target.F, field.φ, field.g, field.flags, field.reference, src, field.lattice,
-                                  tf.coefficient, tf.body_force, tf.T_ref; ndrange = size(field))
+                                  tf.coefficient, tf.body_force, tf.offset; ndrange = size(field))
     KA.synchronize(sim.backend)
     if !sim.force_pending
         sim.force, sim.last_force = sim.last_force, sim.force
@@ -460,12 +490,21 @@ end
     return nothing
 end
 
-# The temperature of node `I` (as `scalar_macroscopic_source_kernel!`: `φ₀` on solid nodes, the half-step
-# shift of the source subtracted), then the force from it
-@kernel inbounds = true function buoyancy_kernel!(F, φ, @Const(g), @Const(flags), φ₀, @Const(src), lat, a, b, Tref)
+# The temperature of node `I` (the expression of `scalar_macroscopic!` of `scalar_macroscopic_source_kernel!`:
+# `φ₀` on solid nodes, the half-step shift of the source subtracted), then the force from its deviation
+# `δφ = T - T₀` plus `offset = T₀ - T_ref` (on solid nodes `δφ = 0`)
+@inline function _buoyancy_node!(F, φ, g, flags, φ₀::T, src, ::AbstractLattice{D,Q}, a, b, offset::T,
+                                 I::CartesianIndex{D}) where {D,Q,T}
+    δφ = tuplesum(ntuple(@inline(q -> @inbounds(g[I, q])), Val(Q))) - source_at(src, I) / 2
+    fluid = @inbounds(flags[I]) != SOLID
+    @inbounds φ[I] = ifelse(fluid, φ₀ + δφ, φ₀)
+    _store_buoyancy!(F, I, a, b, ifelse(fluid, δφ, zero(T)) + offset)
+    return nothing
+end
+
+@kernel inbounds = true function buoyancy_kernel!(F, φ, @Const(g), @Const(flags), φ₀, @Const(src), lat, a, b, offset)
     I = @index(Global, Cartesian)
-    scalar_macroscopic!(φ, g, flags, φ₀, src, lat, I)
-    _store_buoyancy!(F, I, a, b, φ[I] - Tref)
+    _buoyancy_node!(F, φ, g, flags, φ₀, src, lat, a, b, offset, I)
 end
 
 # ---- outputs ----
@@ -509,7 +548,10 @@ link the amount is that of [`boundary_flux`](@ref) (with the distributions store
 `g*_q - w_q T₀` from the reference `T₀` of the field): `2 w_q (T_w - T₀) - 2 g*_q̄` on a wall of fixed
 temperature `T_w` (`q̄` the direction towards the wall), `2 w_q q / c_s²` on a wall of given flux (so a flat
 wall of flux `q` along the axes gives `q` per unit area), the inflow and outflow amounts on open nodes,
-and nothing on insulated walls. Unlike `boundary_flux`, which sums all the boundary links of each node,
+and nothing on insulated walls. Through inlets and outlets the heat carried by the flow is counted from
+`T₀`, `(T - T₀) u` per unit area, when the field carries the deviation (`advect_deviation`, as a field
+built by `ThermalFlow` does; see "Temperature scale" in [`ThermalFlow`](@ref)); a field in the
+conservative form counts `T u`. Unlike `boundary_flux`, which sums all the boundary links of each node,
 the links are attributed to the solid node or open node they come from, so two walls meeting at a
 corner are kept apart (with a region name, the solid nodes are those of the region as described under
 "Thermal boundary conditions" in [`ThermalFlow`](@ref)). Selectors that overlap count the shared links

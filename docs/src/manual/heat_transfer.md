@@ -17,14 +17,17 @@ In lattice units the coupled equations are
 
 ```math
 \begin{aligned}
-\partial_t T + \nabla\cdot(T\,\mathbf{u}) &= \kappa \nabla^2 T,\\
+\partial_t T + \nabla\cdot((T - T_0)\,\mathbf{u}) &= \kappa \nabla^2 T,\\
 \rho\,(\partial_t \mathbf{u} + \mathbf{u}\cdot\nabla\mathbf{u}) &= -\nabla p + \mu\nabla^2\mathbf{u}
   - \beta\,(T - T_\mathrm{ref})\,\mathbf{g} + \mathbf{F}_\mathrm{body},
 \end{aligned}
 ```
 
 with the gravitational acceleration ``\mathbf{g}`` pointing down, the thermal expansion coefficient
-``\beta`` and the reference temperature ``T_\mathrm{ref}``. The density varies only in the gravity
+``\beta``, the reference temperature ``T_\mathrm{ref}`` and the reference ``T_0`` of the temperature
+field (by default ``T_\mathrm{ref}``; in an incompressible flow the first equation is
+``\partial_t T + \mathbf{u}\cdot\nabla T = \kappa \nabla^2 T`` for any ``T_0``, see
+[Temperature scale](@ref)). The density varies only in the gravity
 term (Boussinesq approximation); the hydrostatic part ``\rho_0 \mathbf{g}`` is absorbed into the
 pressure, and the lattice reference density is ``\rho_0 = 1``.
 
@@ -74,9 +77,31 @@ From physical units, with a [`UnitConverter`](@ref) `uc` of the flow:
 ```julia
 uc = UnitConverter(D2Q9(); L = 0.1, U = 0.05, ν = 1.5e-5, ρ = 1.2, N = 64, u_lattice = 0.05)
 gravity = to_lattice(uc, :acceleration, (0.0, -9.81))   # lattice units
-β = 1 / 300                                              # 1/K, the temperature stays in kelvin
+β = 1 / 300                                              # 1/K (an ideal gas near 300 K)
 κ = scalar_parameters(uc, 2.1e-5).κ                       # thermal diffusivity of air, m²/s
 ```
+
+The temperatures themselves may be in °C or in kelvin (see the next section); only differences enter.
+
+### Temperature scale
+
+Any temperature scale gives the same result, up to rounding: the temperatures in °C, in kelvin, or
+dimensionless. The lattice flow is weakly compressible (``\nabla\cdot\mathbf{u} = O(\mathrm{Ma}^2)``),
+and in the conservative form ``\nabla\cdot(T\,\mathbf{u})`` a constant offset ``T_0`` of the
+temperature would act as a spurious source ``-T_0 \nabla\cdot\mathbf{u}``. So the field carries the
+deviation from its `reference` ``T_0`` instead, ``\partial_t T + \nabla\cdot((T - T_0)\,\mathbf{u}) =
+\kappa \nabla^2 T`` (`advect_deviation = true` of [`ScalarField`](@ref)), and the buoyancy is computed
+from that deviation too. ``T_0`` defaults to `T_ref`; when `T_ref` is not given (forced convection),
+to `initial` if it is a number, so start the fluid at the inlet temperature (or give `reference`).
+With buoyancy, give `T_ref` in the same scale as the other temperatures (it is 0 when not given).
+The heat that [`heat_flux`](@ref) counts through inlets and outlets is the heat carried by the flow
+measured from ``T_0``, ``(T - T_0)\,\mathbf{u}``.
+
+How much this matters: carrying ``T`` itself (the default of a plain `ScalarField`), shifting every
+temperature of the cavity above by 30 lowers the Nusselt number by 70 %, and a shift of 293.15 (kelvin)
+makes the run diverge; carrying the deviation, the Nusselt number is the same to all digits in
+`Float64` and to about 10⁻⁶ in `Float32` (`scripts/69_thermal_offset.jl`). A field built by hand and passed to `ThermalFlow(sim, field)` keeps
+its own setting; build it with `ScalarField(sim; …, reference = T₀, advect_deviation = true)`.
 
 ## Thermal boundary conditions
 
@@ -161,10 +186,11 @@ One `step!(tf)`:
 2. the flow ``n \to n+1``;
 3. the temperature ``n \to n+1`` in the velocity ``\mathbf{u}^{n+1}``.
 
-This is the order of the loop written by hand with [`set_force!`](@ref) and `step!(field, sim)`; in
-the `Float64` cavity of `scripts/64_thermal_flow_cavity.jl` the two give identical temperature and
-velocity arrays. (In `Float32`, a loop that computes the force in `Float64` before rounding differs by
-rounding: `ThermalFlow` computes it in the precision of the simulation.) Both couplings are
+This is the order of the loop written by hand with [`set_force!`](@ref) and `step!(field, sim)` (with
+`advect_deviation = true` for the field); the two agree to rounding, and give identical temperature and
+velocity arrays in a `Float64` cavity with the temperatures around 0 (`T_ref = 0`, `test/thermal.jl`).
+`ThermalFlow` computes the force from the deviation `T - T₀` in the precision of the simulation, while
+the loop subtracts `T_ref` from the temperature. Both couplings are
 explicit. Guo's forcing acts at the middle of the step, so the force uses a temperature half a step
 earlier, and the temperature is advanced in a velocity half a step later. Each is an error of order
 ``\Delta t`` in the coupling, which is ``O(\Delta x^2)`` in the diffusive scaling

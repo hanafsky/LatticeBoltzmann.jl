@@ -15,8 +15,8 @@ Numbers in parentheses are GitHub issues and pull requests.
 - `ThermalFlow`: heat transfer, a `Simulation` coupled with its temperature (a `ScalarField`). One
   `step!` computes the Boussinesq buoyancy `-β (T - T_ref) g` on the device (a kernel writing into the
   per-node force, no transfer through the host), advances the flow, then the temperature in the new
-  velocity: the order of the loop written by hand with `set_force!` (identical arrays in the `Float64`
-  cavity of `scripts/64_thermal_flow_cavity.jl`). Gravity in any
+  velocity: the order of the loop written by hand with `set_force!` (identical arrays in a `Float64`
+  cavity, `test/thermal.jl`). Gravity in any
   direction (2D and 3D), `body_force` for mixed convection, and forced convection without buoyancy
   (also with open boundaries). Thermal boundary conditions as pairs `selector => condition`
   (`WallTemperature`, `WallHeatFlux`, `Insulated`, `InletTemperature`, `OutletZeroGradient`), where a
@@ -34,6 +34,20 @@ Numbers in parentheses are GitHub issues and pull requests.
   duct, from build123d (`python/examples/heated_block.py`, fixture `test/data/heated_block`) to
   `ThermalFlow` with thermal boundaries by region name, the heat flow in watts, the Nusselt number, the
   outlet temperature and the heat balance; finer grid in `scripts/68_cad_heated_block.jl`. (#191)
+
+### Fixed
+
+- `ThermalFlow` results no longer depend on the origin of the temperature scale (°C, kelvin or an
+  offset). The temperature was carried in the conservative form `∇·(T u)` while the lattice flow is
+  weakly compressible, so an offset `T₀` acted as a spurious source `-T₀ ∇·u`: in the de Vahl Davis
+  cavity (Ra = 10⁴, H = 32) an offset of 30 lowered Nu by 72 % and kelvin diverged. The field now
+  carries `T - T₀` from its `reference` `T₀` (new `ScalarField` keyword `advect_deviation`, default
+  `false`, so plain `ScalarField`s and `NernstPlanckPoisson` are unchanged bit for bit), and the
+  buoyancy is computed from that deviation. `reference` defaults to `T_ref`, or to a uniform `initial`
+  when `T_ref` is not given. Shifting every temperature now shifts the result to rounding
+  (`scripts/69_thermal_offset.jl`); the cavity Nu at Ra = 10⁴, H = 32 moves from 2.254020 to 2.254023.
+  The heat through inlets and outlets is counted from `T₀`. The advice to keep the temperature in kelvin
+  is gone from the docstring and the manual, and the tutorial works in °C. (#191)
 
 ## [0.5.0] - 2026-12-19
 

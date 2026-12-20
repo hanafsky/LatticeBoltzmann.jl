@@ -15,6 +15,14 @@
 # The distributions are stored minus `w_q φ₀` (the same idea as `h_q = f_q - w_q` of the flow), so that
 # small variations around the reference `φ₀` (`reference`) do not lose digits in single precision.
 #
+# With `advect_deviation = true` the deviation is carried instead, `∂φ/∂t + ∇·((φ - φ₀) u) = κ ∇²φ + S`:
+# the advective part of the equilibrium becomes `w_q (φ - φ₀) c_q·u / c_s²`. The flow of the lattice is
+# weakly compressible (`∇·u = O(Ma²)`), so the conservative form carries a source `-φ₀ ∇·u` that depends on
+# the origin of `φ`; carrying the deviation removes it, and the whole computation then depends on `φ - φ₀`
+# only (a temperature gives the same result in °C and in kelvin). The step kernels take the value added to
+# the post-collision sum `φ - φ₀` in the advective part: `φ₀` by default, zero with `advect_deviation`, so
+# the default goes through the same arithmetic as before the option existed.
+#
 # Boundary conditions (fixed value, given flux, inflow and outflow) are held per node in arrays the field
 # owns (`ScalarBoundaries`); they never touch the solid flags, which a field built from a `Simulation`
 # shares with it. The source term (`UniformSource`, `NodeSource`) enters the collision in the second-order
@@ -147,8 +155,17 @@ velocity is taken from `sim` at every step (`step!(field, sim)`).
   without walls BGK did (scripts/12_advection_diffusion.jl)
 - `initial = 0`: initial value. A number, an array, or a function of the indices `(i, j[, k])`
 - `reference = 0`: reference value `φ₀`. The distributions are stored as deviations from `φ₀`, which keeps
-  digits when `φ` varies little around `φ₀` (single precision). The result does not depend on `φ₀` beyond
-  rounding
+  digits when `φ` varies little around `φ₀` (single precision). Without `advect_deviation` the result does
+  not depend on `φ₀` beyond rounding
+- `advect_deviation = false`: carry the deviation from the reference instead of `φ` itself, that is solve
+  `∂φ/∂t + ∇·((φ - φ₀) u) = κ ∇²φ + S`. The two forms differ by `φ₀ ∇·u`, which vanishes in an
+  incompressible flow but not in the weakly compressible flow of the lattice (`∇·u = O(Ma²)`): with the
+  conservative form, adding a constant to `φ` everywhere adds a spurious source proportional to it. With
+  `advect_deviation = true` the result depends only on `φ - φ₀`, so shifting `φ`, `reference` and the
+  boundary values together shifts the result and changes nothing else (a temperature in °C or in kelvin;
+  [`ThermalFlow`](@ref) builds its field this way, with `reference` at the reference temperature). Keep the
+  conservative form where the velocity itself has a divergence that matters, such as the electromigration
+  velocity of [`NernstPlanckPoisson`](@ref)
 - `nonequilibrium = true`: whether to start with the nonequilibrium part that carries the diffusive flux
   of the initial gradient (central differences). `false` starts from the equilibrium
 - `wall_value`: fixed value (Dirichlet) on walls. A function of the indices, evaluated on solid nodes, that
@@ -243,6 +260,8 @@ mutable struct ScalarField{D,Q,T<:AbstractFloat,L<:AbstractLattice{D,Q},B,
     const ωs::T
     const ωa::T
     const reference::T
+    ## Whether `φ - φ₀` is carried by the velocity instead of `φ` (`advect_deviation`)
+    const advect_deviation::Bool
     const backend::B
     ## Post-collision distributions minus `w_q φ₀`, of shape (dims..., Q)
     g::AF
@@ -293,7 +312,7 @@ function ScalarField(lattice::AbstractLattice{D,Q}, dims; κ, Λ = nothing,
                      T::Type{<:AbstractFloat} = Float32, backend = CPU(), solid = nothing,
                      velocity = nothing, initial = 0, reference = 0, nonequilibrium::Bool = true,
                      wall_value = nothing, wall_flux = nothing, inflow = nothing, outflow = nothing,
-                     source = nothing) where {D,Q}
+                     source = nothing, advect_deviation::Bool = false) where {D,Q}
     length(dims) == D || throw(ArgumentError("dims must have length $D (the lattice dimension)"))
     sz = ntuple(d -> Int(dims[d]), Val(D))
     solid isa AbstractArray && size(solid) != sz &&
@@ -318,24 +337,26 @@ function ScalarField(lattice::AbstractLattice{D,Q}, dims; κ, Λ = nothing,
     end
     spec = _boundary_spec(lattice, flags, wall_value, wall_flux, inflow, outflow)
     src = _host_source(T, source, flags)
-    g = _scalar_distribution(T, lattice, flags, u, initial, reference, ωa, nonequilibrium, src)
-    return _scalarfield(lattice, ωs, ωa, T(reference), backend, g, flags, u, nothing, spec, src)
+    g = _scalar_distribution(T, lattice, flags, u, initial, reference, ωa, nonequilibrium, src, advect_deviation)
+    return _scalarfield(lattice, ωs, ωa, T(reference), advect_deviation, backend, g, flags, u, nothing, spec, src)
 end
 
 function ScalarField(sim::Simulation{D,Q,T}; κ, Λ = nothing,
                      lattice::AbstractLattice = _default_scalar_lattice(Val(D)),
                      initial = 0, reference = 0, nonequilibrium::Bool = true,
                      wall_value = nothing, wall_flux = nothing, inflow = nothing, outflow = nothing,
-                     source = nothing) where {D,Q,T}
+                     source = nothing, advect_deviation::Bool = false) where {D,Q,T}
     spacedim(lattice) == D || throw(ArgumentError(
         "the dimension $(spacedim(lattice)) of lattice does not match the dimension $D of the Simulation"))
     ωs, ωa = _scalar_relaxation(T, lattice, κ, Λ)
     flags = Array(sim.flags)
     spec = _boundary_spec(lattice, flags, wall_value, wall_flux, inflow, outflow)
     src = _host_source(T, source, flags)
-    g = _scalar_distribution(T, lattice, flags, velocity(sim), initial, reference, ωa, nonequilibrium, src)
+    g = _scalar_distribution(T, lattice, flags, velocity(sim), initial, reference, ωa, nonequilibrium, src,
+                             advect_deviation)
     uempty = Array{T}(undef, ntuple(_ -> 0, Val(D + 1)))
-    return _scalarfield(lattice, ωs, ωa, T(reference), sim.backend, g, flags, uempty, sim.flags, spec, src)
+    return _scalarfield(lattice, ωs, ωa, T(reference), advect_deviation, sim.backend, g, flags, uempty, sim.flags,
+                        spec, src)
 end
 
 # ---- building the boundary conditions on the host ----
@@ -518,10 +539,11 @@ _host_source_at(s::NodeSource, I) = Float64(s.S[I])
 # The deviation `φ - φ₀` is taken in floating point before rounding to the precision of the computation.
 #
 # With a source `S`, `w_q S/2` is added, so that the post-collision sum is `φ + S/2` as after a step and
-# `scalar(field)` returns `initial` right after construction.
+# `scalar(field)` returns `initial` right after construction. With `advect_deviation` the advective part of
+# the equilibrium carries `φ - φ₀` instead of `φ`.
 function _scalar_distribution(::Type{T}, lattice::AbstractLattice{D,Q}, flags::Array{UInt8,D},
                               u::Array{T}, initial, reference, ωa, nonequilibrium::Bool,
-                              src = nothing) where {T,D,Q}
+                              src = nothing, advect_deviation::Bool = false) where {T,D,Q}
     reference isa Real && isfinite(T(reference)) ||
         throw(ArgumentError("reference must be a number, finite in precision $T: $reference"))
     initial isa AbstractArray && size(initial) != size(flags) &&
@@ -529,14 +551,19 @@ function _scalar_distribution(::Type{T}, lattice::AbstractLattice{D,Q}, flags::A
     sz = size(flags)
     c, w = velocities(lattice), weights(lattice, Float64)
     ## Values on solid nodes are not used. Convert to floating point before subtracting (so that the
-    ## subtraction of unsigned integers cannot overflow)
-    φ = [flags[I] == SOLID ? 0.0 : Float64(float(_at(initial, I)) - float(reference))
+    ## subtraction of unsigned integers cannot overflow). With `advect_deviation` the deviation is taken
+    ## from the reference as stored (rounded to `T`), as for the boundary values (`_boundary_nodes`), so
+    ## that an initial value equal to a boundary value has the same deviation in any precision
+    φref = advect_deviation ? Float64(T(reference)) : float(reference)
+    φ = [flags[I] == SOLID ? 0.0 : Float64(float(_at(initial, I)) - φref)
          for I in CartesianIndices(flags)]
     all(x -> isfinite(T(x)), φ) || throw(ArgumentError("the initial value is not finite in precision $T"))
     g = zeros(T, sz..., Q)
+    ## the value added to `φ - φ₀` in the advective part (`reference` itself by default, as it always was)
+    shift = advect_deviation ? 0 : reference
     for I in CartesianIndices(flags)
         flags[I] == SOLID && continue
-        geq = scalar_equilibrium(T(φ[I]), T(φ[I] + reference), node_velocity(u, I, T), lattice)
+        geq = scalar_equilibrium(T(φ[I]), T(φ[I] + shift), node_velocity(u, I, T), lattice)
         ∇φ = SVector{D,Float64}(ntuple(Val(D)) do a
             @inline
             e = SVector{D,Int}(ntuple(d -> Int(d == a), Val(D)))
@@ -554,7 +581,7 @@ end
 
 # Function barrier: types are concrete from here on. With `shared_flags`, the solid flags are those of the
 # flow (the same array on the backend).
-function _scalarfield(lattice::L, ωs::T, ωa::T, reference::T, backend::B, gh::Array{T},
+function _scalarfield(lattice::L, ωs::T, ωa::T, reference::T, advect_deviation::Bool, backend::B, gh::Array{T},
                       flagsh::Array{UInt8,D}, uh::Array{T}, shared_flags,
                       spec::Union{Nothing,ScalarBoundarySpec{D}} = nothing,
                       srch = nothing) where {D,Q,T,L<:AbstractLattice{D,Q},B}
@@ -576,8 +603,8 @@ function _scalarfield(lattice::L, ωs::T, ωa::T, reference::T, backend::B, gh::
     end
     source, last_source = _source_to_device(backend, srch), _source_to_device(backend, srch)
     return ScalarField{D,Q,T,L,B,typeof(g),typeof(flags),typeof(φ),typeof(boundary),typeof(source)}(
-        lattice, ωs, ωa, reference, backend, g, gtmp, flags, φ, u, boundary, spec, source, last_source,
-        false, 0)
+        lattice, ωs, ωa, reference, advect_deviation, backend, g, gtmp, flags, φ, u, boundary, spec, source,
+        last_source, false, 0)
 end
 
 function _to_device(backend, A::Array)
@@ -596,6 +623,7 @@ Base.eltype(::ScalarField{D,Q,T}) where {D,Q,T} = T
 function Base.show(io::IO, field::ScalarField{D,Q,T}) where {D,Q,T}
     print(io, "ScalarField(", nameof(typeof(field.lattice)), ", ", join(size(field), "×"), ", ", T,
           ", κ = ", diffusivity(field), ", ", field.ωs == field.ωa ? "BGK" : "TRT",
+          field.advect_deviation ? " + deviation advected" : "",
           field.boundary === nothing ? "" : " + boundaries", field.source === nothing ? "" : " + source",
           ", ", nameof(typeof(field.backend)), ", ", field.nsteps, " steps)")
 end
@@ -628,7 +656,9 @@ build_simulation(lattice::Union{D2Q5,D3Q7}, dims, owned; kwargs...) = throw(Argu
     scalar_equilibrium(δφ, φ, u, lattice)
 
 The equilibrium of the scalar, `w_q φ (1 + c_q·u / c_s²)`, minus `w_q φ₀`. Takes both `δφ = φ - φ₀` and
-`φ` (the subtraction is not redone here).
+`φ` (the subtraction is not redone here). The second argument is the value carried by the velocity: `φ`
+for the conservative form, `δφ` with `advect_deviation` (then the equilibrium is
+`w_q (φ + δφ c_q·u / c_s²)` minus `w_q φ₀`).
 """
 @inline function scalar_equilibrium(δφ::T, φ::T, u::SVector{D,T},
                                     lat::AbstractLattice{D,Q}) where {D,Q,T}
@@ -718,7 +748,8 @@ end
 
 # One step of node `I` (pull and collision). As `StaticWalls` of the flow, computed on every node without
 # a condition; solid nodes get zeros (their distributions are never read). Non-solid nodes, including the
-# open-boundary nodes of the flow, are all treated alike.
+# open-boundary nodes of the flow, are all treated alike. `φ₀` is only used for the value carried by the
+# velocity, `φ₀ + (φ - φ₀)`: the step kernels get `_advection_shift(field)` (zero with `advect_deviation`).
 @inline function scalar_stream_collide!(gnew, g, flags, u::AbstractArray{T}, lat::AbstractLattice{D,Q},
                                         ωs::T, ωa::T, φ₀::T, I::CartesianIndex{D}) where {D,Q,T}
     scalar_stream_collide!(gnew, g, flags, u, lat, ωs, ωa, φ₀, nothing, nothing, I)
@@ -870,14 +901,19 @@ function step!(field::ScalarField, sim::Simulation, n::Integer = 1)
     return step!(field, sim.u, n)
 end
 
+# What the step kernels add to `φ - φ₀` (the post-collision sum) to get the value carried by the velocity:
+# `φ₀` for the conservative form, zero with `advect_deviation`
+@inline _advection_shift(field::ScalarField{D,Q,T}) where {D,Q,T} =
+    field.advect_deviation ? zero(T) : field.reference
+
 function _scalar_step!(field::ScalarField, u, n::Int)
     nd = size(field.flags)
+    shift = _advection_shift(field)
     if field.boundary === nothing && field.source === nothing
         ## Without boundary conditions and source: the kernel as it was before they existed
         kernel! = scalar_stream_collide_kernel!(field.backend)
         for _ in 1:n
-            kernel!(field.gtmp, field.g, field.flags, u, field.lattice, field.ωs, field.ωa,
-                    field.reference;
+            kernel!(field.gtmp, field.g, field.flags, u, field.lattice, field.ωs, field.ωa, shift;
                     ndrange = nd)
             field.g, field.gtmp = field.gtmp, field.g
         end
@@ -885,7 +921,7 @@ function _scalar_step!(field::ScalarField, u, n::Int)
         kernel_bc! = scalar_stream_collide_bc_kernel!(field.backend)
         for _ in 1:n
             kernel_bc!(field.gtmp, field.g, field.flags, u, field.lattice, field.ωs, field.ωa,
-                       field.reference, field.boundary, field.source;
+                       shift, field.boundary, field.source;
                        ndrange = nd)
             field.g, field.gtmp = field.gtmp, field.g
             field.source_pending = false

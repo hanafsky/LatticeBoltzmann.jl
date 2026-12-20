@@ -44,6 +44,10 @@ How the boundaries of the fluid are treated on the scalar side (the same for bot
   TRT (`Λ = 1/6` to `1/4`) had smaller errors; for advection–diffusion in a uniform flow without walls BGK had smaller errors (notebooks/12).
 - The equilibrium distribution is linear in the velocity, so the diffusivity in the flow direction becomes `κ (1 - u²/c_s²)` (at `u = 0.1`, about 3% smaller for D2Q5 and about 4% smaller for D3Q7).
 - `reference`: a reference value that prevents cancellation in single-precision simulations where `φ` varies by small amounts around `φ₀`.
+- `advect_deviation = false`: `true` carries `φ - φ₀` instead of `φ` (`∂φ/∂t + ∇·((φ - φ₀) u) = …`). The lattice flow is weakly
+  compressible (`∇·u = O(Ma²)`), so in the default conservative form a constant offset of `φ` acts as a spurious source
+  `-φ₀ ∇·u`; with `true` the result depends only on `φ - φ₀` (temperatures in °C or K give the same result). Use it for
+  temperatures (`ThermalFlow` does); keep the default for ions, whose electromigration velocity has a real divergence.
 
 ### Scalar boundary conditions and sources
 
@@ -94,7 +98,7 @@ end
 (`ScalarField(sim; κ, …)`; its keywords such as `Λ`, `lattice`, `initial`, `reference` pass through)
 and couples it with the flow. `step!(tf, n)` computes the buoyancy `F = -β (T - T_ref) g` on the
 device from the temperature, advances the flow, then the temperature in the new velocity (the same
-order as the loop with `set_force!` below; identical arrays in the `Float64` cavity of scripts/64).
+order as the loop with `set_force!` below).
 
 ```julia
 H = 32; N = H + 2; Pr = 0.71; Ra = 1e4
@@ -114,6 +118,12 @@ nusselt(tf, hot; L = H, ΔT = 1)     # 2.254; de Vahl Davis 2.243
   dimensionless numbers: `κ = ν / Pr`, `β |g| = Ra ν κ / (ΔT H³)`; keep `√(β |g| ΔT H) ≲ 0.1`.
   From SI units: `gravity = to_lattice(uc, :acceleration, (0.0, -9.81))`, `β` in 1/K,
   `κ = scalar_parameters(uc, κ_SI).κ`.
+- Temperature scale: °C, K or a dimensionless temperature give the same result (to rounding). The field
+  carries `T - T₀` (`advect_deviation = true`) with `T₀ = reference`, which defaults to the reference
+  temperature T_ref, else to a uniform `initial` (forced convection: start at the inlet temperature),
+  else 0. With buoyancy give T_ref in the same scale (it is 0 when not given). `heat_flux` through
+  inlets and outlets counts the heat carried by the flow from `T₀`. A field built by hand (second form
+  `ThermalFlow(sim, field)` or the loop below) needs `advect_deviation = true` for the same behaviour.
 - `gravity = nothing`: forced convection (no per-node force needed, works with `velocity_bc` /
   `density_bc`). Buoyancy + open boundaries is an `ArgumentError` (a per-node force excludes them).
   `body_force` adds a uniform force to the buoyancy (mixed convection in a periodic channel).
@@ -143,7 +153,7 @@ H = 64; N = H + 2; Pr = 0.71; Ra = 1e4
 wall(i, j) = i == 1 || i == N || j == 1 || j == N
 F = zeros(Float64, N, N, 2)
 sim = Simulation(D2Q9(), (N, N); T = Float64, collision = TRT(ν = ν), solid = wall, force = F)
-field = ScalarField(sim; κ, initial = (i, j) -> 1 - (i - 1.5) / H, reference = 0.5)
+field = ScalarField(sim; κ, initial = (i, j) -> 1 - (i - 1.5) / H, reference = 0.5, advect_deviation = true)
 for n in 1:1000
     F[:, :, 2] = map(θ -> gβ * (θ - 0.5), scalar(field))   # Boussinesq: F_y = g β (T - T_m)
     set_force!(sim, F)

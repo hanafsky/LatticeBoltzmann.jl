@@ -395,6 +395,43 @@ end
         @test err1 < err0 / 50
     end
 
+    @testset "advect_deviation: carrying φ - φ₀ $T" for T in (Float64, Float32)
+        ## A velocity field with nonzero divergence (as the weakly compressible flow of the lattice has), an
+        ## obstacle, a fixed-value wall, a source and a periodic box
+        dims = (16, 16)
+        solid = (i, j) -> (i - 8.5)^2 + (j - 8.5)^2 < 3.2^2 || j == 1
+        velocity = (i, j) -> (0.05 * sin(2π * j / 16) + 0.03 * sin(2π * i / 16), 0.04 * cos(2π * i / 16))
+        build(shift; kw...) = ScalarField(D2Q5(), dims; κ = 0.08, Λ = 1 / 4, T, solid, velocity,
+                                          initial = (i, j) -> shift + 0.5 * sin(2π * i / 16),
+                                          wall_value = (i, j) -> j == 1 ? shift + 1.0 : nothing, source = 1e-4, kw...)
+        fluid = .!issolid(build(0))
+        ## with reference 0 the deviation is φ itself: the same arithmetic as the conservative form
+        a = step!(build(0; advect_deviation = true), 300)
+        b = step!(build(0), 300)
+        @test a.advect_deviation && !b.advect_deviation
+        @test Array(a.g) == Array(b.g)
+        ## shifting φ, the reference and the boundary values together shifts the result and nothing else
+        φ0 = scalar(a)[fluid]
+        for shift in (20, 293.15)
+            f = step!(build(shift; reference = shift, advect_deviation = true), 300)
+            @test maximum(abs, scalar(f)[fluid] .- shift .- φ0) < (T == Float64 ? 1e-12 : 1e-4)
+            ## the deviations themselves agree to the rounding of the shifted inputs
+            @test Array(f.g) ≈ Array(a.g) rtol = (T == Float64 ? 1e-12 : 1e-5)
+            ## the conservative form carries a source -φ₀ ∇·u that grows with the shift
+            c = step!(build(shift; reference = shift), 300)
+            @test maximum(abs, scalar(c)[fluid] .- shift .- φ0) > 0.1
+        end
+        ## the total over the fluid changes by the boundary flux and the source only, in either form
+        f = build(1; reference = 1, advect_deviation = true)
+        step!(f, 50)
+        total = sum(Float64, scalar(f)[fluid])
+        Q = sum(Float64, boundary_flux(f)) + 1e-4 * count(fluid)
+        step!(f)
+        @test sum(Float64, scalar(f)[fluid]) - total ≈ Q rtol = (T == Float64 ? 1e-10 : 1e-3)
+        @test occursin("deviation advected", sprint(show, f))
+        @test !occursin("deviation advected", sprint(show, b))
+    end
+
     @testset "ways to give the velocity field" begin
         dims = (12, 10)
         v(i, j) = (0.05 * sin(2π * j / 10), 0.02)

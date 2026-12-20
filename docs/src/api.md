@@ -48,6 +48,13 @@ Private = false
 [Electrode reactions (Butler–Volmer)](@ref electrode-reactions). Their docstrings are kept there so
 that this page stays under the HTML size warning threshold of Documenter.
 
+## Heat transfer
+
+[`ThermalFlow`](@ref), its boundary conditions ([`WallTemperature`](@ref), [`WallHeatFlux`](@ref),
+[`Insulated`](@ref), [`InletTemperature`](@ref), [`OutletZeroGradient`](@ref)) and outputs
+([`temperature`](@ref), [`mean_temperature`](@ref), [`heat_flux`](@ref), [`nusselt`](@ref)) are
+documented on the manual page [Heat transfer](manual/heat_transfer.md), like the electrode reactions.
+
 ## Output
 
 ```@autodocs

@@ -8,6 +8,29 @@ before 1.0, a change of the minor version (0.2 → 0.3) may break code.
 
 Numbers in parentheses are GitHub issues and pull requests.
 
+## [Unreleased]
+
+### Added
+
+- `ThermalFlow`: heat transfer, a `Simulation` coupled with its temperature (a `ScalarField`). One
+  `step!` computes the Boussinesq buoyancy `-β (T - T_ref) g` on the device (a kernel writing into the
+  per-node force, no transfer through the host), advances the flow, then the temperature in the new
+  velocity: the order of the loop written by hand with `set_force!` (identical arrays in the `Float64`
+  cavity of `scripts/64_thermal_flow_cavity.jl`). Gravity in any
+  direction (2D and 3D), `body_force` for mixed convection, and forced convection without buoyancy
+  (also with open boundaries). Thermal boundary conditions as pairs `selector => condition`
+  (`WallTemperature`, `WallHeatFlux`, `Insulated`, `InletTemperature`, `OutletZeroGradient`), where a
+  selector is a function of the indices, a `Bool` array, or a region name of a CAD geometry
+  (`read_geometry`). Outputs `heat_flux` and `nusselt` per wall or region (link by link, so walls that
+  meet at a corner stay apart), `mean_temperature` and `temperature`. Works with `EsotericPull`, 16-bit
+  storage, turbulence models and GPU backends; `DistributedSimulation` and buoyancy with open boundaries
+  are `ArgumentError`s. A new manual page "Heat transfer" (the Boussinesq section moved there from the
+  two-phase page). Validation: `scripts/64_thermal_flow_cavity.jl` (de Vahl Davis cavity: Nu 2.2446 at Ra = 10⁴, H = 128, +0.07 %; 4.5250 at 10⁵, +0.13 %; 8.8315 at 10⁶, H = 256, +0.36 %),
+  `scripts/65_thermal_flow_staggering.jl` (second-order convergence of a transient in the diffusive
+  scaling; 16-bit storage; Metal), `scripts/66_rayleigh_benard_onset.jl` (perturbations decay at
+  Ra = 1700 and grow at 1720; neutral Ra 1708.0 at H = 64 against the critical 1708). A build123d tutorial,
+  turbulent Prandtl numbers and conjugate heat transfer (#192) are left for later. (#191)
+
 ## [0.5.0] - 2026-12-19
 
 ### Breaking changes

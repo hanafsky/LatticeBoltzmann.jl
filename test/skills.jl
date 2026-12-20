@@ -496,6 +496,25 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                                              collision = TRT(ν = 0.1))
                 @test_throws r"not available for DistributedSimulation" NernstPlanckPoisson(dsim, (), nothing)
             end,
+            "`ThermalFlow` + `DistributedSimulation`" => function ()
+                dsim = DistributedSimulation(D2Q9(), (16, 8); comm = LocalExchange(), halo = :all,
+                                             collision = TRT(ν = 0.1))
+                @test_throws r"not available for DistributedSimulation" ThermalFlow(dsim; κ = 0.05)
+            end,
+            "`ThermalFlow` with buoyancy" => function ()
+                @test_throws r"per-node force cannot be combined with open boundaries" ThermalFlow(flow(; open...);
+                    κ = 0.05, gravity = (0, -1e-5))
+                @test_throws r"needs a Simulation built with a per-node force" ThermalFlow(flow(; solid = wall);
+                    κ = 0.05, gravity = (0, -1e-5))
+                ## forced convection works with open boundaries, and buoyancy with a per-node force (the "Yes" rows)
+                @test step!(ThermalFlow(flow(; open...); κ = 0.05)) isa ThermalFlow
+                for kw in ((; streaming = EsotericPull()), (; storage = FP16C), (; collision = Smagorinsky(TRT(ν = 0.1))),
+                           (; wall_velocity = moving_wall), (; shape = circle))
+                    tf = ThermalFlow(flow(; solid = wall, force = zeros(16, 8, 2), kw...); κ = 0.05,
+                                     gravity = (0, -1e-5), initial = (i, j) -> j / 8)
+                    @test all(isfinite, temperature(step!(tf, 3)))
+                end
+            end,
             "Openings (`openings`" => function ()
                 op = ((x -> x[1] < 7) => VelocityOpening((0.01, 0.0)),)
                 @test_throws r"require interpolated" flow(; solid = wall, openings = op)

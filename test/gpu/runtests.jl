@@ -682,6 +682,26 @@ end
         @test maximum(φg) > 0.1
     end
 
+    @testset "ThermalFlow (buoyancy computed on the device) $(nameof(typeof(lat)))" for lat in (D2Q9(), D3Q19())
+        ## a box heated from one side wall and cooled at the opposite one, gravity along the last axis
+        D, n = spacedim(lat), 12
+        dims = ntuple(_ -> n, D)
+        runs = map((CPU(), GPU)) do backend
+            sim = Simulation(lat, dims; T = Float32, backend, collision = TRT(ν = 0.05),
+                             solid = (I...) -> I[1] == 1 || I[1] == n, force = zeros(Float32, dims..., D))
+            tf = ThermalFlow(sim; κ = 0.05, gravity = ntuple(d -> d == D ? -1.0f-4 : 0.0f0, D), T_ref = 0.5,
+                             initial = 0.5,
+                             boundaries = (((I...) -> I[1] == 1) => WallTemperature(1.0),
+                                           ((I...) -> I[1] == n) => WallTemperature(0.0)))
+            step!(tf, 300)
+        end
+        @test !(runs[2].flow.force.F isa Array)
+        @test maximum(abs, temperature(runs[1]) .- temperature(runs[2])) < RTOL
+        @test maximum(abs, velocity(runs[1].flow) .- velocity(runs[2].flow)) < RTOL
+        @test nusselt(runs[2], (I...) -> I[1] == 1; L = n - 2, ΔT = 1) ≈
+              nusselt(runs[1], (I...) -> I[1] == 1; L = n - 2, ΔT = 1) rtol = 1e-4
+    end
+
     @testset "phase field $(nameof(typeof(lat))) solid = $walls" for lat in (D2Q9(), D2Q5(), D3Q19(), D3Q7()),
         walls in (false, true)
 

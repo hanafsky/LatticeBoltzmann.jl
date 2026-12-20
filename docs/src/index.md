@@ -50,6 +50,8 @@ The fields were computed with this package and rendered with the scripts in the
 - Geometry from signed distance functions, STL files and CAD exports
 - Advection–diffusion of scalars, a conservative phase field and two-phase flow
   with a contact angle on flat walls (experimental)
+- Heat transfer: natural, forced and mixed convection with Boussinesq buoyancy, thermal boundary
+  conditions on named regions, wall heat fluxes and Nusselt numbers
 - A Poisson solver and Nernst–Planck–Poisson coupling with Butler–Volmer electrode
   reactions (electrokinetics)
 - Conversion between physical and lattice units, with a Unitful.jl extension

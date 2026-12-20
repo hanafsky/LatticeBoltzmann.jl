@@ -21,26 +21,13 @@ ratios up to 1000.
 
 ## Buoyancy (Boussinesq approximation)
 
-A temperature carried by a [`ScalarField`](@ref) drives the flow back through a per-node
-force: build the `Simulation` with an array for `force` and refresh it every step with
-[`set_force!`](@ref). With `ρ₀ = 1`, the buoyancy is `F_y = g β (T - T_m)`.
-
-```julia
-F = zeros(Float32, size(sim)..., 2)
-for n in 1:nsteps
-    F[:, :, 2] .= gβ .* (scalar(field) .- Tm)
-    set_force!(sim, F)
-    step!(sim)
-    step!(field, sim)
-end
-```
-
-On a GPU, compute `F` from `macroscopic!(field).φ` in a device array (`similar(sim.u)`), so
-that nothing goes through the host. The differentially heated cavity of de Vahl Davis is
-reproduced in `scripts/30_boussinesq_cavity.jl` in the repository. The hot and cold walls are
-`wall_value` boundaries of the `ScalarField` (see below; `scripts/34_boussinesq_wall_value.jl`
-checks that they give bitwise the same fields as the distributions edited by hand in that
-script).
+Natural, forced and mixed convection of a temperature carried by a [`ScalarField`](@ref) have a page
+of their own: [Heat transfer](heat_transfer.md). [`ThermalFlow`](@ref) couples the flow and the
+temperature, computes the buoyancy on the backend of the simulation at every step, maps thermal
+boundary conditions to named regions and returns wall heat fluxes and Nusselt numbers. The loop it
+replaces (a per-node force refreshed with [`set_force!`](@ref) from the temperature, then
+`step!(sim)` and `step!(field, sim)`) still works; in the `Float64` cavity of
+`scripts/64_thermal_flow_cavity.jl` it gives identical arrays.
 
 ## Boundary conditions and sources of a scalar
 

@@ -2,8 +2,8 @@
 
 Both are distributions separate from the fluid, carried by a given velocity field (one-way coupling).
 Feedback on the fluid (buoyancy, surface tension, density differences) is not added automatically.
-Buoyancy can be fed back by hand through a per-node
-force (see "Buoyancy" below). For gas-liquid two-phase flow, where surface tension and density
+For heat transfer (natural, forced and mixed convection) use `ThermalFlow` (see "Heat transfer" below),
+which feeds the buoyancy back through a per-node force. For gas-liquid two-phase flow, where surface tension and density
 differences act on the fluid, use `TwoPhase` ([two-phase.md](two-phase.md)).
 
 ## Common usage
@@ -88,7 +88,48 @@ end
   at the outlet; the scalar mass balance itself closes to rounding.
 - Not used by `adjoint_gradient` / `DistributedSimulation` (they do not handle `ScalarField`).
 
-## Buoyancy and other per-node forces
+## Heat transfer: ThermalFlow (temperature + flow, Boussinesq buoyancy)
+
+`ThermalFlow(sim; κ, gravity, β = 1, T_ref, boundaries, …)` builds the temperature field
+(`ScalarField(sim; κ, …)`; its keywords such as `Λ`, `lattice`, `initial`, `reference` pass through)
+and couples it with the flow. `step!(tf, n)` computes the buoyancy `F = -β (T - T_ref) g` on the
+device from the temperature, advances the flow, then the temperature in the new velocity (the same
+order as the loop with `set_force!` below; identical arrays in the `Float64` cavity of scripts/64).
+
+```julia
+H = 32; N = H + 2; Pr = 0.71; Ra = 1e4
+ν = 0.1 * H * sqrt(Pr / Ra); κ = ν / Pr; gβ = Ra * ν * κ / H^3   # ΔT = 1, U0 = sqrt(gβΔT H) = 0.1
+wall(i, j) = i == 1 || i == N || j == 1 || j == N
+hot(i, j) = i == 1
+cold(i, j) = i == N
+sim = Simulation(D2Q9(), (N, N); T = Float64, collision = TRT(ν = ν), solid = wall,
+                 force = zeros(N, N, 2))                    # buoyancy needs a per-node force
+tf = ThermalFlow(sim; κ, Λ = 3 / 16, gravity = (0, -gβ), T_ref = 0.5, initial = 0.5,
+                 boundaries = (hot => WallTemperature(1.0), cold => WallTemperature(0.0)))
+step!(tf, 20_000)
+nusselt(tf, hot; L = H, ΔT = 1)     # 2.254; de Vahl Davis 2.243
+```
+
+- `gravity` points down (`(0, -g)`), so hot fluid rises; any direction, 2D and 3D. From the
+  dimensionless numbers: `κ = ν / Pr`, `β |g| = Ra ν κ / (ΔT H³)`; keep `√(β |g| ΔT H) ≲ 0.1`.
+  From SI units: `gravity = to_lattice(uc, :acceleration, (0.0, -9.81))`, `β` in 1/K,
+  `κ = scalar_parameters(uc, κ_SI).κ`.
+- `gravity = nothing`: forced convection (no per-node force needed, works with `velocity_bc` /
+  `density_bc`). Buoyancy + open boundaries is an `ArgumentError` (a per-node force excludes them).
+  `body_force` adds a uniform force to the buoyancy (mixed convection in a periodic channel).
+- `boundaries`: pairs `selector => condition`. Conditions: `WallTemperature(T)`, `WallHeatFlux(q)`,
+  `Insulated()` (solid nodes), `InletTemperature(T)`, `OutletZeroGradient()` (open nodes). Selectors:
+  a function of the indices returning `true`, a `Bool` array, or a region name of `read_geometry`
+  (pass `geometry` and `grid`). Later pairs override earlier ones; a pair that selects nothing throws.
+- Outputs: `heat_flux(tf, selector)` (link by link, positive into the fluid), `nusselt(tf, selector; L, ΔT)`
+  (`Nu = (Q/A) L / (κ ΔT)`, the area A is the number of axial links by default), `mean_temperature(tf)`, `temperature(tf)`.
+- Staggering: the force uses `T^n`, the temperature `u^{n+1}`; a coupling error of order Δt that is
+  second order in the diffusive scaling and vanishes in steady states (`scripts/65_thermal_flow_staggering.jl`).
+- Validation: de Vahl Davis cavity (`scripts/64_thermal_flow_cavity.jl`), Rayleigh–Bénard onset near
+  Ra = 1708 (`scripts/66_rayleigh_benard_onset.jl`). Works with `EsotericPull`, GPU backends and 16-bit
+  storage (check the Nusselt number against `Float32` storage). Not with `DistributedSimulation`.
+
+## Buoyancy by hand and other per-node forces
 
 `Simulation(...; force = F)` takes a per-node force: an array of shape `(dims..., D)` or a function of
 the indices returning a tuple (`nothing` means zero). It enters through Guo's forcing term, like the

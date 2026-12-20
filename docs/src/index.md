@@ -33,10 +33,17 @@ kernels run in two and three dimensions, on the CPU and on GPUs.
 The fields were computed with this package and rendered with the scripts in the
 [`demo/`](https://github.com/hanafsky/LatticeBoltzmann.jl/tree/main/demo) folder of the repository.
 
-!!! note "Version 0.x"
+!!! note "Version 0.x and maintenance status"
     Version 0.2 was a complete rewrite; the legacy implementation is kept at the git tag
     `v0.1.0`. The API may still change between 0.x releases; see the
     [changelog](https://github.com/hanafsky/LatticeBoltzmann.jl/blob/main/CHANGELOG.md).
+
+    The package is feature-complete for its stated scope and is in maintenance mode. Bug reports
+    and pull requests are welcome on the
+    [issue tracker](https://github.com/hanafsky/LatticeBoltzmann.jl/issues); no new large features
+    are planned. Most of the code, tests and documentation of the rewrite were written with AI coding
+    agents (Claude Code) under the maintainer's direction and review, and are checked by the test
+    suite and the validations against published results described in these pages.
 
 ## Features
 

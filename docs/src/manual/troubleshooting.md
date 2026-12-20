@@ -31,7 +31,8 @@ number. In order of how often they are the cause:
 lattice speed ``U`` or few nodes across ``L`` give a small ``\nu`` and a ``\tau`` close to 1/2.
 In shear flows `BGK` and `TRT` diverged at ``\tau`` ≈ 0.5003–0.5026, while
 `RecursiveRegularized` and `Cumulant` ran (see [Choosing a collision operator](@ref)).
-[`UnitConverter`](@ref) warns when ``\tau - 1/2 < 0.01``.
+[`UnitConverter`](@ref) warns when ``\tau - 1/2 < 0.01``, and the collision operators throw an
+`ArgumentError` for ``\tau \le 1/2`` (``\nu \le 0``).
 
 - Refine the grid at the same Reynolds number: ``\nu`` grows with the number of nodes across
   ``L``, so ``\tau`` moves away from 1/2.

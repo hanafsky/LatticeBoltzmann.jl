@@ -63,19 +63,31 @@ Collision operator. It is passed to the kernels, so it must be isbits.
 """
 abstract type AbstractCollision end
 
-_relaxation_time(ν, τ) =
+# The relaxation time from the keyword given by the user. `τ ≤ 1/2` (a zero or negative viscosity) and
+# non-finite values are rejected. The check is on the resulting `τ`, so that a positive `ν` too small to
+# move `3ν + 1/2` away from 1/2 in double precision is rejected as well.
+function _relaxation_time(ν, τ)
     if τ !== nothing && ν === nothing
-        float(τ)
+        τ′ = float(τ)
+        isfinite(τ′) && τ′ > 0.5 ||
+            throw(ArgumentError("the relaxation time τ must be a finite number above 1/2 (a positive viscosity), got τ = $τ"))
+        return τ′
     elseif ν !== nothing && τ === nothing
-        3 * float(ν) + 0.5
+        τ′ = 3 * float(ν) + 0.5
+        isfinite(τ′) && τ′ > 0.5 ||
+            throw(ArgumentError("the kinematic viscosity ν must be a positive finite number (τ = 3ν + 1/2 above 1/2), got ν = $ν"))
+        return τ′
     else
         throw(ArgumentError("give exactly one of the kinematic viscosity ν and the relaxation time τ"))
     end
+end
 
 """
     BGK(; ν) / BGK(; τ)
 
 Single-relaxation-time collision. Give the kinematic viscosity `ν` in lattice units or the relaxation time `τ = 3ν + 1/2`.
+`τ` must be above 1/2 (`ν > 0`); other values, and non-finite ones, raise an `ArgumentError`. This holds
+for every operator built from `ν` or `τ`.
 """
 struct BGK{T<:AbstractFloat} <: AbstractCollision
     ω::T
@@ -95,6 +107,8 @@ struct TRT{T<:AbstractFloat} <: AbstractCollision
 end
 function TRT(; ν = nothing, τ = nothing, Λ = 3 / 16)
     τp = _relaxation_time(ν, τ)
+    ## Λ ≤ 0 would put the relaxation time of the antisymmetric part at or below 1/2
+    isfinite(Λ) && Λ > 0 || throw(ArgumentError("the magic parameter Λ must be a positive finite number, got Λ = $Λ"))
     τm = Λ / (τp - 0.5) + 0.5
     return TRT(1 / τp, 1 / τm)
 end

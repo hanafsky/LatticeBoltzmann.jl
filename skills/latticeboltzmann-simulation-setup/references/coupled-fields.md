@@ -26,6 +26,8 @@ end
 
 - For your own time-dependent velocity field, use `step!(field, u)` (`u` is an array of the same type, precision and backend as the distributions).
 - Values: `scalar(field)`. Solid nodes hold `reference` in a `ScalarField` and 0 in a `PhaseField`.
+- ParaView: `write_vti("out.vti", sim; fields = ("concentration" => field,))` writes the scalar next to the
+  density and velocity (any array of size `size(sim)` or `(size(sim)..., D)` can be added the same way).
 - The total amount is conserved with periodic domains and walls at solid nodes (to rounding error).
 
 How the boundaries of the fluid are treated on the scalar side (the same for both fields):
@@ -133,6 +135,8 @@ nusselt(tf, hot; L = H, ΔT = 1)     # 2.254; de Vahl Davis 2.243
   (pass `geometry` and `grid`). Later pairs override earlier ones; a pair that selects nothing throws.
 - Outputs: `heat_flux(tf, selector)` (link by link, positive into the fluid), `nusselt(tf, selector; L, ΔT)`
   (`Nu = (Q/A) L / (κ ΔT)`, the area A is the number of axial links by default), `mean_temperature(tf)`, `temperature(tf)`.
+  `write_vti("out.vti", tf)` writes density, velocity, solid and `temperature` (the temperature as is, also at
+  solid nodes, where it holds the reference value).
 - Staggering: the force uses `T^n`, the temperature `u^{n+1}`; a coupling error of order Δt that is
   second order in the diffusive scaling and vanishes in steady states (`scripts/65_thermal_flow_staggering.jl`).
 - Validation: de Vahl Davis cavity (`scripts/64_thermal_flow_cavity.jl`), Rayleigh–Bénard onset near

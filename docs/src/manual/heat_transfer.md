@@ -101,7 +101,7 @@ advective part is ``(T - T_0)\,\mathbf{u}``.
 How much this matters: carrying ``T`` itself (the default of a plain `ScalarField`), shifting every
 temperature of the cavity above by 30 lowers the Nusselt number by 70 %, and a shift of 293.15 (kelvin)
 makes the run diverge; carrying the deviation, the Nusselt number is the same to all digits in
-`Float64` and to about 10⁻⁶ in `Float32` (`scripts/69_thermal_offset.jl`). A field built by hand and passed to `ThermalFlow(sim, field)` keeps
+`Float64` and within about 6×10⁻⁶ in `Float32` (`scripts/69_thermal_offset.jl`). A field built by hand and passed to `ThermalFlow(sim, field)` keeps
 its own setting; build it with `ScalarField(sim; …, reference = T₀, advect_deviation = true)`.
 
 ## Thermal boundary conditions

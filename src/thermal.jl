@@ -575,6 +575,13 @@ with `Q = heat_flux(tf, selector)`, the reference length `L` and temperature dif
 required, in lattice units), the area `A` of the boundary and the thermal diffusivity `κ` of the field.
 By default `A` is the number of axial links (along a lattice axis) through the boundary, which is the area
 of a flat wall along the lattice axes in lattice units (its length in 2D); give `area` for other walls.
+On a curved wall the count is the area of the halfway staircase, which does not approach the true area as
+the lattice is refined. In 2D a body whose solid nodes are contiguous along every row and column (a
+digitized circle, for example) has `2 (n_x + n_y)` axial links, with `n_x` columns and `n_y` rows of solid
+nodes: about `4D` for a circle of diameter `D` (exactly `4D` when its solid nodes span `D` rows and `D`
+columns), not `π D`. In 3D a sphere has about `1.5 π D²`. For a circular cylinder pass `area = π * D`
+(with `L = D`, which gives `Nu = Q / (π κ ΔT)`); see "Forced convection: heated cylinder" in the heat
+transfer manual.
 For the differentially heated cavity, `L = H` and `ΔT = T_hot - T_cold` give the Nusselt number of de
 Vahl Davis (1983); it is positive on the hot wall and negative on the cold one (heat leaves there).
 """

@@ -34,6 +34,15 @@ Numbers in parentheses are GitHub issues and pull requests.
   duct, from build123d (`python/examples/heated_block.py`, fixture `test/data/heated_block`) to
   `ThermalFlow` with thermal boundaries by region name, the heat flow in watts, the Nusselt number, the
   outlet temperature and the heat balance; finer grid in `scripts/68_cad_heated_block.jl`. (#191)
+- Forced convection validation of `ThermalFlow`: a heated circular cylinder in cross flow at
+  Re = 10, 20, 40, Pr = 0.7 (`scripts/67_heated_cylinder.jl`, a section "Forced convection: heated
+  cylinder" in the heat transfer manual, and a coarse test with the steady heat balance). With the
+  area `π D`, the mean Nusselt number at D = 40 is 1.6–1.8 % above Bharti et al. (2007) (as tabulated
+  in arXiv:2403.02293) with the sides 20D apart (5 % blockage); at
+  D = 10, wider domains lower it by about 1.2 % at 2.5 % blockage and 1.8 % at 1.25 %. The halfway staircase of the
+  thermal wall makes the grid convergence irregular (within ±0.6 % for D ≥ 18 at Re = 20). The
+  `nusselt` docstring now says that its default area, the number of axial links, is the area of the
+  staircase: about 4D for a circle (exactly 4D in the set-up of the script), not π D. (#191)
 
 ### Fixed
 

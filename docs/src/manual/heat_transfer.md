@@ -227,6 +227,125 @@ perturbation of wavenumber ``k = \pi`` (period `2H`) decays at `Ra = 1700` and g
 for `H` = 16, 32 and 64. The neutral Rayleigh number interpolated between the two is 1708.9, 1708.1 and
 1708.0, against the critical value 1708 of linear stability.
 
+## Forced convection: heated cylinder
+
+A circular cylinder of diameter `D`, held at `T_w = 1`, sits in a uniform crossflow of speed `U` and
+temperature `T_∞ = 0` (2D, `gravity = nothing`, `Pr = 0.7`). The flow is steady at `Re = U D / ν` = 10,
+20 and 40, where the mean Nusselt number is compared with published values
+(`scripts/67_heated_cylinder.jl`):
+
+```julia
+D, Re, Pr, U = 20, 20, 0.7, 0.05
+nx, ny = 30D, 20D                        # 10D upstream, 20D downstream, sides 20D apart
+ν = U * D / Re
+sim = Simulation(D2Q9(), (nx, ny); collision = TRT(ν = ν),
+                 shape = Sphere((10.0D, ny / 2), D / 2), grid = Grid((nx, ny)),
+                 velocity_bc = (i, j) -> i == 1 ? (0.0, 0.0) : nothing,      # start from rest
+                 density_bc = (i, j) -> i == nx ? 1.0 : nothing, outflow = AveragedOutflow())
+set_velocity_bc!(sim, (i, j) -> i == 1 ? (U, 0.0) : nothing; scale = 0)
+cyl = issolid(sim)
+tf = ThermalFlow(sim; κ = ν / Pr, Λ = 3 / 16,
+                 boundaries = (cyl => WallTemperature(1.0),
+                               ((i, j) -> i == 1) => InletTemperature(0.0),
+                               ((i, j) -> i == nx) => OutletZeroGradient()))
+Tr = round(Int, 60D / U)                 # ramp the inflow up over 60 D/U steps
+for n in 1:Tr
+    set_velocity_bc!(sim; scale = (1 - cos(π * n / Tr)) / 2)
+    step!(tf)
+end
+set_velocity_bc!(sim; scale = 1)
+step!(tf, round(Int, 40D / U))
+# the value now; the script averages it over windows and checks that it has settled
+nusselt(tf, cyl; L = D, ΔT = 1, area = π * D)
+```
+
+The flow sees the circle through interpolated bounce-back (`shape`); the temperature sees a staircase
+wall halfway between its solid and fluid nodes (there is no interpolated wall for the scalar). The sides are
+periodic, which for this steady, symmetric flow is the same as free-slip planes `20D` apart (blockage
+5 %).
+
+**The area of a curved wall.** The default area of [`nusselt`](@ref) is the number of axial links
+into the wall. For a staircase circle this is twice the sum of its widths in `x` and `y`: exactly `4D`
+for the even diameters and the centre at a cell corner used here, and about `4D` in general, not `π D`.
+The default therefore gives `π/4` of the Nusselt number (−21.5 %), and refining the lattice does not
+remove the gap. Pass the true area, `area = π * D`; with `L = D` this is `Nu = Q / (π κ ΔT)`. In 3D a
+staircase sphere has approximately `1.5 π D²` axial faces.
+
+**Results.** Mean Nusselt number with `area = π * D`, `U = 0.05`, D2Q9 TRT flow and D2Q5 TRT
+temperature (`Λ = 3/16`), steady state, `Float32` on a Metal GPU (at `Re = 20`, `Float64` on the CPU
+differs by 5e-6 relative at `D = 10` and agrees to four significant figures at `D = 20`). The
+references are those tabulated in Table 8 of arXiv:2403.02293 (Pr = 0.7); we did not consult the
+original papers or check their own Prandtl numbers:
+
+| Re | D = 10 | D = 20 | D = 40 | Bharti et al. (2007) | difference at D = 40 | four selected studies in Table 8 |
+|---|---|---|---|---|---|---|
+| 10 | 1.9222 | 1.9012 | 1.8961 | 1.8623 | +1.82 % | 1.81–1.87 |
+| 20 | 2.5503 | 2.5123 | 2.5034 | 2.4653 | +1.55 % | 2.41–2.52 |
+| 40 | 3.4178 | 3.3504 | 3.3337 | 3.2825 | +1.56 % | 3.20–3.43 |
+
+The four studies are Bharti, Chhabra & Eswaran (2007), Dennis, Hudson & Smith (1968), Lange, Durst &
+Breuer (1998) and Soares, Ferreira & Chhabra (2005); the same table lists a correlation of Sparrow et
+al. (2004) that is lower (3.08 at Re = 40). Table 2 of arXiv:2303.17562 (Pr = 0.71) gives 2.433–2.448
+at Re = 20 (two other studies) and 3.20–3.255 at Re = 40 (three). The drag coefficients at `D = 40`,
+3.044, 2.175 and 1.616, compare with 2.69–3.17, 1.95–2.16 and 1.44–1.59 in Table 8.
+
+**Domain size.** At `Re = 20` the effect of the domain size is larger than the scatter between
+resolutions with `D ≥ 18`. Doubling the domain (sides 40D
+apart, inlet 20D upstream and outlet 40D downstream, blockage 2.5 %) lowers the Nusselt number at
+`D = 10` by 1.43 %, 1.23 % and 1.13 % at `Re` = 10, 20 and 40 (by 1.41 % at `D = 20`, `Re = 10`) and the
+drag coefficient by 4–5 %; quadrupling it (blockage 1.25 %, `Re = 20`) lowers them by 1.76 % and
+6.5 %, which brings the drag (2.038) inside the range of Table 8. Each halving of the blockage takes
+off about half as much as the previous one (the inlet and outlet move with the sides, so this is not
+the blockage alone). A geometric extrapolation of the three domains at `D = 10` puts an unconfined
+cylinder about 2 % below the 5 % domain at `Re = 20`; assuming the same relative correction at fine
+resolution gives about 2.44, 1 % below Bharti et al. and inside the 2.41–2.52 of the four studies. The larger domains need a longer ramp and longer averaging windows, in
+proportion to their length (the period of the pressure waves grows with it).
+
+**Resolution.** The staircase makes the convergence irregular. At `Re = 20`:
+
+| D | 10 | 12 | 14 | 16 | 18 | 20 | 24 | 28 | 32 | 36 | 40 | 48 | 80 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Nu | 2.5503 | 2.4982 | 2.5236 | 2.5499 | 2.5076 | 2.5123 | 2.4848 | 2.4959 | 2.5087 | 2.4975 | 2.5034 | 2.4879 | 2.4889 |
+| D_eff / D − 1 | +0.9 % | −0.5 % | +0.7 % | +1.7 % | +0.3 % | +0.3 % | −0.5 % | +0.0 % | +0.5 % | +0.1 % | +0.3 % | −0.2 % | −0.0 % |
+
+`D_eff = √(4 n / π)` is the diameter of the circle with the area of the `n` solid nodes. The
+staircases of different `D` are not similar, and the Nusselt number follows their size: `D` = 12 and
+24, whose staircases are 0.5 % too small, fall below their neighbours, and `D = 16` (1.7 % too large)
+lies above. The sequence 10, 20, 40 alone looks second order (the differences fall by factors of 4.0–4.3
+at all three Reynolds numbers), but `D = 80` does not continue it, so do not rely on an order of
+convergence. For `D ≥ 18` the values lie within ±0.6 % of 2.499 and for `D ≥ 36` within about ±0.3 % of
+2.496 (2.4879 at `D = 48`, 2.4889 at `D = 80`).
+
+**Other errors** (`Re = 20`, `D = 20` unless stated):
+
+- Halving the flow speed (`U = 0.025`, with `ν` halved too): −0.07 %, a small sensitivity to the flow speed
+  (the relaxation times change too).
+- Halfway bounce-back for the flow as well (`interpolated = false`, the flow sees the same staircase):
+  −0.59 %, and the drag coefficient +0.5 %.
+- BGK for the temperature (`Λ = nothing`, the default of `ThermalFlow` and `ScalarField`) instead of TRT with
+  `Λ = 3/16`: +1.90 % at `D = 10` and +0.46 % at `D = 20`, on the CPU in `Float64`.
+- `Float64` on the CPU instead of `Float32` on the GPU: 5e-6 at `D = 10`; the same four digits at `D = 20`.
+- The steady heat balance closes: the heat from the cylinder and the net heat through the inlet and the
+  outlet (time averages) agree to 0.2 % or better in all converged runs.
+
+**Recommendations for curved heated walls.**
+
+- Pass the true area to [`nusselt`](@ref) (`area = π * D` for a cylinder); the default link count is
+  the staircase area.
+- Use TRT for the temperature (`Λ = 3/16`).
+- Resolve the body with about 20 nodes or more; in this benchmark (`Re = 20`) the staircase gave a
+  scatter of about ±0.6 % between resolutions (at 10–16 nodes, up to 2.5 % above the fine-lattice values); compare a
+  few resolutions instead of extrapolating from two.
+- Keep the sides and the open boundaries far away: here the domain size changed the Nusselt number
+  by more than the scatter between resolutions with `D ≥ 18`.
+- Start the inflow from rest and ramp it up (`set_velocity_bc!(sim; scale)`), and average the outputs
+  over time: a sudden start leaves pressure waves between the inlet and the outlet that move the
+  Nusselt number by ±0.1 % and the drag by ±2 % for hundreds of thousands of steps.
+- Use `outflow = AveragedOutflow()` when you measure the heat leaving through the outlet. With the
+  default `RegularizedOutflow()` the velocity of the outlet nodes can alternate from step to step, and
+  so does the heat flux through the outlet (its sign changed every step in a small test); the steady
+  solution is the same.
+
 ## Combinations
 
 | Combination | Allowed |

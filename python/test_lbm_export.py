@@ -354,6 +354,27 @@ def test_fixture_matches_example(exported):
         assert np.allclose(a, b, rtol=0, atol=1e-6), name
 
 
+def test_heated_block_fixture_matches_example(tmp_path):
+    """test/data/heated_block (the tutorial "From build123d to heat transfer") agrees with the
+    current output of its example, and its faces have the areas of the drawing."""
+    import heated_block
+
+    fixture_dir = REPO / "test" / "data" / "heated_block"
+    assert fixture_dir.is_dir(), "uv run python/examples/heated_block.py test/data/heated_block"
+    geom = heated_block.export(tmp_path)
+    fixture = json.loads((fixture_dir / "geom.json").read_text(encoding="utf-8"))
+    assert_conforms(fixture, fixture_dir)
+    check_geometry_dir(fixture_dir)
+    assert fixture["mesh"] == geom["mesh"]
+    assert fixture["volume"]["mesh"] == pytest.approx(60 * 20 * 20 - 10 * 10 * 5)
+    areas = {r["name"]: r["area"]["mesh"] for r in fixture["regions"]}
+    assert areas == pytest.approx({"inlet": 400, "outlet": 400, "block": 300, "wall": 4700})
+    for name in ("inlet.stl", "outlet.stl", "block.stl", "wall.stl"):
+        _, _, a = read_stl(fixture_dir / name)
+        _, _, b = read_stl(tmp_path / name)
+        assert np.allclose(a, b, rtol=0, atol=1e-6), name
+
+
 # --- Region specification ----------------------------------------------------
 
 
@@ -1220,7 +1241,7 @@ def test_check_reports_holes_by_region(exported, tmp_path):
 
 
 def test_inline_dependencies_are_pinned_identically():
-    """The PEP 723 blocks of the three scripts pin the same versions."""
+    """The PEP 723 blocks of the scripts pin the same versions."""
 
     def block(path: Path) -> list[str]:
         text = path.read_text(encoding="utf-8")
@@ -1231,6 +1252,7 @@ def test_inline_dependencies_are_pinned_identically():
     reference = block(HERE / "lbm_export.py")
     assert any('"build123d==0.14.0"' in line for line in reference)
     assert block(HERE / "examples" / "channel_cylinder.py") == reference
+    assert block(HERE / "examples" / "heated_block.py") == reference
     assert block(HERE / "test_lbm_export.py") == reference
 
 

@@ -234,6 +234,41 @@ end
                                                        boundaries = ("nozzle" => WallTemperature(1.0),))
     end
 
+    @testset "CAD regions on cell faces (heated_block)" begin
+        ## the fixture of the tutorial "From build123d to heat transfer": a 10 × 10 × 5 mm block on the
+        ## floor of a 60 × 20 × 20 mm duct, every face on a cell face at h = 1 mm
+        geom = read_geometry(joinpath(@__DIR__, "data", "heated_block"))
+        grid = Grid(geom; spacing = 1.0)
+        solid = solid_mask(geom, grid)
+        @test count(!, solid) == 23500
+        inlet, outlet = region_nodes(geom, grid, "inlet"), region_nodes(geom, grid, "outlet")
+        sim = Simulation(D3Q19(), size(grid); T = Float64, collision = TRT(ν = 0.05), solid,
+                         velocity = (I...) -> (0.05, 0.0, 0.0),
+                         velocity_bc = (I...) -> inlet[I...] ? (0.05, 0.0, 0.0) : nothing,
+                         density_bc = (I...) -> outlet[I...] ? 1.0 : nothing, outflow = AveragedOutflow())
+        ## the air starts at 0.5, so that heat leaves through the outlet from the first step
+        tf = ThermalFlow(sim; κ = 0.07, geometry = geom, grid, initial = 0.5,
+                         boundaries = ("block" => WallTemperature(1.0), "inlet" => InletTemperature(0.0),
+                                       "outlet" => OutletZeroGradient()))
+        ## the heated solid nodes are those of the block (centres x 15..25, y 5..15, z below 5 mm)
+        hot = findall(!isnan, tf.field.boundary_spec.wall_value)
+        centre(I) = grid.origin .+ (collect(Tuple(I)) .- 0.5) .* grid.spacing
+        @test !isempty(hot) &&
+              all(I -> (c = centre(I); 15 < c[1] < 25 && 5 < c[2] < 15 && c[3] < 5), hot)
+        step!(tf, 50)
+        ## the axial links into the block are its exact wetted area, 300 mm² (top and four sides)
+        @test nusselt(tf, "block"; L = 10, ΔT = 1) ≈ nusselt(tf, "block"; L = 10, ΔT = 1, area = 300)
+        @test heat_flux(tf, "block") > 0
+        @test heat_flux(tf, "wall") == 0
+        @test heat_flux(tf, "outlet") < 0 && heat_flux(tf, "inlet") < 0
+        ## the heat through all the regions is the change of the heat content over the next step
+        fluid = .!issolid(sim)
+        Q = sum(r -> heat_flux(tf, r), ("block", "inlet", "outlet", "wall"))
+        S0 = sum(temperature(tf)[fluid])
+        step!(tf)
+        @test sum(temperature(tf)[fluid]) - S0 ≈ Q rtol = 1e-10
+    end
+
     @testset "argument errors" begin
         wall = (i, j) -> j == 1 || j == 8
         sim = Simulation(D2Q9(), (8, 8); collision = TRT(ν = 0.1), solid = wall)

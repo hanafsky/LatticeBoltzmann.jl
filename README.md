@@ -11,6 +11,13 @@ A lattice Boltzmann (LBM) solver for fluid flow in Julia. The same
 [KernelAbstractions.jl](https://github.com/JuliaGPU/KernelAbstractions.jl) kernels run in two and
 three dimensions, on the CPU and on GPUs.
 
+> [!NOTE]
+> **Maintenance mode.** LatticeBoltzmann.jl is feature-complete for its stated scope: a registered
+> lattice Boltzmann solver that is usable in practice, with the features listed below. It is now in
+> maintenance mode: bug reports and pull requests are welcome and will be looked at, but no new large
+> features are planned, and responses may be slow. See the [changelog](CHANGELOG.md) for what has
+> changed and the [issues](https://github.com/hanafsky/LatticeBoltzmann.jl/issues) to report a problem.
+
 <p align="center">
   <img src="docs/src/assets/gallery/wake.webp" width="100%"
        alt="Vorticity behind a circular cylinder at Re = 100, computed with LatticeBoltzmann.jl">
@@ -368,6 +375,29 @@ The skill texts are in English.
 - **Stability of open boundaries**: there are limits in the lattice Reynolds number `U/ν` at the
   boundary (a warning is printed when a limit is exceeded, as far as it can be estimated at
   construction). Near `τ = 1/2`, add a sponge layer.
+
+## Development and AI use
+
+Most of the code, tests and documentation of the 0.x rewrite (version 0.2 onward) were written with AI
+coding agents (Claude Code), under the direction and review of the maintainer. Correctness is checked
+in two ways:
+
+- The test suite, which CI runs on every pull request (the GPU tests are run by hand; see
+  [Status and limitations](#status-and-limitations)).
+- Validation against published results, with the numbers recorded in the documentation. For example:
+  - drag, lift and Strouhal number of the flow past a cylinder in a channel against Schäfer & Turek
+    (1996) ([Cylinder in a channel](https://hanafsky.com/LatticeBoltzmann.jl/dev/tutorials/cylinder_benchmark/));
+  - Nusselt numbers of the differentially heated cavity against de Vahl Davis (1983), the onset of
+    Rayleigh–Bénard convection at the critical Rayleigh number 1708, and the Nusselt number of a heated
+    cylinder in cross flow against Bharti et al. (2007) ([Heat transfer](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/heat_transfer/));
+  - drag on periodic arrays of spheres against Zick & Homsy (1982)
+    ([Three dimensions and GPUs](https://hanafsky.com/LatticeBoltzmann.jl/dev/tutorials/three_d_gpu/));
+  - second-order convergence to the Womersley solution of a pulsating channel flow
+    ([Boundaries and geometry](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/boundaries_geometry/)).
+
+  The validation scripts are in [`scripts/`](scripts/). The literature values and how they were
+  checked, including the lid-driven cavity against Ghia, Ghia & Shin (1982), are listed in
+  [docs/references.md](docs/references.md).
 
 ## License
 

@@ -178,6 +178,10 @@ balance.
   a flat wall along the axes; give `area` for others). For the cavity, `L = H` and
   `ΔT = T_hot - T_cold` give the Nusselt number of de Vahl Davis; it is negative on the cold wall.
 - [`mean_temperature`](@ref)`(tf[, selector])` and [`temperature`](@ref)`(tf)`.
+- [`write_vti`](@ref)`(path, tf)`: a ParaView file with the density, velocity, solid mask and
+  `temperature` (as is, also at solid nodes, where it holds the reference value of the field). More
+  arrays can be added with `fields = ("name" => array, …)`; for a time series, collect the files with
+  [`write_pvd`](@ref).
 
 ## Time stepping
 

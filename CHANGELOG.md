@@ -43,6 +43,25 @@ Numbers in parentheses are GitHub issues and pull requests.
   thermal wall makes the grid convergence irregular (within ±0.6 % for D ≥ 18 at Re = 20). The
   `nusselt` docstring now says that its default area, the number of axial links, is the area of the
   staircase: about 4D for a circle (exactly 4D in the set-up of the script), not π D. (#191)
+- `write_vti` writes more arrays to the same `.vti` file with the keyword `fields`: `name => value`
+  pairs where the value is a `ScalarField` (its scalar, for example a concentration), an array of the
+  size of the simulation (a scalar per node) or of size `(dims..., D)` (a vector per node). A new
+  method `write_vti(path, tf::ThermalFlow)` writes the density, velocity and solid mask of the flow and
+  the `temperature`; its `grid` defaults to the `Grid` of the `ThermalFlow`. The extra arrays are
+  written as given, also at solid nodes. GPU arrays are copied to the host. Calls without `fields` write
+  the same bytes as before. (#210)
+- README, README.ja and the documentation home page: a note that the package is in maintenance mode,
+  and a section "Development and AI use" on how the 0.x rewrite was written and how it is checked. (#210)
+
+### Changed
+
+- The collision operators built from `ν` or `τ` (`BGK`, `TRT`, `Regularized`, `RecursiveRegularized`,
+  `CentralMoment`, `Cumulant`, `LearnedCumulant`) throw an `ArgumentError` for `τ ≤ 1/2` (`ν ≤ 0`) and
+  for non-finite values, instead of building an operator with a relaxation rate of 2 or more (or `NaN`).
+  A positive `ν` too small to move `τ = 3ν + 1/2` away from 1/2 in double precision is rejected too.
+  `TRT` also rejects a magic parameter `Λ ≤ 0` or non-finite (`τ⁻ ≤ 1/2`). Valid inputs give the
+  same relaxation rates as before. Scalar fields, phase fields, `TwoPhase` and `UnitConverter` already
+  rejected these values. (#210)
 
 ### Fixed
 

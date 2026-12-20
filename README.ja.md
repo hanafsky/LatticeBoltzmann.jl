@@ -11,6 +11,13 @@ Julia で書いた格子ボルツマン法(LBM)の流体ソルバーです。
 [KernelAbstractions.jl](https://github.com/JuliaGPU/KernelAbstractions.jl) で書いた同じカーネルが、
 2次元・3次元、CPU・GPU で動きます。
 
+> [!NOTE]
+> **メンテナンスモード。** LatticeBoltzmann.jl は、目標としていた範囲(実用に使える、登録済みの格子
+> ボルツマン法ソルバー。機能は下の一覧のとおり)で機能が揃いました。今後はメンテナンスモードです。
+> バグ報告やプルリクエストは歓迎し、目を通しますが、大きな新機能は予定しておらず、対応に時間が
+> かかることがあります。変更点は [CHANGELOG](CHANGELOG.md)、問題の報告は
+> [issues](https://github.com/hanafsky/LatticeBoltzmann.jl/issues) へどうぞ。
+
 <p align="center">
   <img src="docs/src/assets/gallery/wake.webp" width="100%"
        alt="LatticeBoltzmann.jl で計算した Re = 100 の円柱後流の渦度">
@@ -343,6 +350,27 @@ LatticeBoltzmann.install_skills(joinpath(pwd(), ".agents", "skills"))  # Codex a
   - 確かめたパラメータの範囲は `TwoPhase` の docstring を参照してください。
 - **開境界の安定性**: 境界での格子 Reynolds 数 `U/ν` による安定限界があります(構築時に分かる範囲で
   超えていれば警告が出ます)。緩和時間が 1/2 に近い計算ではスポンジ層を置いてください。
+
+## 開発と AI の利用
+
+0.x の書き直し(バージョン 0.2 以降)のコード、テスト、ドキュメントの大部分は、メンテナの指示と
+レビューのもとで AI コーディングエージェント(Claude Code)が書いたものです。正しさは次の2つで
+確かめています。
+
+- テスト。CI がプルリクエストごとに走らせます(GPU のテストは手動です。[現状と制約](#現状と制約) を参照)。
+- 文献の結果との照合。数値はドキュメントに記録してあります。たとえば
+  - 流路中の円柱まわりの流れの抗力・揚力・Strouhal 数と Schäfer & Turek (1996)
+    ([Cylinder in a channel](https://hanafsky.com/LatticeBoltzmann.jl/dev/tutorials/cylinder_benchmark/))
+  - 側壁加熱キャビティの Nusselt 数と de Vahl Davis (1983)、Rayleigh–Bénard 対流の発生(臨界
+    Rayleigh 数 1708)、一様流中の加熱円柱の Nusselt 数と Bharti ら (2007)
+    ([Heat transfer](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/heat_transfer/))
+  - 周期的に並んだ球の抗力と Zick & Homsy (1982)
+    ([Three dimensions and GPUs](https://hanafsky.com/LatticeBoltzmann.jl/dev/tutorials/three_d_gpu/))
+  - 脈動する流路流れの Womersley 解への2次収束
+    ([Boundaries and geometry](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/boundaries_geometry/))
+
+  検証のスクリプトは [`scripts/`](scripts/) にあります。文献の値と照合の状態(Ghia, Ghia & Shin (1982)
+  との lid-driven cavity の比較を含む)は [docs/references.md](docs/references.md)(英語)にまとめてあります。
 
 ## ライセンス
 

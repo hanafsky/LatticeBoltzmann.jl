@@ -53,7 +53,7 @@ A version checked against the analytical solution is
 
 | Keyword | Default | Meaning |
 |---|---|---|
-| `collision` | required | `BGK(ν = …)`, `TRT(ν = …)` and so on. Can also be given by `τ = …` (`τ = 3ν + 1/2`) |
+| `collision` | required | `BGK(ν = …)`, `TRT(ν = …)` and so on. Can also be given by `τ = …` (`τ = 3ν + 1/2`). `τ ≤ 1/2` (`ν ≤ 0`) throws an `ArgumentError` |
 | `T` | `Float32` | Precision of the simulation. Use `T = Float64` to compare with analytical solutions or to validate |
 | `backend` | `CPU()` | `MetalBackend()`, `CUDABackend()` |
 | `storage` | `T` | Format the distributions are stored in. With `T = Float32`, `Float16`, `FP16S` or `FP16C` store them in 16 bits (arithmetic stays Float32); see "Backends and precision" |
@@ -77,7 +77,8 @@ A version checked against the analytical solution is
 - `wall_force(sim, body)`: the force on the body (lattice units). `body` is a `Bool` array or a function selecting the body's solid nodes.
   For a CAD geometry, `wall_force(sim, wall_links(sim, geom, grid, "cylinder"))` gives the force on the `wall` region of that name.
 - `write_vti("out.vti", sim)`: a `.vti` file for ParaView. For a time series, call `write_vti` repeatedly
-  and write the index with `write_pvd("out.pvd", files, times)`.
+  and write the index with `write_pvd("out.pvd", files, times)`. Add scalar fields or other arrays with
+  `fields = ("concentration" => field, "p" => p)`; `write_vti("out.vti", tf)` for a `ThermalFlow` adds the temperature.
 - Plots in Julia (with `using CairoMakie` or `GLMakie`): `fieldplot(sim, :vorticity; coordinates = grid,
   outline = shape)` and videos with `animate!`; see [references/visualization.md](references/visualization.md).
 

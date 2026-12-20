@@ -54,7 +54,7 @@ struct NoScaleCollision <: LatticeBoltzmann.AbstractCollision end
             @test_throws ArgumentError Model(LocalViscosity(BGK(ν = 0.01), ones(4, 4)))
             ## Operators whose viscosity cannot be changed, operators with zero viscosity
             @test_throws ArgumentError Model(NoScaleCollision())
-            @test_throws ArgumentError Model(BGK(τ = 0.5))
+            @test_throws ArgumentError Model(BGK(2.0))   # ω = 2: τ = 1/2 (BGK(τ = 0.5) itself throws)
             ## The lattice restriction of the central-moment family is still checked when wrapped
             @test_throws ArgumentError Simulation(D3Q19(), (4, 4, 4); collision = Model(Cumulant(ν = 0.1)))
         end

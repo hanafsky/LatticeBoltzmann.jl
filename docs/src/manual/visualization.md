@@ -14,7 +14,8 @@ MP4) and GLMakie for an interactive window. Add the backend to your own environm
 The quantities, the axes and the outlines are those of [`field2d`](@ref), which the Plots.jl
 extension draws too ([Visualization with Plots.jl](@ref)), so both packages show the same
 picture with the same keywords. For ParaView, write the fields with [`write_vti`](@ref)
-instead.
+instead (scalar fields, the temperature of a [`ThermalFlow`](@ref) and other arrays can be written to
+the same file).
 
 ```@example viz
 using LatticeBoltzmann, CairoMakie

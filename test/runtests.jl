@@ -114,6 +114,28 @@ if ingroup("core")
         @test (1 / trt.ωp - 0.5) * (1 / trt.ωm - 0.5) ≈ 3 / 16
         @test_throws ArgumentError BGK()
         @test_throws ArgumentError BGK(ν = 0.1, τ = 0.8)
+        ## τ ≤ 1/2 (ν ≤ 0) and non-finite values are rejected by every operator built from ν or τ
+        for Op in (BGK, TRT, Regularized, RecursiveRegularized, CentralMoment, Cumulant)
+            for bad in (0.5, 1 // 2, 0.4, 0, -1.0, NaN, Inf, -Inf)
+                @test_throws ArgumentError Op(τ = bad)
+            end
+            for bad in (0, 0.0, -0.01, -1 // 10, NaN, Inf, -Inf, 1e-20)
+                @test_throws ArgumentError Op(ν = bad)
+            end
+            ## Values just above the limit are accepted
+            @test Op(τ = 0.5 + 1e-6) isa Op
+            @test Op(ν = 1e-6) isa Op
+        end
+        @test_throws "relaxation time τ must be a finite number above 1/2" BGK(τ = 0.5)
+        @test_throws "kinematic viscosity ν must be a positive finite number" BGK(ν = 0)
+        ## The relaxation rates of valid inputs are unchanged
+        @test BGK(ν = 0.1).ω === 1 / (3 * 0.1 + 0.5)
+        @test BGK(τ = 0.8).ω === 1 / 0.8
+        @test TRT(τ = 0.8, Λ = 1 / 4).ωm === 1 / ((1 / 4) / (0.8 - 0.5) + 0.5)
+        ## The magic parameter of TRT must be positive: Λ ≤ 0 would put τ⁻ at or below 1/2
+        for bad in (0, -3 / 16, NaN, Inf, 1e-20, 1e308)   # the last two round τ⁻ to 1/2 or overflow it
+            @test_throws ArgumentError TRT(τ = 0.8, Λ = bad)
+        end
     end
 
     @testset "loosely typed inputs become concrete types" begin

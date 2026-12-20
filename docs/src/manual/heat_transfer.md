@@ -137,6 +137,10 @@ regions belongs to the one with the most links. The conditions of a `ScalarField
 so near the edge between two regions a few links carry the condition of the neighbouring region. An
 inlet or outlet region gets the open nodes of [`region_nodes`](@ref).
 
+The tutorial [From build123d to heat transfer: cooling a heated block](@ref) goes through a
+complete case, from the CAD model to the heat flow in watts, the Nusselt number and the heat
+balance.
+
 ## Outputs: heat flux and Nusselt number
 
 - [`heat_flux`](@ref)`(tf, selector)`: the heat entering the fluid through the selected boundary during

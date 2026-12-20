@@ -1,0 +1,105 @@
+{
+  "format": "lbm-geom",
+  "format_version": 1,
+  "name": "heated_block",
+  "unit": "mm",
+  "unit_to_m": 0.001,
+  "interior": "fluid",
+  "bbox": {
+    "min": [0.0, 0.0, 0.0],
+    "max": [60.0, 20.0, 20.0]
+  },
+  "volume": {
+    "cad": 23500.000000000004,
+    "mesh": 23500.0
+  },
+  "area": {
+    "cad": 5799.999999999999,
+    "mesh": 5800.0
+  },
+  "mesh": {
+    "n_vertices": 16,
+    "n_triangles": 28,
+    "watertight": true
+  },
+  "tessellation": {
+    "linear_tolerance": 0.05,
+    "angular_tolerance": 0.1,
+    "relative": false
+  },
+  "regions": [
+    {
+      "name": "inlet",
+      "kind": "inlet",
+      "file": "inlet.stl",
+      "n_faces": 1,
+      "n_triangles": 2,
+      "area": {
+        "cad": 399.99999999999994,
+        "mesh": 400.0
+      },
+      "bbox": {
+        "min": [0.0, 0.0, 0.0],
+        "max": [0.0, 20.0, 20.0]
+      },
+      "plane": {
+        "point": [0.0, 0.0, 0.0],
+        "normal": [-1.0, 0.0, 0.0]
+      }
+    },
+    {
+      "name": "outlet",
+      "kind": "outlet",
+      "file": "outlet.stl",
+      "n_faces": 1,
+      "n_triangles": 2,
+      "area": {
+        "cad": 399.99999999999994,
+        "mesh": 400.0
+      },
+      "bbox": {
+        "min": [60.0, 0.0, 0.0],
+        "max": [60.0, 20.0, 20.0]
+      },
+      "plane": {
+        "point": [60.0, 0.0, 0.0],
+        "normal": [1.0, 0.0, 0.0]
+      }
+    },
+    {
+      "name": "block",
+      "kind": "wall",
+      "file": "block.stl",
+      "n_faces": 5,
+      "n_triangles": 10,
+      "area": {
+        "cad": 299.99999999999994,
+        "mesh": 300.0
+      },
+      "bbox": {
+        "min": [15.0, 5.0, 0.0],
+        "max": [25.0, 15.0, 5.0]
+      }
+    },
+    {
+      "name": "wall",
+      "kind": "wall",
+      "file": "wall.stl",
+      "n_faces": 4,
+      "n_triangles": 14,
+      "area": {
+        "cad": 4700.0,
+        "mesh": 4700.0
+      },
+      "bbox": {
+        "min": [0.0, 0.0, 0.0],
+        "max": [60.0, 20.0, 20.0]
+      }
+    }
+  ],
+  "generator": {
+    "name": "lbm_export.py",
+    "build123d": "0.14.0",
+    "ocp": "8.0.1.1.0"
+  }
+}

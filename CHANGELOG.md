@@ -30,6 +30,10 @@ Numbers in parentheses are GitHub issues and pull requests.
   scaling; 16-bit storage; Metal), `scripts/66_rayleigh_benard_onset.jl` (perturbations decay at
   Ra = 1700 and grow at 1720; neutral Ra 1708.0 at H = 64 against the critical 1708). A build123d tutorial,
   turbulent Prandtl numbers and conjugate heat transfer (#192) are left for later. (#191)
+- Tutorial "From build123d to heat transfer: cooling a heated block": a block on the floor of an air
+  duct, from build123d (`python/examples/heated_block.py`, fixture `test/data/heated_block`) to
+  `ThermalFlow` with thermal boundaries by region name, the heat flow in watts, the Nusselt number, the
+  outlet temperature and the heat balance; finer grid in `scripts/68_cad_heated_block.jl`. (#191)
 
 ## [0.5.0] - 2026-12-19
 

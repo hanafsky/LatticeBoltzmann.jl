@@ -65,6 +65,7 @@ The fields were computed with this package and rendered with the scripts in the
 - [Getting started](@ref) runs a first simulation.
 - The Tutorials go through complete cases:
   [a geometry made with build123d](@ref "From build123d to a flow simulation"),
+  [cooling a heated block drawn in build123d](@ref "From build123d to heat transfer: cooling a heated block"),
   [a branching pipe with an inclined inlet, a pulsating inflow and the forces on the junction](@ref "A branching pipe: pulsating inflow and forces on the junction"),
   [the flow past a cylinder in a channel](@ref "Cylinder in a channel"),
   [three-dimensional flow on a GPU](@ref "Three dimensions and GPUs"), and

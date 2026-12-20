@@ -20,6 +20,7 @@ makedocs(;
         "Getting started" => "getting_started.md",
         "Tutorials" => [
             "From build123d to a flow simulation" => "tutorials/cad_to_flow.md",
+            "From build123d to heat transfer" => "tutorials/cad_to_heat.md",
             "A branching pipe: pulsating inflow and forces" => "tutorials/branching_pipe.md",
             "From an optimized design back to CAD" => "tutorials/optimization_to_cad.md",
             "Cylinder in a channel" => "tutorials/cylinder_benchmark.md",

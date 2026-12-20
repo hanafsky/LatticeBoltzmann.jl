@@ -224,6 +224,11 @@ function NernstPlanckPoisson(sim::Union{Nothing,Simulation}, ions, poisson::Abst
             "Simulation (ScalarField(sim; …), PoissonSolver(sim; …))"))
         typeof(f.g) == typeof(first(fields).g) || throw(ArgumentError(
             "the arrays of ion $k are of another type than those of ion 1"))
+        ## the electromigration velocity has a divergence of its own (the charge density), so the ions must
+        ## carry their whole concentration
+        f.advect_deviation && !iszero(f.reference) && throw(ArgumentError(
+            "ion $k carries the deviation from its reference (advect_deviation = true), which would drop " *
+            "the electromigration of the reference concentration; build the ions with advect_deviation = false"))
     end
     if sim !== nothing
         sim isa Simulation{D,<:Any,T} || throw(ArgumentError(

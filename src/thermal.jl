@@ -116,7 +116,8 @@ compressible (`∇·u = O(Ma²)`), and in the conservative form `∇·(T u)` a t
 would get a spurious source `-T₀ ∇·u` that grows with the offset `T₀` (in kelvin, enough to ruin a natural
 convection run). `reference` defaults to `T_ref` when `T_ref` is given, otherwise to `initial` when that
 is a number, otherwise to 0. So nothing has to be done beyond giving the temperatures in one scale: with
-buoyancy, `T_ref` is needed anyway (and must be in that scale: it is 0 when not given); in forced
+buoyancy, `T_ref` is needed anyway (and must be in that scale: the first form takes 0 when it is not
+given); in forced
 convection, start the fluid at the inlet temperature with a uniform `initial`, or give `reference` (any
 temperature of the problem). A field passed to the second form keeps its own setting: build it with
 `ScalarField(sim; …, reference = T₀, advect_deviation = true)` for the same behaviour.
@@ -132,7 +133,8 @@ lattice reference density `ρ₀ = 1`, the force density on the flow is
   down; for example `(0, -g)`, so that hot fluid (`T > T_ref`) rises. Any direction, in 2D and 3D.
   `nothing` (or a zero vector): no buoyancy
 - `β`: the thermal expansion coefficient (per unit of temperature). Only the product `β g` enters
-- `T_ref`: the reference temperature, where the buoyancy vanishes (0 when not given)
+- `T_ref`: the reference temperature, where the buoyancy vanishes. When not given: 0 in the first form,
+  `field.reference` in the second
 - `body_force`: a uniform force density added to the buoyancy (for example the pressure gradient that
   drives a periodic channel in mixed convection). Needs `gravity`; without buoyancy, give the force to
   `Simulation` itself
@@ -548,8 +550,8 @@ link the amount is that of [`boundary_flux`](@ref) (with the distributions store
 `g*_q - w_q T₀` from the reference `T₀` of the field): `2 w_q (T_w - T₀) - 2 g*_q̄` on a wall of fixed
 temperature `T_w` (`q̄` the direction towards the wall), `2 w_q q / c_s²` on a wall of given flux (so a flat
 wall of flux `q` along the axes gives `q` per unit area), the inflow and outflow amounts on open nodes,
-and nothing on insulated walls. Through inlets and outlets the heat carried by the flow is counted from
-`T₀`, `(T - T₀) u` per unit area, when the field carries the deviation (`advect_deviation`, as a field
+and nothing on insulated walls. Through inlets and outlets the advective part of the heat is counted
+from `T₀`, `(T - T₀) u` per unit area, when the field carries the deviation (`advect_deviation`, as a field
 built by `ThermalFlow` does; see "Temperature scale" in [`ThermalFlow`](@ref)); a field in the
 conservative form counts `T u`. Unlike `boundary_flux`, which sums all the boundary links of each node,
 the links are attributed to the solid node or open node they come from, so two walls meeting at a

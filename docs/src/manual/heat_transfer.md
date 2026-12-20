@@ -93,9 +93,10 @@ deviation from its `reference` ``T_0`` instead, ``\partial_t T + \nabla\cdot((T 
 \kappa \nabla^2 T`` (`advect_deviation = true` of [`ScalarField`](@ref)), and the buoyancy is computed
 from that deviation too. ``T_0`` defaults to `T_ref`; when `T_ref` is not given (forced convection),
 to `initial` if it is a number, so start the fluid at the inlet temperature (or give `reference`).
-With buoyancy, give `T_ref` in the same scale as the other temperatures (it is 0 when not given).
-The heat that [`heat_flux`](@ref) counts through inlets and outlets is the heat carried by the flow
-measured from ``T_0``, ``(T - T_0)\,\mathbf{u}``.
+With buoyancy, give `T_ref` in the same scale as the other temperatures (`ThermalFlow(sim; …)` takes 0
+when it is not given).
+Through inlets and outlets, [`heat_flux`](@ref) counts the heat carried by the flow from ``T_0``: its
+advective part is ``(T - T_0)\,\mathbf{u}``.
 
 How much this matters: carrying ``T`` itself (the default of a plain `ScalarField`), shifting every
 temperature of the cavity above by 30 lowers the Nusselt number by 70 %, and a shift of 293.15 (kelvin)

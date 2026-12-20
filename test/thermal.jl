@@ -157,6 +157,11 @@ end
         step!(iso, 100)
         @test all(iszero, velocity(box))
         @test heat_flux(iso, (i, j) -> true) == 0
+        ## set_scalar! takes the deviation of a host input in the same way
+        set_scalar!(iso.field, 293.15)
+        step!(iso, 10)
+        @test all(iszero, velocity(box))
+        @test heat_flux(iso, (i, j) -> true) == 0
 
         ## forced convection without T_ref: the reference follows the uniform initial temperature (the inlet)
         nx, M = 24, 10

@@ -410,6 +410,14 @@ end
         b = step!(build(0), 300)
         @test a.advect_deviation && !b.advect_deviation
         @test Array(a.g) == Array(b.g)
+        ## set_scalar! from the host (number, array, function) also agrees with reference 0
+        a2, b2 = step!(build(0; advect_deviation = true), 20), step!(build(0), 20)
+        for x in (0.3, [0.01 * i * j for i in 1:16, j in 1:16], (i, j) -> 0.02 * i)
+            set_scalar!(a2, x)
+            set_scalar!(b2, x)
+            @test Array(a2.g) == Array(b2.g)
+        end
+        @test Array(step!(a2, 10).g) == Array(step!(b2, 10).g)
         ## shifting φ, the reference and the boundary values together shifts the result and nothing else
         φ0 = scalar(a)[fluid]
         for shift in (20, 293.15)

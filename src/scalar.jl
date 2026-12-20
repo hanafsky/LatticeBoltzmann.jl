@@ -1049,7 +1049,8 @@ Set the scalar to `φ` on every non-solid node: `w_q (φ - φ_old)` is added to 
 node, so the nonequilibrium part (the diffusive flux) is kept. `φ` is a number, an array of the shape of
 the lattice, or a function of the indices (called on non-solid nodes). An array of the field's own type
 (`similar(field.φ)`, also a plain `Array` of precision `T` on the CPU) is used as it is, on the device and
-without checking that it is finite; other inputs are checked and converted.
+without checking that it is finite; other inputs are checked and converted (with `advect_deviation`,
+the deviation `φ - φ₀` of an input on the host is taken in double precision before rounding).
 
 Meant for operator splitting: advance the reactions between several fields on their own, then put the
 result back. For `A + B → C` with rate `k`:
@@ -1067,9 +1068,27 @@ transport) or a source with [`set_source!`](@ref) are more accurate.
 """
 function set_scalar!(field::ScalarField{D,Q,T}, φ) where {D,Q,T}
     sz = size(field.flags)
+    ## With `advect_deviation`, the deviation of an input on the host is taken in double precision from the
+    ## reference as stored, as at construction (`_scalar_distribution`); the kernel then subtracts zero
+    φ₀ = field.reference
     target = if φ isa typeof(field.φ)
         size(φ) == sz || throw(ArgumentError("φ must have the size $sz of the lattice, got $(size(φ))"))
         φ
+    elseif field.advect_deviation
+        flags = Array(field.flags)
+        r = Float64(field.reference)
+        h = if φ isa Number
+            fill(T(Float64(φ) - r), sz)
+        elseif φ isa AbstractArray
+            size(φ) == sz || throw(ArgumentError("φ must have the size $sz of the lattice, got $(size(φ))"))
+            a = Array(φ)
+            T[T(Float64(a[I]) - r) for I in CartesianIndices(sz)]
+        else
+            T[flags[I] == SOLID ? zero(T) : T(Float64(φ(Tuple(I)...)) - r) for I in CartesianIndices(sz)]
+        end
+        all(isfinite, h) || throw(ArgumentError("φ must be finite in precision $T"))
+        φ₀ = zero(T)
+        _to_device(field.backend, h)
     else
         h = if φ isa Number
             fill(T(φ), sz)
@@ -1084,8 +1103,7 @@ function set_scalar!(field::ScalarField{D,Q,T}, φ) where {D,Q,T}
         _to_device(field.backend, h)
     end
     src = field.source === nothing ? UniformSource{T}(zero(T)) : _macroscopic_source(field)
-    scalar_set_kernel!(field.backend)(field.g, field.flags, target, field.reference, src, field.lattice;
-                                      ndrange = sz)
+    scalar_set_kernel!(field.backend)(field.g, field.flags, target, φ₀, src, field.lattice; ndrange = sz)
     KA.synchronize(field.backend)
     return field
 end

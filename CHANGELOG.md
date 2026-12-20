@@ -49,9 +49,9 @@ Numbers in parentheses are GitHub issues and pull requests.
   method `write_vti(path, tf::ThermalFlow)` writes the density, velocity and solid mask of the flow and
   the `temperature`; its `grid` defaults to the `Grid` of the `ThermalFlow`. The extra arrays are
   written as given, also at solid nodes. GPU arrays are copied to the host. Calls without `fields` write
-  the same bytes as before.
+  the same bytes as before. (#210)
 - README, README.ja and the documentation home page: a note that the package is in maintenance mode,
-  and a section "Development and AI use" on how the 0.x rewrite was written and how it is checked.
+  and a section "Development and AI use" on how the 0.x rewrite was written and how it is checked. (#210)
 
 ### Changed
 
@@ -61,7 +61,7 @@ Numbers in parentheses are GitHub issues and pull requests.
   A positive `ν` too small to move `τ = 3ν + 1/2` away from 1/2 in double precision is rejected too.
   `TRT` also rejects a magic parameter `Λ ≤ 0` or non-finite (`τ⁻ ≤ 1/2`). Valid inputs give the
   same relaxation rates as before. Scalar fields, phase fields, `TwoPhase` and `UnitConverter` already
-  rejected these values.
+  rejected these values. (#210)
 
 ### Fixed
 

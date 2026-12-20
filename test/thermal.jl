@@ -308,6 +308,46 @@ end
                                                                                           gravity = (0, -1e-5))
     end
 
+    @testset "heated cylinder in a cross flow: staircase area and steady heat balance" begin
+        ## A coarse version of scripts/67_heated_cylinder.jl: D = 8, Re = 20, Pr = 0.7, periodic sides 8D
+        ## apart (blockage 12.5 %), the inflow ramped up from rest
+        D, U, Re = 8, 0.05, 20
+        nx, ny = 12D, 8D
+        ν = U * D / Re
+        sim = Simulation(D2Q9(), (nx, ny); T = Float64, collision = TRT(ν = ν),
+                         shape = Sphere((4.0D, ny / 2), D / 2), grid = Grid((nx, ny)),
+                         velocity_bc = (i, j) -> i == 1 ? (0.0, 0.0) : nothing,
+                         density_bc = (i, j) -> i == nx ? 1.0 : nothing, outflow = AveragedOutflow())
+        set_velocity_bc!(sim, (i, j) -> i == 1 ? (U, 0.0) : nothing; scale = 0)
+        cyl = issolid(sim)
+        inlet, outlet = (i, j) -> i == 1, (i, j) -> i == nx
+        tf = ThermalFlow(sim; κ = ν / 0.7, Λ = 3 / 16,
+                         boundaries = (cyl => WallTemperature(1.0), inlet => InletTemperature(0.0),
+                                       outlet => OutletZeroGradient()))
+        Tr = 2000
+        for n in 1:Tr
+            set_velocity_bc!(sim; scale = (1 - cos(π * n / Tr)) / 2)
+            step!(tf)
+        end
+        set_velocity_bc!(sim; scale = 1)
+        step!(tf, 4000)
+        ## the default area of nusselt is the number of axial links into the staircase: 4D here (8 rows and
+        ## 8 columns of solid nodes), not π D
+        @test nusselt(tf, cyl; L = D, ΔT = 1) ≈ nusselt(tf, cyl; L = D, ΔT = 1, area = 4D) rtol = 1e-12
+        Q = Qopen = Nu = 0.0
+        for _ in 1:100
+            step!(tf, 20)
+            Q += heat_flux(tf, cyl)
+            Qopen += heat_flux(tf, inlet) + heat_flux(tf, outlet)
+            Nu += nusselt(tf, cyl; L = D, ΔT = 1, area = π * D) / 100
+        end
+        ## steady: the heat from the cylinder balances the net heat through the inlet and the outlet
+        @test abs(Q + Qopen) < 1e-3 * Q
+        ## about 2.68 on this coarse, confined lattice; Bharti et al. (2007) give 2.4653 for an unconfined
+        ## cylinder (as tabulated in arXiv:2403.02293, Table 8)
+        @test 2.45 < Nu < 2.85
+    end
+
     @testset "regions of a CAD geometry" begin
         geom = read_geometry(joinpath(@__DIR__, "data", "channel_cylinder"))
         grid = Grid(geom; spacing = 0.025)

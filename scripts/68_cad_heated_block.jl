@@ -23,8 +23,8 @@
 #
 # | h (mm) | 格子 | τ | τ_T | Q_block (W) | Nu | 出口の混合平均 (°C) | 出口の単純平均 (°C) | 収支 | 時間 (s) |
 # |---|---|---|---|---|---|---|---|---|---|
-# | 1 | 62 × 22 × 22 | 0.545 | 0.585 | 0.1292 | 4.225 | 25.25 | 25.64 | -0.03 % | 25 |
-# | 0.5 | 122 × 42 × 42 | 0.590 | 0.669 | 0.1257 | 4.110 | 25.10 | 25.52 | +0.00 % | 158 |
+# | 1 | 62 × 22 × 22 | 0.545 | 0.585 | 0.1292 | 4.225 | 25.25 | 25.64 | -0.03 % | 6 |
+# | 0.5 | 122 × 42 × 42 | 0.590 | 0.669 | 0.1257 | 4.110 | 25.10 | 25.52 | +0.00 % | 55 |
 #
 # - Nu は h = 1 → 0.5 で -2.7 %。ブロックの濡れ面積は軸方向のリンクの数で両方とも 300 mm²(CAD と一致)。
 # - 収支: 境界の熱流の総和は 1e-5 W 以下(= 次のステップの熱量の変化)。出口での Σ uₓ (T - T_in) は
@@ -75,7 +75,7 @@ function heated_block(h; flowthroughs = 4, nsamples = 8, T = Float32, backend = 
     history = NamedTuple[]
     t0 = time()
     for s in 1:nsamples
-        step!(tf, cld(nsteps, nsamples))
+        step!(tf, s * nsteps ÷ nsamples - tf.nsteps)
         Q = heat_flux(tf, "block")
         push!(history, (; step = tf.nsteps, t = tf.nsteps * uc.Δt, Q = Q * W))
         verbose && @printf("  step %6d (t = %.2f s): Q_block = %.5f W\n", tf.nsteps, tf.nsteps * uc.Δt, Q * W)
@@ -93,14 +93,16 @@ function heated_block(h; flowthroughs = 4, nsamples = 8, T = Float32, backend = 
     upstream5 = circshift(outlet, (-round(Int, 5 / h), 0, 0))
     enthalpy(mask) = sum(Float64(ux[I]) * (Tf[I] - T_in) for I in findall(mask))
     bulk = T_in + enthalpy(outlet) / sum(Float64(ux[I]) for I in findall(outlet))
-    ## 境界を通る熱流の総和(続く 2 ステップ)
+    ## ここまでの量はすべて nsteps ステップ目のもの。境界を通る熱流の総和だけは、続くもう 1 ステップでも
+    ## 求める(周期 2 の振動を見るため)。返す `tf` はそのあとの nsteps + 1 ステップ目
     total(tf) = heat_flux(tf, "block") + heat_flux(tf, "inlet") + heat_flux(tf, "outlet") + heat_flux(tf, "wall")
-    s1 = total(tf); step!(tf); s2 = total(tf)
-    return (; h, size = size(grid), τ = uc.τ, τT = th.τ, Re = uc.Re, Pe = th.Pe, nsteps = tf.nsteps,
-            elapsed, Q = Qb * W, Nu, links, area = links * (h^2), Qin = Qin * W, Qout = Qout * W, Qw = Qw * W,
-            sum1 = s1 * W, sum2 = s2 * W, enthalpy = enthalpy(outlet) * W, enthalpy5 = enthalpy(upstream5) * W, bulk,
-            mean_out = mean_temperature(tf, "outlet") + offset, Tmin = minimum(Tf[.!solid]),
-            volume = count(!, solid) * h^3, history, tf, grid, geom)
+    result = (; h, size = size(grid), τ = uc.τ, τT = th.τ, Re = uc.Re, Pe = th.Pe, nsteps = tf.nsteps,
+              elapsed, Q = Qb * W, Nu, links, area = links * (h^2), Qin = Qin * W, Qout = Qout * W, Qw = Qw * W,
+              sum1 = total(tf) * W, enthalpy = enthalpy(outlet) * W, enthalpy5 = enthalpy(upstream5) * W, bulk,
+              mean_out = mean_temperature(tf, "outlet") + offset, Tmin = minimum(Tf[.!solid]),
+              volume = count(!, solid) * h^3, history, grid, geom)
+    step!(tf)
+    return (; result..., sum2 = total(tf) * W, tf)
 end
 
 function report(r)
@@ -127,7 +129,8 @@ end
 # 密度が下がり(このダクトでは入口で ρ ≈ 1.02)、∇·u ≠ 0 になる。T = T_in + θ と書くと
 # ∂θ/∂t + ∇·(uθ) = κ∇²θ - T_in ∇·u で、T_in が大きいほど偽の吸熱源 -T_in ∇·u が大きい。
 # 一様な温度 T_in のままの流れが解にならず、入口より冷たい空気ができる(下の最低温度)。
-# 入口との差で解けば、この源は θ∇·u(Ma² 程度の相対誤差)に縮む。
+# 入口との差 θ を解けば、保存形の θ の式 ∂θ/∂t + ∇·(uθ) = κ∇²θ には T_in に比例する源がない。
+# 非保存形で見ると -θ∇·u が残るので、弱圧縮性の影響がまったく無くなるわけではない。
 
 r1 = heated_block(1.0; verbose = false); report(r1)
 r1_c = heated_block(1.0; offset = 0.0, verbose = false); report(r1_c)

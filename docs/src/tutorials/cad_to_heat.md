@@ -18,7 +18,7 @@ This tutorial follows a part drawn in CAD to a heat-transfer result. It takes th
 
 The flow is laminar forced convection. Buoyancy is not included (`gravity = nothing`), because
 buoyancy cannot yet be combined with the open boundaries of the flow (see
-[Heat transfer](@ref)). The tutorial [From build123d to a flow simulation](@ref) explains the
+[Heat transfer](../manual/heat_transfer.md)). The tutorial [From build123d to a flow simulation](@ref) explains the
 export and the grid in more detail; this page assumes them.
 
 The case is a block of 10 × 10 × 5 mm on the floor of a rectangular duct of 60 × 20 × 20 mm,
@@ -30,7 +30,8 @@ repository under `test/data/heated_block/`, and the Julia part reads it from the
 
 ## 1. The geometry in build123d
 
-The script is `python/examples/heated_block.py`:
+The script is `python/examples/heated_block.py`. Its core (the full script also puts `python/`
+on the import path, so that `lbm_export` is found):
 
 ```python
 from build123d import Align, Box, Pos
@@ -111,7 +112,7 @@ nothing # hide
 The Reynolds number on the height of the duct is ``UH/\nu = 67``, and 17 on the height of the
 block: the flow is laminar and steady.
 
-Three choices fix the lattice:
+Two choices fix the lattice, and the relaxation times follow from them:
 
 - **The spacing ``\Delta x``.** It sets the resolution. With ``\Delta x`` = 1 mm, the duct
   is 20 nodes high and the block 5 nodes high. That is coarse, but it keeps this page fast.
@@ -119,7 +120,7 @@ Three choices fix the lattice:
 - **The lattice velocity of the inflow.** It sets the time step
   ``\Delta t = u_\text{lattice} \Delta x / U``. Keep it at or below about 0.1: the lattice
   flow is weakly compressible, and the error grows with its square. Here it is 0.05.
-- **The relaxation times.** Together, these two choices fix the lattice viscosity
+- **The relaxation times** are not a third choice. The spacing and the time step fix the lattice viscosity
   ``\nu_\text{lattice} = \nu \Delta t / \Delta x^2``, and with it the relaxation time of the
   flow, ``\tau = 3\nu_\text{lattice} + 1/2``. The thermal diffusivity in lattice units
   follows in the same way. Its relaxation time on the D3Q7 lattice of the temperature is
@@ -155,9 +156,10 @@ outlet = region_nodes(geom, grid, "outlet")
 ```
 
 The temperature always sees **halfway walls**: the wall lies on the cell faces between solid
-and fluid nodes. Interpolated walls (`shape = geom` in [`Simulation`](@ref)) would place the
-walls of the flow elsewhere, so the flow and the temperature would see different walls. This
-tutorial therefore builds the flow from the solid nodes as well (`solid = solid`). Here this
+and fluid nodes. Interpolated walls (`shape = geom` in [`Simulation`](@ref)) place the walls of
+the flow at the true surface instead, so on a curved or inclined surface the flow and the
+temperature would see different walls. This tutorial builds the flow from the solid nodes as
+well (`solid = solid`), so that both always see the same walls. Here this
 costs nothing: every face of the block and of the duct lies on a cell face, and the fluid
 volume of the grid equals the CAD volume. A curved or inclined heated surface would be a
 staircase for the temperature; refine the grid until the result stops changing (section 7
@@ -196,8 +198,8 @@ tf = ThermalFlow(sim; κ = th.κ, geometry = geom, grid = grid,
 
 - `WallTemperature` holds the block at a fixed temperature. `WallHeatFlux(q)` would instead
   give the heat flux per unit area, for a component with a known power.
-- `InletTemperature` sets the temperature carried in, and `OutletZeroGradient` lets the heat
-  leave with the flow.
+- `InletTemperature` sets the temperature carried in, and `OutletZeroGradient` (zero gradient of the
+  temperature) lets the heat leave with the flow.
 - The region `wall` is not listed, so it is insulated: no heat crosses the duct walls.
 
 **The temperature is solved as the rise above the inlet, ``T - T_\text{in}``**, so the inlet
@@ -232,7 +234,7 @@ end
 ```
 
 [`heat_flux`](@ref)`(tf, "block")` sums the heat through every link from a fluid node into a
-solid node of the region `block`. It settles with a slowly decaying swing. In the longer run
+solid node of the region `block`. It settles with a slowly decaying oscillation. In the longer run
 of section 7, the value after 2.5 flow-through times is within 0.1 % of the value after 4.
 
 ## 6. Results
@@ -248,8 +250,9 @@ h_conv = Q * watts / (300e-6 * ΔT)      # heat transfer coefficient, W/(m² K)
 @printf("Q = %.4f W, Nu = %.2f, heat transfer coefficient %.1f W/(m² K)\n", Q * watts, Nu, h_conv)
 ```
 
-The Nusselt number is ``\mathrm{Nu} = (Q/A)\,L / (\kappa \Delta T)``, here with the length of
-the block as ``L``. By default [`nusselt`](@ref) takes the number of axial links through the
+The Nusselt number is ``\mathrm{Nu} = (Q/A)\,L / (\kappa \Delta T)`` in lattice units, here with
+the length of the block as ``L``. In physical units it is ``h_\text{conv} L / k`` with the
+thermal conductivity ``k = \rho c_p \kappa`` of the air. By default [`nusselt`](@ref) takes the number of axial links through the
 surface as its area. For this block, those links give exactly the 300 mm² of the CAD model,
 so `area` could be left out. For a curved surface, give the true area, as here.
 
@@ -267,8 +270,9 @@ T_nominal = Q * watts / (ρ_air * cp_air * U * 400e-6)
 
 [`mean_temperature`](@ref)`(tf, "outlet")` is the plain average over the outlet nodes. The
 bulk (mixing-cup) temperature weights it with the velocity, which is what an energy balance
-needs. The last number is the temperature rise that the heat of the block would cause in the
-nominal mass flow ``\rho U A``.
+needs. The last number is the outlet temperature that the heat of the block would give in the
+nominal mass flow ``\rho U A`` (inlet area ``A`` = 400 mm²). The lattice flow through the outlet
+differs slightly from the nominal one, mostly because its density is not exactly 1 at the inlet.
 
 ### Heat balance
 
@@ -279,7 +283,7 @@ Q_in, Q_out, Q_wall = heat_flux(tf, "inlet"), heat_flux(tf, "outlet"), heat_flux
 enthalpy = sum(ux[I] * T[I] for I in nodes)   # Σ uₓ (T - T_in) over the outlet nodes
 @printf("block %+.5f W, inlet %+.5f W, outlet %+.5f W, walls %+.5f W, sum %+.1e W\n",
         Q * watts, Q_in * watts, Q_out * watts, Q_wall * watts, (Q + Q_in + Q_out + Q_wall) * watts)
-@printf("heat carried out by the flow %.5f W, %+.2f %% of the heat of the block\n",
+@printf("heat carried out by the flow %.5f W, differs from the heat of the block by %+.2f %%\n",
         enthalpy * watts, 100 * (enthalpy / Q - 1))
 ```
 
@@ -290,10 +294,11 @@ quite zero, because after 2.5 flow-through times the air downstream is still war
 slowly.
 
 The second line computes the heat carried out by the flow, ``\sum u_x (T - T_\text{in})``
-over the outlet nodes, from the velocity and temperature fields. This is independent of the
-boundary bookkeeping. Here it falls short of the heat of the block by about 0.3 %. That is the
-heat still being stored, the sum of the first line. After 4 flow-through times (section 7) the
-difference is 0.03 %. Conduction through the outlet is zero by the condition there.
+over the outlet nodes, from the velocity and temperature fields rather than from the
+distributions at the boundary. It agrees with the heat through the outlet links of the first
+line to about 0.02 %. It falls short of the heat of the block by about 0.3 %, which is the sum of
+the first line: the heat still being stored while the air downstream warms up. After 4
+flow-through times (section 7) the difference is 0.03 %.
 
 ### Temperature in two planes
 
@@ -329,8 +334,8 @@ from 1/2 as the grid is refined. Single precision; CPU, 8 threads, Apple M2.
 
 | `h` (mm) | grid | nodes across the block height | ``\tau`` | ``\tau_T`` | steps | ``Q`` (W) | Nu | outlet, bulk (°C) | outlet, mean (°C) | heat carried out / ``Q`` − 1 | time (s) |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| 1 | 62 × 22 × 22 | 5 | 0.545 | 0.585 | 4800 | 0.1292 | 4.23 | 25.25 | 25.64 | −0.03 % | 25 |
-| 0.5 | 122 × 42 × 42 | 10 | 0.590 | 0.669 | 9600 | 0.1257 | 4.11 | 25.10 | 25.52 | 0.00 % | 158 |
+| 1 | 62 × 22 × 22 | 5 | 0.545 | 0.585 | 4800 | 0.1292 | 4.23 | 25.25 | 25.64 | −0.03 % | 6 |
+| 0.5 | 122 × 42 × 42 | 10 | 0.590 | 0.669 | 9600 | 0.1257 | 4.11 | 25.10 | 25.52 | 0.00 % | 55 |
 
 Over the last flow-through time, the heat of the block changes by less than 0.1 % on both
 grids.
@@ -339,26 +344,27 @@ What this does and does not show:
 
 - **The Nusselt number changes by 2.7 % between the two grids.** With the block only 5
   nodes high on the coarse grid, the thermal boundary layer on its front face is barely
-  resolved. Treat the 1 mm result as an estimate to within about that difference, and refine
-  further when a better number is needed.
+  resolved. The change measures the sensitivity to the grid; it is not an error bound. To
+  estimate the discretization error, add a finer grid.
 - **There is no reference value for this geometry.** As a rough plausibility check only, the
   laminar flat-plate correlation ``\mathrm{Nu} = 0.664\, \mathrm{Re}_L^{1/2} \mathrm{Pr}^{1/3}``
   gives 3.4 for the top face alone (``\mathrm{Re}_L`` = 33 on the length of the block). The
   front face of the block meets the oncoming air and transfers more, so a mean Nusselt number
   somewhat above that is expected.
-- **The walls are staircase for the temperature.** The temperature uses halfway walls, so
+- **Walls are staircases for the temperature.** The temperature uses halfway walls, so
   here the heated surface is exact only because it lies on the cell faces. For a curved part,
   the surface seen by the temperature, and the area that [`nusselt`](@ref) counts by default,
   depend on the grid.
 - **Give temperatures relative to the inlet.** The script also solves the case on the 1 mm
-  grid with absolute temperatures. With the temperatures in °C (inlet 20, block 60), part of
-  the air ends up at 19.07 °C, colder than the inlet. The heat carried out by the flow is
-  then 7.7 % less than the heat of the block, and the heat of the block is 0.7 % higher. With
-  the temperatures in kelvin, the result is useless: the coldest air is at 6.4 °C, and the
-  heat of the block is 11 % too high. With the temperature measured from the inlet, the
+  grid without the shift, with the temperatures in °C and in kelvin. In °C (inlet 20, block
+  60), part of the air ends up at 19.07 °C, colder than the inlet. The heat carried out by the
+  flow is then 7.7 % less than the heat of the block, and the heat of the block is 0.7 %
+  higher than with the shift. In kelvin, the result is useless: the coldest air is at 6.4 °C,
+  and the heat of the block is 11 % higher than with the shift. With the temperature measured from the inlet, the
   coldest air is at 19.91 °C (20.00 °C on the 0.5 mm grid), and the balance closes to
-  0.03 %. The cause is the spurious source of section 4. It is largest where the density
-  changes along the flow, that is in ducts with inlets and outlets.
+  0.03 %. The cause is the spurious source of section 4. It grows with the offset of the
+  temperature and with the change of the density along the flow, which in this duct comes
+  from the pressure drop between the inlet and the outlet.
 - **Use an outflow that damps the period-2 oscillation.** With the default
   `RegularizedOutflow`, the steady heat flow of the block is the same, but the heat through
   the outlet swings by about ±0.01 W from step to step. The heat carried out at the outlet
@@ -373,15 +379,18 @@ What this does and does not show:
   links of several regions goes to the region with the most links. Near the edge between two
   regions, a few links therefore carry the condition of the neighbouring region.
 - **Known power instead of known temperature.** `"block" => WallHeatFlux(q)` lets a fixed
-  heat flux `q` into the fluid per unit area. `q` is in lattice units: a heat flux in W/m²
-  becomes ``q\,\Delta t / (\rho c_p \Delta x)`` (with temperatures in kelvin). Its surface
-  temperature is then a result, read with [`temperature`](@ref) on the fluid nodes next to
-  the surface.
+  heat flux `q` into the fluid per unit area. `q` is in lattice units: a heat flux
+  ``q''`` in W/m² becomes ``q'' \Delta t / (\rho c_p \Delta x)``, in kelvin times lattice units. The surface
+  temperature is then a result. [`temperature`](@ref) gives it on the fluid nodes, half a
+  spacing from the wall; on a flat wall, the surface is warmer by about
+  ``q_\text{lattice} / (2\kappa_\text{lattice})``. On a curved surface the heat let in follows
+  the staircase of solid nodes, not the CAD area, so check the total with
+  [`heat_flux`](@ref).
 - **Resolution.** Choose the spacing from the thinnest thermal boundary layer that matters,
   then check the result on a grid twice as fine. Keep ``\tau`` and ``\tau_T`` above about
   0.51 and the lattice inflow speed at or below 0.1.
 - **Natural convection.** Buoyancy needs a per-node force, which the open boundaries of the
   flow do not accept yet. A closed box (no inlet or outlet) with heated parts works; see
-  [Heat transfer](@ref).
+  [Heat transfer](../manual/heat_transfer.md).
 - **Conduction inside the part** (conjugate heat transfer) is not covered. The block is
   either at a fixed temperature or lets a fixed heat flux into the air.

@@ -246,7 +246,8 @@ end
                          velocity = (I...) -> (0.05, 0.0, 0.0),
                          velocity_bc = (I...) -> inlet[I...] ? (0.05, 0.0, 0.0) : nothing,
                          density_bc = (I...) -> outlet[I...] ? 1.0 : nothing, outflow = AveragedOutflow())
-        tf = ThermalFlow(sim; κ = 0.07, geometry = geom, grid,
+        ## the air starts at 0.5, so that heat leaves through the outlet from the first step
+        tf = ThermalFlow(sim; κ = 0.07, geometry = geom, grid, initial = 0.5,
                          boundaries = ("block" => WallTemperature(1.0), "inlet" => InletTemperature(0.0),
                                        "outlet" => OutletZeroGradient()))
         ## the heated solid nodes are those of the block (centres x 15..25, y 5..15, z below 5 mm)
@@ -259,6 +260,7 @@ end
         @test nusselt(tf, "block"; L = 10, ΔT = 1) ≈ nusselt(tf, "block"; L = 10, ΔT = 1, area = 300)
         @test heat_flux(tf, "block") > 0
         @test heat_flux(tf, "wall") == 0
+        @test heat_flux(tf, "outlet") < 0 && heat_flux(tf, "inlet") < 0
         ## the heat through all the regions is the change of the heat content over the next step
         fluid = .!issolid(sim)
         Q = sum(r -> heat_flux(tf, r), ("block", "inlet", "outlet", "wall"))

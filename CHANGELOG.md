@@ -28,8 +28,8 @@ Numbers in parentheses are GitHub issues and pull requests.
   two-phase page). Validation: `scripts/64_thermal_flow_cavity.jl` (de Vahl Davis cavity: Nu 2.2446 at Ra = 10⁴, H = 128, +0.07 %; 4.5250 at 10⁵, +0.13 %; 8.8315 at 10⁶, H = 256, +0.36 %),
   `scripts/65_thermal_flow_staggering.jl` (second-order convergence of a transient in the diffusive
   scaling; 16-bit storage; Metal), `scripts/66_rayleigh_benard_onset.jl` (perturbations decay at
-  Ra = 1700 and grow at 1720; neutral Ra 1708.0 at H = 64 against the critical 1708). A build123d tutorial,
-  turbulent Prandtl numbers and conjugate heat transfer (#192) are left for later. (#191)
+  Ra = 1700 and grow at 1720; neutral Ra 1708.0 at H = 64 against the critical 1708). Turbulent
+  Prandtl numbers and conjugate heat transfer (#192) are left for later. (#191)
 - Tutorial "From build123d to heat transfer: cooling a heated block": a block on the floor of an air
   duct, from build123d (`python/examples/heated_block.py`, fixture `test/data/heated_block`) to
   `ThermalFlow` with thermal boundaries by region name, the heat flow in watts, the Nusselt number, the

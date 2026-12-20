@@ -92,6 +92,9 @@ Julia で書いた格子ボルツマン法(LBM)の流体ソルバーです。
 
 - `ScalarField`: 温度や濃度の移流拡散。流体の速度を受け取る一方向の連成。境界での値の固定、流束、
   流入・流出と、生成項。
+- `ThermalFlow`: 熱流体。自然対流・強制対流・混合対流。Boussinesq 近似の浮力はデバイスの上で計算する。
+  CAD の名前付き領域に熱の境界条件(壁温、熱流束、断熱、流入、流出)を与え、壁の熱流束と Nusselt 数を
+  出力する。de Vahl Davis の差温キャビティと、Rayleigh–Bénard 対流の始まりで検証済み。
 - 電位の `PoissonSolver` と、イオンの濃度・電位・流れを連成する `NernstPlanckPoisson`(電気二重層、
   電気浸透流)。電極の壁での Butler–Volmer の反応(`ButlerVolmerElectrode`)。
 - `PhaseField`: conservative Allen–Cahn 方程式による界面の輸送(既定の格子は D2Q9 / D3Q19)。

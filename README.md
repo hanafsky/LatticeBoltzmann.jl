@@ -94,6 +94,10 @@ package and rendered with the scripts in [`demo/`](demo/).
 
 - `ScalarField`: advection–diffusion of a temperature or a concentration, driven one way by the
   velocity of the flow, with fixed values, fluxes, inflow and outflow on its boundaries and a source term.
+- `ThermalFlow`: heat transfer. Natural, forced and mixed convection with the Boussinesq buoyancy
+  computed on the device, thermal boundary conditions on named CAD regions (wall temperature, heat
+  flux, insulated, inlet, outlet), and wall heat fluxes and Nusselt numbers. Checked against the de Vahl
+  Davis cavity and the onset of Rayleigh–Bénard convection.
 - `PoissonSolver` for the electric potential, and `NernstPlanckPoisson`, which couples ion
   concentrations, the potential and the flow (electric double layers, electroosmotic flow), with
   Butler–Volmer reactions on electrode walls (`ButlerVolmerElectrode`).

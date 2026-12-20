@@ -36,6 +36,7 @@ makedocs(;
             "MPI" => "manual/mpi.md",
             "Performance" => "manual/performance.md",
             "Two-phase flow" => "manual/twophase.md",
+            "Heat transfer" => "manual/heat_transfer.md",
             "Adjoint and optimization" => "manual/adjoint_optimization.md",
             "Learned closures" => "manual/learned_closure.md",
             "Physical units" => "manual/units.md",

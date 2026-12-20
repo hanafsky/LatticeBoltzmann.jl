@@ -1,6 +1,6 @@
 ---
 name: latticeboltzmann-simulation-setup
-description: Choices and constraints when setting up a LatticeBoltzmann.jl simulation. Lattices (D2Q9, D3Q19, D3Q27, D2Q5, D3Q7), collision operators (BGK, TRT, Cumulant, Smagorinsky, WALE), streaming, 16-bit storage (FP16S, FP16C), walls and shapes (shape, STL, build123d read_geometry), open boundaries (velocity_bc, density_bc, sponge_layer), wall_force, ScalarField boundary conditions and sources, PhaseField, two-phase flow (TwoPhase, contact_angle), the adjoint (adjoint_gradient, steady_adjoint, VelocityMisfit), per-node force and buoyancy (set_force!), electrokinetics (PoissonSolver, NernstPlanckPoisson), Butler-Volmer electrodes (ButlerVolmerElectrode), Brinkman porosity (brinkman) and topology optimization (TopologyDesign), shape optimization (ShapeDesign), MPI and multi-GPU (DistributedSimulation), unsupported combinations, coarse-grained reference data (coarse_grain). Use when choosing the lattice, collision operator, boundaries or coupled fields of a Simulation, or splitting it across MPI ranks.
+description: Choices and constraints when setting up a LatticeBoltzmann.jl simulation. Lattices (D2Q9, D3Q19, D3Q27, D2Q5, D3Q7), collision operators (BGK, TRT, Cumulant, Smagorinsky, WALE), streaming, 16-bit storage (FP16S, FP16C), walls and shapes (shape, STL, build123d read_geometry), open boundaries (velocity_bc, density_bc, sponge_layer), wall_force, ScalarField boundary conditions and sources, PhaseField, two-phase flow (TwoPhase, contact_angle), the adjoint (adjoint_gradient, steady_adjoint, VelocityMisfit), per-node force (set_force!), heat transfer and buoyancy (ThermalFlow), electrokinetics (PoissonSolver, NernstPlanckPoisson), Butler-Volmer electrodes (ButlerVolmerElectrode), Brinkman porosity (brinkman) and topology optimization (TopologyDesign), shape optimization (ShapeDesign), MPI and multi-GPU (DistributedSimulation), unsupported combinations, reference data (coarse_grain). Use when choosing the lattice, collision operator, boundaries or coupled fields of a Simulation, or splitting it across MPI ranks.
 metadata:
   compat: "LatticeBoltzmann 0.5"
 ---
@@ -21,7 +21,8 @@ hanafsky/LatticeBoltzmann.jl on GitHub).
    [references/collision.md](references/collision.md) before choosing.
 3. Choose the **boundaries**. Walls, moving walls, curved walls, CAD geometry, open boundaries, sponge
    layers and force evaluation: [references/boundaries.md](references/boundaries.md).
-4. To transport temperature, concentration or an interface, see [references/coupled-fields.md](references/coupled-fields.md).
+4. To transport temperature, concentration or an interface, see [references/coupled-fields.md](references/coupled-fields.md);
+   heat transfer with buoyancy (`ThermalFlow`) is in the same file.
    The electric potential (Poisson equation, `PoissonSolver`) and the electric body force, and the coupling
    of ions, potential and flow (`NernstPlanckPoisson`, electric double layer, electroosmotic flow) are in
    the same file, as are electrode reactions with Butler–Volmer kinetics (`ButlerVolmerElectrode`).
@@ -128,6 +129,9 @@ bounce-back" is the default when `shape` is given (`interpolated = true`). With 
 | `DistributedSimulation` + `EsotericPull`, moving walls, `sponge`, `force`, `Smagorinsky`, open boundaries, `brinkman`, SDF `shape` (interpolated bounce-back), GPU backends (`select_device!`, `gpu_aware`) | Yes. The fields match a single domain bit for bit. `wall_force(dsim, body)` differs only in the order of summation (references/distributed.md) |
 | `PoissonSolver` + `DistributedSimulation` | No |
 | `NernstPlanckPoisson` + `DistributedSimulation` | No |
+| `ThermalFlow` + `DistributedSimulation` | No |
+| `ThermalFlow` with buoyancy (`gravity`) + open boundaries (`velocity_bc` / `density_bc`), or on a `Simulation` built with a uniform `force` | No. Forced convection (`gravity = nothing`) works with open boundaries |
+| `ThermalFlow` + `EsotericPull`, 16-bit `storage`, turbulence models, moving walls, `shape`, GPU | Yes. The temperature sees halfway walls; `κ` is molecular only (no turbulent Prandtl number) (references/coupled-fields.md) |
 | `PoissonSolver` + `Simulation` / `ScalarField` (shares the solid nodes), `shape` wall distances, GPU | Yes. Uniform `ε`; solid nodes are boundaries (references/coupled-fields.md) |
 | `NernstPlanckPoisson` + `ScalarField` boundary conditions and sources, `wall_value` / `wall_flux` of the potential, electrode `reactions` (`ButlerVolmerElectrode`), GPU | Yes. The flow needs a per-node force array, which excludes open boundaries; the adjoint does not cover the coupling (references/coupled-fields.md) |
 | per-node `force` + every collision operator, turbulence models, `EsotericPull`, moving and interpolated walls, `sponge`, `brinkman`, `DistributedSimulation` (global indices), GPU | Yes. A uniform force given as an array gives bit-identical results (references/coupled-fields.md) |

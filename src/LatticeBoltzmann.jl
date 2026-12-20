@@ -32,6 +32,8 @@ export AbstractOutflow, RegularizedOutflow, AveragedOutflow, ExtrapolatedOutflow
 export DistributedSimulation, LocalExchange, gather, local_field, select_device!
 export ScalarField, scalar, diffusivity, set_source!, set_scalar!, boundary_flux
 export set_wall_value!, set_wall_flux!, set_inflow!
+export ThermalFlow, AbstractThermalCondition, WallTemperature, WallHeatFlux, Insulated, InletTemperature
+export OutletZeroGradient, temperature, mean_temperature, heat_flux, nusselt
 export PhaseField, mobility, interface_width, interface_profile
 export TwoPhase, pressure, surface_tension
 export CPU
@@ -92,6 +94,7 @@ include("distributed.jl")
 include("open_values.jl")
 include("poisson.jl")
 include("electrokinetics.jl")
+include("thermal.jl")      # uses the helpers of electrokinetics.jl and the CAD regions
 include("electrode.jl")
 include("vtk.jl")
 include("fields2d.jl")

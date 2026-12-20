@@ -1,0 +1,587 @@
+# Heat transfer (issue #191): a flow coupled with a temperature carried by a `ScalarField`, with the
+# Boussinesq buoyancy, thermal boundary conditions on named regions and the wall heat flux and Nusselt
+# number as outputs.
+#
+# Nothing in `Simulation` or `ScalarField` is changed. The buoyancy is written by a kernel into the per-node
+# force of the flow (the buffer `set_force!` would fill), so no array goes through the host during a step.
+#
+# The order of one step (`step!(tf)`), the same as the loop written by hand in scripts/30 and scripts/34:
+#
+#  1. `T^n` from the post-collision distributions of the temperature (`macroscopic!(field)`), and the force
+#     `F^n = body_force - β (T^n - T_ref) g` of the flow (only with buoyancy)
+#  2. the flow n → n+1 with `F^n`
+#  3. the temperature n → n+1 in the velocity `u^{n+1}`
+#
+# Both couplings are explicit. Relative to the middle of the step (where Guo's forcing acts), the force uses
+# the temperature of half a step earlier, and the temperature is advanced in the velocity of half a step
+# later. Each is an error of order Δt in the coupling terms, which is O(Δx²) in the diffusive scaling of the
+# lattice (Δt ∝ Δx²), and both vanish in a steady state. scripts/65_thermal_flow_staggering.jl measures the
+# grid convergence of a transient in the diffusive scaling (second order).
+
+# ---- thermal boundary conditions ----
+
+"""
+    AbstractThermalCondition
+
+A thermal boundary condition of a [`ThermalFlow`](@ref): [`WallTemperature`](@ref),
+[`WallHeatFlux`](@ref), [`Insulated`](@ref) (walls, on solid nodes), [`InletTemperature`](@ref) and
+[`OutletZeroGradient`](@ref) (open boundaries, on non-solid nodes).
+"""
+abstract type AbstractThermalCondition end
+
+_finite_value(x, name) = x isa Real && isfinite(x) ? Float64(x) :
+    throw(ArgumentError("$name must be a finite real number: $x"))
+
+"""
+    WallTemperature(T)
+
+A wall held at the temperature `T` (Dirichlet): `wall_value` of the [`ScalarField`](@ref), anti-bounce-back,
+which fixes the temperature on the wall halfway between the solid node and the fluid node (second order).
+"""
+struct WallTemperature <: AbstractThermalCondition
+    value::Float64
+    WallTemperature(T) = new(_finite_value(T, "the wall temperature"))
+end
+
+"""
+    WallHeatFlux(q)
+
+A wall that lets the heat flux `q` into the fluid (Neumann; per unit wall area and time step, in lattice
+units of temperature × length / time step; negative values take heat out): `wall_flux` of the
+[`ScalarField`](@ref). Exact on flat walls along the lattice axes.
+"""
+struct WallHeatFlux <: AbstractThermalCondition
+    value::Float64
+    WallHeatFlux(q) = new(_finite_value(q, "the wall heat flux"))
+end
+
+"""
+    Insulated()
+
+An adiabatic wall (zero heat flux), the default of every wall. Given explicitly, it takes away a condition
+that an earlier pair of `boundaries` set on the same solid nodes.
+"""
+struct Insulated <: AbstractThermalCondition end
+
+"""
+    InletTemperature(T)
+
+The temperature `T` carried in through open boundary nodes (`inflow` of the [`ScalarField`](@ref)): the
+distributions entering from outside follow anti-bounce-back with `T`, which fixes the temperature on the
+plane half a spacing outside the nodes. The nodes must lie on a flat face with fluid on one side only,
+like the open boundaries of the flow (`velocity_bc`).
+"""
+struct InletTemperature <: AbstractThermalCondition
+    value::Float64
+    InletTemperature(T) = new(_finite_value(T, "the inlet temperature"))
+end
+
+"""
+    OutletZeroGradient()
+
+Zero gradient of the temperature at open boundary nodes where the fluid leaves (`outflow` of the
+[`ScalarField`](@ref)): the distributions entering from outside are copied from the node itself.
+"""
+struct OutletZeroGradient <: AbstractThermalCondition end
+
+_onwalls(::Union{WallTemperature,WallHeatFlux,Insulated}) = true
+_onwalls(::Union{InletTemperature,OutletZeroGradient}) = false
+
+# ---- the coupled system ----
+
+"""
+    ThermalFlow(sim; κ, gravity = nothing, β = 1, T_ref = 0, body_force = nothing,
+                boundaries = (), geometry = nothing, grid = nothing, initial = T_ref, reference = T_ref,
+                Λ = nothing, lattice, nonequilibrium = true, source = nothing,
+                wall_value = nothing, wall_flux = nothing, inflow = nothing, outflow = nothing)
+    ThermalFlow(sim, field; gravity = nothing, β = 1, T_ref = field.reference, body_force = nothing,
+                geometry = nothing, grid = nothing)
+
+A flow `sim` ([`Simulation`](@ref)) coupled with its temperature, a [`ScalarField`](@ref): natural
+convection (Boussinesq buoyancy), forced convection (`gravity = nothing`: the flow carries the
+temperature one way) and mixed convection. [`step!`](@ref) advances both.
+
+The first form builds the temperature field with `ScalarField(sim; κ, …)`: `κ` is the thermal
+diffusivity in lattice units, and the keywords `Λ`, `lattice` (`D2Q5()` / `D3Q7()` by default),
+`initial`, `reference`, `nonequilibrium`, `source`, `wall_value`, `wall_flux`, `inflow` and `outflow` are
+those of [`ScalarField`](@ref). `initial` and `reference` default to `T_ref`. The last four give the
+boundary conditions node by node; `boundaries` (below) gives them by region. The second form takes a field built with `ScalarField(sim; …)`.
+
+# Buoyancy
+In the Boussinesq approximation the density varies only in the gravity term,
+`ρ = ρ₀ [1 - β (T - T_ref)]`. With the hydrostatic part `ρ₀ g` absorbed into the pressure and the
+lattice reference density `ρ₀ = 1`, the force density on the flow is
+
+    F = body_force - β (T - T_ref) g
+
+- `gravity`: the gravitational acceleration `g` as a vector of length `D` in lattice units, pointing
+  down; for example `(0, -g)`, so that hot fluid (`T > T_ref`) rises. Any direction, in 2D and 3D.
+  `nothing` (or a zero vector): no buoyancy
+- `β`: the thermal expansion coefficient (per unit of temperature). Only the product `β g` enters
+- `T_ref`: the reference temperature, where the buoyancy vanishes
+- `body_force`: a uniform force density added to the buoyancy (for example the pressure gradient that
+  drives a periodic channel in mixed convection). Needs `gravity`; without buoyancy, give the force to
+  `Simulation` itself
+
+With buoyancy, `sim` must be built with a per-node force, for example `force = zeros(dims..., D)` or
+`force = (I...) -> nothing`; `step!` overwrites it at every step. A per-node force cannot be combined
+with the open boundaries of the flow (`velocity_bc`, `density_bc`), so buoyancy is not available with
+them; forced convection is. The force the `Simulation` was built with acts until the first `step!`;
+building it with the buoyancy of the initial temperature makes the very first step consistent (only the
+start-up transient differs otherwise).
+
+From dimensionless numbers: with the height `H` (in lattice spacings) and the temperature difference
+`ΔT`, `Ra = β |g| ΔT H³ / (ν κ)` and `Pr = ν / κ`, so choose `ν` and set `κ = ν / Pr`,
+`β |g| = Ra ν κ / (ΔT H³)`. Keep the velocity scale `√(β |g| ΔT H)` at or below about 0.1. From physical
+units, `gravity = to_lattice(uc, :acceleration, (0.0, -9.81))` with a [`UnitConverter`](@ref) `uc`,
+`β` in 1/K with the temperature kept in kelvin, and `κ = scalar_parameters(uc, κ_physical).κ`.
+
+# Thermal boundary conditions
+`boundaries` gives conditions as pairs `selector => condition`; the conditions are
+[`WallTemperature`](@ref), [`WallHeatFlux`](@ref), [`Insulated`](@ref) (on solid nodes) and
+[`InletTemperature`](@ref), [`OutletZeroGradient`](@ref) (on non-solid nodes). A selector is
+
+- a function of the indices `(i, j[, k])` returning `true` on the nodes it selects (`false` or
+  `nothing` elsewhere), or a `Bool` array of the shape of the lattice: the wall conditions apply to the
+  selected solid nodes, the open ones to the selected non-solid nodes
+- the name of a region of a CAD geometry ([`read_geometry`](@ref); give `geometry` and the `grid` the
+  simulation was built on). Wall conditions apply to the solid nodes behind the region: each wall link
+  is labelled with the region of the triangle it crosses first, as in [`wall_links`](@ref), and a solid
+  node reached by links of several regions belongs to the region with the most links into it (on a
+  tie, the region listed first in `geom.json`; the links of the flow lattice and of the temperature
+  lattice are counted). Open conditions apply to the nodes of
+  [`region_nodes`](@ref) (a planar region normal to an axis). The conditions of the field are per
+  solid node, so near the edge between two regions some links of one region carry the condition (and
+  count in the heat flux) of the other, and a region much thinner than the lattice spacing may get no
+  node
+
+Pairs are applied in order, so a later pair overrides an earlier one on the nodes both select. Walls
+without a condition are insulated. A pair that selects no node of its kind is an error. The resulting
+conditions are those of the `ScalarField`, so [`set_wall_value!`](@ref), [`set_wall_flux!`](@ref) and
+[`set_inflow!`](@ref) change them between steps.
+
+# Outputs
+[`temperature`](@ref), [`mean_temperature`](@ref), [`heat_flux`](@ref) and [`nusselt`](@ref) (per
+wall or region). `tf.flow` and `tf.field` are the `Simulation` and the `ScalarField`.
+
+# Time stepping
+One step: the force from the temperature `T^n`, the flow `n → n+1`, then the temperature `n → n+1` in the
+velocity `u^{n+1}`; the same order as the coupling written by hand with [`set_force!`](@ref) (in the
+`Float64` cavity of `scripts/64_thermal_flow_cavity.jl` both give identical arrays). Both
+couplings are explicit: relative to the middle of the step, the force uses a temperature half a step
+earlier and the temperature a velocity half a step later. Each is an error of order `Δt` in the coupling
+(`O(Δx²)` in the diffusive scaling, `Δt ∝ Δx²`; a transient converges at second order in
+`scripts/65_thermal_flow_staggering.jl`), and both vanish in steady states.
+
+# Combinations
+`EsotericPull`, 16-bit storage of the flow, turbulence models, `shape` (the temperature sees halfway
+walls), moving walls and GPU backends work. The thermal diffusivity is the molecular `κ` alone: a
+turbulence model raises the viscosity but there is no turbulent Prandtl number yet. 16-bit storage
+loses accuracy in slow flows driven by a weak body force, which natural convection is; check against
+`Float32` storage. Not available for `DistributedSimulation` (MPI) or the adjoint.
+
+# Example
+The differentially heated cavity (de Vahl Davis) at `Ra = 10⁴`, `Pr = 0.71`:
+```julia
+H, Ra, Pr = 32, 1e4, 0.71
+N = H + 2
+ν = 0.1 * H * sqrt(Pr / Ra); κ = ν / Pr; gβ = Ra * ν * κ / H^3      # ΔT = 1
+wall(i, j) = i == 1 || i == N || j == 1 || j == N
+sim = Simulation(D2Q9(), (N, N); T = Float64, collision = TRT(ν = ν), solid = wall,
+                 force = zeros(N, N, 2))
+tf = ThermalFlow(sim; κ, Λ = 3 / 16, gravity = (0, -gβ), T_ref = 0.5,
+                 boundaries = (((i, j) -> i == 1) => WallTemperature(1.0),
+                               ((i, j) -> i == N) => WallTemperature(0.0)))
+step!(tf, 50_000)
+nusselt(tf, (i, j) -> i == 1; L = H, ΔT = 1)     # ≈ 2.25
+```
+"""
+mutable struct ThermalFlow{D,T<:AbstractFloat,S<:Simulation{D,<:Any,T},F<:ScalarField{D,<:Any,T},G,R}
+    const flow::S
+    const field::F
+    ## -β g: the force is `body_force + coefficient (T - T_ref)`
+    const coefficient::SVector{D,T}
+    const body_force::SVector{D,T}
+    const T_ref::T
+    const buoyancy::Bool
+    const geometry::G
+    const grid::R
+    ## The region of each solid node (index into `geometry.regions`, 0 for none), built when first needed
+    owner::Union{Nothing,Array{Int,D}}
+    nsteps::Int
+end
+
+ThermalFlow(::DistributedSimulation, args...; kwargs...) = throw(ArgumentError(
+    "ThermalFlow is not available for DistributedSimulation (MPI)"))
+
+function ThermalFlow(sim::Simulation{D,Q,T}; κ, gravity = nothing, β::Real = 1, T_ref::Real = 0,
+                     body_force = nothing, boundaries = (), geometry = nothing, grid = nothing,
+                     initial = T_ref, reference = T_ref, Λ = nothing,
+                     lattice::AbstractLattice = _default_scalar_lattice(Val(D)), nonequilibrium::Bool = true,
+                     source = nothing, wall_value = nothing, wall_flux = nothing, inflow = nothing,
+                     outflow = nothing) where {D,Q,T}
+    pairs = _thermal_pairs(boundaries)
+    given = [k for (k, v) in ((:wall_value, wall_value), (:wall_flux, wall_flux), (:inflow, inflow),
+                              (:outflow, outflow)) if v !== nothing]
+    isempty(pairs) || isempty(given) || throw(ArgumentError(
+        "give the thermal boundary conditions either with boundaries or with " * join(given, ", ") * ", not both"))
+    _check_geometry(sim, geometry, grid)
+    ## Check the buoyancy before building the field, so that a wrong call fails fast
+    _thermal_coefficients(sim, gravity, β, body_force)
+    bc, owner = isempty(pairs) ? ((; wall_value, wall_flux, inflow, outflow), nothing) :
+                _thermal_boundary_arrays(sim, pairs, geometry, grid, lattice)
+    field = ScalarField(sim; κ, Λ, lattice, initial, reference, nonequilibrium, source, bc...)
+    tf = ThermalFlow(sim, field; gravity, β, T_ref, body_force, geometry, grid)
+    tf.owner = owner        # the regions of the solid nodes, if they were needed (reused by the outputs)
+    return tf
+end
+
+function ThermalFlow(sim::Simulation{D,Q,T}, field::ScalarField; gravity = nothing, β::Real = 1,
+                     T_ref::Real = field.reference, body_force = nothing, geometry = nothing,
+                     grid = nothing, boundaries = nothing) where {D,Q,T}
+    boundaries === nothing || throw(ArgumentError(
+        "boundaries can only be given when ThermalFlow builds the field (ThermalFlow(sim; κ, boundaries, …)); " *
+        "give the conditions of a ready-made field to ScalarField (wall_value, wall_flux, inflow, outflow)"))
+    field isa ScalarField{D,<:Any,T} || throw(ArgumentError(
+        "the ScalarField differs from the Simulation in dimension or precision; build it with ScalarField(sim; …)"))
+    (isempty(field.u) && field.flags === sim.flags) || throw(ArgumentError(
+        "the ScalarField was not built from this Simulation; build it with ScalarField(sim; …)"))
+    _check_geometry(sim, geometry, grid)
+    a, b, buoyant = _thermal_coefficients(sim, gravity, β, body_force)
+    Tr = T(_finite_value(T_ref, "T_ref"))
+    isfinite(Tr) || throw(ArgumentError("T_ref is not finite in precision $T"))
+    return ThermalFlow{D,T,typeof(sim),typeof(field),typeof(geometry),typeof(grid)}(
+        sim, field, a, b, Tr, buoyant, geometry, grid, nothing, 0)
+end
+
+# (-β g, body_force, whether there is buoyancy), checked against the force of `sim`
+function _thermal_coefficients(sim::Simulation{D,Q,T}, gravity, β, body_force) where {D,Q,T}
+    _finite_value(β, "β")
+    g = _uniform_vector(Float64, Val(D), gravity, "gravity")
+    a = SVector{D,T}(-Float64(β) .* g)
+    all(isfinite, a) || throw(ArgumentError("β g is not finite in precision $T"))
+    buoyant = !iszero(a)
+    if !buoyant
+        body_force === nothing || throw(ArgumentError(
+            "body_force is added to the buoyancy and needs gravity; without buoyancy give the force to " *
+            "Simulation (force = …)"))
+    elseif !(sim.force isa NodeForce)
+        throw(ArgumentError(
+            "the buoyancy needs a Simulation built with a per-node force, for example force = zeros(dims..., $D) " *
+            "or force = (I...) -> nothing" *
+            (sim.open_boundaries ? "; a per-node force cannot be combined with open boundaries " *
+             "(velocity_bc, density_bc), so with them only forced convection (gravity = nothing) is available" : "")))
+    end
+    return a, _uniform_vector(T, Val(D), body_force, "body_force"), buoyant
+end
+
+function _check_geometry(sim::Simulation{D}, geometry, grid) where {D}
+    (geometry === nothing) == (grid === nothing) || throw(ArgumentError(
+        "give geometry and grid together (the CAD geometry and the Grid the Simulation was built on)"))
+    geometry === nothing && return nothing
+    geometry isa CADGeometry || throw(ArgumentError("geometry must be a CAD geometry (read_geometry)"))
+    D == 3 && grid isa Grid{3} || throw(ArgumentError("a CAD geometry needs a 3D Simulation and a 3D Grid"))
+    size(grid) == size(sim) || throw(ArgumentError(
+        "the size of grid $(size(grid)) does not match the Simulation $(size(sim))"))
+    return nothing
+end
+
+_thermal_pairs(p::Pair) = _thermal_pairs((p,))
+function _thermal_pairs(ps)
+    ps isa Union{Tuple,AbstractVector} || throw(ArgumentError(
+        "boundaries must be pairs selector => condition, e.g. (((i, j) -> i == 1) => WallTemperature(1.0),)"))
+    all(p -> p isa Pair && p.second isa AbstractThermalCondition, ps) || throw(ArgumentError(
+        "boundaries must be pairs selector => condition, the conditions being WallTemperature, " *
+        "WallHeatFlux, Insulated, InletTemperature or OutletZeroGradient"))
+    return Tuple(ps)
+end
+
+# ---- selecting nodes ----
+
+# (solid nodes, non-solid nodes) selected by `sel`, as Bool arrays on the host
+function _thermal_selection(sim::Simulation{D}, sel, geometry, grid, owner_of; walls::Bool = true) where {D}
+    solid = issolid(sim)
+    sz = size(solid)
+    m = if sel isa AbstractString
+        geometry === nothing && throw(ArgumentError(
+            "the region name \"$sel\" needs the CAD geometry: give geometry and grid"))
+        return _region_selection(geometry, grid, sel, walls ? owner_of() : nothing, solid)
+    elseif sel isa AbstractArray
+        size(sel) == sz && eltype(sel) <: Bool || throw(ArgumentError(
+            "a selector array must be a Bool array of the size $sz of the lattice"))
+        Array{Bool}(sel)
+    elseif sel isa Function
+        map(CartesianIndices(sz)) do I
+            v = sel(Tuple(I)...)
+            v === nothing && return false
+            v isa Bool || throw(ArgumentError(
+                "a selector function must return true, false or nothing: got $v at node $(Tuple(I))"))
+            v
+        end
+    else
+        throw(ArgumentError("a selector must be a function of the indices, a Bool array or a region name: $sel"))
+    end
+    return m .& solid, m .& .!solid
+end
+
+function _region_selection(g::CADGeometry, grid, name, owner, solid)
+    r = region(g, name)                 # throws for an unknown name, listing the available ones
+    k = findfirst(x -> x === r, g.regions)
+    walls = owner === nothing ? falses(size(solid)) : owner .== k
+    ## the open nodes of a planar region normal to an axis (inlets and outlets)
+    open = if r.kind !== :wall && r.plane !== nothing &&
+              any(d -> abs(abs(r.plane[2][d]) - 1) < 1e-6, 1:3)
+        Array{Bool}(region_nodes(g, grid, name; solid))
+    else
+        falses(size(solid))
+    end
+    return walls, open
+end
+
+# The region of each solid node: the region whose triangles the most links from non-solid nodes into it
+# cross first (as in `wall_links`); 0 for solid nodes no link of the mesh reaches. The links are those of
+# the flow lattice and of the lattice of the temperature together, so that every link of the temperature
+# into a solid node takes part
+function _solid_owner(sim::Simulation{3}, g::CADGeometry, grid::Grid{3}, scalar_lattice::AbstractLattice{3})
+    flags = Array(sim.flags)
+    sz = size(flags)
+    tri = _triangle_regions(g)
+    links = MeshLinks(g.mesh, grid, flags .== SOLID)
+    c = unique(filter(!iszero, vcat(collect(velocities(sim.lattice)), collect(velocities(scalar_lattice)))))
+    nreg = length(g.regions)
+    counts = Dict{CartesianIndex{3},Vector{Int}}()
+    for I in CartesianIndices(flags)
+        flags[I] == SOLID && continue
+        for cq in c
+            J = upstream(I, cq, sz)
+            flags[J] == SOLID || continue
+            _, k = _link_hit(links, I, -cq)
+            k == 0 && (k = _nearest_triangle(links, I, -cq))
+            k == 0 && continue
+            get!(() -> zeros(Int, nreg), counts, J)[tri[k]] += 1
+        end
+    end
+    owner = zeros(Int, sz)
+    for (J, n) in counts
+        owner[J] = argmax(n)
+    end
+    return owner
+end
+
+function _owner!(tf::ThermalFlow)
+    tf.owner === nothing && (tf.owner = _solid_owner(tf.flow, tf.geometry, tf.grid, tf.field.lattice))
+    return tf.owner
+end
+
+# The keyword arrays of `ScalarField` (wall_value, wall_flux, inflow, outflow) from the pairs
+function _thermal_boundary_arrays(sim::Simulation{D}, pairs, geometry, grid, lattice) where {D}
+    sz = size(sim)
+    wv, wf, fin = fill(NaN, sz), fill(NaN, sz), fill(NaN, sz)
+    fout = fill(false, sz)
+    owner = nothing
+    owner_of() = (owner === nothing && (owner = _solid_owner(sim, geometry, grid, lattice)); owner)
+    for (sel, cond) in pairs
+        walls, open = _thermal_selection(sim, sel, geometry, grid, owner_of; walls = _onwalls(cond))
+        nodes = _onwalls(cond) ? walls : open
+        any(nodes) || throw(ArgumentError(
+            "the boundary condition $(nameof(typeof(cond))) of $(repr(sel)) selects no " *
+            (_onwalls(cond) ? "solid node (wall conditions apply to solid nodes)" :
+             "non-solid node (inlet and outlet conditions apply to the open boundary nodes, which are not solid)")))
+        for I in findall(nodes)
+            if cond isa WallTemperature
+                wv[I], wf[I] = cond.value, NaN
+            elseif cond isa WallHeatFlux
+                wv[I], wf[I] = NaN, cond.value
+            elseif cond isa Insulated
+                wv[I], wf[I] = NaN, NaN
+            elseif cond isa InletTemperature
+                fin[I], fout[I] = cond.value, false
+            else
+                fin[I], fout[I] = NaN, true
+            end
+        end
+    end
+    return (; wall_value = wv, wall_flux = wf, inflow = fin, outflow = fout), owner
+end
+
+# ---- stepping ----
+
+Base.size(tf::ThermalFlow) = size(tf.flow)
+Base.eltype(::ThermalFlow{D,T}) where {D,T} = T
+
+function Base.show(io::IO, tf::ThermalFlow{D,T}) where {D,T}
+    print(io, "ThermalFlow(", join(size(tf), "×"), ", ", T, ", κ = ", diffusivity(tf.field),
+          tf.buoyancy ? ", buoyancy -βg = $(Tuple(tf.coefficient))" : ", no buoyancy",
+          tf.field.boundary === nothing ? "" : ", thermal boundaries", ", ", tf.nsteps, " steps)")
+end
+
+"""
+    step!(tf::ThermalFlow, n = 1)
+
+Advance the flow and the temperature by `n` steps. In each step the buoyancy is computed from the
+current temperature on the device, then the flow and then the temperature (in the new velocity) are
+advanced; see [`ThermalFlow`](@ref).
+"""
+function step!(tf::ThermalFlow, n::Integer = 1)
+    n >= 0 || throw(ArgumentError("the number of steps must be nonnegative: $n"))
+    for _ in 1:n
+        tf.buoyancy && _update_buoyancy!(tf)
+        step!(tf.flow)
+        step!(tf.field, tf.flow)
+        tf.nsteps += 1
+    end
+    return tf
+end
+
+# Write the buoyancy of the current temperature into the force buffer of the next step, as `set_force!`
+# does with an array (simulation.jl, `_commit_force!`), but in place on the device. The same kernel computes
+# the temperature (`macroscopic!(field)`, the same expression, so `field.φ` is up to date afterwards).
+function _update_buoyancy!(tf::ThermalFlow{D,T}) where {D,T}
+    sim, field = tf.flow, tf.field
+    target = sim.force_pending ? sim.force : sim.last_force
+    src = field.source === nothing ? UniformSource{T}(zero(T)) : _macroscopic_source(field)
+    buoyancy_kernel!(sim.backend)(target.F, field.φ, field.g, field.flags, field.reference, src, field.lattice,
+                                  tf.coefficient, tf.body_force, tf.T_ref; ndrange = size(field))
+    KA.synchronize(sim.backend)
+    if !sim.force_pending
+        sim.force, sim.last_force = sim.last_force, sim.force
+        sim.force_pending = true
+    end
+    return nothing
+end
+
+# Components of `a` that are zero leave the force at `b` exactly (no `±0` from `0 × (T - T_ref)`)
+@inline function _store_buoyancy!(F, I::CartesianIndex{D}, a::SVector{D,T}, b::SVector{D,T}, δ::T) where {D,T}
+    ntuple(Val(D)) do d
+        @inline
+        @inbounds F[I, d] = ifelse(iszero(a[d]), b[d], b[d] + a[d] * δ)
+        nothing
+    end
+    return nothing
+end
+
+# The temperature of node `I` (as `scalar_macroscopic_source_kernel!`: `φ₀` on solid nodes, the half-step
+# shift of the source subtracted), then the force from it
+@kernel inbounds = true function buoyancy_kernel!(F, φ, @Const(g), @Const(flags), φ₀, @Const(src), lat, a, b, Tref)
+    I = @index(Global, Cartesian)
+    scalar_macroscopic!(φ, g, flags, φ₀, src, lat, I)
+    _store_buoyancy!(F, I, a, b, φ[I] - Tref)
+end
+
+# ---- outputs ----
+
+"""
+    temperature(tf::ThermalFlow)
+
+The current temperature as an `Array` on the host (`scalar(tf.field)`). Solid nodes hold the reference
+value of the field.
+"""
+temperature(tf::ThermalFlow) = scalar(tf.field)
+
+"""
+    mean_temperature(tf::ThermalFlow[, selector])
+
+The mean temperature over the non-solid nodes (each node counts once), or over the non-solid nodes
+chosen by `selector`: a function of the indices or a `Bool` array, as in `boundaries` of
+[`ThermalFlow`](@ref), or the name of a planar inlet or outlet region of the CAD geometry, which selects
+its nodes of [`region_nodes`](@ref).
+"""
+function mean_temperature(tf::ThermalFlow, selector = nothing)
+    φ = temperature(tf)
+    nodes = selector === nothing ? .!issolid(tf.flow) : _selection(tf, selector; walls = false)[2]
+    any(nodes) || throw(ArgumentError("the selection contains no non-solid node"))
+    return sum(Float64, φ[nodes]) / count(nodes)
+end
+
+_selection(tf::ThermalFlow, sel; walls::Bool = true) =
+    _thermal_selection(tf.flow, sel, tf.geometry, tf.grid, () -> _owner!(tf); walls)
+
+"""
+    heat_flux(tf::ThermalFlow, selector)
+
+The heat entering the fluid through the boundaries chosen by `selector` during the next step (lattice
+units: temperature × volume per time step; in 2D per unit depth). Positive values flow into the fluid.
+
+`selector` is a function of the indices, a `Bool` array or a region name, as in `boundaries` of
+[`ThermalFlow`](@ref): the links from fluid nodes into the selected solid nodes, and the links from
+outside of the selected open boundary nodes (inlets and outlets of the temperature), are summed. Per
+link the amount is that of [`boundary_flux`](@ref) (with the distributions stored as deviations
+`g*_q - w_q T₀` from the reference `T₀` of the field): `2 w_q (T_w - T₀) - 2 g*_q̄` on a wall of fixed
+temperature `T_w` (`q̄` the direction towards the wall), `2 w_q q / c_s²` on a wall of given flux (so a flat
+wall of flux `q` along the axes gives `q` per unit area), the inflow and outflow amounts on open nodes,
+and nothing on insulated walls. Unlike `boundary_flux`, which sums all the boundary links of each node,
+the links are attributed to the solid node or open node they come from, so two walls meeting at a
+corner are kept apart (with a region name, the solid nodes are those of the region as described under
+"Thermal boundary conditions" in [`ThermalFlow`](@ref)). Selectors that overlap count the shared links
+in each.
+
+Each link is computed in the precision of the field, as in the step, and summed in double precision on
+the host (the distributions and boundary arrays are copied to the host).
+"""
+heat_flux(tf::ThermalFlow, selector) = _heat_flux(tf, _selection(tf, selector)...)[1]
+
+"""
+    nusselt(tf::ThermalFlow, selector; L, ΔT, area = nothing)
+
+The mean Nusselt number of the boundary chosen by `selector` (as in [`heat_flux`](@ref)):
+
+    Nu = (Q / A) L / (κ ΔT)
+
+with `Q = heat_flux(tf, selector)`, the reference length `L` and temperature difference `ΔT` (both
+required, in lattice units), the area `A` of the boundary and the thermal diffusivity `κ` of the field.
+By default `A` is the number of axial links (along a lattice axis) through the boundary, which is the area
+of a flat wall along the lattice axes in lattice units (its length in 2D); give `area` for other walls.
+For the differentially heated cavity, `L = H` and `ΔT = T_hot - T_cold` give the Nusselt number of de
+Vahl Davis (1983); it is positive on the hot wall and negative on the cold one (heat leaves there).
+"""
+function nusselt(tf::ThermalFlow, selector; L::Real, ΔT::Real, area = nothing)
+    Q, links = _heat_flux(tf, _selection(tf, selector)...)
+    if area === nothing
+        links > 0 || throw(ArgumentError("the boundary has no axial links; give its area"))
+        A = links
+    else
+        A = _finite_value(area, "area")
+        A > 0 || throw(ArgumentError("area must be positive: $area"))
+    end
+    L > 0 && ΔT != 0 && isfinite(L) && isfinite(ΔT) || throw(ArgumentError(
+        "L must be positive and ΔT nonzero and finite: L = $L, ΔT = $ΔT"))
+    return Q * L / (diffusivity(tf.field) * ΔT * A)
+end
+
+# The heat through the links into the selected solid nodes and from outside of the selected open nodes
+# (formulas of `boundary_flux`, link by link), and the number of those links that lie along an axis
+function _heat_flux(tf::ThermalFlow, walls::AbstractArray{Bool}, open::AbstractArray{Bool})
+    field = tf.field
+    lat = field.lattice
+    T = eltype(field)
+    c, w = velocities(lat), weights(lat, T)
+    k = inv_cs2(lat, T)
+    Q = length(c)
+    sz = size(field)
+    flags = Array(field.flags)
+    g = Array(field.g)
+    bc = field.boundary
+    kind = bc === nothing ? fill(BC_NONE, sz) : Array(bc.kind)
+    value = bc === nothing ? zeros(T, sz) : Array(bc.value)
+    total, links = 0.0, 0
+    for I in CartesianIndices(sz)
+        flags[I] == SOLID && continue
+        tI = kind[I]
+        for q in 2:Q
+            J = upstream(I, c[q], sz)
+            back = g[I, opposite(q)]
+            axial = sum(abs, c[q]) == 1
+            if bc_inward(c[q], tI) > 0
+                open[I] || continue
+                total += Float64(bc_code(tI) == BC_INFLOW ? 2 * w[q] * value[I] - 2 * back : g[I, q] - back)
+                links += axial
+            elseif flags[J] == SOLID && walls[J]
+                tJ = kind[J]
+                total += Float64(tJ == BC_VALUE ? 2 * w[q] * value[J] - 2 * back :
+                                 tJ == BC_WALL ? 2 * w[q] * k * value[J] : zero(T))
+                links += axial
+            end
+        end
+    end
+    return total, links
+end

@@ -50,8 +50,8 @@ Numbers in parentheses are GitHub issues and pull requests.
   the `temperature`; its `grid` defaults to the `Grid` of the `ThermalFlow`. The extra arrays are
   written as given, also at solid nodes. GPU arrays are copied to the host. Calls without `fields` write
   the same bytes as before. (#210)
-- README, README.ja and the documentation home page: a note that the package is in maintenance mode,
-  and a section "Development and AI use" on how the 0.x rewrite was written and how it is checked. (#210)
+- README, README.ja and the documentation home page: a note that the package is in maintenance mode;
+  README and README.ja: a section "Validation" listing the comparisons with published results. (#210)
 
 ### Changed
 

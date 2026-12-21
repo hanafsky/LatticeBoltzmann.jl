@@ -71,7 +71,7 @@ Julia で書いた格子ボルツマン法(LBM)の流体ソルバーです。
   作った CAD の形状(`python/lbm_export.py` が領域ごとの STL と `geom.json` を書き出し、
   `read_geometry` で読む。形式は英語の [docs/geom_json.md](docs/geom_json.md))。
 - 出力: 物体にかかる力(`wall_force`。`wall_links` で CAD の領域名ごとにも)と ParaView のファイル
-  (`write_vti`、`write_pvd`)。
+  (`write_vti`、`write_pvd`)。`write_vti` はスカラー場、`ThermalFlow` の温度、ほかの配列も書ける(`fields`)。
 - 物理単位: `UnitConverter`、`to_lattice`、`to_physical` で SI と格子単位を換算する。`using Unitful` で
   Unitful の量も受け渡しできる。
 - Makie での描画(パッケージ拡張。`using CairoMakie` か `GLMakie` で読み込まれる): 壁と形状の輪郭を重ねた場
@@ -101,7 +101,7 @@ Julia で書いた格子ボルツマン法(LBM)の流体ソルバーです。
   流入・流出と、生成項。
 - `ThermalFlow`: 熱流体。自然対流・強制対流・混合対流。Boussinesq 近似の浮力はデバイスの上で計算する。
   CAD の名前付き領域に熱の境界条件(壁温、熱流束、断熱、流入、流出)を与え、壁の熱流束と Nusselt 数を
-  出力する。de Vahl Davis の差温キャビティと、Rayleigh–Bénard 対流の始まりで検証済み。
+  出力する。de Vahl Davis の差温キャビティ、Rayleigh–Bénard 対流の始まり、一様流中の加熱円柱で検証済み。
 - 電位の `PoissonSolver` と、イオンの濃度・電位・流れを連成する `NernstPlanckPoisson`(電気二重層、
   電気浸透流)。電極の壁での Butler–Volmer の反応(`ButlerVolmerElectrode`)。
 - `PhaseField`: conservative Allen–Cahn 方程式による界面の輸送(既定の格子は D2Q9 / D3Q19)。
@@ -276,7 +276,7 @@ AI エージェント(Claude Code、Codex など)向けの Agent Skills を `ski
 関数・キーワード引数が実在するかを検査しているので、API とずれると CI が落ちます。
 
 - `latticeboltzmann-quickstart`: 最小の計算の組み方、`Simulation` の主な引数、格子単位、CPU / GPU の切り替え
-- `latticeboltzmann-simulation-setup`: 格子・衝突演算子・境界・形状・スカラー場・phase field・気液二相流・
+- `latticeboltzmann-simulation-setup`: 格子・衝突演算子・境界・形状・スカラー場・熱流体・phase field・気液二相流・
   随伴・多孔度とトポロジー最適化・MPI の選び方と、併用できない組み合わせ。実行できる例つき
 - `latticeboltzmann-troubleshooting`: 発散、結果のずれ、速度、GPU のエラー、拡張や `mpiexec` の問題の切り分け
 
@@ -301,10 +301,12 @@ LatticeBoltzmann.install_skills(joinpath(pwd(), ".agents", "skills"))  # Codex a
 - [ドキュメント(dev)](https://hanafsky.com/LatticeBoltzmann.jl/dev/)(英語): 入門、チュートリアル、
   機能ごとの説明、API リファレンス。3次元の通しの例はチュートリアル
   [A branching pipe](https://hanafsky.com/LatticeBoltzmann.jl/dev/tutorials/branching_pipe/)
-  (build123d の領域、斜めの入口、脈動する流入、流量と力)、計算が発散したときは
+  (build123d の領域、斜めの入口、脈動する流入、流量と力)、熱流体はチュートリアル
+  [From build123d to heat transfer](https://hanafsky.com/LatticeBoltzmann.jl/dev/tutorials/cad_to_heat/)
+  (空気の流路に置いた発熱ブロック)とマニュアルの
+  [Heat transfer](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/heat_transfer/)、計算が発散したときは
   [Troubleshooting](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/troubleshooting/) を見てください。
-- 検証の計算は [`scripts/`](scripts/)、実行結果つきの出力は [`notebooks/`](notebooks/) にあります。
-  検証に使った文献の値と照合の状態は [docs/references.md](docs/references.md)(英語)。
+- 検証の計算と、比べた文献の値: [検証](#検証) を参照してください。
 - 速さの記録(CPU、Metal、CUDA の MLUPS): ドキュメントの
   [Performance](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/performance/) のページと、
   全部の表がある [benchmark/README.md](benchmark/README.md)(どちらも英語)。
@@ -323,7 +325,7 @@ LatticeBoltzmann.install_skills(joinpath(pwd(), ".agents", "skills"))  # Codex a
 - **開境界**(`velocity_bc`、`density_bc`)は平らな面に置きます。開境界の節点には、軸方向の隣にただの流体節点がちょうど1つ(その向きが
   内向きの法線)必要で、外側にただの流体節点があってはいけません。1つの節点に `velocity_bc` と
   `density_bc` の両方は指定できません。
-- **MPI**: GPU バックエンド、`WALE`、三角形メッシュと CAD の形状(`TriangleMesh`、`read_geometry`)には
+- **MPI**: `WALE` と、三角形メッシュと CAD の形状(`TriangleMesh`、`read_geometry`)には
   まだ対応していません。物体にかかる力(`wall_force`)はランクごとの和を足し合わせるので、1つの
   `Simulation` の計算とは丸め誤差の範囲で違います。
 - **随伴**: CPU の `Array`、`TwoGrid()`、静止壁、周期境界、開境界、`brinkman`、補間 bounce-back。
@@ -333,6 +335,12 @@ LatticeBoltzmann.install_skills(joinpath(pwd(), ".agents", "skills"))  # Codex a
   つきの計算の目的関数は `KineticEnergy`、`FlowRate`、`BrinkmanDissipation`、`BrinkmanForce`、
   `LinearObjective`、`VelocityMisfit` だけです。複数の時刻で観測した `VelocityMisfit` は
   `steady_adjoint`、`objective_value`、`time = :mean` には使えません。
+- **熱流体(`ThermalFlow`)**: `DistributedSimulation` と随伴には対応していません。浮力(`gravity`)は
+  節点ごとの体積力を使うので開境界とは併用できません(`ArgumentError`)。浮力のない強制対流なら開境界と
+  併用できます。温度場では、流れに補間 bounce-back を使う場合も、壁を halfway bounce-back による階段状の
+  境界として扱います。曲がった壁の `nusselt` には実際の表面積(`area`)を与えてください。熱拡散率は分子拡散の
+  値だけで(乱流 Prandtl 数はない)、固体内の熱伝導を含む共役熱伝達(conjugate heat transfer)は
+  実装していません。
 - **気液二相流(`TwoPhase`)は実験的です。**
   - `TwoGrid` の streaming、周期境界、固体節点の halfway bounce-back の壁だけ。壁は中立濡れ(90°)で、
     `contact_angle` を与えると接触角を持ちます。接触角は格子の軸に沿う平らな壁のためのもので(30°〜150° で
@@ -351,26 +359,23 @@ LatticeBoltzmann.install_skills(joinpath(pwd(), ".agents", "skills"))  # Codex a
 - **開境界の安定性**: 境界での格子 Reynolds 数 `U/ν` による安定限界があります(構築時に分かる範囲で
   超えていれば警告が出ます)。緩和時間が 1/2 に近い計算ではスポンジ層を置いてください。
 
-## 開発と AI の利用
+## 検証
 
-0.x の書き直し(バージョン 0.2 以降)のコード、テスト、ドキュメントの大部分は、メンテナの指示と
-レビューのもとで AI コーディングエージェント(Claude Code)が書いたものです。正しさは次の2つで
-確かめています。
+計算結果を文献の値と照合し、その数値をドキュメントに記録してあります。たとえば
 
-- テスト。CI がプルリクエストごとに走らせます(GPU のテストは手動です。[現状と制約](#現状と制約) を参照)。
-- 文献の結果との照合。数値はドキュメントに記録してあります。たとえば
-  - 流路中の円柱まわりの流れの抗力・揚力・Strouhal 数と Schäfer & Turek (1996)
-    ([Cylinder in a channel](https://hanafsky.com/LatticeBoltzmann.jl/dev/tutorials/cylinder_benchmark/))
-  - 側壁加熱キャビティの Nusselt 数と de Vahl Davis (1983)、Rayleigh–Bénard 対流の発生(臨界
-    Rayleigh 数 1708)、一様流中の加熱円柱の Nusselt 数と Bharti ら (2007)
-    ([Heat transfer](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/heat_transfer/))
-  - 周期的に並んだ球の抗力と Zick & Homsy (1982)
-    ([Three dimensions and GPUs](https://hanafsky.com/LatticeBoltzmann.jl/dev/tutorials/three_d_gpu/))
-  - 脈動する流路流れの Womersley 解への2次収束
-    ([Boundaries and geometry](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/boundaries_geometry/))
+- 流路中の円柱まわりの流れの抗力・揚力・Strouhal 数と Schäfer & Turek (1996)
+  ([Cylinder in a channel](https://hanafsky.com/LatticeBoltzmann.jl/dev/tutorials/cylinder_benchmark/))
+- 側壁加熱キャビティの Nusselt 数と de Vahl Davis (1983)、Rayleigh–Bénard 対流の発生(臨界
+  Rayleigh 数 1708)、一様流中の加熱円柱の Nusselt 数と Bharti ら (2007)
+  ([Heat transfer](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/heat_transfer/))
+- 周期的に並んだ球の抗力と Zick & Homsy (1982)
+  ([Three dimensions and GPUs](https://hanafsky.com/LatticeBoltzmann.jl/dev/tutorials/three_d_gpu/))
+- 脈動する流路流れの Womersley 解への2次収束
+  ([Boundaries and geometry](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/boundaries_geometry/))
 
-  検証のスクリプトは [`scripts/`](scripts/) にあります。文献の値と照合の状態(Ghia, Ghia & Shin (1982)
-  との lid-driven cavity の比較を含む)は [docs/references.md](docs/references.md)(英語)にまとめてあります。
+検証の計算は [`scripts/`](scripts/)、実行結果つきの出力は [`notebooks/`](notebooks/) にあります。
+文献の値と照合の状態(Ghia, Ghia & Shin (1982) との lid-driven cavity の比較を含む)は
+[docs/references.md](docs/references.md)(英語)にまとめてあります。
 
 ## ライセンス
 

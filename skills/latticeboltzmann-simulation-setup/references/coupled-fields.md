@@ -135,12 +135,17 @@ nusselt(tf, hot; L = H, ΔT = 1)     # 2.254; de Vahl Davis 2.243
   (pass `geometry` and `grid`). Later pairs override earlier ones; a pair that selects nothing throws.
 - Outputs: `heat_flux(tf, selector)` (link by link, positive into the fluid), `nusselt(tf, selector; L, ΔT)`
   (`Nu = (Q/A) L / (κ ΔT)`, the area A is the number of axial links by default), `mean_temperature(tf)`, `temperature(tf)`.
+  On a curved wall the default A is the area of the halfway staircase, and refining does not fix it: about `4D`
+  instead of `π D` for a circle of diameter D (Nu about 21 % too low, a factor `π/4`), about `1.5 π D²` instead of
+  `π D²` for a sphere. Pass the true area, for a circle (2D) `nusselt(tf, body; L = D, ΔT, area = π * D)`.
   `write_vti("out.vti", tf)` writes density, velocity, solid and `temperature` (the temperature as is, also at
   solid nodes, where it holds the reference value).
 - Staggering: the force uses `T^n`, the temperature `u^{n+1}`; a coupling error of order Δt that is
   second order in the diffusive scaling and vanishes in steady states (`scripts/65_thermal_flow_staggering.jl`).
 - Validation: de Vahl Davis cavity (`scripts/64_thermal_flow_cavity.jl`), Rayleigh–Bénard onset near
-  Ra = 1708 (`scripts/66_rayleigh_benard_onset.jl`). Works with `EsotericPull`, GPU backends and 16-bit
+  Ra = 1708 (`scripts/66_rayleigh_benard_onset.jl`), heated cylinder in cross flow at Re = 10–40 against
+  Bharti et al. 2007 (`scripts/67_heated_cylinder.jl`; the temperature sees the cylinder as a halfway
+  staircase even with `shape`). Works with `EsotericPull`, GPU backends and 16-bit
   storage (check the Nusselt number against `Float32` storage). Not with `DistributedSimulation`.
 
 ## Buoyancy by hand and other per-node forces

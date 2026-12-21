@@ -89,6 +89,11 @@ end
 Single-relaxation-time collision. Give the kinematic viscosity `ν` in lattice units or the relaxation time `τ = 3ν + 1/2`.
 `τ` must be above 1/2 (`ν > 0`); other values, and non-finite ones, raise an `ArgumentError`. This holds
 for every operator built from `ν` or `τ`.
+
+`Simulation` checks the relaxation rates again after converting them to its precision `T`: a `ν` so
+small that `ω = 1/τ` rounds to 2 in `T` (for example `ν = 1e-9` in the default `Float32`, which would be
+a zero viscosity) raises an `ArgumentError` there. Use `T = Float64`, or a larger `ν` (a finer grid at
+the same Reynolds number raises `ν` in lattice units).
 """
 struct BGK{T<:AbstractFloat} <: AbstractCollision
     ω::T
@@ -101,21 +106,26 @@ BGK(; ν = nothing, τ = nothing) = BGK(1 / _relaxation_time(ν, τ))
 Two-relaxation-time collision. The relaxation of the symmetric part sets the viscosity; the relaxation of
 the antisymmetric part follows from the magic parameter `Λ = (τ⁺ - 1/2)(τ⁻ - 1/2)`. With `Λ = 3/16` the
 wall of the halfway bounce-back lies exactly halfway between nodes. `Λ` must be positive and finite, and
-both relaxation times above 1/2 in double precision; otherwise an `ArgumentError` is thrown.
+both relaxation times above 1/2; otherwise an `ArgumentError` is thrown. As for [`BGK`](@ref),
+`Simulation` checks both relaxation rates again in its precision `T`. `τ`, `ν` and `Λ` may be any real
+numbers (`Float32`, integers, rationals); the rates take their promoted floating-point type.
 """
 struct TRT{T<:AbstractFloat} <: AbstractCollision
     ωp::T
     ωm::T
 end
-function TRT(; ν = nothing, τ = nothing, Λ = 3 / 16)
+# The default `Λ` is the exact rational 3/16, so that it does not widen a `Float32` `τ` to `Float64`
+# (as a `Float64` it is the same number, so the rates of `Float64` inputs are unchanged)
+function TRT(; ν = nothing, τ = nothing, Λ = 3 // 16)
     τp = _relaxation_time(ν, τ)
     ## Λ ≤ 0 would put the relaxation time of the antisymmetric part at or below 1/2. Extreme values can
     ## also round it to 1/2 or overflow it
     isfinite(Λ) && Λ > 0 || throw(ArgumentError("the magic parameter Λ must be a positive finite number, got Λ = $Λ"))
-    τm = Λ / (τp - 0.5) + 0.5
+    half = one(τp) / 2
+    τm = Λ / (τp - half) + half
     isfinite(τm) && τm > 0.5 || throw(ArgumentError(
         "the relaxation time of the antisymmetric part, Λ / (τ - 1/2) + 1/2 = $τm, must be finite and above 1/2 (Λ = $Λ, τ = $τp)"))
-    return TRT(1 / τp, 1 / τm)
+    return TRT(promote(1 / τp, 1 / τm)...)
 end
 
 """Kinematic viscosity in lattice units."""
@@ -129,6 +139,36 @@ shear_relaxation(op::TRT) = op.ωp
 # Convert an operator built by the user with loose types to the precision of the simulation.
 with_precision(::Type{T}, op::BGK) where {T} = BGK{T}(T(op.ω))
 with_precision(::Type{T}, op::TRT) where {T} = TRT{T}(T(op.ωp), T(op.ωm))
+
+# After the conversion to the precision `T` of the simulation every relaxation rate must still lie strictly
+# between 0 and 2. The constructors check `τ > 1/2` in the precision of their arguments (usually `Float64`),
+# but a rate just below 2 can round to 2 in `Float32`: `BGK(ν = 1e-9)` has `ω = 1/(1/2 + 3e-9)`, which is
+# `2.0f0`, a zero viscosity. Called once when a `Simulation` (or the adjoint) is built, never in kernels.
+# Operators without such rates (user-defined ones) pass.
+_check_working_precision(::AbstractCollision) = nothing
+_check_working_precision(op::BGK) = _check_shear_rate(op.ω, "ω")
+function _check_working_precision(op::TRT)
+    _check_shear_rate(op.ωp, "ωp")
+    _check_rate(op.ωm, "the relaxation rate of the antisymmetric part of TRT, ωm = 1/τ⁻",
+                "τ⁻ = Λ/(τ - 1/2) + 1/2 is too close to 1/2 (or too large) for this precision; " *
+                "use T = Float64 or another magic parameter Λ")
+end
+
+function _check_shear_rate(ω::T, name) where {T<:AbstractFloat}
+    0 < ω < 2 && return nothing
+    throw(ArgumentError(ω >= 2 ?
+        "the shear relaxation rate $name = 1/τ rounds to $ω in $T (it must be below 2, a positive " *
+        "viscosity): the kinematic viscosity ν is too small for $T, where τ = 3ν + 1/2 is not distinguishable " *
+        "from 1/2. Use T = Float64, or a larger ν (a finer grid at the same Reynolds number raises ν in " *
+        "lattice units)" :
+        iszero(ω) ?
+        "the shear relaxation rate $name = 1/τ rounds to 0 in $T (it must be above 0): the relaxation " *
+        "time τ is too large for $T. Use T = Float64 or a smaller τ" :
+        "the shear relaxation rate $name = $ω must lie strictly between 0 and 2"))
+end
+
+_check_rate(ω::T, what, hint) where {T<:AbstractFloat} = 0 < ω < 2 ? nothing : throw(ArgumentError(
+    "$what rounds to $ω in $T; it must lie strictly between 0 and 2: $hint"))
 
 """
     collide(op, hl, δρ, u, lattice, F)

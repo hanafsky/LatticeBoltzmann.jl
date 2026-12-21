@@ -1396,6 +1396,7 @@ function _parameters(sim::Simulation{D,Q,T}, collision, force, brinkman) where {
     sim.open_boundaries && !(F isa SVector && iszero(F)) && throw(ArgumentError(
         "open boundaries (velocity_bc, density_bc) cannot be combined with a body force (force)"))
     op = with_precision(T, base)
+    _check_working_precision(op)
     ## An inverse permeability passed in goes through the same checks as at construction (size, range,
     ## zero at open boundaries)
     α = brinkman !== nothing ? _brinkman_field(T, brinkman, sim.flags) :

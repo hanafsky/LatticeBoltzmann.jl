@@ -201,6 +201,10 @@ function _central_rates(ν, τ, ωb, ωh)
         throw(ArgumentError("the relaxation rates ωb and ωh must be greater than 0 and less than 2: ωb = $ωb, ωh = $ωh"))
     ## The type follows the shear relaxation rate (so that the default integer 1 does not promote to double precision)
     ω, b, h = promote(1 / _relaxation_time(ν, τ), ωb, ωh)
+    ## Checked again after the promotion: with a `Float32` τ, a rational ωb just below 2 can round to 2
+    all(ω -> 0 < ω < 2, (b, h)) || throw(ArgumentError(
+        "the relaxation rates ωb and ωh round to ωb = $b, ωh = $h in $(typeof(b)); they must be greater than 0 " *
+        "and less than 2 (give τ or ν in Float64, or rates farther from 0 and 2)"))
     return ω, b, h
 end
 CentralMoment(; ν = nothing, τ = nothing, ωb = 1, ωh = 1) = CentralMoment(_central_rates(ν, τ, ωb, ωh)...)
@@ -210,6 +214,12 @@ viscosity(op::CentralFamily) = (1 / op.ω - 1 // 2) / 3
 shear_relaxation(op::CentralFamily) = op.ω
 with_precision(::Type{T}, op::CentralMoment) where {T} = CentralMoment{T}(T(op.ω), T(op.ωb), T(op.ωh))
 with_precision(::Type{T}, op::Cumulant) where {T} = Cumulant{T}(T(op.ω), T(op.ωb), T(op.ωh))
+function _check_working_precision(op::CentralFamily)
+    _check_shear_rate(op.ω, "ω")
+    hint = "use T = Float64 or a rate farther from 0 and 2"
+    _check_rate(op.ωb, "the relaxation rate of the bulk viscosity ωb", hint)
+    _check_rate(op.ωh, "the relaxation rate of the higher-order moments ωh", hint)
+end
 
 """
     check_collision(op, lattice)

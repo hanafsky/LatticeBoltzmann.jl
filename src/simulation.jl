@@ -297,6 +297,8 @@ function build_simulation(lattice::AbstractLattice{D,Q}, dims, owned; collision:
     end
 
     op = with_precision(T, collision)
+    ## A relaxation rate valid in the precision of the user's arguments may round to 0 or 2 in `T`
+    _check_working_precision(op)
     scale = _viscosity_scale(T, sponge, sz)
     ## `owned === nothing` until here unless built by `DistributedSimulation`, which supports only the default
     ## outflow treatment
@@ -306,6 +308,8 @@ function build_simulation(lattice::AbstractLattice{D,Q}, dims, owned; collision:
     if scale !== nothing
         applicable(scale_viscosity, op, one(T)) || throw(ArgumentError(
             "the collision operator $(nameof(typeof(op))) does not support a sponge layer (sponge)"))
+        ## The relaxation rates are monotonic in the factor, so the extreme factors give the extreme rates
+        foreach(s -> _check_working_precision(scale_viscosity(op, s)), extrema(scale))
         op = LocalViscosity(op, scale)
     end
     α = _brinkman_field(T, brinkman, flags)

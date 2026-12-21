@@ -65,6 +65,18 @@ Numbers in parentheses are GitHub issues and pull requests.
 
 ### Fixed
 
+- `Simulation` (and the adjoint, for a replaced collision operator) checks the relaxation rates again
+  after converting the collision operator to its precision `T`, and throws an `ArgumentError` if one is
+  not strictly between 0 and 2. A viscosity valid in double precision could round to zero in `Float32`:
+  `BGK(ν = 1e-9)` has `ω = 1/(1/2 + 3e-9)`, which is `2.0f0`. The message suggests `T = Float64` or a
+  larger `ν`. The check covers every rate of the operators built from `ν` or `τ` (also `τ⁻` of `TRT`
+  and `ωb`, `ωh` of `CentralMoment` and `Cumulant`), the operators inside `Smagorinsky` and `WALE`,
+  and the rates scaled by a sponge layer. It runs once at construction; valid inputs give
+  bit-identical results. (#212)
+- `TRT(τ = 0.8f0)` (a `Float32` relaxation time) threw a `MethodError`. `TRT` now promotes the two
+  relaxation rates to one type, and the default magic parameter is the exact `3//16`, so a `Float32`
+  `τ` gives a `TRT{Float32}` (the rates of `Float64` inputs are unchanged). `Float32`, integer and
+  rational `τ`, `ν` and `Λ` work with every collision operator. (#212)
 - `ThermalFlow` results no longer depend on the origin of the temperature scale (°C, kelvin or an
   offset). The temperature was carried in the conservative form `∇·(T u)` while the lattice flow is
   weakly compressible, so an offset `T₀` acted as a spurious source `-T₀ ∇·u`: in the de Vahl Davis

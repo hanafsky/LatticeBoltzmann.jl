@@ -168,6 +168,7 @@ viscosity(op::RegularizedFamily) = (1 / op.ω - 1 // 2) / 3
 shear_relaxation(op::RegularizedFamily) = op.ω
 with_precision(::Type{T}, op::Regularized) where {T} = Regularized{T}(T(op.ω))
 with_precision(::Type{T}, op::RecursiveRegularized) where {T} = RecursiveRegularized{T}(T(op.ω))
+_check_working_precision(op::RegularizedFamily) = _check_shear_rate(op.ω, "ω")
 
 @inline to_moments(::RegularizedFamily{T}, fl::NTuple{Q,T}, δρ::T, u::SVector{D,T},
                    lat::AbstractLattice{D,Q}, F::SVector{D,T}) where {D,Q,T} =

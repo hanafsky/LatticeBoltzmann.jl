@@ -108,6 +108,10 @@ end
         @test_throws ArgumentError LearnedCumulant(ν = 0.01, model = m, scale = (1.0, 0.0, 1.0))
         @test_throws ArgumentError LearnedCumulant(ν = 0.01, model = m, scale = (1.0, 1.0))
         @test_throws ArgumentError LearnedCumulant(ν = 0.01, model = m, scale = SCALE, ωb = 2)
+        ## Float32 τ is accepted; a viscosity that rounds to zero in the precision of the simulation is not
+        @test LearnedCumulant(τ = 0.8f0, model = m, scale = SCALE) isa LearnedCumulant{Float64}
+        @test_throws "too small for Float32" Simulation(D2Q9(), (6, 5);
+                                                        collision = LearnedCumulant(ν = 1e-9, model = m, scale = SCALE))
         wrong = StaticMLP(StaticDense(SMatrix{2,3,Float64}(zeros(2, 3)), SVector{2,Float64}(0, 0)))
         @test_throws ArgumentError LearnedCumulant(ν = 0.01, model = wrong, scale = SCALE)
         notbits = let v = [1.0]

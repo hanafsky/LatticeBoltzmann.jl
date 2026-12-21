@@ -461,6 +461,9 @@ end
         @test_throws ArgumentError adjoint_gradient(sim3, obj, 2; collision = Cumulant(ν = 0.1))
         @test_throws ArgumentError forward_objective(sim3, obj, 2; collision = CentralMoment(ν = 0.1))
         @test_throws ArgumentError AdjointWorkspace(sim3; collision = Cumulant(ν = 0.1))
+        ## A replaced collision operator is checked in the precision of the simulation as well
+        simf = Simulation(D2Q9(), (8, 8); collision = TRT(ν = 0.1), solid)
+        @test_throws "too small for Float32" AdjointWorkspace(simf; collision = TRT(ν = 1e-9))
         ## The default VJP is chosen by the operator after the replacement
         @test AdjointWorkspace(Simulation(D2Q9(), (8, 8); collision = Regularized(ν = 0.1), T = Float64, solid);
                                collision = BGK(ν = 0.1)).vjp === AnalyticVJP()

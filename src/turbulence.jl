@@ -146,6 +146,7 @@ end
 end
 
 with_precision(::Type{T}, sm::Smagorinsky) where {T} = Smagorinsky(with_precision(T, sm.op), T(sm.constant))
+_check_working_precision(m::AbstractTurbulenceModel) = _check_working_precision(m.op)
 # The sponge layer changes the molecular viscosity. The eddy viscosity is added on top of it
 @inline scale_viscosity(sm::Smagorinsky{C,T}, s::T) where {C,T} =
     Smagorinsky(scale_viscosity(sm.op, s), sm.constant)

@@ -193,6 +193,8 @@ function LearnedCumulant(; ν = nothing, τ = nothing, model, scale, ωb = 1, bo
     isbits(model) || throw(ArgumentError("the network must be isbits (a StaticMLP, for example)"))
     ω, b, a, c = promote(1 / _relaxation_time(ν, τ), ωb, lo, hi)
     T = typeof(ω)
+    ## Checked again after the promotion (a value just below 2 may round to 2)
+    0 < b < 2 || throw(ArgumentError("ωb rounds to $b in $T; it must be between 0 and 2"))
     m = model isa StaticMLP ? with_precision(T, model) : model
     return LearnedCumulant{T,typeof(m)}(ω, b, m, SVector{3,T}(scale), a, c)
 end
@@ -214,6 +216,10 @@ function with_precision(::Type{T}, op::LearnedCumulant) where {T}
     lo, hi, scale = T(op.lo), T(op.hi), SVector{3,T}(op.scale)
     _check_closure_constants(lo, hi, scale)
     return LearnedCumulant{T,typeof(m)}(T(op.ω), T(op.ωb), m, scale, lo, hi)
+end
+function _check_working_precision(op::LearnedCumulant)
+    _check_shear_rate(op.ω, "ω")
+    _check_rate(op.ωb, "the relaxation rate of the bulk viscosity ωb", "use T = Float64 or a rate farther from 0 and 2")
 end
 @inline scale_viscosity(op::LearnedCumulant{T,M}, s::T) where {T,M} =
     LearnedCumulant{T,M}(scaled_rate(op.ω, s), op.ωb, op.model, op.scale, op.lo, op.hi)

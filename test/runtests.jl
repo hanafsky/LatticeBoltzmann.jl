@@ -136,6 +136,54 @@ if ingroup("core")
         for bad in (0, -3 / 16, NaN, Inf, 1e-20, 1e308)   # the last two round τ⁻ to 1/2 or overflow it
             @test_throws ArgumentError TRT(τ = 0.8, Λ = bad)
         end
+        ## Float32, integer and rational τ, ν and Λ are accepted (TRT(τ = 0.8f0) was a MethodError) and
+        ## promoted to one floating-point type
+        for Op in (BGK, TRT, Regularized, RecursiveRegularized, CentralMoment, Cumulant)
+            @test Op(τ = 0.8f0) isa Op{Float32}
+            @test viscosity(Op(τ = 0.8f0)) ≈ 0.1f0
+            for kw in ((τ = 1,), (τ = 4 // 5,), (ν = 0.1f0,), (ν = 1 // 10,), (ν = 1,))
+                @test Op(; kw...) isa Op{Float64}
+            end
+            @test LatticeBoltzmann.shear_relaxation(Op(τ = 4 // 5)) === LatticeBoltzmann.shear_relaxation(Op(τ = 0.8))
+        end
+        @test TRT(τ = 0.8f0, Λ = 1 // 4) isa TRT{Float32}
+        @test TRT(τ = 0.8f0, Λ = 0.25f0) isa TRT{Float32}
+        @test TRT(τ = 0.8f0, Λ = 1) isa TRT{Float32}
+        @test TRT(τ = 0.8f0, Λ = 0.25) isa TRT{Float64}
+        @test TRT(τ = 1, Λ = 1 // 4).ωm === 1 / ((1 / 4) / (1 - 0.5) + 0.5)
+        ## The exact default Λ = 3//16 gives the same Float64 rates as the former 3/16
+        for τ in (0.5001, 0.7, 0.8, 1.0, 1.23456789, 10.0)
+            @test TRT(; τ).ωp === 1 / τ
+            @test TRT(; τ).ωm === 1 / ((3 / 16) / (τ - 0.5) + 0.5)
+        end
+        ## A rate just inside (0, 2) must stay inside after the promotion to the type of τ
+        @test_throws ArgumentError Cumulant(τ = 0.8f0, ωb = 1999999999 // 1000000000)
+        @test (1 / TRT(τ = 0.8f0).ωp - 0.5f0) * (1 / TRT(τ = 0.8f0).ωm - 0.5f0) ≈ 3 / 16
+        @test Smagorinsky(TRT(τ = 0.8f0); C = 1 // 10).op isa TRT{Float32}
+        @test WALE(BGK(τ = 1); C = 1).constant === 1.0
+        ## A rate valid in double precision that rounds to 2 (zero viscosity) in the precision of the
+        ## simulation is rejected when the Simulation is built: ω = 1/(1/2 + 3e-9) is 2.0f0 in Float32
+        tiny = (BGK(ν = 1e-9), TRT(ν = 1e-9), Regularized(ν = 1e-9), RecursiveRegularized(ν = 1e-9),
+                CentralMoment(ν = 1e-9), Cumulant(ν = 1e-9), Smagorinsky(BGK(ν = 1e-9)), WALE(TRT(ν = 1e-9)))
+        for op in tiny
+            @test_throws "too small for Float32" Simulation(D2Q9(), (6, 5); collision = op)
+            @test_throws ArgumentError Simulation(D2Q9(), (6, 5); collision = op, storage = FP16S())
+            @test Simulation(D2Q9(), (6, 5); collision = op, T = Float64) isa Simulation{2,9,Float64}
+        end
+        ## The other rates are checked too: τ⁻ of TRT with a tiny Λ, ωb of the central-moment family
+        @test_throws "antisymmetric part of TRT" Simulation(D2Q9(), (6, 5); collision = TRT(τ = 0.8, Λ = 1e-9))
+        @test_throws "ωb" Simulation(D2Q9(), (6, 5); collision = Cumulant(ν = 0.1, ωb = 2 - 1e-9))
+        @test_throws "ωh" Simulation(D2Q9(), (6, 5); collision = CentralMoment(ν = 0.1, ωh = 1e-50))
+        @test_throws "too large for Float32" Simulation(D2Q9(), (6, 5); collision = BGK(τ = 1e50))
+        ## Rates close to 2 that stay below 2 after rounding are accepted, and keep their value
+        sim = Simulation(D2Q9(), (6, 5); collision = BGK(τ = 0.5001))
+        @test sim.collision.ω === Float32(1 / 0.5001) < 2
+        @test Simulation(D2Q9(), (6, 5); collision = BGK{Float32}(prevfloat(2.0f0))).collision.ω === prevfloat(2.0f0)
+        ## The rates scaled by a sponge layer are checked too (the extreme factors)
+        @test_throws "antisymmetric part of TRT" Simulation(D2Q9(), (6, 5); collision = TRT(τ = 0.8, Λ = 1e-8),
+                                                            sponge = fill(10, 6, 5))
+        @test_throws "rounds to 0" Simulation(D2Q9(), (6, 5); collision = BGK(τ = 1e8), sponge = fill(1e38, 6, 5))
+        @test Simulation(D2Q9(), (6, 5); collision = TRT(τ = 0.8, Λ = 1e-8)) isa Simulation
     end
 
     @testset "loosely typed inputs become concrete types" begin

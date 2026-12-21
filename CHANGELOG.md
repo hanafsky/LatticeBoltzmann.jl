@@ -8,7 +8,17 @@ before 1.0, a change of the minor version (0.2 → 0.3) may break code.
 
 Numbers in parentheses are GitHub issues and pull requests.
 
-## [Unreleased]
+## [0.6.0] - 2026-12-21
+
+### Breaking changes
+
+- The collision operators built from `ν` or `τ` (`BGK`, `TRT`, `Regularized`, `RecursiveRegularized`,
+  `CentralMoment`, `Cumulant`, `LearnedCumulant`) throw an `ArgumentError` for `τ ≤ 1/2` (`ν ≤ 0`) and
+  for non-finite values, instead of building an operator with a relaxation rate of 2 or more (or `NaN`).
+  A positive `ν` too small to move `τ = 3ν + 1/2` away from 1/2 in double precision is rejected too.
+  `TRT` also rejects a magic parameter `Λ ≤ 0` or non-finite (`τ⁻ ≤ 1/2`). Valid inputs give the
+  same relaxation rates as before. Scalar fields, phase fields, `TwoPhase` and `UnitConverter` already
+  rejected these values. (#210)
 
 ### Added
 
@@ -50,18 +60,12 @@ Numbers in parentheses are GitHub issues and pull requests.
   the `temperature`; its `grid` defaults to the `Grid` of the `ThermalFlow`. The extra arrays are
   written as given, also at solid nodes. GPU arrays are copied to the host. Calls without `fields` write
   the same bytes as before. (#210)
+- Documentation page "Performance": the measurement protocol, the bandwidth ceiling of `2Qs + 1` bytes
+  per node update, the results on Apple M2 (CPU and Metal), an NVIDIA RTX A2000 Laptop GPU and a
+  rented RTX 4090 (cloud GPU), 16-bit storage, collision operators, MPI weak scaling and the CPU
+  kernels. (#203)
 - README, README.ja and the documentation home page: a note that the package is in maintenance mode;
   README and README.ja: a section "Validation" listing the comparisons with published results. (#210)
-
-### Changed
-
-- The collision operators built from `ν` or `τ` (`BGK`, `TRT`, `Regularized`, `RecursiveRegularized`,
-  `CentralMoment`, `Cumulant`, `LearnedCumulant`) throw an `ArgumentError` for `τ ≤ 1/2` (`ν ≤ 0`) and
-  for non-finite values, instead of building an operator with a relaxation rate of 2 or more (or `NaN`).
-  A positive `ν` too small to move `τ = 3ν + 1/2` away from 1/2 in double precision is rejected too.
-  `TRT` also rejects a magic parameter `Λ ≤ 0` or non-finite (`τ⁻ ≤ 1/2`). Valid inputs give the
-  same relaxation rates as before. Scalar fields, phase fields, `TwoPhase` and `UnitConverter` already
-  rejected these values. (#210)
 
 ### Fixed
 
@@ -275,6 +279,7 @@ tag `v0.1.0`.
   collision operators other than BGK and TRT.
 - Bundled Agent Skills (`LatticeBoltzmann.install_skills()`).
 
+[0.6.0]: https://github.com/hanafsky/LatticeBoltzmann.jl/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/hanafsky/LatticeBoltzmann.jl/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/hanafsky/LatticeBoltzmann.jl/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/hanafsky/LatticeBoltzmann.jl/compare/v0.2.0...v0.3.0

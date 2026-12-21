@@ -337,8 +337,8 @@ LatticeBoltzmann.install_skills(joinpath(pwd(), ".agents", "skills"))  # Codex a
   `steady_adjoint`、`objective_value`、`time = :mean` には使えません。
 - **熱流体(`ThermalFlow`)**: `DistributedSimulation` と随伴には対応していません。浮力(`gravity`)は
   節点ごとの体積力を使うので開境界とは併用できません(`ArgumentError`)。浮力のない強制対流なら開境界と
-  併用できます。温度の側では、流れが補間 bounce-back を使うところも含めて、すべての壁が halfway の
-  階段になります。曲がった壁の `nusselt` には本当の面積(`area`)を与えてください。熱拡散率は分子拡散の
+  併用できます。温度場では、流れに補間 bounce-back を使う場合も、壁を halfway bounce-back による階段状の
+  境界として扱います。曲がった壁の `nusselt` には実際の表面積(`area`)を与えてください。熱拡散率は分子拡散の
   値だけで(乱流 Prandtl 数はない)、固体内の熱伝導を含む共役熱伝達(conjugate heat transfer)は
   実装していません。
 - **気液二相流(`TwoPhase`)は実験的です。**
@@ -361,7 +361,7 @@ LatticeBoltzmann.install_skills(joinpath(pwd(), ".agents", "skills"))  # Codex a
 
 ## 検証
 
-結果は文献の結果と照合し、数値はドキュメントに記録してあります。たとえば
+計算結果を文献の値と照合し、その数値をドキュメントに記録してあります。たとえば
 
 - 流路中の円柱まわりの流れの抗力・揚力・Strouhal 数と Schäfer & Turek (1996)
   ([Cylinder in a channel](https://hanafsky.com/LatticeBoltzmann.jl/dev/tutorials/cylinder_benchmark/))

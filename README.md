@@ -386,8 +386,8 @@ The skill texts are in English.
 
 ## Validation
 
-The results are compared with published ones, and the numbers are recorded in the documentation. For
-example:
+Computed results are compared with published values, and the numbers are recorded in the
+documentation. For example:
 
 - drag, lift and Strouhal number of the flow past a cylinder in a channel against Schäfer & Turek
   (1996) ([Cylinder in a channel](https://hanafsky.com/LatticeBoltzmann.jl/dev/tutorials/cylinder_benchmark/));

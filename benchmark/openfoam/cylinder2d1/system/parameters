@@ -1,0 +1,22 @@
+FoamFile
+{
+    version 2.0;
+    format  ascii;
+    class   dictionary;
+    object  parameters;
+}
+
+// The settings that the driver script (../run_cylinder.jl) varies. Everything else is fixed.
+n           16;         // cells per quarter of the cylinder (doubled from level to level)
+iterations  500;        // SIMPLE iterations
+forces      true;       // write C_D and C_L every iteration (off in the timed runs)
+ranks       4;          // subdomains for decomposePar
+
+algorithm   yes;        // SIMPLEC (yes) or SIMPLE (no)
+relaxU      0.97;
+relaxP      1;
+pSolver     GAMG;       // GAMG or PCG
+pRelTol     0.1;        // reduction of the pressure residual per iteration
+tolerance   1e-12;      // floor of the linear solvers (normalized residual)
+convection  bounded Gauss linear;
+wallP       zeroGradient;

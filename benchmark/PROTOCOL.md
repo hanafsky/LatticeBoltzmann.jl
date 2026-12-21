@@ -11,6 +11,7 @@ The scripts that implement it are in this directory:
 |---|---|---|
 | `mlups.jl` | speed (MLUPS), memory traffic, memory per node, copy bandwidth | [Speed](#1-speed-mlups), [Memory](#3-memory-per-node) |
 | `accuracy.jl` | Schäfer–Turek 2D-1 and the 3D Taylor–Green vortex at Re = 1600: error and run time | [Cost per accuracy](#2-cost-per-accuracy) |
+| `openfoam/run_cylinder.jl` | 2D-1 with OpenFOAM, alternating with the LBM | [OpenFOAM, 2D-1](#openfoam-2d-1) |
 | `common.jl` | statistics, traffic model, environment record, JSON output | [Environment](#4-environment-record) |
 
 Every run writes a JSON file (by default to `benchmark/results/`, named after the kind and the
@@ -277,7 +278,39 @@ before the comparison and corrected here.
 | Palabos | C++, MPI; a GPU version *unverified* | AGPL-3.0 | CPU comparison with MPI at the same core count as our threads. Operators and boundary conditions *unverified*. Run only; no code is taken into this repository. |
 | OpenLB | C++, MPI, GPU (CUDA) *unverified* | GPL-2.0-or-later | As Palabos. |
 | WaterLily.jl | Julia; unsteady incompressible Navier–Stokes on a Cartesian grid, pressure Poisson equation by geometric multigrid, solid bodies by the Boundary Data Immersion Method, serial, multi-threaded CPU or GPU backends (README). Not LBM. | MIT | MLUPS is not comparable. Compare cost per accuracy only, on the cylinder cases of #115 (C_D at Re = 20, Strouhal number at Re = 100). State the differences: incompressible vs weakly compressible, and how the time step is chosen (adaptive from a CFL-type condition *unverified*, vs fixed by the lattice). |
+| OpenFOAM (openfoam.com, v2612) | C++, MPI; finite volumes on unstructured meshes, not LBM | GPL-3.0-or-later | MLUPS is not comparable. Compare cost per accuracy only, on 2D-1 (and 2D-2 later, #173). Rules in [OpenFOAM, 2D-1](#openfoam-2d-1). Run only; the case files in `benchmark/openfoam/` are our own, nothing is copied from OpenFOAM's source or tutorials. |
 | FluidX3D | OpenCL on GPUs and CPUs (repository description) | "Free for non-commercial use" (repository description); not an OSI licence | Its code is not read, run or ported (repository policy). Only its published numbers are quoted, with the source (URL, date, version) and labelled as published values. Its published numbers may use reduced-precision storage of the distributions (*unverified*); record the storage precision that the source states for each quoted number. |
+
+### OpenFOAM, 2D-1
+
+Written after the solver settings and the mesh had been chosen on development runs, and before the
+timed runs. The script is `benchmark/openfoam/run_cylinder.jl`, the case `benchmark/openfoam/cylinder2d1/`.
+
+- **Problem.** The geometry, viscosity, mean velocity and reference values of
+  [2D-1](#schäferturek-2d-1-steady-re--20) in physical units, parabolic inflow at the inlet faces,
+  `p = 0` and zero normal gradient of the velocity at the outlet. The initial velocity is the inflow
+  profile everywhere, as in the LBM runs.
+- **Method.** `simpleFoam` (steady, incompressible, laminar), second-order schemes, on a body-fitted
+  `blockMesh` mesh. Five meshes, `n` = 8 to 128 cells per quarter of the cylinder, each with
+  half the cell size of the one before. The settings are chosen on `n` = 32 and 64 and are then the
+  same on every mesh; the settings tried are in a result file.
+- **Stopping rule.** One flow-through time has no meaning for a steady solver. The counterpart is a
+  window of 20 SIMPLE iterations: stop when C_D changes by less than 10⁻⁴ (relative) between
+  two checks 20 iterations apart, after at least 3 checks. The iteration is found on a run that is
+  continued to convergence (C_D of the last 100 iterations constant) and records C_D at
+  every iteration. The timed runs do that number of iterations. Both errors, at the stop and
+  converged, are reported, and a second set with 10⁻⁵, to show what the rule contributes.
+- **Timing.** Wall time from the start of the iteration loop to the end of the last iteration, without
+  reading the mesh, field output and force evaluation (as `step!` for the LBM). Mesh generation and
+  domain decomposition are reported separately.
+- **Hardware.** 1 process against 1 thread and 4 MPI processes against 4 threads, in `Float64` on both
+  sides. macOS has no way to pin processes to the performance cores; 4 busy processes or threads are
+  left to the scheduler. The LBM in `Float32` and on the GPU is shown, labelled as such, and is not
+  the like-for-like comparison.
+- **Repetition.** Three rounds, OpenFOAM and the LBM alternating; in every round 3 runs of each
+  OpenFOAM case (1 at `n` = 128) and 1 of each LBM case. The median is reported.
+- **Same accuracy.** A code reaches an error if its |C_D error| is at most that at one resolution and
+  at every finer one, so that a sign change of the error is not counted as accuracy.
 
 ## 6. Publishing the results
 

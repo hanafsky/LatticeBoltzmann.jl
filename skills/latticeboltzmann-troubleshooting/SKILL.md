@@ -93,11 +93,9 @@ compare the maximum vorticity or the total energy with another operator and a fi
   hand, compare or average two consecutive states (take them with `distribution(sim)` and put the average
   back with `set_distribution!`; with `EsotericPull` the raw arrays of odd and even steps differ in layout), and prefer starting from the inflow profile: from rest, the oscillation
   also shifts the time-averaged flow near the outlet (cylinder drag by 1e-4) (issue #79, notebooks/43).
-- **Heat transfer (`ThermalFlow`)**: a Nusselt number about 21 % too small on a circular cylinder (and one that
-  does not improve with resolution) is the default area of `nusselt`, the area of the halfway staircase (about
-  `4D` instead of `π D`). Pass `area = π * D` (latticeboltzmann-simulation-setup/references/coupled-fields.md).
-  The temperature scale (°C, K, an offset) does not change the result; if it does, the field was built by hand
-  without `advect_deviation = true`.
+- **Heat transfer (`ThermalFlow`)**: a Nusselt number about 21 % too small on a circular cylinder, at any
+  resolution, comes from the default area of `nusselt` (the halfway staircase, about `4D`): pass `area = π * D`.
+  The temperature scale (°C, K) does not change the result unless a field built by hand lacks `advect_deviation = true`.
 - **Force evaluation**: check that the `body` of `wall_force` does not include nodes near walls or open boundaries.
 - **Turbulence models**: Smagorinsky produces eddy viscosity even in laminar shear flow and moves it away from
   the parabola. Do not use it for laminar flow (use WALE if a model is needed).

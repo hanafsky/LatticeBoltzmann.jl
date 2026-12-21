@@ -41,9 +41,7 @@ The fields were computed with this package and rendered with the scripts in the
     The package is feature-complete for its stated scope and is in maintenance mode. Bug reports
     and pull requests are welcome on the
     [issue tracker](https://github.com/hanafsky/LatticeBoltzmann.jl/issues); no new large features
-    are planned. Most of the code, tests and documentation of the rewrite were written with AI coding
-    agents (Claude Code) under the maintainer's direction and review, and are checked by the test
-    suite and the validations against published results described in these pages.
+    are planned.
 
 ## Features
 
@@ -65,7 +63,7 @@ The fields were computed with this package and rendered with the scripts in the
 - Discrete adjoint gradients, topology optimization and shape optimization
 - 16-bit storage of the distributions, faster on GPUs
 - Domain decomposition with MPI (package extension), also across several GPUs
-- Output of forces and of ParaView `.vti` / `.pvd` files
+- Output of forces and of ParaView `.vti` / `.pvd` files, with scalar fields and temperatures
 
 ## Where to go next
 
@@ -74,12 +72,14 @@ The fields were computed with this package and rendered with the scripts in the
   [a geometry made with build123d](@ref "From build123d to a flow simulation"),
   [cooling a heated block drawn in build123d](@ref "From build123d to heat transfer: cooling a heated block"),
   [a branching pipe with an inclined inlet, a pulsating inflow and the forces on the junction](@ref "A branching pipe: pulsating inflow and forces on the junction"),
+  [an optimized design turned back into a CAD solid](@ref "From an optimized design back to CAD"),
   [the flow past a cylinder in a channel](@ref "Cylinder in a channel"),
   [three-dimensional flow on a GPU](@ref "Three dimensions and GPUs"), and
   [what to check when a complex geometry gives trouble](@ref "Complex geometries: troubleshooting").
 - The Manual explains each part of the package, how to
   [choose a collision operator](@ref "Choosing a collision operator"), and what to do when a
-  run diverges or a geometry does not load ([Troubleshooting](@ref)).
+  run diverges or a geometry does not load ([Troubleshooting](@ref)). Measured speeds on the
+  CPU, Metal and CUDA are collected in [Performance](@ref).
 - The [API reference](@ref) lists the docstrings that are not covered in the Manual,
   and [Internals](@ref) the docstrings of names that are not exported.
 

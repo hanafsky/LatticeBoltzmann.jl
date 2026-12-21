@@ -9,7 +9,7 @@ metadata:
 
 A lattice Boltzmann flow solver. The same kernels run in 2D and 3D, on the CPU and the GPU (KernelAbstractions).
 This skill is for setting up a minimal simulation correctly. For choosing lattices, collision operators,
-boundaries, shapes, scalar fields and the adjoint, read `latticeboltzmann-simulation-setup`; for divergence
+boundaries, shapes, scalar fields, heat transfer (`ThermalFlow`) and the adjoint, read `latticeboltzmann-simulation-setup`; for divergence
 and results that are off, read `latticeboltzmann-troubleshooting`.
 
 The docstrings (`?Simulation`) are the authority on the API. If this skill disagrees with them, follow the docstrings.

@@ -1,6 +1,6 @@
 ---
 name: latticeboltzmann-troubleshooting
-description: Diagnosing a LatticeBoltzmann.jl simulation that behaves wrongly. Divergence (NaN), results that do not match an analytical solution or reference values, divergence and the pressure reference in two-phase flow (TwoPhase), errors from 16-bit storage (FP16S, FP16C), slowness (MLUPS, CPU threads), GPU (Metal / CUDA) compile errors, ArgumentError, Enzyme or MPI extensions that do not load, mpiexec that does not start. Use when a LatticeBoltzmann.jl / LBM simulation diverges, gives wrong results, runs slowly or fails to compile on GPU.
+description: Diagnosing a LatticeBoltzmann.jl simulation that behaves wrongly. Divergence (NaN), results that do not match an analytical solution or reference values, divergence and the pressure reference in two-phase flow (TwoPhase), Nusselt numbers of heat transfer (ThermalFlow), errors from 16-bit storage (FP16S, FP16C), slowness (MLUPS, CPU threads), GPU (Metal / CUDA) compile errors, ArgumentError, Enzyme or MPI extensions that do not load, mpiexec that does not start. Use when a LatticeBoltzmann.jl / LBM simulation diverges, gives wrong results, runs slowly or fails to compile on GPU.
 metadata:
   compat: "LatticeBoltzmann 0.5"
 ---
@@ -93,6 +93,11 @@ compare the maximum vorticity or the total energy with another operator and a fi
   hand, compare or average two consecutive states (take them with `distribution(sim)` and put the average
   back with `set_distribution!`; with `EsotericPull` the raw arrays of odd and even steps differ in layout), and prefer starting from the inflow profile: from rest, the oscillation
   also shifts the time-averaged flow near the outlet (cylinder drag by 1e-4) (issue #79, notebooks/43).
+- **Heat transfer (`ThermalFlow`)**: a Nusselt number about 21 % too small on a circular cylinder (and one that
+  does not improve with resolution) is the default area of `nusselt`, the area of the halfway staircase (about
+  `4D` instead of `π D`). Pass `area = π * D` (latticeboltzmann-simulation-setup/references/coupled-fields.md).
+  The temperature scale (°C, K, an offset) does not change the result; if it does, the field was built by hand
+  without `advect_deviation = true`.
 - **Force evaluation**: check that the `body` of `wall_force` does not include nodes near walls or open boundaries.
 - **Turbulence models**: Smagorinsky produces eddy viscosity even in laminar shear flow and moves it away from
   the parabola. Do not use it for laminar flow (use WALE if a model is needed).
@@ -157,6 +162,8 @@ an `OutOfMemoryError`.
 
 The message gives the reason. Common ones:
 
+- A collision operator with `τ ≤ 1/2` (`ν ≤ 0`), a `ν` so small that `τ` rounds to 1/2, or a non-finite value;
+  `TRT` with a magic parameter `Λ ≤ 0`. Raise `ν` (refine the lattice or lower the velocity) instead.
 - Open boundaries combined with `force` (per-node force included), `set_force!` with an array on a `Simulation` built with a uniform force, an open-boundary normal that cannot be determined (not exactly one fluid neighbour along the axes).
 - Interpolated bounce-back (the default for `shape`) combined with moving walls or `EsotericPull`; `CentralMoment` / `Cumulant` with `D3Q19()`.
 - Outside the scope of the adjoint (moving walls, `sponge`, `WALE`, GPU, `EsotericPull`). Open boundaries,
@@ -166,6 +173,10 @@ The message gives the reason. Common ones:
 - Open boundaries, `shape`, moving walls, `EsotericPull`, `sponge` or 16-bit `storage` passed to `TwoPhase` (none are supported).
 - 16-bit `storage` with `T = Float64`, the adjoint (also topology and shape optimization) or `steady_state!`;
   initial distributions out of the ±2 range of `FP16S` / `FP16C` (an initial density far above 1; keep it well below 2–3).
+- `ThermalFlow` with buoyancy (`gravity`) on a `Simulation` with open boundaries or built with a uniform `force`
+  (buoyancy needs a per-node `force` array; forced convection, `gravity = nothing`, works with open boundaries),
+  `ThermalFlow` on a `DistributedSimulation`, and a `boundaries` pair that selects no node it applies to
+  (wall conditions apply to solid nodes, `InletTemperature` and `OutletZeroGradient` to the open-boundary nodes).
 - Outside the scope of `DistributedSimulation` (`WALE`, mesh and CAD shapes, 16-bit `storage`). A mistake in
   the placement of open boundaries gives the same message as for a single domain, but the node indices are
   those of the rank's window (including the halo).

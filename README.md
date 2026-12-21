@@ -72,7 +72,8 @@ package and rendered with the scripts in [`demo/`](demo/).
   `lbm_export.py import` makes the same from STL files of other tools (Gmsh, multi-solid STL for
   snappyHexMesh, one STL per patch), welding nearly coincident vertices and reporting holes.
 - Output: forces on bodies (`wall_force`, also on a named CAD region with `wall_links`) and ParaView
-  files (`write_vti`, `write_pvd`).
+  files (`write_vti`, `write_pvd`); `write_vti` also writes scalar fields, the temperature of a
+  `ThermalFlow` and other arrays (`fields`).
 - Physical units: `UnitConverter`, `to_lattice` and `to_physical` convert between SI and lattice
   units; with `using Unitful` they also take and return Unitful quantities.
 - Plots with Makie (package extension, loaded with `using CairoMakie` or `GLMakie`): fields with
@@ -104,7 +105,7 @@ package and rendered with the scripts in [`demo/`](demo/).
 - `ThermalFlow`: heat transfer. Natural, forced and mixed convection with the Boussinesq buoyancy
   computed on the device, thermal boundary conditions on named CAD regions (wall temperature, heat
   flux, insulated, inlet, outlet), and wall heat fluxes and Nusselt numbers. Checked against the de Vahl
-  Davis cavity and the onset of Rayleigh–Bénard convection.
+  Davis cavity, the onset of Rayleigh–Bénard convection and a heated cylinder in cross flow.
 - `PoissonSolver` for the electric potential, and `NernstPlanckPoisson`, which couples ion
   concentrations, the potential and the flow (electric double layers, electroosmotic flow), with
   Butler–Volmer reactions on electrode walls (`ButlerVolmerElectrode`).
@@ -290,7 +291,7 @@ calls, so CI fails when the skills drift from the API.
 - `latticeboltzmann-quickstart`: a first simulation, the main arguments of `Simulation`, lattice
   units, switching between CPU and GPU.
 - `latticeboltzmann-simulation-setup`: choosing lattices, collision operators, boundaries, shapes,
-  scalars, phase fields, two-phase flow, the adjoint, porosity and topology optimization, and MPI;
+  scalars, heat transfer, phase fields, two-phase flow, the adjoint, porosity and topology optimization, and MPI;
   which combinations are not supported; runnable examples.
 - `latticeboltzmann-troubleshooting`: divergence, wrong results, speed, GPU errors, and problems with
   the extensions or `mpiexec`.
@@ -316,11 +317,12 @@ The skill texts are in English.
 - [Documentation (dev)](https://hanafsky.com/LatticeBoltzmann.jl/dev/): getting started, tutorials, a
   manual for each part of the package, and the API reference. For a complete 3D case, see the
   tutorial [A branching pipe](https://hanafsky.com/LatticeBoltzmann.jl/dev/tutorials/branching_pipe/)
-  (build123d regions, an inclined inlet, a pulsating inflow, flow rates and forces); when a run
+  (build123d regions, an inclined inlet, a pulsating inflow, flow rates and forces); for heat transfer,
+  the tutorial [From build123d to heat transfer](https://hanafsky.com/LatticeBoltzmann.jl/dev/tutorials/cad_to_heat/)
+  (a heated block in an air duct) and the manual page
+  [Heat transfer](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/heat_transfer/); when a run
   diverges, see [Troubleshooting](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/troubleshooting/).
-- The validation runs are in [`scripts/`](scripts/), and their outputs with results in
-  [`notebooks/`](notebooks/) (in Japanese). Literature values used in the validation and how they were
-  checked: [docs/references.md](docs/references.md).
+- The validation runs and the literature values they are compared with: see [Validation](#validation).
 - Performance records (MLUPS on CPU, Metal and CUDA): the
   [Performance](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/performance/) page of the
   documentation, and the full tables in [benchmark/README.md](benchmark/README.md).
@@ -351,6 +353,12 @@ The skill texts are in English.
   objective must be `KineticEnergy`, `FlowRate`, `BrinkmanDissipation`, `BrinkmanForce`,
   `LinearObjective` or `VelocityMisfit`. A `VelocityMisfit` observed at several times cannot be used with `steady_adjoint`,
   `objective_value` or `time = :mean`.
+- **Heat transfer (`ThermalFlow`)**: not supported with `DistributedSimulation` or the adjoint.
+  Buoyancy (`gravity`) needs a per-node force and therefore cannot be combined with open boundaries
+  (`ArgumentError`); forced convection without buoyancy works with them. The temperature sees every
+  wall as a halfway staircase, also where the flow uses interpolated bounce-back, so give `nusselt` the
+  true area of a curved wall (`area`). The thermal diffusivity is the molecular one (no turbulent
+  Prandtl number), and conjugate heat transfer (conduction inside solids) is not implemented.
 - **Two-phase flow (`TwoPhase`) is experimental.**
   - Only `TwoGrid` streaming, periodic edges, and halfway bounce-back walls of solid nodes. The walls
     have neutral wetting (90°) unless `contact_angle` is given; the angle is meant for flat walls
@@ -376,28 +384,25 @@ The skill texts are in English.
   boundary (a warning is printed when a limit is exceeded, as far as it can be estimated at
   construction). Near `τ = 1/2`, add a sponge layer.
 
-## Development and AI use
+## Validation
 
-Most of the code, tests and documentation of the 0.x rewrite (version 0.2 onward) were written with AI
-coding agents (Claude Code), under the direction and review of the maintainer. Correctness is checked
-in two ways:
+The results are compared with published ones, and the numbers are recorded in the documentation. For
+example:
 
-- The test suite, which CI runs on every pull request (the GPU tests are run by hand; see
-  [Status and limitations](#status-and-limitations)).
-- Validation against published results, with the numbers recorded in the documentation. For example:
-  - drag, lift and Strouhal number of the flow past a cylinder in a channel against Schäfer & Turek
-    (1996) ([Cylinder in a channel](https://hanafsky.com/LatticeBoltzmann.jl/dev/tutorials/cylinder_benchmark/));
-  - Nusselt numbers of the differentially heated cavity against de Vahl Davis (1983), the onset of
-    Rayleigh–Bénard convection at the critical Rayleigh number 1708, and the Nusselt number of a heated
-    cylinder in cross flow against Bharti et al. (2007) ([Heat transfer](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/heat_transfer/));
-  - drag on periodic arrays of spheres against Zick & Homsy (1982)
-    ([Three dimensions and GPUs](https://hanafsky.com/LatticeBoltzmann.jl/dev/tutorials/three_d_gpu/));
-  - second-order convergence to the Womersley solution of a pulsating channel flow
-    ([Boundaries and geometry](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/boundaries_geometry/)).
+- drag, lift and Strouhal number of the flow past a cylinder in a channel against Schäfer & Turek
+  (1996) ([Cylinder in a channel](https://hanafsky.com/LatticeBoltzmann.jl/dev/tutorials/cylinder_benchmark/));
+- Nusselt numbers of the differentially heated cavity against de Vahl Davis (1983), the onset of
+  Rayleigh–Bénard convection at the critical Rayleigh number 1708, and the Nusselt number of a heated
+  cylinder in cross flow against Bharti et al. (2007) ([Heat transfer](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/heat_transfer/));
+- drag on periodic arrays of spheres against Zick & Homsy (1982)
+  ([Three dimensions and GPUs](https://hanafsky.com/LatticeBoltzmann.jl/dev/tutorials/three_d_gpu/));
+- second-order convergence to the Womersley solution of a pulsating channel flow
+  ([Boundaries and geometry](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/boundaries_geometry/)).
 
-  The validation scripts are in [`scripts/`](scripts/). The literature values and how they were
-  checked, including the lid-driven cavity against Ghia, Ghia & Shin (1982), are listed in
-  [docs/references.md](docs/references.md).
+The validation runs are in [`scripts/`](scripts/), and their outputs with results in
+[`notebooks/`](notebooks/) (in Japanese). The literature values and how they were checked, including
+the lid-driven cavity against Ghia, Ghia & Shin (1982), are listed in
+[docs/references.md](docs/references.md).
 
 ## License
 

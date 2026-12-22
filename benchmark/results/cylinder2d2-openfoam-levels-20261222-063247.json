@@ -1,0 +1,213 @@
+{
+  "environment": {
+    "arch": "aarch64",
+    "cpu": "Apple M2",
+    "cpu_cores": {
+      "efficiency": 4,
+      "performance": 4,
+      "physical": 8
+    },
+    "cpu_threads_logical": 4,
+    "date_utc": "2026-12-22T06:30:50.183",
+    "git_commit": "409a778f5a994cc45cc3ab6ac3e7d3924aa57f0c",
+    "git_dirty": false,
+    "gpu": {
+      "metal": {
+        "Metal.jl": "1.13.0",
+        "device": "Apple M2",
+        "working_set_bytes": 19069665280
+      }
+    },
+    "julia": "1.12.5",
+    "julia_threads_default": 4,
+    "julia_threads_interactive": 1,
+    "ka_cpu_backend": "POCLBackend",
+    "ka_cpu_workers": 4,
+    "loadavg_end": [
+      5.3193359375,
+      5.6689453125,
+      5.9072265625
+    ],
+    "loadavg_start": [
+      5.96875,
+      5.90283203125,
+      6.01708984375
+    ],
+    "machine": "arm64-apple-darwin24.0.0",
+    "memory_bytes": 25769803776,
+    "note": "Mac mini on mains power; desktop session open, no other computation running",
+    "openfoam": {
+      "build": "darwin64ClangDPInt32Opt",
+      "installed_as": "native arm64 build",
+      "licence": "GPL-3.0-or-later",
+      "mpi": "5.0.11",
+      "name": "OpenFOAM (openfoam.com)",
+      "version": "v2612"
+    },
+    "os": "Darwin 27.0.0",
+    "packages": {
+      "JSON": "1.13.4",
+      "KernelAbstractions": "0.10.9",
+      "LatticeBoltzmann": "0.6.0"
+    },
+    "python": null
+  },
+  "kind": "openfoam-cylinder2d2",
+  "protocol": "benchmark/PROTOCOL.md",
+  "results": [
+    {
+      "blockMesh_s": 0.127,
+      "cdmax": 3.2069735199260108,
+      "cdmax_error": -0.006326003387873619,
+      "cells": 2688,
+      "changed": {},
+      "clmax": 0.9246819972464644,
+      "clmax_error": -0.06273997319379637,
+      "clmin": -0.9591266934152284,
+      "clmin_error": 0.06086743881245449,
+      "courant_max": 1.9227112847981,
+      "cycle_spread": 0.0020953496514911196,
+      "decomposePar_s": 0.2,
+      "deltaT": 0.004,
+      "diverged": false,
+      "error": 0.06273997319379637,
+      "loadavg_1min": 5.96875,
+      "max_aspect_ratio": 15.213836081137,
+      "max_nonorthogonality": 28.948755970579,
+      "max_skewness": 0.39907504525103,
+      "mesh_ok": true,
+      "n": 16,
+      "p_iterations_per_step": 11.874666666666666,
+      "period_s_1p": [
+        0.4926845386540651,
+        0.46641100945601277,
+        0.4660188894986754
+      ],
+      "period_s_1p_loadavg_1min": [
+        5.77685546875,
+        5.142578125,
+        5.11669921875
+      ],
+      "period_s_1p_round": [
+        1,
+        2,
+        3
+      ],
+      "period_s_4p": [
+        0.226927996812785,
+        0.22698376387304406,
+        0.22856418055411515
+      ],
+      "period_s_4p_loadavg_1min": [
+        5.8447265625,
+        5.41650390625,
+        5.11669921875
+      ],
+      "period_s_4p_round": [
+        1,
+        2,
+        3
+      ],
+      "period_s_with_forces": 0.2327240832000001,
+      "periodic": true,
+      "setExprFields_s": 0.12,
+      "settled_time": 3.519921276407421,
+      "st": 0.29216954140213136,
+      "st_error": -0.0320383600512478,
+      "steps_per_period": 82.82533792737875,
+      "t_end": 15.0,
+      "total_execution_s": 10.61,
+      "total_processes": 4,
+      "total_s": 10.603295125,
+      "total_with_forces": true
+    },
+    {
+      "blockMesh_s": 0.152,
+      "cdmax": 3.2273229182401977,
+      "cdmax_error": -2.0785142112519115e-5,
+      "cells": 9180,
+      "changed": {},
+      "clmax": 0.982660949478284,
+      "clmax_error": -0.00397235958737866,
+      "clmin": -1.017886863080061,
+      "clmin_error": 0.0033321944990541245,
+      "courant_max": 2.4956605949626,
+      "cycle_spread": 0.00023747341170730546,
+      "decomposePar_s": 0.213,
+      "deltaT": 0.0026666666666666666,
+      "diverged": false,
+      "error": 0.005554985619092206,
+      "loadavg_1min": 5.63037109375,
+      "max_aspect_ratio": 14.910163645714,
+      "max_nonorthogonality": 29.927938955579,
+      "max_skewness": 0.41963901080215,
+      "mesh_ok": true,
+      "n": 30,
+      "p_iterations_per_step": 15.148266666666666,
+      "period_s_1p": [
+        2.492525618411378,
+        2.494642590465308,
+        2.4903178894914957
+      ],
+      "period_s_1p_loadavg_1min": [
+        5.41650390625,
+        5.0400390625,
+        5.3193359375
+      ],
+      "period_s_1p_round": [
+        1,
+        2,
+        3
+      ],
+      "period_s_4p": [
+        0.9968375499223047,
+        1.0197822558602936,
+        1.0386659524873787
+      ],
+      "period_s_4p_loadavg_1min": [
+        5.71435546875,
+        5.130859375,
+        5.34716796875
+      ],
+      "period_s_4p_round": [
+        1,
+        2,
+        3
+      ],
+      "period_s_with_forces": 1.0185152583999995,
+      "periodic": true,
+      "setExprFields_s": 0.12,
+      "settled_time": 4.091539268375201,
+      "st": 0.3001632831407332,
+      "st_error": -0.005554985619092206,
+      "steps_per_period": 124.23800689106814,
+      "t_end": 15.0,
+      "total_execution_s": 45.88,
+      "total_processes": 4,
+      "total_s": 45.917000333,
+      "total_with_forces": true
+    }
+  ],
+  "schema": "LatticeBoltzmann.jl benchmark v1",
+  "settings": {
+    "case": "Schäfer–Turek 2D-2",
+    "case_files": {
+      "blockMeshDict": "FoamFile\n{\n    version 2.0;\n    format  ascii;\n    class   dictionary;\n    object  blockMeshDict;\n}\n\n// The twelve blocks of the 2D-1 mesh (channel 2.2 x 0.41, one cell thick; a ring of four around the\n// cylinder of diameter 0.1 at (0.2, 0.2), eight for the rest). The cell counts and gradings differ:\n// more cells go to the wake, which carries the vortices, and across the channel. All of them are\n// proportional to n, so doubling n gives a self-similar family of meshes.\n#include \"parameters\"\n\nnr    #eval{ round(0.6*$n) };       // cells from the cylinder to the square\nh     #eval{ round(0.6*$n) };       // cells in the gaps between the square and the inlet and walls\nm     #eval{ round(2.4*$n) };       // cells downstream of the square\ngr    4;                            // last / first cell size, cylinder to square\ngx    ((0.25 0.55 3)(0.75 0.45 5)); // downstream: 55 % of the cells in the first quarter of the length\n\na     #eval{ 0.2 - 0.05*sqrt(0.5) };  // points of the cylinder on the diagonals\nb     #eval{ 0.2 + 0.05*sqrt(0.5) };\nz     0.01;                         // thickness\n\nvertices\n(\n    ($a $a 0)    ($b $a 0)    ($b $b 0)    ($a $b 0)            // 0-3   cylinder\n    (0.11 0.11 0) (0.29 0.11 0) (0.29 0.29 0) (0.11 0.29 0)     // 4-7   square\n    (0 0 0)      (0.11 0 0)   (0.29 0 0)   (2.2 0 0)            // 8-11  lower wall\n    (0 0.11 0)   (2.2 0.11 0) (0 0.29 0)   (2.2 0.29 0)         // 12-15 inlet and outlet\n    (0 0.41 0)   (0.11 0.41 0) (0.29 0.41 0) (2.2 0.41 0)       // 16-19 upper wall\n\n    ($a $a $z)   ($b $a $z)   ($b $b $z)   ($a $b $z)           // the same at z = 0.01\n    (0.11 0.11 $z) (0.29 0.11 $z) (0.29 0.29 $z) (0.11 0.29 $z)\n    (0 0 $z)     (0.11 0 $z)  (0.29 0 $z)  (2.2 0 $z)\n    (0 0.11 $z)  (2.2 0.11 $z) (0 0.29 $z) (2.2 0.29 $z)\n    (0 0.41 $z)  (0.11 0.41 $z) (0.29 0.41 $z) (2.2 0.41 $z)\n);\n\nedges\n(\n    arc 0 1 (0.2 0.15 0)    arc 20 21 (0.2 0.15 $z)\n    arc 1 2 (0.25 0.2 0)    arc 21 22 (0.25 0.2 $z)\n    arc 2 3 (0.2 0.25 0)    arc 22 23 (0.2 0.25 $z)\n    arc 3 0 (0.15 0.2 0)    arc 23 20 (0.15 0.2 $z)\n    arc 4 5 (0.2 0.085 0)   arc 24 25 (0.2 0.085 $z)\n    arc 5 6 (0.315 0.2 0)   arc 25 26 (0.315 0.2 $z)\n    arc 6 7 (0.2 0.315 0)   arc 26 27 (0.2 0.315 $z)\n    arc 7 4 (0.085 0.2 0)   arc 27 24 (0.085 0.2 $z)\n);\n\nblocks\n(\n    // ring: along the cylinder, away from it\n    hex (1 0 4 5  21 20 24 25)      ($n $nr 1) simpleGrading (1 $gr 1)\n    hex (2 1 5 6  22 21 25 26)      ($n $nr 1) simpleGrading (1 $gr 1)\n    hex (3 2 6 7  23 22 26 27)      ($n $nr 1) simpleGrading (1 $gr 1)\n    hex (0 3 7 4  20 23 27 24)      ($n $nr 1) simpleGrading (1 $gr 1)\n    // upstream, below and above\n    hex (8 9 4 12  28 29 24 32)     ($h $h 1) simpleGrading (1 1 1)\n    hex (12 4 7 14  32 24 27 34)    ($h $n 1) simpleGrading (1 1 1)\n    hex (14 7 17 16  34 27 37 36)   ($h $h 1) simpleGrading (1 1 1)\n    hex (9 10 5 4  29 30 25 24)     ($n $h 1) simpleGrading (1 1 1)\n    hex (7 6 18 17  27 26 38 37)    ($n $h 1) simpleGrading (1 1 1)\n    // downstream\n    hex (10 11 13 5  30 31 33 25)   ($m $h 1) simpleGrading ($gx 1 1)\n    hex (5 13 15 6  25 33 35 26)    ($m $n 1) simpleGrading ($gx 1 1)\n    hex (6 15 19 18  26 35 39 38)   ($m $h 1) simpleGrading ($gx 1 1)\n);\n\nboundary\n(\n    inlet    { type patch; faces ((12 8 28 32) (14 12 32 34) (16 14 34 36)); }\n    outlet   { type patch; faces ((11 13 33 31) (13 15 35 33) (15 19 39 35)); }\n    walls\n    {\n        type wall;\n        faces ((8 9 29 28) (9 10 30 29) (10 11 31 30) (17 16 36 37) (18 17 37 38) (19 18 38 39));\n    }\n    cylinder { type wall; faces ((0 1 21 20) (1 2 22 21) (2 3 23 22) (3 0 20 23)); }\n);\n\ndefaultPatch { name frontAndBack; type empty; }\n",
+      "fvSchemes": "FoamFile\n{\n    version 2.0;\n    format  ascii;\n    class   dictionary;\n    object  fvSchemes;\n}\n\n#include \"parameters\"\n\nddtSchemes           { default $ddt; }\ngradSchemes          { default Gauss linear; }\ndivSchemes\n{\n    default          none;\n    div(phi,U)       $convection;\n    div((nuEff*dev2(T(grad(U))))) Gauss linear;\n}\nlaplacianSchemes     { default Gauss linear corrected; }\ninterpolationSchemes { default linear; }\nsnGradSchemes        { default corrected; }\n",
+      "fvSolution": "FoamFile\n{\n    version 2.0;\n    format  ascii;\n    class   dictionary;\n    object  fvSolution;\n}\n\n#include \"parameters\"\n\nsolvers\n{\n    p\n    {\n        solver          $pSolver;\n        smoother        DIC;            // used by GAMG\n        preconditioner  DIC;            // used by PCG\n        tolerance       $pTol;\n        relTol          $pRelTol;\n    }\n    pFinal\n    {\n        $p;\n        relTol          $pFinalRel;\n    }\n    \"(U|UFinal)\"\n    {\n        solver          smoothSolver;\n        smoother        symGaussSeidel;\n        tolerance       $uTol;\n        relTol          0;\n    }\n}\n\nPIMPLE\n{\n    momentumPredictor          yes;\n    nOuterCorrectors           $nOuter;\n    nCorrectors                $nCorr;\n    nNonOrthogonalCorrectors   0;\n}\n",
+      "parameters": "FoamFile\n{\n    version 2.0;\n    format  ascii;\n    class   dictionary;\n    object  parameters;\n}\n\n// The settings that the driver script (../run_cylinder2d2.jl) varies. Everything else is fixed.\nn           40;         // cells per quarter of the cylinder (doubled from level to level)\ndeltaT      2e-3;       // time step [s]; a shedding period is 0.3313 s\nduration    0.1;        // time to simulate from the latest time on [s]\nforces      true;       // write C_D and C_L every step (off in the timed runs)\nranks       4;          // subdomains for decomposePar\n\napplication pimpleFoam;\nnOuter      2;          // PIMPLE loops per step (1 = PISO)\nnCorr       2;          // pressure corrections per loop\nddt         backward;\nconvection  Gauss linear;\npSolver     GAMG;       // GAMG or PCG\npTol        1e-5;       // pressure: normalized residual to reach\npRelTol     0.1;        // pressure: or reduction of the residual, except in the last correction\npFinalRel   0;          // the same in the last correction of a step\nuTol        1e-6;       // velocity: normalized residual to reach\nwallP       zeroGradient;\n"
+    },
+    "cycles_evaluated": 5,
+    "error": "largest magnitude of the relative errors of C_Dmax, C_Lmax, C_Lmin and St",
+    "period_s_physical": 0.331301351709515,
+    "reference": {
+      "cdmax": 3.22739,
+      "clmax": 0.98658,
+      "clmin": -1.02129,
+      "st": 0.30184
+    },
+    "reference_source": "FEATFLOW bdforces_q2_lv6_dt4",
+    "reference_status": "official data",
+    "t_end": 15.0
+  }
+}

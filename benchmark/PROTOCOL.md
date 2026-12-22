@@ -351,6 +351,8 @@ measurement. The script is `benchmark/openfoam/run_cylinder2d2.jl`; the case is 
 - **OpenFOAM settings.** `pimpleFoam`, second order in time and space, fixed time step halved with the cell size. The settings tried
   are in a result file. Checked separately: that halving the time step and tightening the solver tolerance change
   the error by less than the error itself.
+- **Meshes.** `n` = 10, 20, 40 and 80 cells per quarter of the cylinder. (Added after the main measurement: `n` = 16 and 30, run
+  and timed in the same way, so that the coarsest mesh that reaches an error is not up to twice finer than needed.)
 - **LBM settings.** Defaults of the package (`TRT`, `TwoGrid`) in two series: (A) `umax = 0.06`, (B) `umax = 1.2/N`.
   A run with a higher inflow speed (N = 20, `umax = 0.1`), the only other setting tried that was both faster and closer to
   the reference at one N, is a separate row labelled "tuned".

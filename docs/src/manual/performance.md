@@ -277,9 +277,17 @@ The CPU arrays are padded against cache-set conflicts, so power-of-two sizes run
 others (on the M2, 1024² and 128³ as fast as 1000² and 120³). The padding constants are tuned to the
 M2 and have not been measured on x86 CPUs.
 
-## Compared with OpenFOAM on a steady flow
+## Compared with OpenFOAM
 
-MLUPS says nothing about how long a given accuracy takes. On the steady Schäfer–Turek case 2D-1 (flow past a
+MLUPS says nothing about how long a given accuracy takes. This was measured against OpenFOAM on one steady and one
+unsteady flow past a cylinder. **On the CPU, OpenFOAM is faster in both cases**: far faster on the steady one, by a factor of 1.2
+to 6 on the unsteady one at errors above 1.5 %, and by more at higher accuracy.
+
+![Error against wall time of OpenFOAM and LatticeBoltzmann.jl for the steady case 2D-1 and the unsteady case 2D-2](../assets/openfoam_error_time.svg)
+
+### Steady flow (2D-1)
+
+On the steady Schäfer–Turek case 2D-1 (flow past a
 cylinder in a channel, Re = 20) the time to the same error of the drag coefficient was measured against OpenFOAM
 v2612 (`simpleFoam`, body-fitted mesh) on the Apple M2, both in `Float64`, 4 processes against 4 threads:
 
@@ -294,10 +302,31 @@ package on the M2's GPU (`Float32`: 0.61, 3.91 and 38.3 s for the same three run
 this one, use a steady solver. The reasons are the method and the mesh: OpenFOAM iterates directly to the
 steady state on a mesh graded towards the cylinder, while the LBM marches through the transient in small explicit steps on a uniform grid.
 The times leave out meshing (under 0.3 s for these meshes) and the construction of the simulation. The case takes 28 lines
-here and 276 in 11 files for OpenFOAM. Unsteady flows, where both codes must resolve time, have not been compared yet
-([issue #173](https://github.com/hanafsky/LatticeBoltzmann.jl/issues/173)). The full tables, the settings tried and the
-differences between the two set-ups are in `benchmark/README.md`, section "Cost per accuracy against OpenFOAM"
-(result files `cylinder2d1-openfoam-20261221-222515.json` and `cylinder2d1-lbm-20261221-222515.json`).
+here and 276 in 11 files for OpenFOAM.
+
+### Vortex shedding (2D-2)
+
+At Re = 100 the flow is periodic and both codes must follow it in time. The error is the largest of the relative errors of
+the maximum of C_D, the maximum and minimum of C_L, and the Strouhal number; the time is the wall time per shedding period
+(`pimpleFoam`, otherwise as above; next to each LBM run the coarsest OpenFOAM mesh that is at least as accurate):
+
+| LatticeBoltzmann.jl 0.6.0 | Error | Time, CPU | Time, M2 GPU (`Float32`) | OpenFOAM | Error | Time, CPU |
+|---|---|---:|---:|---|---|---:|
+| 37 044 nodes | 4.9 % | 0.63 s | 0.075 s | 4 080 cells | 1.9 % | 0.31 s |
+| 82 625 nodes | 1.6 % | 2.96 s | 0.31 s | 9 180 cells | 0.56 % | 1.02 s |
+| 146 246 nodes | 0.73 % | 14.1 s | 0.98 s | 9 180 cells | 0.56 % | 1.02 s |
+| 327 608 nodes | 0.27 % | 88 s | 4.8 s | 16 320 cells | 0.21 % | 1.99 s |
+
+**OpenFOAM is 2 to 3 times faster in the first two rows, 14 times in the third and up to 44 times in the last.** The 0.21 % in the last row partly comes
+from errors that cancel; against the next finer mesh (65 280 cells, 22.6 s) the factor is 4. On the GPU, this package is faster than OpenFOAM on
+the CPU in the first two rows, equal in the third and slower in the last; that compares different hardware and precision.
+The flow also takes about twice as long to become periodic here (8–10 s against about 4 s of physical time), which these times leave out.
+In the runs above the inflow speed falls with the grid spacing; at a fixed speed (`umax = 0.06`) the error stops at 2.2 % because of the Mach number.
+
+These are two small 2D cases on one machine, with a simple body that a structured mesh fits well. The full tables, the settings tried and the
+differences between the two set-ups are in `benchmark/README.md`, sections "Cost per accuracy against OpenFOAM"
+(result files `cylinder2d1-openfoam-20261221-222515.json`, `cylinder2d1-lbm-20261221-222515.json`,
+`cylinder2d2-openfoam-20261222-031243.json`, `cylinder2d2-openfoam-levels-20261222-063247.json` and `cylinder2d2-lbm-20261222-031243.json`).
 
 ## What is left
 

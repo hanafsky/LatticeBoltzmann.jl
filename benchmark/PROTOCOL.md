@@ -12,6 +12,7 @@ The scripts that implement it are in this directory:
 | `mlups.jl` | speed (MLUPS), memory traffic, memory per node, copy bandwidth | [Speed](#1-speed-mlups), [Memory](#3-memory-per-node) |
 | `accuracy.jl` | Schäfer–Turek 2D-1 and the 3D Taylor–Green vortex at Re = 1600: error and run time | [Cost per accuracy](#2-cost-per-accuracy) |
 | `openfoam/run_cylinder.jl` | 2D-1 with OpenFOAM, alternating with the LBM | [OpenFOAM, 2D-1](#openfoam-2d-1) |
+| `openfoam/run_cylinder2d2.jl` | 2D-2 with OpenFOAM and the LBM | [OpenFOAM, 2D-2](#openfoam-2d-2) |
 | `common.jl` | statistics, traffic model, environment record, JSON output | [Environment](#4-environment-record) |
 
 Every run writes a JSON file (by default to `benchmark/results/`, named after the kind and the
@@ -129,6 +130,7 @@ are used. The status words are those of `docs/references.md`.
 |---|---|---|---|
 | 2D-1 | C_D = 5.57953523384, C_L = 0.010618948146 | FEATFLOW benchmark page, listing the spectral results of Nabh (1998) | official data (the FEATFLOW page was checked; Nabh's report was not seen) |
 | 2D-1 | ranges C_D 5.57–5.59, C_L 0.0104–0.0110 | Schäfer & Turek (1996), Table 3 | original source |
+| 2D-2 | C_Dmax = 3.22739, C_Lmax = 0.98658, C_Lmin = −1.02129, St = 0.30184 | FEATFLOW, New reference results (2014), file `bdforces_q2_lv6_dt4`, evaluated by us | computed from official data |
 | TGV Re = 1600 | dissipation rate ε = −dE/dt (units U³/L) at t = 4, 6, 8, 9, 10, 12, 16: 0.0021, 0.0055, 0.0104, 0.0129, 0.0113, 0.0084, 0.0036; maximum 0.012858 at t = 8.97; E(10)/E(0) = 0.596 | HiOCFD reference data `spectral_Re1600_512.gdiag` (pseudo-spectral, 512³) | official data, checked on copies (the original host no longer serves the file; three third-party copies agree) |
 
 The repository contains only the values above, not the full reference curve (2000 rows). The
@@ -278,7 +280,7 @@ before the comparison and corrected here.
 | Palabos | C++, MPI; a GPU version *unverified* | AGPL-3.0 | CPU comparison with MPI at the same core count as our threads. Operators and boundary conditions *unverified*. Run only; no code is taken into this repository. |
 | OpenLB | C++, MPI, GPU (CUDA) *unverified* | GPL-2.0-or-later | As Palabos. |
 | WaterLily.jl | Julia; unsteady incompressible Navier–Stokes on a Cartesian grid, pressure Poisson equation by geometric multigrid, solid bodies by the Boundary Data Immersion Method, serial, multi-threaded CPU or GPU backends (README). Not LBM. | MIT | MLUPS is not comparable. Compare cost per accuracy only, on the cylinder cases of #115 (C_D at Re = 20, Strouhal number at Re = 100). State the differences: incompressible vs weakly compressible, and how the time step is chosen (adaptive from a CFL-type condition *unverified*, vs fixed by the lattice). |
-| OpenFOAM (openfoam.com, v2612) | C++, MPI; finite volumes on unstructured meshes, not LBM | GPL-3.0-or-later | MLUPS is not comparable. Compare cost per accuracy only, on 2D-1 (and 2D-2 later, #173). Rules in [OpenFOAM, 2D-1](#openfoam-2d-1). Run only; the case files in `benchmark/openfoam/` are our own, nothing is copied from OpenFOAM's source or tutorials. |
+| OpenFOAM (openfoam.com, v2612) | C++, MPI; finite volumes on unstructured meshes, not LBM | GPL-3.0-or-later | MLUPS is not comparable. Compare cost per accuracy only, on 2D-1 and 2D-2 (#173). Rules in [OpenFOAM, 2D-1](#openfoam-2d-1) and [OpenFOAM, 2D-2](#openfoam-2d-2). Run only; the case files in `benchmark/openfoam/` are our own, nothing is copied from OpenFOAM's source or tutorials. |
 | FluidX3D | OpenCL on GPUs and CPUs (repository description) | "Free for non-commercial use" (repository description); not an OSI licence | Its code is not read, run or ported (repository policy). Only its published numbers are quoted, with the source (URL, date, version) and labelled as published values. Its published numbers may use reduced-precision storage of the distributions (*unverified*); record the storage precision that the source states for each quoted number. |
 
 ### OpenFOAM, 2D-1
@@ -313,6 +315,47 @@ timed runs. The script is `benchmark/openfoam/run_cylinder.jl`, the case `benchm
   the measurement.)
 - **Same accuracy.** A code reaches an error if its |C_D error| is at most that at one resolution and
   at every finer one, so that a sign change of the error is not counted as accuracy.
+
+### OpenFOAM, 2D-2
+
+Written after the solver settings, the mesh and the LBM cases had been chosen on development runs, and before the
+measurement. The script is `benchmark/openfoam/run_cylinder2d2.jl`; the case is `cylinder2d1/` with the files of
+`cylinder2d2/` copied over it.
+
+- **Problem.** The channel of 2D-1 at Re = 100 (mean velocity Ū = 1 m/s, D = 0.1 m, ν = 10⁻³ m²/s): periodic vortex
+  shedding with a period of 0.3313 s. Both codes start from the inflow profile everywhere and use the boundary
+  conditions of the 2D-1 comparison.
+- **Quantities.** The maximum of C_D, the maximum and the minimum of C_L, and the Strouhal number St = D / (Ū × period).
+  A period runs from one upward zero crossing of C_L to the next (linear interpolation; a crossing less than half a
+  period after the last one is skipped). The extrema are taken in every period from the parabola through the three samples around the
+  peak, and are then averaged over the last 5 periods, as is the period. The same function evaluates both codes and the
+  reference data. OpenFOAM is sampled every step, the LBM about 200 times per period.
+- **Reference.** The finest FEATFLOW data (level 6, time step 1/1600), because they come with a series of
+  levels and time steps that shows how far they are converged: from level 5 to 6 the four values change by 0.007 to 0.04 %, and
+  from a time step of 1/400 to 1/1600 by at most 0.02 %. Errors below about 0.05 % are therefore not ranked. The
+  ranges of Schäfer & Turek (1996) are too wide for this comparison and do not contain the C_Lmax of the finest data.
+- **Error.** The largest magnitude of the four relative errors. A single quantity can cross the reference
+  as the resolution grows (C_Lmax does); all four at once are less likely to. The four errors are tabulated too.
+- **Periodic state.** Every run goes to t = 15 s (150 D/Ū, about 45 periods). It counts as periodic if none of the four
+  quantities varies by more than 0.5 % over the last 5 periods; other runs are shown and marked. The time from which on every period
+  stays within 0.5 % of the final values is reported.
+- **Headline time: wall time per shedding period in the periodic state.** It does not depend on how long
+  the transient is or on how it is started. Also reported: the wall time of the whole run to
+  t = 15 s, the same physical time from the same initial state for both codes.
+- **Timing.** Time stepping only, without force evaluation or output, continued from the end
+  of the accuracy run: 1 to 5 periods per sample, 3 rounds, all cases once per round, OpenFOAM and the LBM alternating; the
+  median is reported. The whole runs are done once. The OpenFOAM whole runs compute C_D and C_L in every step within the solver, so
+  their time includes it; the LBM ones exclude it. Meshing and domain decomposition are reported separately.
+- **Hardware.** 4 MPI processes against 4 threads in `Float64` is the like-for-like comparison; 1 process against 1 thread
+  for the smaller cases. The LBM in `Float32` and on the GPU is shown and labelled.
+- **OpenFOAM settings.** `pimpleFoam`, second order in time and space, fixed time step halved with the cell size. The settings tried
+  are in a result file. Checked separately: that halving the time step and tightening the solver tolerance change
+  the error by less than the error itself.
+- **LBM settings.** Defaults of the package (`TRT`, `TwoGrid`) in two series: (A) `umax = 0.06`, (B) `umax = 1.2/N`.
+  A run with a higher inflow speed (N = 20, `umax = 0.1`), the only other setting tried that was both faster and closer to
+  the reference at one N, is a separate row labelled "tuned".
+- **Same accuracy.** As for 2D-1: a code reaches an error if its error is at most that at one resolution and at every
+  finer one.
 
 ## 6. Publishing the results
 

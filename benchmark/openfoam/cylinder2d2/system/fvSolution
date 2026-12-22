@@ -1,0 +1,41 @@
+FoamFile
+{
+    version 2.0;
+    format  ascii;
+    class   dictionary;
+    object  fvSolution;
+}
+
+#include "parameters"
+
+solvers
+{
+    p
+    {
+        solver          $pSolver;
+        smoother        DIC;            // used by GAMG
+        preconditioner  DIC;            // used by PCG
+        tolerance       $pTol;
+        relTol          $pRelTol;
+    }
+    pFinal
+    {
+        $p;
+        relTol          $pFinalRel;
+    }
+    "(U|UFinal)"
+    {
+        solver          smoothSolver;
+        smoother        symGaussSeidel;
+        tolerance       $uTol;
+        relTol          0;
+    }
+}
+
+PIMPLE
+{
+    momentumPredictor          yes;
+    nOuterCorrectors           $nOuter;
+    nCorrectors                $nCorr;
+    nNonOrthogonalCorrectors   0;
+}

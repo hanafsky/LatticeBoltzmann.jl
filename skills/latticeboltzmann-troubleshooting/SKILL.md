@@ -117,7 +117,7 @@ compare the maximum vorticity or the total energy with another operator and a fi
 - **Dims**: dims where the read and write streams of the directions fall on the same cache sets (powers of 2,
   96³ and so on) are slow. On the CPU the arrays get automatic padding to avoid this (constants tuned for the
   Apple M2; not measured on other CPUs; benchmark/README.md).
-- **Moving walls**: on the CPU they add a branch that prevents vectorization, slower than stationary walls.
+- **Moving, interpolated or open boundaries on the CPU**: 1.1–3.9× slower everywhere up to 0.6.0 and with `EsotericPull`; fixed later for `TwoGrid`.
 - **`EsotericPull` and Float64**: slower than `TwoGrid` on the CPU in Float64 (benchmark/README.md).
 - **Float64 on the GPU**: use Float32 on the GPU (Metal cannot handle Float64).
 - **GPU memory bandwidth**: `step!` on a GPU is limited by memory traffic. For unsteady flows, 16-bit storage

@@ -506,7 +506,8 @@ at Re = 100 without a sponge layer and was not included. At N = 20 the package w
 | 60 | Float32 | 304 | 307 | 104 | 108 | 108 |
 
 Open boundaries or an interpolated wall, although they concern few nodes, slow the whole domain to between a third and two thirds of the speed of the
-plain box. The cause was not looked for, nor why `Float64` falls further at N = 40 and 60. At the speed of the plain box the CPU ratios above would be 1.5 to 2.7 times smaller;
+plain box. The cause was found afterwards: kernels with branches are not vectorized on the CPU. It is fixed after 0.6.0
+(`scripts/70_cpu_two_pass.jl`: 135–162 MLUPS in `Float64` for the walls, open boundaries and cylinder together). The tables here are those of 0.6.0; the comparison was not repeated. At the speed of the plain box the CPU ratios above would be 1.5 to 2.7 times smaller;
 OpenFOAM would still be ahead in every row but the tuned one.
 
 **Fairness.** The notes on the mesh, compressibility, outflow and precision of the 2D-1 section hold here too. The difference is

@@ -172,6 +172,12 @@ mutable struct Simulation{D,Q,T<:AbstractFloat,L<:AbstractLattice{D,Q},C<:Abstra
     const open_values::V
     ## Treatment of the density boundary nodes (`outflow`, outflow.jl)
     const outflow::OF
+    ## Nodes that the branch-free kernel cannot update (`_boundary_nodes`): first the `nopen` open-boundary
+    ## nodes, then the other nodes next to a wall. Empty except on the CPU with `TwoGrid`. `nfluid` is the number of
+    ## nodes that are not solid
+    const boundary_nodes::Vector{CartesianIndex{D}}
+    const nopen::Int
+    const nfluid::Int
     nsteps::Int
 end
 
@@ -654,7 +660,8 @@ function _simulation(lattice::L, collision::C, streaming::S, forceh, backend::B,
     return Simulation{D,Q,T,L,typeof(collision),S,B,typeof(u),typeof(flags),typeof(ρ),typeof(force),
                       typeof(openings),typeof(ov),typeof(outflow),typeof(f)}(
         lattice, collision, streaming, force, last_force, false, backend, f, ftmp, flags, ρ, u, qw, openings,
-        moving_walls, open_boundaries, ov, outflow, 0)
+        moving_walls, open_boundaries, ov, outflow, _boundary_nodes(backend, streaming, flagsh, lattice)...,
+        count(!=(SOLID), flagsh), 0)
 end
 
 _openings_to_backend(backend, ::Nothing) = nothing
@@ -727,6 +734,15 @@ _branch_gather(::KA.CPU) = Val(false)
 _branch_gather(::KA.Backend) = Val(true)
 
 function _step_gather!(sim::Simulation, ::Val{B}, n::Int) where {B}
+    if _use_two_passes(sim)
+        _step_two_passes!(sim, n)
+    else
+        _step_one_pass!(sim, Val(B), n)
+    end
+    return sim
+end
+
+function _step_one_pass!(sim::Simulation, ::Val{B}, n::Int) where {B}
     ## The wall treatment is chosen by type. Branching here makes the types concrete from here on.
     if sim.openings !== nothing
         _step!(sim, InterpolatedOpenings(), n)
@@ -968,6 +984,82 @@ function _step!(sim::Simulation{D,Q,T,L,C,EsotericPull}, walls, n::Int) where {D
     end
     KA.synchronize(sim.backend)
     sim.nsteps += n
+    return nothing
+end
+
+# The step in two passes (CPU, `TwoGrid`)
+#
+# Open boundaries, moving walls and interpolated bounce-back need branches, and with branches the CPU
+# backend does not vectorize the node loop (kernels.jl, "Wall treatment"). One such node used to slow down
+# the whole domain by a factor of 1.1 to 3.9 (scripts/70_cpu_two_pass.jl). So the step is split:
+#
+# 1. the branch-free kernel (`StaticWalls`) updates all nodes, as if every wall were a halfway wall at rest;
+# 2. the general kernel updates the nodes for which that is wrong again, and overwrites them.
+#
+# `TwoGrid` reads one array and writes the other, so the first pass does not disturb the second. The
+# results are the same, bit for bit, as those of the general kernel on all nodes.
+
+# The nodes of the second pass: the open-boundary nodes, then the other fluid nodes with a solid upstream node
+function _boundary_nodes(::KA.CPU, ::TwoGrid, flags::Array{UInt8,D}, lat::AbstractLattice{D}) where {D}
+    c, sz = velocities(lat), size(flags)
+    nodes = [I for I in CartesianIndices(flags) if flags[I] != SOLID && flags[I] != FLUID]
+    nopen = length(nodes)
+    for I in CartesianIndices(flags)
+        flags[I] == FLUID && any(cq -> flags[upstream(I, cq, sz)] == SOLID, c) && push!(nodes, I)
+    end
+    return nodes, nopen
+end
+_boundary_nodes(backend, streaming, flags::Array{UInt8,D}, lat) where {D} = CartesianIndex{D}[], 0
+
+# Number of nodes of the second pass. Halfway walls at rest are already right after the first one
+_second_pass_length(sim::Simulation) =
+    sim.moving_walls || !isempty(sim.qw) ? length(sim.boundary_nodes) : sim.nopen
+
+# Whether two passes pay off. The first pass also computes the solid nodes, which the general kernel skips, and
+# a second kernel launch costs a few microseconds, so small grids and domains with few fluid nodes keep the
+# general kernel. A node costs about 2/3 (`Float64`) or 1/3 (`Float32`) as much in the first pass as in the general
+# kernel (scripts/70_cpu_two_pass.jl).
+# Always false on GPUs and with `EsotericPull`, for which `boundary_nodes` is empty.
+function _use_two_passes(sim::Simulation{D,Q,T}) where {D,Q,T}
+    m, n = _second_pass_length(sim), length(sim.flags)
+    (m == 0 || n < 4096) && return false
+    return m + n * sizeof(T) / 12 < sim.nfluid
+end
+
+function _step_two_passes!(sim::Simulation, n::Int)
+    nodes = view(sim.boundary_nodes, 1:_second_pass_length(sim))
+    first! = stream_collide_kernel!(sim.backend)
+    for _ in 1:n
+        _before_kernel!(sim, sim.nsteps)
+        first!(sim.ftmp, sim.f, sim.flags, sim.ρ, sim.u, sim.lattice, sim.collision, sim.force, StaticWalls();
+               ndrange = size(sim.flags))
+        _second_pass!(sim, nodes)
+        sim.f, sim.ftmp = sim.ftmp, sim.f
+        sim.nsteps += 1
+    end
+    KA.synchronize(sim.backend)
+    return nothing
+end
+
+function _second_pass!(sim::Simulation, nodes)
+    nd = length(nodes)
+    if sim.openings !== nothing
+        stream_collide_openings_nodes_kernel!(sim.backend)(
+            sim.ftmp, sim.f, sim.flags, sim.ρ, sim.u, sim.qw, sim.openings, sim.lattice, sim.collision, sim.force,
+            sim.outflow, nodes; ndrange = nd)
+    elseif !isempty(sim.qw)
+        stream_collide_interpolated_nodes_kernel!(sim.backend)(
+            sim.ftmp, sim.f, sim.flags, sim.ρ, sim.u, sim.qw, sim.lattice, sim.collision, sim.force, sim.outflow,
+            nodes; ndrange = nd)
+    elseif sim.open_boundaries
+        stream_collide_nodes_kernel!(sim.backend)(
+            sim.ftmp, sim.f, sim.flags, sim.ρ, sim.u, sim.lattice, sim.collision, sim.force,
+            OpenBoundaries(sim.outflow), nodes; ndrange = nd)
+    else
+        stream_collide_nodes_kernel!(sim.backend)(
+            sim.ftmp, sim.f, sim.flags, sim.ρ, sim.u, sim.lattice, sim.collision, sim.force, MovingWalls(),
+            nodes; ndrange = nd)
+    end
     return nothing
 end
 

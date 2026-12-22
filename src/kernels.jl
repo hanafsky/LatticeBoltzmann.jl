@@ -64,6 +64,8 @@ loop can still be vectorized on the CPU.
 # The moving-wall correction reads `u` of the solid nodes per direction, which does not pay off without
 # branches. So simulations whose walls are all stationary (most simulations) use a dedicated variant that
 # updates every node without a branch on the node type.
+# With `TwoGrid` on the CPU, simulations with moving walls, open boundaries or interpolated walls use this
+# variant too, followed by the general one on the nodes that need it (`_step_two_passes!`, simulation.jl).
 #
 # `B` tells whether `pull` reads only the bounce-back value it uses (`true`) or reads both candidates and
 # selects one without a branch (`false`). `step!` uses `true` on GPUs and `false` on the CPU
@@ -482,4 +484,25 @@ end
                                                                  ops, lat, op, F, outflow)
     I = @index(Global, Cartesian)
     stream_collide_openings!(fnew, f, flags, ρ, u, qw, ops, lat, op, F, outflow, I)
+end
+
+# The same steps on a list of nodes: the second pass of `_step_two_passes!` (simulation.jl), CPU only
+@kernel inbounds = true function stream_collide_nodes_kernel!(fnew, @Const(f), @Const(flags), @Const(ρ),
+                                                              @Const(u), lat, op, F, walls, @Const(nodes))
+    k = @index(Global, Linear)
+    stream_collide!(fnew, f, flags, ρ, u, lat, op, F, walls, nodes[k])
+end
+
+@kernel inbounds = true function stream_collide_interpolated_nodes_kernel!(fnew, @Const(f), @Const(flags),
+                                                                           @Const(ρ), @Const(u), @Const(qw),
+                                                                           lat, op, F, outflow, @Const(nodes))
+    k = @index(Global, Linear)
+    stream_collide_interpolated!(fnew, f, flags, ρ, u, qw, lat, op, F, outflow, nodes[k])
+end
+
+@kernel inbounds = true function stream_collide_openings_nodes_kernel!(fnew, @Const(f), @Const(flags),
+                                                                       @Const(ρ), @Const(u), @Const(qw), ops,
+                                                                       lat, op, F, outflow, @Const(nodes))
+    k = @index(Global, Linear)
+    stream_collide_openings!(fnew, f, flags, ρ, u, qw, ops, lat, op, F, outflow, nodes[k])
 end

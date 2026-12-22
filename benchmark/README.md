@@ -311,7 +311,8 @@ The ratio of the CPU runs grows with the accuracy. The smallest OpenFOAM times a
 that the protocol asks of a sample, and those with 4 processes spread more (0.035 to 0.042 s at n = 8), so
 read the first ratios as orders of magnitude. The clock
 reads the solver's output as it arrives, which adds the delay of a pipe (and of `mpirun`); the median CPU time that the solver
-reports itself, which also includes its start, is within 0.03 s of it at every n up to 64.
+reports itself, which also includes its start, is within 0.03 s of it at every n
+up to 64. At n = 8 with 4 processes that is 0.05 s against 0.037 s, which would make the first ratio 60× instead of 80×.
 
 **Not in the times.** OpenFOAM's `blockMesh` took 0.12–0.24 s up to n = 64 (0.62 s at n = 128),
 `setExprFields` 0.11–0.16 s and `decomposePar` 0.18–0.40 s, all with the start of the program. On the
@@ -332,6 +333,10 @@ about 800 times less than the LBM run next to it. The construction of the LBM si
   row with 10⁻⁵. No ratio above uses n = 128. Stopping at 10⁻⁵ on the other meshes costs 15–35 %
   more time with 4 processes and 17–75 % with 1 (rows in the result file), which changes no conclusion. C_L converges later than C_D:
   at the stop its error is up to 4 points away from the converged value.
+- *Runs with 4 processes are not identical.* The errors at the stop come from the run that records C_D, not from the
+  timed ones, and the path to convergence varies from run to run with MPI (the converged values do not). In repeated
+  sessions on n = 8 and 16 the C_D error at the stop moved by less than 0.01 points, but that of C_L by about one
+  point, and the 10⁻⁵ rule stopped at n = 8 after 100 or 140 iterations (printed only, not in the result files).
 - *Stopping rule, LBM.* Followed for 12 flow-throughs at intervals of a tenth, C_D stays within 10⁻⁴ of its
   last value from 3.0 (series B, N = 20) and 2.5 flow-throughs (B, N = 40) on; the rule stopped these
   runs after 4 and 3. An ideal rule would save at most a quarter of the time
@@ -353,8 +358,8 @@ on the block diagonals). So OpenFOAM can be made somewhat faster than shown here
 - *Steady solver against time marching.* `simpleFoam` iterates directly towards the steady state of the
   incompressible equations with an implicit pressure solver, in 80 to 160 iterations up to n = 64. The LBM is explicit
   and marches through the transient with a time step tied to the cell size and the Mach number: 33 000 to
-  1.4 million steps. This package has no acceleration for steady flows. An unsteady flow, where
-  both must resolve time, removes this advantage; that is 2D-2, which has not been measured.
+  1.4 million steps. The unsteady case 2D-2,
+  where both codes must resolve time, has not been measured, and this comparison says nothing about it.
 - *Mesh.* The mesh of OpenFOAM follows the cylinder, is graded, and its cells grow 12-fold towards the outlet. The LBM
   uses a uniform Cartesian grid without local refinement, with interpolated bounce-back on the cylinder. In the third
   row of the table above it has 14 times as many nodes as OpenFOAM has cells, for a larger error.
@@ -364,8 +369,9 @@ on the block diagonals). So OpenFOAM can be made somewhat faster than shown here
   exactly the do-nothing condition of the reference.
 - *Precision and parallelism.* Both in `Float64` in the comparison; MPI processes against
   threads. From 1 to 4, OpenFOAM gains 2.8× at n = 32 and 3.3× at n = 64, the LBM 3.0–3.3× at N = 10 and 20.
-- *Settings.* The LBM ran with the settings of `accuracy.jl`, without a search for faster ones; the OpenFOAM settings
-  were tuned as described. The gap is too large for such a search to close.
+- *Settings.* The LBM ran with the settings of `accuracy.jl`, while the OpenFOAM settings
+  were tuned as described. No faster LBM settings were searched for: other inflow speeds, other operators, `EsotericPull` and
+  8 threads were not tried.
 
 **Set-up effort**, counted as non-blank lines (in brackets: without comment lines).
 OpenFOAM: 276 (267) lines in 11 files, of which the mesh takes 73 (66), and 4 steps (mesh, initial field, solve, read the

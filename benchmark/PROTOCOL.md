@@ -304,12 +304,13 @@ timed runs. The script is `benchmark/openfoam/run_cylinder.jl`, the case `benchm
   reading the mesh, field output and force evaluation (as `step!` for the LBM). Mesh generation and
   domain decomposition are reported separately.
 - **Hardware.** 1 process against 1 thread and 4 MPI processes against 4 threads, in `Float64` on both
-  sides. macOS has no way to pin processes to the performance cores; 4 busy processes or threads are
-  left to the scheduler. The LBM in `Float32` and on the GPU is shown, labelled as such, and is not
+  sides. Processes and threads are not pinned to the performance
+  cores; their placement is left to the scheduler. The LBM in `Float32` and on the GPU is shown, labelled as such, and is not
   the like-for-like comparison.
 - **Repetition.** Three rounds, OpenFOAM and the LBM alternating; in every round 3 runs of each
   OpenFOAM case (1 at `n` = 128) and 1 of each LBM case. The median is reported. Outside the rounds: the LBM on
-  1 thread (3 runs, after them) and the LBM at N = 80 on Metal (1 run).
+  1 thread (3 runs, after them) and the LBM at N = 80 on Metal (1 run). (This sentence was added after
+  the measurement.)
 - **Same accuracy.** A code reaches an error if its |C_D error| is at most that at one resolution and
   at every finer one, so that a sign change of the error is not counted as accuracy.
 

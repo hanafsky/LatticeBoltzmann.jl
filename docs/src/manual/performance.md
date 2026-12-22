@@ -290,8 +290,8 @@ v2612 (`simpleFoam`, body-fitted mesh) on the Apple M2, both in `Float64`, 4 pro
 | 146 246 nodes | 0.117 % | 561 s | 10 240 cells | 0.068 % | 0.21 s |
 
 **OpenFOAM is faster by a factor of about 80 to 2600**, more so the higher the accuracy, and it is also faster than this
-package on the M2's GPU (`Float32`: 0.61, 3.91 and 38.3 s for the same three runs). For a steady flow at low
-Reynolds number, use a steady solver. The reasons are the method and the mesh: OpenFOAM iterates directly to the
+package on the M2's GPU (`Float32`: 0.61, 3.91 and 38.3 s for the same three runs). For a case like
+this one, use a steady solver. The reasons are the method and the mesh: OpenFOAM iterates directly to the
 steady state on a mesh graded towards the cylinder, while the LBM marches through the transient in small explicit steps on a uniform grid.
 The times leave out meshing (under 0.3 s for these meshes) and the construction of the simulation. The case takes 28 lines
 here and 276 in 11 files for OpenFOAM. Unsteady flows, where both codes must resolve time, have not been compared yet

@@ -236,11 +236,12 @@ Apple M2", issue #119):
   upstream index hides that the addresses are contiguous; registers also spill heavily.
 - **Open boundaries, moving walls and interpolated walls.** Their updates branch, and a kernel with branches
   is not vectorized. With `TwoGrid`, a step on the CPU therefore first runs the branch-free kernel on all
-  nodes, then the general kernel on the open-boundary nodes and the nodes next to moving or interpolated
-  walls. The results are the same bit for bit. Up to 0.6.0 the general kernel ran on every node; the step
+  nodes, then the general kernel again on the open-boundary nodes and, if any wall moves or is interpolated, on all
+  nodes next to walls. The results are the same bit for bit. Up to 0.6.0 the general kernel ran on every node; the step
   in two passes is 1.1–3.2× faster in `Float64` and 1.8–3.9× in `Float32` (M2, 4 threads, open
-  channels, D2Q9, D3Q19 and D3Q27; `scripts/70_cpu_two_pass.jl`). Grids below 4096 nodes and mostly solid domains keep
-  the single pass, which is faster there. `EsotericPull` and GPUs are not affected.
+  channels, D2Q9, D3Q19 and D3Q27; `scripts/70_cpu_two_pass.jl`). Grids below 4096 nodes keep the single pass, and so do
+  domains with few fluid nodes (roughly under two thirds of the nodes in `Float64`, one third in `Float32`), where it is
+  usually faster. `EsotericPull` and GPUs are not affected.
 - **A plain Julia loop was tried and not adopted.** With `x` innermost and the wrap done once per
   row, the loads become vector loads and the result is bit-for-bit the same, but the gain is small,
   because the bound is the arithmetic per node: 1.24–1.38× for D2Q9 `Float32`, 0.96–1.47× for D3Q19

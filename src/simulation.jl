@@ -1016,7 +1016,7 @@ _second_pass_length(sim::Simulation) =
     sim.moving_walls || !isempty(sim.qw) ? length(sim.boundary_nodes) : sim.nopen
 
 # Whether two passes pay off. The first pass also computes the solid nodes, which the general kernel skips, and
-# a second kernel launch costs a few microseconds, so small grids and mostly solid domains keep the
+# a second kernel launch costs a few microseconds, so small grids and domains with few fluid nodes keep the
 # general kernel. A node costs about 2/3 (`Float64`) or 1/3 (`Float32`) as much in the first pass as in the general
 # kernel (scripts/70_cpu_two_pass.jl).
 # Always false on GPUs and with `EsotericPull`, for which `boundary_nodes` is empty.

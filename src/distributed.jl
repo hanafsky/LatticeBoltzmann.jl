@@ -613,7 +613,8 @@ function _distributed(sim::Simulation{D}, dec::Decomposition{D}, xcomm, gpu_awar
     if global_any(xcomm, sim.open_boundaries) && !sim.open_boundaries
         sim = typeof(sim)(sim.lattice, sim.collision, sim.streaming, sim.force, sim.last_force,
                           sim.force_pending, sim.backend, sim.f, sim.ftmp, sim.flags, sim.ρ, sim.u, sim.qw,
-                          sim.openings, sim.moving_walls, true, sim.open_values, sim.outflow, sim.nsteps)
+                          sim.openings, sim.moving_walls, true, sim.open_values, sim.outflow, sim.boundary_nodes, sim.nopen,
+                          sim.nfluid, sim.nsteps)
     end
     hb = HaloBuffers(sim.backend, eltype(sim), sim.lattice, dec)
     host = host_staging(xcomm, sim.backend, gpu_aware) ? HaloBuffers(CPU(), eltype(sim), sim.lattice, dec) : nothing

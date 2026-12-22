@@ -234,6 +234,13 @@ Apple M2", issue #119):
 - **Where the time goes.** PoCL vectorizes across the nodes in `x` and the arithmetic is vectorized,
   but every upstream distribution and flag is loaded lane by lane, because the periodic wrap of the
   upstream index hides that the addresses are contiguous; registers also spill heavily.
+- **Open boundaries, moving walls and interpolated walls.** Their updates branch, and a kernel with branches
+  is not vectorized. With `TwoGrid`, a step on the CPU therefore first runs the branch-free kernel on all
+  nodes, then the general kernel on the open-boundary nodes and the nodes next to moving or interpolated
+  walls. The results are the same bit for bit. Up to 0.6.0 the general kernel ran on every node; the step
+  in two passes is 1.1–3.2× faster in `Float64` and 1.8–3.9× in `Float32` (M2, 4 threads, open
+  channels, D2Q9, D3Q19 and D3Q27; `scripts/70_cpu_two_pass.jl`). Grids below 4096 nodes and mostly solid domains keep
+  the single pass, which is faster there. `EsotericPull` and GPUs are not affected.
 - **A plain Julia loop was tried and not adopted.** With `x` innermost and the wrap done once per
   row, the loads become vector loads and the result is bit-for-bit the same, but the gain is small,
   because the bound is the arithmetic per node: 1.24–1.38× for D2Q9 `Float32`, 0.96–1.47× for D3Q19
@@ -324,7 +331,8 @@ The flow also takes about twice as long to become periodic here (8–10 s agains
 In the runs above the inflow speed falls with the grid spacing; at a fixed speed (`umax = 0.06`) the error stops at 2.2 % because of the Mach number.
 
 On the CPU, open boundaries and interpolated walls slow this package down over the whole domain: the last two rows ran at 76 and 58 MLUPS
-(million node updates per second), against about 160 on the same grids without them. The cause has not been looked for.
+(million node updates per second), against about 160 on the same grids without them. This has been fixed after 0.6.0 (see
+[CPU kernels and threads](@ref)); the times above are those of 0.6.0 and have not been measured again.
 
 These are two small 2D cases on one machine, with a simple body that a structured mesh fits well. The full tables, the settings tried and the
 differences between the two set-ups are in `benchmark/README.md`, sections "Cost per accuracy against OpenFOAM"

@@ -19,6 +19,13 @@ Numbers in parentheses are GitHub issues and pull requests.
   at errors above 1.5 %, 7 to 14 times at 0.7 % and 4 to 44 times at 0.3 %. The performance page of the manual shows both cases in one
   error-against-time figure. (#173)
 
+### Changed
+
+- On the CPU with `TwoGrid`, simulations with open boundaries, moving walls or interpolated walls run 1.1 to 3.2 times
+  (`Float64`) and 1.8 to 3.9 times (`Float32`) faster (Apple M2, 4 threads, open channels). The nodes that need branches are updated in a
+  second pass, so the rest of the domain is vectorized. The results are the same bit for bit. Grids below 4096 nodes and mostly solid domains are
+  computed as before.
+
 ## [0.6.0] - 2026-12-21
 
 ### Breaking changes

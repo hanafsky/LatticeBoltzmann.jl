@@ -347,7 +347,8 @@ measurement. The script is `benchmark/openfoam/run_cylinder2d2.jl`; the case is 
   median is reported. The whole runs are done once. The OpenFOAM whole runs compute C_D and C_L in every step within the solver, so
   their time includes it; the LBM ones exclude it. Meshing and domain decomposition are reported separately.
 - **Hardware.** 4 MPI processes against 4 threads in `Float64` is the like-for-like comparison; 1 process against 1 thread
-  for the smaller cases (added after the measurement: these LBM runs start from the initial state; the work per step is the same). The LBM in `Float32` and on the GPU is shown and labelled.
+  for the smaller cases (the CPU times of the LBM were measured again after 0.6.0, 3 rounds from the initial state, without
+  OpenFOAM in between; added after the measurement: these LBM runs start from the initial state; the work per step is the same). The LBM in `Float32` and on the GPU is shown and labelled.
 - **OpenFOAM settings.** `pimpleFoam`, second order in time and space, fixed time step proportional to the cell size, 0.004 s at `n` = 20 and
   on the coarser meshes. The settings tried are in a result file. The effect of halving the time step and of tighter solver
   tolerances is measured separately and reported next to the error. (Changed after the measurement: the first version said that the time step is halved with the cell

@@ -386,7 +386,7 @@ To repeat: `julia --project=scripts -t auto benchmark/openfoam/run_cylinder.jl`
 
 **With vortex shedding, OpenFOAM is still faster on the CPU at the same accuracy, by much less than on the steady
 case.** With 4 processes against 4 threads in `Float64` it needs less time per shedding period by a factor of 1.2 to 3 at
-errors of 1.6 to 5 % (6 for one run at a fixed inflow speed), about 14 at 0.7 % and, depending on how the OpenFOAM error is judged, 4 to 44 at 0.3 %. The LBM on the GPU of the same chip
+errors of 1.6 to 5 % (6.5 for one run at a fixed inflow speed), about 14 at 0.7 % and, depending on how the OpenFOAM error is judged, 4 to 44 at 0.3 %. The LBM on the GPU of the same chip
 (`Float32`, not a like-for-like comparison) is faster than OpenFOAM on the CPU at errors above about 1 %, equal at 0.7 % and slower below.
 
 ![Error against time, 2D-1 and 2D-2](../docs/src/assets/openfoam_error_time.svg)
@@ -437,19 +437,20 @@ series B at N = 30 is faster and more accurate.
 |---|---|---|---|---|---|---|
 | tuned, N = 20: 3.57 % | 0.366 s | n = 20: 1.91 % | 0.309 s | 1.2× | 1.2× | |
 | A, N = 20: 4.88 % | 0.628 s | n = 20: 1.91 % | 0.309 s | 2.0× | 2.0× | 0.24× |
-| A, N = 30: 2.64 % | 1.99 s | n = 20: 1.91 % | 0.309 s | 6.4× | 6.4× | 0.66× |
+| A, N = 30: 2.64 % | 1.99 s | n = 20: 1.91 % | 0.309 s | 6.5× | 6.4× | 0.66× |
 | B, N = 30: 1.59 % | 2.96 s | n = 30: 0.56 % | 1.02 s | 2.9× | 2.9× | 0.30× |
 | B, N = 40: 0.73 % | 14.1 s | n = 30: 0.56 % | 1.02 s | 14× | 13× | 0.96× |
 | B, N = 60: 0.27 % | 88.4 s | n = 40: 0.21 % | 1.99 s | 44× (3.9× against n = 80, see below) | 42× | 2.4× |
 | B, N = 80: 0.22 % | | n = 40: 0.21 % | 1.99 s | | | 7.3× |
 
-With 1 process against 1 thread the ratio is 2.6× for series A, N = 20 and 13× for series B, N = 40.
+With 1 process against 1 thread the ratio is 2.6× for series A, N = 20 and 13× for series B, N = 40. The runs of the LBM on
+1 thread start from the initial state and not from the periodic one, unlike all others; a step of the LBM does the same work in both.
 
 **How far to trust the errors.**
 
 - *The 0.21 % of OpenFOAM at n = 40 is partly luck.* Changing one setting at a time there moves the error to 0.25 % (half the time step),
   0.46 % (three loops per step) and 1.1 % (`CrankNicolson 0.9` instead of `backward`); the time step and
-  the splitting contribute about as much as the total and partly cancel. At n = 80, doubling the time step gives 0.53 %. If n = 40 is
+  the splitting contribute about as much as the total and partly cancel. (Halving the time step moves the combined error by only 0.04 points, but C_Lmax by 0.26.) At n = 80, doubling the time step gives 0.53 %. If n = 40 is
   not credited with 0.27 %, the mesh to compare with is n = 80, and the last ratio on the CPU falls from 44× to 3.9×. The solver tolerances do not matter: far
   tighter ones change the error by 0.004 points at n = 40, and tightening them tenfold at n = 80 keeps it at about 0.1 %.
 - *The reference* is converged to about 0.02–0.04 %, so the last digits at n = 80 mean little.
@@ -467,17 +468,18 @@ times above give both codes the same 15 s. If each code ran only until its flow 
 
 - *One loop per step (PISO, `nOuterCorrectors 1`)*: the error is 26 % at n = 40 with the time step used, and falls only in proportion to the time
   step (13 % at half of it). Two loops per step cost about twice as much and bring it to 0.2 %. `icoFoam` was not run.
-- *Time step*: at n = 40, 0.004 s gives 1.1 % and 0.001 s 0.25 %. n = 10 diverges with 0.008 s.
-- *One pressure correction per loop* diverges at n = 40; three cost slightly more without a gain. *PCG* takes 1.8 times as long as GAMG. GAMG with
-  the `DIC` smoother was 1.4 to 2 times faster than with `GaussSeidel` (development runs, no result file).
+- *Time step*: at n = 40, 0.004 s gives 1.1 % and 0.001 s 0.25 %. n = 10 with 0.008 s stops with a floating-point exception.
+- *One pressure correction per loop* stops with a floating-point exception at n = 40; three cost slightly more without a gain. *PCG* takes 1.8 times as long as GAMG. In development runs
+  without a result file, GAMG with the `DIC` smoother was the fastest of the eleven combinations tried.
 - *Schemes* at n = 40: `linearUpwind` 0.37 %, `LUST` 0.22 %; `linear` was kept.
-- *Mesh.* The mesh of 2D-1 is a poor one for this flow: 8.5 % at 10 240 cells. The first cells behind the cylinder were too long. Six
-  variants were tried; the one used (more cells in the near wake and across the channel) had the smallest error at two levels. The mesh was
+- *Mesh.* The mesh of 2D-1 is a poor one for this flow: 8.5 % at 10 240 cells. Meshes with shorter cells behind the cylinder did better. Of
+  six proportions tried at two levels each, the one used (more cells in the near wake and across the channel) had the smallest error at the finer level: 0.21 % against
+  1.1 to 2.7 % for the others with the near wake refined. The mesh was
   thus chosen by its error against the reference, on n = 20 and 40, and n = 80 was run afterwards with the same proportions.
 
 **What was tried for the LBM** (N = 20 unless stated; runs to t = 15 s). `BGK`, `Regularized`, `RecursiveRegularized`,
 `CentralMoment` and `Cumulant` have errors of 5.0 to 7.7 % against 4.9 % for `TRT`; the fastest, `CentralMoment`, takes 0.51 s per period. `umax = 0.15` gives
-7.7 %. `EsotericPull` was not run: it is slower in `Float64` on this CPU (see below) and `wall_force` does not support it. N = 10 diverges
+7.7 % and is not periodic by the rule (0.7 % variation between periods). `EsotericPull` was not run: it is slower in `Float64` on this CPU (see below) and `wall_force` does not support it. N = 10 diverges
 at Re = 100 without a sponge layer and was not included. At N = 20 the package warns that the outflow is near its stability limit.
 
 **Fairness.** The notes on the mesh, compressibility, outflow and precision of the 2D-1 section hold here too. The difference is

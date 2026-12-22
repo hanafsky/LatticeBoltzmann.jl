@@ -15,7 +15,7 @@ Numbers in parentheses are GitHub issues and pull requests.
 - Benchmark against OpenFOAM on the steady Schäfer–Turek case 2D-1 (`benchmark/openfoam/`): time to the same
   error of the drag coefficient. OpenFOAM is about 80 to 2600 times faster on this case (Apple M2, `Float64`, 4 processes
   against 4 threads); the tables and the differences between the set-ups are in `benchmark/README.md`. (#173)
-- The same comparison on the unsteady case 2D-2 (vortex shedding, Re = 100): per shedding period OpenFOAM is 1.2 to 6 times faster
+- The same comparison on the unsteady case 2D-2 (vortex shedding, Re = 100): per shedding period OpenFOAM is 1.2 to 6.5 times faster
   at errors above 1.5 %, about 14 times at 0.7 % and 4 to 44 times at 0.3 %. The performance page of the manual shows both cases in one
   error-against-time figure. (#173)
 

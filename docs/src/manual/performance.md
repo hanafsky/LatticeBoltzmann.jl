@@ -281,7 +281,7 @@ M2 and have not been measured on x86 CPUs.
 
 MLUPS says nothing about how long a given accuracy takes. This was measured against OpenFOAM on one steady and one
 unsteady flow past a cylinder. **On the CPU, OpenFOAM is faster in both cases**: far faster on the steady one, by a factor of 1.2
-to 6 on the unsteady one at errors above 1.5 %, and by more at higher accuracy.
+to 6.5 on the unsteady one at errors above 1.5 %, and by more at higher accuracy.
 
 ![Error against wall time of OpenFOAM and LatticeBoltzmann.jl for the steady case 2D-1 and the unsteady case 2D-2](../assets/openfoam_error_time.svg)
 

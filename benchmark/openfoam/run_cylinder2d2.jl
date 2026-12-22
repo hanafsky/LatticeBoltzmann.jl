@@ -73,12 +73,12 @@ Means over the last `CYCLES` cycles of C_Dmax, C_Lmax, C_Lmin and the Strouhal n
 errors (`(value - reference) / |reference|`), the combined error (the largest magnitude of the four),
 the spread of the cycles (largest minus smallest, relative, the worst of the four; the state counts as
 periodic below 0.5 %), and the time from which on every cycle stays within 0.5 % of the means.
-Returns `nothing` if the run diverged.
+Returns `nothing` if the run diverged (a coefficient is not finite).
 """
 function evaluate(t, cd, cl)
     all(isfinite, cd) && all(isfinite, cl) || return nothing
     cycles = shedding_cycles(t, cd, cl)
-    length(cycles) > 2CYCLES || return nothing
+    length(cycles) > 2CYCLES || error("only $(length(cycles)) shedding cycles; increase the simulated time")
     last = cycles[end-CYCLES+1:end]
     q = (cdmax = c -> c.cdmax, clmax = c -> c.clmax, clmin = c -> c.clmin, st = c -> 0.1 / c.period)
     v = map(f -> sum(f, last) / CYCLES, q)

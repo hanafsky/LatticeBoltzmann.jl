@@ -40,23 +40,23 @@ const TGV_E10 = 0.596               # E(10) / E(0)
 
 """
     cylinder_2d1(N; umax = 0.06, collision = nothing, T = Float64, backend = CPU(),
-                 interpolated = true, storage = nothing)
+                 interpolated = true, storage = nothing, Re = 20, kwargs...)
 
 The 2D-1 set-up of `docs/src/tutorials/cylinder_benchmark.md`: `N` nodes across the cylinder
 (a multiple of 10), channel 2.2 × 0.41 in units of `10N` cells, parabolic inflow with maximum
 `umax`, fixed density at the outflow, halfway walls at the channel sides, interpolated bounce-back
-on the cylinder. The default operator is `TRT` with the viscosity for Re = 20. The fluid starts
-with the inflow profile everywhere. `storage` is the storage format of the distributions
-(`Simulation`'s keyword).
+on the cylinder. The default operator is `TRT` with the viscosity for `Re` (`Re = 100` is the
+unsteady case 2D-2). The fluid starts with the inflow profile everywhere. `storage` is the storage
+format of the distributions; it and the remaining keywords (`streaming`, `sponge`) go to `Simulation`.
 """
 function cylinder_2d1(N; umax = 0.06, collision = nothing, T = Float64, backend = CPU(), interpolated = true,
-                      storage = nothing)
+                      storage = nothing, Re = 20, kwargs...)
     N % 10 == 0 || throw(ArgumentError("N must be a multiple of 10, got $N"))
     D = N
     H = 41 * (N ÷ 10)
     nx, ny = 22N + 1, H + 2
     ū = 2umax / 3
-    ν = ū * D / 20
+    ν = ū * D / Re
     op = collision === nothing ? TRT(ν = ν) : collision(ν)
     grid = Grid((nx, ny); origin = (-0.5, -1.0))
     wall(i, j) = j == 1 || j == ny
@@ -65,7 +65,7 @@ function cylinder_2d1(N; umax = 0.06, collision = nothing, T = Float64, backend 
     outflow(i, j) = i == nx && !wall(i, j) ? 1.0 : nothing
     sim = Simulation(D2Q9(), (nx, ny); collision = op, T, backend, grid, shape = Sphere((2.0N, 2.0N), N / 2),
                      interpolated, solid = wall, velocity_bc = inflow, density_bc = outflow,
-                     velocity = (i, j) -> (profile(j), 0.0), storage)
+                     velocity = (i, j) -> (profile(j), 0.0), storage, kwargs...)
     body = [i in 1.4N:2.6N+2 && j in 1.4N:2.6N+2 for i in 1:nx, j in 1:ny] .& issolid(sim)
     return (; sim, body, ū, D, ν, nx, ny)
 end

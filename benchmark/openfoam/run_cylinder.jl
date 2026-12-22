@@ -34,18 +34,23 @@ const WORKDIR = haskey(ENV, "OF_WORKDIR") ? mktempdir(mkpath(ENV["OF_WORKDIR"]);
 shell(dir, script) = `$OPENFOAM -c "cd '$dir' && $script"`
 
 """
-    make_case(name; parameters...)
+    make_case(name; overlay = nothing, mesh = (;), parameters...)
 
-Copy the case to `WORKDIR/name`, set the given entries of `system/parameters`, build the mesh and
+Copy the case to `WORKDIR/name` (and over it the files of the directory `overlay`, if given), set the
+given entries of `system/parameters` and, from `mesh`, of `system/blockMeshDict`, build the mesh and
 the initial field, and check the mesh. Returns the directory, the number of cells, the mesh quality
 and the wall times of `blockMesh` and `setExprFields`.
 """
-function make_case(name; parameters...)
+function make_case(name; overlay = nothing, mesh = (;), parameters...)
     dir = joinpath(WORKDIR, name)
     rm(dir; recursive = true, force = true)
     cp(CASE, dir)
+    overlay === nothing || for (root, _, files) in walkdir(overlay), file in files
+        cp(joinpath(root, file), joinpath(dir, relpath(root, overlay), file); force = true)
+    end
     cp(joinpath(dir, "0.orig"), joinpath(dir, "0"))
     set_parameters(dir; parameters...)
+    set_parameters(dir; file = "blockMeshDict", mesh...)
     out = read(shell(dir, "TIMEFORMAT='seconds %R'; time blockMesh > log.blockMesh && " *
                           "time setExprFields > log.setExprFields && checkMesh > log.checkMesh") |>
                c -> pipeline(c; stderr = joinpath(dir, "times")), String)
@@ -59,12 +64,12 @@ function make_case(name; parameters...)
             blockMesh_s = seconds[1], setExprFields_s = seconds[2])
 end
 
-function set_parameters(dir; parameters...)
-    file = joinpath(dir, "system", "parameters")
+function set_parameters(dir; file = "parameters", parameters...)
+    file = joinpath(dir, "system", file)
     text = read(file, String)
     for (key, value) in parameters
         entry = Regex("^$key +[^;]*;", "m")
-        occursin(entry, text) || throw(ArgumentError("no entry $key in system/parameters"))
+        occursin(entry, text) || throw(ArgumentError("no entry $key in $(basename(file))"))
         text = replace(text, entry => "$key $value;")
     end
     write(file, text)

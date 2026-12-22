@@ -1,0 +1,142 @@
+{
+  "environment": {
+    "arch": "aarch64",
+    "cpu": "Apple M2",
+    "cpu_cores": {
+      "efficiency": 4,
+      "performance": 4,
+      "physical": 8
+    },
+    "cpu_threads_logical": 4,
+    "date_utc": "2026-12-22T05:54:05.982",
+    "git_commit": "d14a57670ac4c8599176eaa59a4ebc0fa387c1d8",
+    "git_dirty": false,
+    "gpu": {
+      "metal": {
+        "Metal.jl": "1.13.0",
+        "device": "Apple M2",
+        "working_set_bytes": 19069665280
+      }
+    },
+    "julia": "1.12.5",
+    "julia_threads_default": 1,
+    "julia_threads_interactive": 0,
+    "ka_cpu_backend": "POCLBackend",
+    "ka_cpu_workers": 1,
+    "loadavg_end": [
+      3.8681640625,
+      4.71484375,
+      5.49267578125
+    ],
+    "loadavg_start": [
+      6.02734375,
+      5.44482421875,
+      5.86474609375
+    ],
+    "machine": "arm64-apple-darwin24.0.0",
+    "memory_bytes": 25769803776,
+    "note": "Mac mini on mains power; desktop session open, no other computation running",
+    "os": "Darwin 27.0.0",
+    "packages": {
+      "JSON": "1.13.4",
+      "KernelAbstractions": "0.10.9",
+      "LatticeBoltzmann": "0.6.0"
+    },
+    "python": null
+  },
+  "kind": "cylinder2d2",
+  "protocol": "benchmark/PROTOCOL.md",
+  "results": [
+    {
+      "N": 20,
+      "T": "Float64",
+      "backend": "CPU",
+      "nodes": 37044,
+      "operator": "TRT",
+      "period_s": [
+        1.8411467801347474,
+        1.8384295482177229,
+        1.8391880303720765
+      ],
+      "period_s_loadavg_1min": [
+        6.02490234375,
+        4.36767578125,
+        4.12890625
+      ],
+      "period_s_round": [
+        1,
+        2,
+        3
+      ],
+      "series": "A",
+      "threads": 1,
+      "umax": 0.06
+    },
+    {
+      "N": 40,
+      "T": "Float64",
+      "backend": "CPU",
+      "nodes": 146246,
+      "operator": "TRT",
+      "period_s": [
+        15.631977422402707,
+        15.55946630531293,
+        15.60293623670616
+      ],
+      "period_s_loadavg_1min": [
+        5.43994140625,
+        3.984375,
+        3.81640625
+      ],
+      "period_s_round": [
+        1,
+        2,
+        3
+      ],
+      "series": "A",
+      "threads": 1,
+      "umax": 0.06
+    },
+    {
+      "N": 40,
+      "T": "Float64",
+      "backend": "CPU",
+      "nodes": 146246,
+      "operator": "TRT",
+      "period_s": [
+        31.198026798744873,
+        31.226335099953925,
+        31.35550046731138
+      ],
+      "period_s_loadavg_1min": [
+        4.57421875,
+        4.14013671875,
+        3.8681640625
+      ],
+      "period_s_round": [
+        1,
+        2,
+        3
+      ],
+      "series": "B",
+      "threads": 1,
+      "umax": 0.03
+    }
+  ],
+  "schema": "LatticeBoltzmann.jl benchmark v1",
+  "settings": {
+    "case": "Schäfer–Turek 2D-2",
+    "cycles_evaluated": 5,
+    "error": "largest magnitude of the relative errors of C_Dmax, C_Lmax, C_Lmin and St",
+    "period_s_physical": 0.331301351709515,
+    "reference": {
+      "cdmax": 3.22739,
+      "clmax": 0.98658,
+      "clmin": -1.02129,
+      "st": 0.30184
+    },
+    "reference_source": "FEATFLOW bdforces_q2_lv6_dt4",
+    "reference_status": "official data",
+    "t_end": 15.0
+  }
+}

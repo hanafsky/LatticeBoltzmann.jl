@@ -17,6 +17,7 @@
 # - `checks`: OpenFOAM with half the time step at n = 30 and 80
 # - `tuning`: the settings tried for OpenFOAM
 # - `lbm-tuning`: the settings tried for the LBM
+# - `lbm-rates`: MLUPS of the LBM case next to simpler boundaries on the same grid
 #
 # Units of the case: D = 0.1 m and mean inflow velocity Ū = 1 m/s, so 1 s is 10 D/Ū.
 
@@ -430,10 +431,42 @@ function lbm_tuning_2d2()
     write_results(default_result_path("cylinder2d2"; tag = "lbm-tuning"), "cylinder2d2-tuning", env, rows; settings = SETTINGS)
 end
 
+"""
+MLUPS on the CPU of the grid of the case with, in turn: no boundaries (periodic box), channel walls, walls
+and open boundaries, walls and the interpolated cylinder, and the whole case. Best of 3 samples.
+"""
+function lbm_rates()
+    env = environment()
+    rows = Dict{String,Any}[]
+    for T in (Float64, Float32), N in (20, 30, 40, 60)
+        nx, ny = 22N + 1, 41 * (N ÷ 10) + 2
+        steps = round(Int, 1e6 / N^2)
+        wall(i, j) = j == 1 || j == ny
+        base = (; collision = TRT(ν = 0.01), T, velocity = (i, j) -> (0.01, 0.0))
+        open = (; velocity_bc = (i, j) -> i == 1 && !wall(i, j) ? (0.01, 0.0) : nothing,
+                density_bc = (i, j) -> i == nx && !wall(i, j) ? 1.0 : nothing)
+        cylinder = (; grid = Grid((nx, ny); origin = (-0.5, -1.0)), shape = Sphere((2.0N, 2.0N), N / 2), interpolated = true)
+        box(; kwargs...) = Simulation(D2Q9(), (nx, ny); base..., kwargs...)
+        row = Dict{String,Any}("N" => N, "T" => string(T), "nodes" => nx * ny, "threads" => Threads.nthreads(:default))
+        for (name, build) in (("periodic", () -> box()), ("walls", () -> box(; solid = wall)),
+                              ("walls_open", () -> box(; solid = wall, open...)),
+                              ("walls_cylinder", () -> box(; solid = wall, cylinder...)),
+                              ("case", () -> cylinder_2d1(N; umax = 1.2 / N, Re = 100, T).sim))
+            sim = build()
+            step!(sim, 20)
+            seconds = [(t0 = time_ns(); step!(sim, steps); (time_ns() - t0) / 1e9) for _ in 1:3]
+            row[name * "_mlups"] = nx * ny * steps / minimum(seconds) / 1e6
+        end
+        println("N = $N $T: ", join(["$k $(round(Int, v))" for (k, v) in row if endswith(k, "mlups")], ", "))
+        push!(rows, row)
+    end
+    write_results(default_result_path("cylinder2d2"; tag = "lbm-rates"), "cylinder2d2-rates", env, rows)
+end
+
 if abspath(PROGRAM_FILE) == @__FILE__
     parts = split(get(ENV, "OF_PARTS", "compare"), ',')
     runners = Dict("compare" => compare_2d2, "levels" => intermediate_levels, "lbm1" => one_thread_2d2, "checks" => time_step_checks,
-                   "tuning" => tuning_2d2, "lbm-tuning" => lbm_tuning_2d2)
+                   "tuning" => tuning_2d2, "lbm-tuning" => lbm_tuning_2d2, "lbm-rates" => lbm_rates)
     all(in(keys(runners)), parts) || throw(ArgumentError("OF_PARTS must be a subset of $(join(sort(collect(keys(runners))), ", "))"))
     foreach(p -> runners[p](), parts)
 end

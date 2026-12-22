@@ -16,6 +16,8 @@ named next to the table.
   are listed at the top of the file; see "Multi-GPU" in the MPI manual page.
 - `accuracy.jl`: cost per accuracy, error against verified references versus run time
   (Schäfer–Turek 2D-1 and the 3D Taylor–Green vortex at Re = 1600).
+- `openfoam/`: 2D-1 with OpenFOAM next to the LBM: the case (`cylinder2d1/`) and the script that meshes,
+  runs and times it (`run_cylinder.jl`).
 - `common.jl`: shared helpers (statistics, environment record, JSON output).
 
 ## Running
@@ -247,6 +249,130 @@ Files: `results/tgv1600-Metal-Float32-N64-192-20261214-011647.json`,
 - Cost: about 1 % of the peak takes 16 minutes on Metal (N = 256) and 2.5 % about 5 minutes
   (N = 192). Metal runs D3Q27 at 274–298 MLUPS (about 70 % of the copy bandwidth with 217 bytes per
   update); the CPU at 34–40 MLUPS in Float64, 7–8× longer than Metal at N = 128.
+
+## Cost per accuracy against OpenFOAM: Schäfer–Turek 2D-1 (issue #173)
+
+**On this steady case OpenFOAM is far faster at the same accuracy.** With 4 processes against 4 threads in
+`Float64`, OpenFOAM needed 0.07 s for a C_D error of 0.3 %, where the LBM needed 33 s for 0.5 %, and
+0.21 s for 0.07 %, where the LBM needed 561 s (over nine minutes) for 0.12 %. It also stays ahead of the LBM on the GPU of the
+same chip.
+
+Same Mac mini (Apple M2) as the baseline above, macOS (Darwin 27.0), mains power. LatticeBoltzmann 0.6.0
+(commit f331b07), Julia 1.12.5, Metal.jl 1.13.0; OpenFOAM v2612 (openfoam.com, native arm64 build,
+double precision, Open MPI 5.0.11). Measured 2026-12-22 by `openfoam/run_cylinder.jl` with the rules of
+PROTOCOL.md, section 5, "OpenFOAM, 2D-1". Files: `results/cylinder2d1-openfoam-20261221-222515.json`,
+`results/cylinder2d1-lbm-20261221-222515.json` (4 threads and Metal, alternating with OpenFOAM),
+`results/cylinder2d1-lbm-t1-20261222-002323.json` (1 thread) and
+`results/cylinder2d1-lbm-B-N80-Metal-20261222-003614.json`. A desktop session was open. The 1-minute load average was 3.0 at the
+start, with no other program above a quarter of a core in `top`; later values (2.6 to 7.5) include the
+benchmark's own processes.
+
+**OpenFOAM** (`simpleFoam`, body-fitted mesh, `Float64`), stopped when C_D changes by less than 10⁻⁴
+over 20 iterations. Median wall time of the iterations of 9 runs (3 at n = 128). The errors at the
+stop are those of the run with 4 processes.
+
+| n | cells | iterations | C_D error | C_D error, converged | C_L error, converged | 1 process | 4 processes |
+|---|---|---|---|---|---|---|---|
+| 8 | 640 | 80 | −1.171 % | −1.171 % | +19.6 % | 0.035 s | 0.037 s |
+| 16 | 2 560 | 80 | −0.296 % | −0.294 % | +3.5 % | 0.114 s | 0.065 s |
+| 32 | 10 240 | 80 | −0.068 % | −0.067 % | +0.63 % | 0.61 s | 0.21 s |
+| 64 | 40 960 | 160 | −0.016 % | −0.013 % | +0.14 % | 8.1 s | 2.5 s |
+| 128 | 163 840 | 420 | −0.026 % | −0.002 % | +0.035 % | 127 s | 37 s |
+| 128, stop at 10⁻⁵ | 163 840 | 580 (560 with 1 process) | −0.004 % | −0.002 % | +0.035 % | 165 s | 51 s |
+
+**LatticeBoltzmann.jl** (the case of `accuracy.jl` with its default settings, stopped when C_D changes by
+less than 10⁻⁴ over one flow-through). Median time in `step!` of 3 runs (1 at N = 80). The last column is
+a GPU in single precision, for reference, and not the like-for-like comparison.
+
+| Series | N | nodes | steps | C_D error | C_L error | CPU `Float64`, 1 thread | CPU `Float64`, 4 threads | CPU `Float32`, 4 threads | Metal `Float32` (GPU) |
+|---|---|---|---|---|---|---|---|---|---|
+| A | 10 | 9 503 | 33 150 | +1.89 % | +10.9 % | 9.3 s | 3.06 s | 3.00 s | 0.61 s |
+| A | 20 | 37 044 | 66 150 | +1.45 % | +2.5 % | 81 s | 25.9 s | 23.8 s | 2.93 s |
+| A | 40 | 146 246 | 132 150 | +1.30 % | +0.3 % | | 281 s | 188 s | 19.2 s |
+| B | 20 | 37 044 | 88 200 | +0.52 % | +1.8 % | 107 s | 32.7 s | 31.6 s | 3.91 s |
+| B | 40 | 146 246 | 264 300 | +0.117 % | −0.4 % | | 561 s | 379 s | 38.3 s |
+| B | 80 | 581 130 | 1 408 800 | +0.027 % | +0.3 % | | | | 770 s |
+
+(C_L errors are those of `Float64` on the CPU, of Metal at N = 80. Series B on the CPU goes beyond the protocol, which
+asks for series A only, because series A levels off at 1.3 %; N = 80 would take hours on the CPU and was not run.)
+
+**Time to the same accuracy.** Each LBM run next to the coarsest OpenFOAM mesh from which on the
+error is at most as large. No interpolation, so the OpenFOAM error is always the smaller one.
+
+| LBM run, C_D error | LBM, 4 threads `Float64` | OpenFOAM, C_D error | OpenFOAM, 4 processes | Ratio | Ratio, 1 thread / 1 process | LBM on Metal / OpenFOAM, 4 processes |
+|---|---|---|---|---|---|---|
+| A, N = 10: 1.89 % | 3.06 s | n = 8: 1.17 % | 0.037 s | 80× | 270× | 16× |
+| B, N = 20: 0.52 % | 32.7 s | n = 16: 0.30 % | 0.065 s | 500× | 940× | 60× |
+| B, N = 40: 0.117 % | 561 s | n = 32: 0.068 % | 0.21 s | 2600× | | 180× |
+| B, N = 80: 0.027 % | | n = 64: 0.016 % | 2.5 s | | | 310× |
+
+The ratio of the CPU runs grows with the accuracy. The smallest OpenFOAM times are below the 0.1 s
+that the protocol asks of a sample, and those with 4 processes spread more (0.035 to 0.042 s at n = 8), so
+read the first ratios as orders of magnitude.
+
+**Not in the times.** OpenFOAM's `blockMesh` took 0.12–0.24 s up to n = 64 (0.62 s at n = 128),
+`setExprFields` 0.11–0.16 s and `decomposePar` 0.18–0.40 s, all with the start of the program. On the
+coarse meshes that is more than the solution itself; with all three added, n = 32 takes 0.7 s, still
+about 800 times less than the LBM run next to it. The construction of the LBM simulation and Julia's compilation are not timed either.
+
+**Checks.**
+
+- *Convergence.* The converged C_D of OpenFOAM approaches the reference from below and its error
+  falls by 4.0×, 4.4×, 5.0× and 7.6× per level. The differences between successive meshes
+  fall by 3.9×, 4.2× and 4.6×, that is order 1.9 to 2.2. Extrapolated, C_D ends about 0.002 % above
+  the reference, so the −0.002 % at n = 128 partly comes from crossing it and should not be read as
+  its accuracy. The cause of this offset was not looked for. `checkMesh` passes on every
+  mesh (non-orthogonality at most 31°, skewness at most 0.48).
+- *Stopping rule, OpenFOAM.* Up to n = 32 the C_D at the stop differs from the converged one by
+  at most 6 × 10⁻⁵, and at n = 64 by 3 × 10⁻⁵, a fifth of the discretization error there. At
+  n = 128 it differs by 2.5 × 10⁻⁴, far more than the discretization error: 10⁻⁴ is too loose for that mesh, hence the
+  row with 10⁻⁵. No ratio above uses n = 128. Stopping at 10⁻⁵ on the other meshes costs 15–35 %
+  more time with 4 processes and 17–75 % with 1 (rows in the result file), which changes no conclusion. C_L converges later than C_D:
+  at the stop its error is up to 4 points away from the converged value.
+- *Stopping rule, LBM.* Followed for 12 flow-throughs at intervals of a tenth, C_D stays within 10⁻⁴ of its
+  last value from 3.0 (series B, N = 20) and 2.5 flow-throughs (B, N = 40) on; the rule stopped these
+  runs after 4 and 3. An ideal rule would save at most a quarter of the time
+  (`results/cylinder2d1-lbm-history-20261221-221229.json`).
+
+**What was tried for OpenFOAM** (`results/cylinder2d1-openfoam-tuning-20261221-213257.json`; 1 process,
+one run each; time until C_D stays within 10⁻⁴ of its converged value). The settings were chosen
+on n = 32 and 64 and kept for every mesh. At n = 32: SIMPLEC with a velocity relaxation
+of 0.97 (used) 0.48 s; 0.99, 0.95, 0.9 and 0.8 took 0.48, 0.57, 0.97 and 1.73 s; SIMPLE with 0.7 / 0.3 took 2.69 s.
+GAMG for the pressure (used) against PCG: 0.48 and 0.94 s, and 7.0 and 12.9 s at n = 64. At n = 64 a relaxation of
+0.99 was faster (4.7 instead of 7.0 s), so the fine meshes are not at their optimum. `linearUpwind` for
+the convection gave smaller C_D errors (+0.21 %, −0.01 %, −0.004 % at n = 8, 16, 32), but with a sign change and a larger
+C_L error; `linear`, with its regular second-order convergence, was kept. A simpler
+mesh of five blocks was dropped because, with these schemes, C_D did not converge regularly on it (skewed cells
+on the block diagonals). So OpenFOAM can be made somewhat faster than shown here.
+
+**Fairness.** The two codes do not solve the problem in the same way, and this case favours OpenFOAM:
+
+- *Steady solver against time marching.* `simpleFoam` iterates directly towards the steady state of the
+  incompressible equations with an implicit pressure solver, in 80 to 160 iterations up to n = 64. The LBM is explicit
+  and marches through the transient with a time step tied to the cell size and the Mach number: 33 000 to
+  1.4 million steps. This package has no acceleration for steady flows. An unsteady flow, where
+  both must resolve time, removes this advantage; that is 2D-2, which has not been measured.
+- *Mesh.* The mesh of OpenFOAM follows the cylinder, is graded, and its cells grow 12-fold towards the outlet. The LBM
+  uses a uniform Cartesian grid without local refinement, with interpolated bounce-back on the cylinder. In the third
+  row of the table above it has 14 times as many nodes as OpenFOAM has cells, for a larger error.
+- *Compressibility.* The LBM is weakly compressible. In series A its error stops at 1.3 % because of the
+  fixed Mach number; series B lowers the Mach number with the cell size and pays with more steps.
+- *Outflow.* OpenFOAM: zero pressure and zero normal gradient of the velocity. LBM: fixed density. Neither is
+  exactly the do-nothing condition of the reference.
+- *Precision and parallelism.* Both in `Float64` in the comparison; MPI processes against
+  threads. From 1 to 4, OpenFOAM gains 2.8× at n = 32 and 3.3× at n = 64, the LBM 3.0–3.3× at N = 10 and 20.
+- *Settings.* The LBM ran with the settings of `accuracy.jl`, without a search for faster ones; the OpenFOAM settings
+  were tuned as described. The gap is too large for such a search to close.
+
+**Set-up effort**, counted as non-blank lines (in brackets: without comment lines).
+OpenFOAM: 276 (267) lines in 11 files, of which the mesh takes 73 (66), and 4 steps (mesh, initial field, solve, read the
+coefficients), 5 in parallel. LatticeBoltzmann.jl: 28 (27) lines in one file for the same case with C_D
+and C_L (`docs/src/tutorials/cylinder_benchmark.md`, the first two code blocks) and 2 steps (build the simulation, run and evaluate). The
+OpenFOAM count includes 7 lines of header per file and the switches that the driver script sets; the driver itself is
+not counted. Mesh design is the real difference: the LBM needs none, OpenFOAM's took several attempts here.
+
+To repeat: `OF_WORKDIR=<scratch directory> julia --project=scripts -t auto benchmark/openfoam/run_cylinder.jl`
+(about 2 hours; `OF_PARTS` selects parts, see the top of the script).
 
 ## Baseline on an NVIDIA GPU (issue #112)
 

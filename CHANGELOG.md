@@ -8,6 +8,14 @@ before 1.0, a change of the minor version (0.2 → 0.3) may break code.
 
 Numbers in parentheses are GitHub issues and pull requests.
 
+## [Unreleased]
+
+### Added
+
+- Benchmark against OpenFOAM on the steady Schäfer–Turek case 2D-1 (`benchmark/openfoam/`): time to the same
+  error of the drag coefficient. OpenFOAM is about 80 to 2600 times faster on this case (Apple M2, `Float64`, 4 processes
+  against 4 threads); the tables and the differences between the set-ups are in `benchmark/README.md`. (#173)
+
 ## [0.6.0] - 2026-12-21
 
 ### Breaking changes
@@ -279,6 +287,7 @@ tag `v0.1.0`.
   collision operators other than BGK and TRT.
 - Bundled Agent Skills (`LatticeBoltzmann.install_skills()`).
 
+[Unreleased]: https://github.com/hanafsky/LatticeBoltzmann.jl/compare/v0.6.0...HEAD
 [0.6.0]: https://github.com/hanafsky/LatticeBoltzmann.jl/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/hanafsky/LatticeBoltzmann.jl/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/hanafsky/LatticeBoltzmann.jl/compare/v0.3.0...v0.4.0

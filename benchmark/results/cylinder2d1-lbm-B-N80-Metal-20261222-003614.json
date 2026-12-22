@@ -1,0 +1,94 @@
+{
+  "environment": {
+    "arch": "aarch64",
+    "cpu": "Apple M2",
+    "cpu_cores": {
+      "efficiency": 4,
+      "performance": 4,
+      "physical": 8
+    },
+    "cpu_threads_logical": 4,
+    "date_utc": "2026-12-22T00:23:23.901",
+    "git_commit": "f331b07b96a929df13ea6a68b31ec558b3b153e5",
+    "git_dirty": false,
+    "gpu": {
+      "metal": {
+        "Metal.jl": "1.13.0",
+        "device": "Apple M2",
+        "working_set_bytes": 19069665280
+      }
+    },
+    "julia": "1.12.5",
+    "julia_threads_default": 4,
+    "julia_threads_interactive": 1,
+    "ka_cpu_backend": "POCLBackend",
+    "ka_cpu_workers": 4,
+    "loadavg_end": [
+      2.48388671875,
+      2.59619140625,
+      3.384765625
+    ],
+    "loadavg_start": [
+      3.6357421875,
+      3.78076171875,
+      4.71728515625
+    ],
+    "machine": "arm64-apple-darwin24.0.0",
+    "memory_bytes": 25769803776,
+    "note": "Mac mini, mains power, low-power mode off; desktop session open (browser, editor, terminal), no other computation started",
+    "os": "Darwin 27.0.0",
+    "packages": {
+      "JSON": "1.13.4",
+      "KernelAbstractions": "0.10.9",
+      "LatticeBoltzmann": "0.6.0"
+    },
+    "python": null
+  },
+  "kind": "cylinder2d1",
+  "protocol": "benchmark/PROTOCOL.md",
+  "results": [
+    {
+      "N": 80,
+      "T": "Float32",
+      "backend": "MetalBackend",
+      "cd": 5.581045706835042,
+      "cd_error": 0.0002707166335075495,
+      "cl": 0.010651780399939526,
+      "cl_error": 0.003091855566871101,
+      "collision": "TRT",
+      "collision_parameters": "TRT{Float32}(1.7857143f0, 0.27586207f0)",
+      "converged": true,
+      "diagnostics_s": 0.046036083000000005,
+      "flowthroughs": 4,
+      "fluid_nodes": 572592,
+      "last_change": 1.393304679451417e-5,
+      "loadavg_1min_start_end": [
+        3.6357421875,
+        2.48388671875
+      ],
+      "mlups": 1062.8108125161393,
+      "nodes": 581130,
+      "nx": 1761,
+      "ny": 330,
+      "round": 1,
+      "series": "B",
+      "step_s": 770.312020125,
+      "steps": 1408800,
+      "tau": 0.56,
+      "threads": 4,
+      "umax": 0.0075
+    }
+  ],
+  "schema": "LatticeBoltzmann.jl benchmark v1",
+  "settings": {
+    "case": "Schäfer–Turek 2D-1",
+    "max_flowthroughs": 40,
+    "min_flowthroughs": 3,
+    "reference_cd": 5.57953523384,
+    "reference_cl": 0.010618948146,
+    "reference_status": "official data",
+    "series_A": "umax = 0.06",
+    "series_B": "umax = 0.6 / N",
+    "tol": 0.0001
+  }
+}

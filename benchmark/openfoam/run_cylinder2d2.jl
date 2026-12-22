@@ -14,6 +14,7 @@
 #   and the LBM alternating, then `OF_ROUNDS` (3) rounds that time a few shedding periods of each
 # - `levels`: OpenFOAM on two meshes between those of `compare`, evaluated and timed in the same way
 # - `lbm1`: the smaller LBM cases on one thread, in a new Julia process
+# - `checks`: OpenFOAM with half the time step at n = 30 and 80
 # - `tuning`: the settings tried for OpenFOAM
 # - `lbm-tuning`: the settings tried for the LBM
 #
@@ -398,6 +399,16 @@ function tuning_2d2(; t_end = 7.0)
                   settings = merge(SETTINGS, Dict{String,Any}("t_end" => t_end, "case_files" => case_text())))
 end
 
+"The time-step error of the meshes that `tuning_2d2` leaves out, with runs to t = 7 s as there."
+function time_step_checks(; t_end = 7.0)
+    env = openfoam_environment()
+    println(COLUMNS)
+    cases = ((30, 0.008 / 3), (30, 0.004 / 3), (80, 1e-3), (80, 5e-4))
+    rows = [openfoam_run("check"; n, deltaT, t_end).row for (n, deltaT) in cases]
+    write_results(default_result_path("cylinder2d2"; tag = "openfoam-checks"), "openfoam-cylinder2d2-checks", env, rows;
+                  settings = merge(SETTINGS, Dict{String,Any}("t_end" => t_end, "case_files" => case_text())))
+end
+
 "Other inflow speeds and collision operators for the LBM, in `Float64` with this process's threads, and on Metal."
 function lbm_tuning_2d2()
     env = environment()
@@ -421,7 +432,8 @@ end
 
 if abspath(PROGRAM_FILE) == @__FILE__
     parts = split(get(ENV, "OF_PARTS", "compare"), ',')
-    runners = Dict("compare" => compare_2d2, "levels" => intermediate_levels, "lbm1" => one_thread_2d2, "tuning" => tuning_2d2, "lbm-tuning" => lbm_tuning_2d2)
+    runners = Dict("compare" => compare_2d2, "levels" => intermediate_levels, "lbm1" => one_thread_2d2, "checks" => time_step_checks,
+                   "tuning" => tuning_2d2, "lbm-tuning" => lbm_tuning_2d2)
     all(in(keys(runners)), parts) || throw(ArgumentError("OF_PARTS must be a subset of $(join(sort(collect(keys(runners))), ", "))"))
     foreach(p -> runners[p](), parts)
 end

@@ -12,6 +12,8 @@
 #
 # - `compare`: every case once from the start to t = 15 s for the accuracy and the total time, OpenFOAM
 #   and the LBM alternating, then `OF_ROUNDS` (3) rounds that time a few shedding periods of each
+# - `levels`: OpenFOAM on two meshes between those of `compare`, evaluated and timed in the same way
+# - `lbm1`: the smaller LBM cases on one thread, in a new Julia process
 # - `tuning`: the settings tried for OpenFOAM
 # - `lbm-tuning`: the settings tried for the LBM
 #
@@ -319,6 +321,23 @@ function compare_2d2(; rounds = parse(Int, get(ENV, "OF_ROUNDS", "3")))
     end
 end
 
+"""
+Two meshes between the levels of `compare`, added after it: with a factor of 2 between the meshes, the
+coarsest one that reaches the error of an LBM run can be much finer than needed.
+"""
+function intermediate_levels(; rounds = 3)
+    env = openfoam_environment()
+    println(COLUMNS)
+    runs = [openfoam_run("n$n"; n, deltaT) for (n, deltaT) in ((16, 4e-3), (30, 0.008 / 3))]
+    foreach(r -> run(shell(r.dir, "reconstructPar -latestTime > log.reconstructPar")), runs)
+    for round in 1:rounds, r in runs, ranks in (4, 1)
+        time_openfoam!(r, round; ranks)
+    end
+    foreach(r -> println("n = ", r.row["n"], ": ", r.row["period_s_4p"], " ", r.row["period_s_1p"]), runs)
+    write_results(default_result_path("cylinder2d2"; tag = "openfoam-levels"), "openfoam-cylinder2d2", env, [r.row for r in runs];
+                  settings = merge(SETTINGS, Dict{String,Any}("case_files" => case_text())))
+end
+
 "The smaller LBM cases on one thread, timed only (their results do not depend on the number of threads)."
 function one_thread_2d2(; rounds = 3)
     if Threads.nthreads(:default) != 1
@@ -402,7 +421,7 @@ end
 
 if abspath(PROGRAM_FILE) == @__FILE__
     parts = split(get(ENV, "OF_PARTS", "compare"), ',')
-    runners = Dict("compare" => compare_2d2, "lbm1" => one_thread_2d2, "tuning" => tuning_2d2, "lbm-tuning" => lbm_tuning_2d2)
+    runners = Dict("compare" => compare_2d2, "levels" => intermediate_levels, "lbm1" => one_thread_2d2, "tuning" => tuning_2d2, "lbm-tuning" => lbm_tuning_2d2)
     all(in(keys(runners)), parts) || throw(ArgumentError("OF_PARTS must be a subset of $(join(sort(collect(keys(runners))), ", "))"))
     foreach(p -> runners[p](), parts)
 end

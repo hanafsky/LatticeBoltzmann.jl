@@ -12,11 +12,12 @@ median(x) = (s = sort(x); n = length(s); (s[(n+1)÷2] + s[n÷2+1]) / 2)
 
 const FILES = (of1 = "cylinder2d1-openfoam-20261221-222515.json",
                lbm1 = ("cylinder2d1-lbm-20261221-222515.json", "cylinder2d1-lbm-B-N80-Metal-20261222-003614.json"),
-               of2 = "OF2_FILE", lbm2 = "LBM2_FILE")
+               of2 = ("cylinder2d2-openfoam-20261222-031243.json", "cylinder2d2-openfoam-levels-LEVELS.json"), lbm2 = "cylinder2d2-lbm-20261222-031243.json")
 
 "Points (time, error in %, resolution) of one LBM series: the median time over the rounds, sorted by resolution."
 function lbm_points(rows, series, T, backend, time, error)
-    keep = filter(r -> r["series"] == series && r["T"] == T && r["backend"] == backend, rows)
+    # in 2D-2 the N = 20 run of series A is also the first of series B
+    keep = filter(r -> (r["series"] == series || series == "B" && r["N"] == 20 && haskey(r, "period_s") && r["series"] == "A") && r["T"] == T && r["backend"] == backend, rows)
     Ns = sort(unique(r["N"] for r in keep))
     return map(Ns) do N
         same = filter(r -> r["N"] == N, keep)
@@ -26,7 +27,7 @@ end
 
 of1 = [(r["wall_median_s"], 100abs(r["cd_error"]), r["n"]) for r in results(FILES.of1)
        if r["processes"] == 4 && r["tol"] == (r["n"] == 128 ? 1e-5 : 1e-4)]
-of2 = [(median(r["period_s_4p"]), 100r["error"], r["n"]) for r in results(FILES.of2)]
+of2 = [(median(r["period_s_4p"]), 100r["error"], r["n"]) for r in reduce(vcat, results.(FILES.of2))] |> sort
 rows1 = reduce(vcat, results.(FILES.lbm1))
 rows2 = filter(r -> !r["diverged"], results(FILES.lbm2))
 panel1 = (s, T, b) -> lbm_points(rows1, s, T, b, r -> r["step_s"], "cd_error")

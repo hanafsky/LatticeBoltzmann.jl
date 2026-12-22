@@ -317,11 +317,14 @@ the maximum of C_D, the maximum and minimum of C_L, and the Strouhal number; the
 | 146 246 nodes | 0.73 % | 14.1 s | 0.98 s | 9 180 cells | 0.56 % | 1.02 s |
 | 327 608 nodes | 0.27 % | 88 s | 4.8 s | 16 320 cells | 0.21 % | 1.99 s |
 
-**OpenFOAM is 2 to 3 times faster in the first two rows, 14 times in the third and up to 44 times in the last.** The 0.21 % in the last row partly comes
-from errors that cancel; against the next finer mesh (65 280 cells, 22.6 s) the factor is 4. On the GPU, this package is faster than OpenFOAM on
+**OpenFOAM is 2 to 3 times faster in the first two rows, 14 times in the third and 44 times in the last.** Its small errors in the last two rows partly come
+from errors that cancel; against the next finer mesh each time (16 320 cells, 1.99 s; 65 280 cells, 22.6 s) the factors are 7 and 4. On the GPU, this package is faster than OpenFOAM on
 the CPU in the first two rows, equal in the third and slower in the last; that compares different hardware and precision.
 The flow also takes about twice as long to become periodic here (8–10 s against about 4 s of physical time), which these times leave out.
 In the runs above the inflow speed falls with the grid spacing; at a fixed speed (`umax = 0.06`) the error stops at 2.2 % because of the Mach number.
+
+On the CPU, open boundaries and interpolated walls slow this package down over the whole domain: the last two rows ran at 76 and 58 MLUPS
+(million node updates per second), against about 160 on the same grids without them. The cause has not been looked for.
 
 These are two small 2D cases on one machine, with a simple body that a structured mesh fits well. The full tables, the settings tried and the
 differences between the two set-ups are in `benchmark/README.md`, sections "Cost per accuracy against OpenFOAM"

@@ -386,7 +386,7 @@ To repeat: `julia --project=scripts -t auto benchmark/openfoam/run_cylinder.jl`
 
 **With vortex shedding, OpenFOAM is still faster on the CPU at the same accuracy, by much less than on the steady
 case.** With 4 processes against 4 threads in `Float64` it needs less time per shedding period by a factor of 1.2 to 3 at
-errors of 1.6 to 5 % (6.5 for one run at a fixed inflow speed), about 14 at 0.7 % and, depending on how the OpenFOAM error is judged, 4 to 44 at 0.3 %. The LBM on the GPU of the same chip
+errors of 1.6 to 5 % (6.5 for one run at a fixed inflow speed), and, depending on how the OpenFOAM error is judged, 7 to 14 at 0.7 % and 4 to 44 at 0.3 %. The LBM on the GPU of the same chip
 (`Float32`, not a like-for-like comparison) is faster than OpenFOAM on the CPU at errors above about 1 %, equal at 0.7 % and slower below.
 
 ![Error against time, 2D-1 and 2D-2](../docs/src/assets/openfoam_error_time.svg)
@@ -395,8 +395,10 @@ Same machine and versions as for 2D-1. Measured 2026-12-22 by `openfoam/run_cyli
 section 5, "OpenFOAM, 2D-2". Files: `results/cylinder2d2-openfoam-20261222-031243.json`,
 `results/cylinder2d2-openfoam-levels-20261222-063247.json` (n = 16 and 30, added afterwards, see below),
 `results/cylinder2d2-lbm-20261222-031243.json`, `results/cylinder2d2-lbm-t1-20261222-055634.json` (1 thread),
-`results/cylinder2d2-openfoam-tuning-20261222-063042.json` and `results/cylinder2d2-lbm-tuning-20261222-030803.json`. The
-1-minute load average was 5.0 at the start, left over from our own test run just before; no other computation ran. The three rounds agree within 6 %.
+`results/cylinder2d2-openfoam-tuning-20261222-063042.json`, `results/cylinder2d2-openfoam-checks-20261222-065944.json`,
+`results/cylinder2d2-lbm-tuning-20261222-030803.json` and `results/cylinder2d2-lbm-rates-20261222-070640.json`. The
+1-minute load average was 5.0 at the start: a test run of ours had just ended, and the file indexer of macOS was using half a core. No other
+computation was started during the runs. The three rounds agree within 6 %.
 
 The error is the largest of the four relative errors (maximum of C_D, maximum and minimum of C_L, St). The times are the median
 of 3 rounds per shedding period (0.33 s of physical time), and the wall time of the whole run
@@ -439,7 +441,7 @@ series B at N = 30 is faster and more accurate.
 | A, N = 20: 4.88 % | 0.628 s | n = 20: 1.91 % | 0.309 s | 2.0× | 2.0× | 0.24× |
 | A, N = 30: 2.64 % | 1.99 s | n = 20: 1.91 % | 0.309 s | 6.5× | 6.4× | 0.66× |
 | B, N = 30: 1.59 % | 2.96 s | n = 30: 0.56 % | 1.02 s | 2.9× | 2.9× | 0.30× |
-| B, N = 40: 0.73 % | 14.1 s | n = 30: 0.56 % | 1.02 s | 14× | 13× | 0.96× |
+| B, N = 40: 0.73 % | 14.1 s | n = 30: 0.56 % | 1.02 s | 14× (7.1× against n = 40, see below) | 13× | 0.96× |
 | B, N = 60: 0.27 % | 88.4 s | n = 40: 0.21 % | 1.99 s | 44× (3.9× against n = 80, see below) | 42× | 2.4× |
 | B, N = 80: 0.22 % | | n = 40: 0.21 % | 1.99 s | | | 7.3× |
 
@@ -448,11 +450,21 @@ With 1 process against 1 thread the ratio is 2.6× for series A, N = 20 and 13×
 
 **How far to trust the errors.**
 
-- *The 0.21 % of OpenFOAM at n = 40 is partly luck.* Changing one setting at a time there moves the error to 0.25 % (half the time step),
-  0.46 % (three loops per step) and 1.1 % (`CrankNicolson 0.9` instead of `backward`); the time step and
-  the splitting contribute about as much as the total and partly cancel. (Halving the time step moves the combined error by only 0.04 points, but C_Lmax by 0.26.) At n = 80, doubling the time step gives 0.53 %. If n = 40 is
-  not credited with 0.27 %, the mesh to compare with is n = 80, and the last ratio on the CPU falls from 44× to 3.9×. The solver tolerances do not matter: far
-  tighter ones change the error by 0.004 points at n = 40, and tightening them tenfold at n = 80 keeps it at about 0.1 %.
+- *Part of the small errors of OpenFOAM is luck.* Errors of the time step, the splitting and the mesh have different signs. Runs to t = 7 s:
+
+  | n | Change | Error | C_Lmax |
+  |---|---|---|---|
+  | 20 | half the time step | 1.92 → 2.06 % | −1.84 → −2.06 % |
+  | 30 | half the time step | 0.55 → 0.76 % | −0.38 → −0.76 % |
+  | 40 | half the time step | 0.21 → 0.25 % | +0.01 → −0.25 % |
+  | 40 | three loops per step | 0.21 → 0.46 % | +0.01 → −0.46 % |
+  | 40 | far tighter solver tolerances | 0.21 → 0.21 % | +0.01 → +0.04 % |
+  | 80 | half the time step | 0.06 → 0.02 % | −0.06 → −0.00 % |
+  | 80 | ten times tighter solver tolerances | 0.06 → 0.11 % | −0.06 → +0.09 % |
+
+  So the time step dominates the error neither at n = 20 nor at n = 80, but at n = 30 and 40 its effect on the lift is as large as
+  the error shown, and n = 80 is good to 0.1–0.2 % rather than 0.07 %. If n = 30 is not credited with 0.73 %, the ratio in that row
+  falls from 14× to 7.1× (n = 40); if n = 40 is not credited with 0.27 %, the last one on the CPU falls from 44× to 3.9× (n = 80).
 - *The reference* is converged to about 0.02–0.04 %, so the last digits at n = 80 mean little.
 - *Series A of the LBM levels off at 2.2 %* because of the fixed Mach number. That also settles an open remark in
   `scripts/08_cylinder_vortex_shedding.jl`: C_Lmax at N = 40 and `umax = 0.06` overshoots in `Float64` just as in `Float32`, and the
@@ -479,8 +491,23 @@ times above give both codes the same 15 s. If each code ran only until its flow 
 
 **What was tried for the LBM** (N = 20 unless stated; runs to t = 15 s). `BGK`, `Regularized`, `RecursiveRegularized`,
 `CentralMoment` and `Cumulant` have errors of 5.0 to 7.7 % against 4.9 % for `TRT`; the fastest, `CentralMoment`, takes 0.51 s per period. `umax = 0.15` gives
-7.7 % and is not periodic by the rule (0.7 % variation between periods). `EsotericPull` was not run: it is slower in `Float64` on this CPU (see below) and `wall_force` does not support it. N = 10 diverges
+7.7 % and is not periodic by the rule (0.7 % variation between periods). `EsotericPull` cannot run this case: it does not support interpolated walls. N = 10 diverges
 at Re = 100 without a sponge layer and was not included. At N = 20 the package warns that the outflow is near its stability limit.
+
+**The LBM runs well below its usual speed on this case.** In million node updates per second (MLUPS), D2Q9 `TRT`, `TwoGrid`, 4 threads, on the grids of the case:
+
+| N | T | periodic box | channel walls | walls and open boundaries | walls and interpolated cylinder | the case |
+|---|---|---|---|---|---|---|
+| 20 | Float64 | 151 | 151 | 95 | 91 | 99 |
+| 30 | Float64 | 166 | 166 | 106 | 105 | 105 |
+| 40 | Float64 | 170 | 170 | 74 | 77 | 76 |
+| 60 | Float64 | 156 | 154 | 54 | 57 | 58 |
+| 20 | Float32 | 261 | 260 | 104 | 104 | 104 |
+| 60 | Float32 | 304 | 307 | 104 | 108 | 108 |
+
+Open boundaries or an interpolated wall, although they concern few nodes, slow the whole domain to between a third and two thirds of the speed of the
+plain box. The cause was not looked for, nor why `Float64` falls further at N = 40 and 60. At the speed of the plain box the CPU ratios above would be 1.5 to 2.7 times smaller;
+OpenFOAM would still be ahead in every row but the tuned one.
 
 **Fairness.** The notes on the mesh, compressibility, outflow and precision of the 2D-1 section hold here too. The difference is
 that both codes now march in time. OpenFOAM takes 83 to 331 implicit steps per period, the LBM 994 to 26 504 explicit ones. OpenFOAM's

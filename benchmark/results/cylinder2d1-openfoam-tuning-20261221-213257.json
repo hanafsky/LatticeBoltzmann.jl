@@ -1,0 +1,300 @@
+{
+  "environment": {
+    "arch": "aarch64",
+    "cpu": "Apple M2",
+    "cpu_cores": {
+      "efficiency": 4,
+      "performance": 4,
+      "physical": 8
+    },
+    "cpu_threads_logical": 4,
+    "date_utc": "2026-12-21T21:27:54.779",
+    "git_commit": "26bf13584a01f5aeb0a62d753199ef24e51d51fd",
+    "git_dirty": false,
+    "gpu": {
+      "metal": {
+        "Metal.jl": "1.13.0",
+        "device": "Apple M2",
+        "working_set_bytes": 19069665280
+      }
+    },
+    "julia": "1.12.5",
+    "julia_threads_default": 4,
+    "julia_threads_interactive": 1,
+    "ka_cpu_backend": "POCLBackend",
+    "ka_cpu_workers": 4,
+    "loadavg_end": [
+      4.59326171875,
+      4.06787109375,
+      3.50537109375
+    ],
+    "loadavg_start": [
+      3.3515625,
+      3.44482421875,
+      3.1826171875
+    ],
+    "machine": "arm64-apple-darwin24.0.0",
+    "memory_bytes": 25769803776,
+    "note": "",
+    "openfoam": {
+      "build": "darwin64ClangDPInt32Opt",
+      "installed_as": "Homebrew cask openfoam@2612 (OpenFOAM.app, native arm64 build)",
+      "licence": "GPL-3.0-or-later",
+      "mpi": "5.0.11",
+      "name": "OpenFOAM (openfoam.com)",
+      "version": "v2612"
+    },
+    "os": "Darwin 27.0.0",
+    "packages": {
+      "JSON": "1.13.4",
+      "KernelAbstractions": "0.10.9",
+      "LatticeBoltzmann": "0.6.0"
+    },
+    "python": null
+  },
+  "kind": "openfoam-cylinder2d1-tuning",
+  "protocol": "benchmark/PROTOCOL.md",
+  "results": [
+    {
+      "changed": {},
+      "n": 32,
+      "settled_iteration_1e-4": 56,
+      "tight_cd": 5.57579942418409,
+      "tight_cd_error": -0.0006695557065850886,
+      "tight_cl": 0.0106859668141543,
+      "tight_cl_error": 0.006311234147945668,
+      "wall_s_at_settled": 0.478350167
+    },
+    {
+      "changed": {
+        "algorithm": "no",
+        "relaxP": "0.3",
+        "relaxU": "0.7"
+      },
+      "n": 32,
+      "settled_iteration_1e-4": 393,
+      "tight_cd": 5.5758028110513,
+      "tight_cd_error": -0.0006689486905759155,
+      "tight_cl": 0.0106598030033495,
+      "tight_cl_error": 0.0038473544448834824,
+      "wall_s_at_settled": 2.685575625
+    },
+    {
+      "changed": {
+        "relaxU": "0.8"
+      },
+      "n": 32,
+      "settled_iteration_1e-4": 235,
+      "tight_cd": 5.57580660925876,
+      "tight_cd_error": -0.0006682679515357489,
+      "tight_cl": 0.0106833586639335,
+      "tight_cl_error": 0.006065621288278279,
+      "wall_s_at_settled": 1.72752475
+    },
+    {
+      "changed": {
+        "relaxU": "0.9"
+      },
+      "n": 32,
+      "settled_iteration_1e-4": 120,
+      "tight_cd": 5.57580184151806,
+      "tight_cd_error": -0.000669122456525896,
+      "tight_cl": 0.0106850003752055,
+      "tight_cl_error": 0.006220223349558537,
+      "wall_s_at_settled": 0.967332917
+    },
+    {
+      "changed": {
+        "relaxU": "0.95"
+      },
+      "n": 32,
+      "settled_iteration_1e-4": 68,
+      "tight_cd": 5.57580004678308,
+      "tight_cd_error": -0.0006694441204109634,
+      "tight_cl": 0.0106857033717194,
+      "tight_cl_error": 0.006286425435135533,
+      "wall_s_at_settled": 0.565886125
+    },
+    {
+      "changed": {
+        "relaxU": "0.99"
+      },
+      "n": 32,
+      "settled_iteration_1e-4": 60,
+      "tight_cd": 5.57580036228258,
+      "tight_cd_error": -0.0006693875745720933,
+      "tight_cl": 0.0106871970508064,
+      "tight_cl_error": 0.006427087115225081,
+      "wall_s_at_settled": 0.482630667
+    },
+    {
+      "changed": {
+        "pRelTol": "0.01"
+      },
+      "n": 32,
+      "settled_iteration_1e-4": 55,
+      "tight_cd": 5.57579942415456,
+      "tight_cd_error": -0.0006695557118775128,
+      "tight_cl": 0.0106859667925083,
+      "tight_cl_error": 0.00631123210951409,
+      "wall_s_at_settled": 0.678909042
+    },
+    {
+      "changed": {
+        "pSolver": "PCG"
+      },
+      "n": 32,
+      "settled_iteration_1e-4": 77,
+      "tight_cd": 5.57579942415102,
+      "tight_cd_error": -0.0006695557125120244,
+      "tight_cl": 0.0106859668139397,
+      "tight_cl_error": 0.006311234127736588,
+      "wall_s_at_settled": 0.936522
+    },
+    {
+      "changed": {
+        "pRelTol": "0.01",
+        "pSolver": "PCG"
+      },
+      "n": 32,
+      "settled_iteration_1e-4": 54,
+      "tight_cd": 5.57579942414142,
+      "tight_cd_error": -0.0006695557142326552,
+      "tight_cl": 0.0106859667858414,
+      "tight_cl_error": 0.0063112314816835755,
+      "wall_s_at_settled": 1.141130709
+    },
+    {
+      "changed": {
+        "wallP": "fixedFluxExtrapolatedPressure"
+      },
+      "n": 32,
+      "settled_iteration_1e-4": 58,
+      "tight_cd": 5.5758000887698,
+      "tight_cd_error": -0.0006694365952824143,
+      "tight_cl": 0.0106872721859612,
+      "tight_cl_error": 0.006434162689356147,
+      "wall_s_at_settled": 0.489813125
+    },
+    {
+      "changed": {
+        "convection": "bounded Gauss linearUpwind grad(U)"
+      },
+      "n": 8,
+      "settled_iteration_1e-4": 88,
+      "tight_cd": 5.59119631569337,
+      "tight_cd_error": 0.002089973692189582,
+      "tight_cl": 0.0133189387985972,
+      "tight_cl_error": 0.25426159121176667,
+      "wall_s_at_settled": 0.052134417
+    },
+    {
+      "changed": {
+        "convection": "bounded Gauss linearUpwind grad(U)"
+      },
+      "n": 16,
+      "settled_iteration_1e-4": 29,
+      "tight_cd": 5.57896630305024,
+      "tight_cd_error": -0.00010196741590747822,
+      "tight_cl": 0.011214641911068,
+      "tight_cl_error": 0.05609724775729212,
+      "wall_s_at_settled": 0.061347625
+    },
+    {
+      "changed": {
+        "convection": "bounded Gauss linearUpwind grad(U)"
+      },
+      "n": 32,
+      "settled_iteration_1e-4": 53,
+      "tight_cd": 5.579287619125,
+      "tight_cd_error": -4.43790933513403e-5,
+      "tight_cl": 0.0107537738539671,
+      "tight_cl_error": 0.012696710268604767,
+      "wall_s_at_settled": 0.540471583
+    },
+    {
+      "changed": {},
+      "n": 64,
+      "settled_iteration_1e-4": 135,
+      "tight_cd": 5.57878889602741,
+      "tight_cd_error": -0.00013376343751057612,
+      "tight_cl": 0.0106335201981449,
+      "tight_cl_error": 0.0013722688861974974,
+      "wall_s_at_settled": 6.989621208
+    },
+    {
+      "changed": {
+        "relaxU": "0.9"
+      },
+      "n": 64,
+      "settled_iteration_1e-4": 421,
+      "tight_cd": 5.57879046009418,
+      "tight_cd_error": -0.00013348311545779387,
+      "tight_cl": 0.0106330120072451,
+      "tight_cl_error": 0.0013244118957673895,
+      "wall_s_at_settled": 16.91187225
+    },
+    {
+      "changed": {
+        "relaxU": "0.95"
+      },
+      "n": 64,
+      "settled_iteration_1e-4": 214,
+      "tight_cd": 5.57878932558566,
+      "tight_cd_error": -0.00013368644933283366,
+      "tight_cl": 0.0106333982437349,
+      "tight_cl_error": 0.0013607842826075097,
+      "wall_s_at_settled": 9.864786792
+    },
+    {
+      "changed": {
+        "relaxU": "0.99"
+      },
+      "n": 64,
+      "settled_iteration_1e-4": 78,
+      "tight_cd": 5.57878850378469,
+      "tight_cd_error": -0.00013383373776026413,
+      "tight_cl": 0.0106336497272297,
+      "tight_cl_error": 0.0013844668066524365,
+      "wall_s_at_settled": 4.670944416
+    },
+    {
+      "changed": {
+        "pSolver": "PCG"
+      },
+      "n": 64,
+      "settled_iteration_1e-4": 139,
+      "tight_cd": 5.57878889602805,
+      "tight_cd_error": -0.00013376343739580373,
+      "tight_cl": 0.010633520201433,
+      "tight_cl_error": 0.001372269195842004,
+      "wall_s_at_settled": 12.847594708
+    },
+    {
+      "changed": {
+        "pRelTol": "0.2"
+      },
+      "n": 64,
+      "settled_iteration_1e-4": 137,
+      "tight_cd": 5.5787888960274,
+      "tight_cd_error": -0.00013376343751232716,
+      "tight_cl": 0.0106335202010543,
+      "tight_cl_error": 0.0013722691601794504,
+      "wall_s_at_settled": 6.624760208
+    },
+    {
+      "changed": {
+        "pRelTol": "0.05"
+      },
+      "n": 64,
+      "settled_iteration_1e-4": 135,
+      "tight_cd": 5.57878889602794,
+      "tight_cd_error": -0.00013376343741554268,
+      "tight_cl": 0.0106335201938683,
+      "tight_cl_error": 0.0013722684834645855,
+      "wall_s_at_settled": 7.689119958
+    }
+  ],
+  "schema": "LatticeBoltzmann.jl benchmark v1",
+  "settings": {}
+}

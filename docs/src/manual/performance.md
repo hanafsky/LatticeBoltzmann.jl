@@ -277,6 +277,28 @@ The CPU arrays are padded against cache-set conflicts, so power-of-two sizes run
 others (on the M2, 1024² and 128³ as fast as 1000² and 120³). The padding constants are tuned to the
 M2 and have not been measured on x86 CPUs.
 
+## Compared with OpenFOAM on a steady flow
+
+MLUPS says nothing about how long a given accuracy takes. On the steady Schäfer–Turek case 2D-1 (flow past a
+cylinder in a channel, Re = 20) the time to the same error of the drag coefficient was measured against OpenFOAM
+v2612 (`simpleFoam`, body-fitted mesh) on the Apple M2, both in `Float64`, 4 processes against 4 threads:
+
+| LatticeBoltzmann.jl 0.6.0 | C_D error | Time | OpenFOAM | C_D error | Time |
+|---|---|---:|---|---|---:|
+| 9 503 nodes | 1.89 % | 3.06 s | 640 cells | 1.17 % | 0.037 s |
+| 37 044 nodes | 0.52 % | 32.7 s | 2 560 cells | 0.30 % | 0.065 s |
+| 146 246 nodes | 0.117 % | 561 s | 10 240 cells | 0.068 % | 0.21 s |
+
+**OpenFOAM is faster by a factor of about 80 to 2600**, more so the higher the accuracy, and it is also faster than this
+package on the M2's GPU (`Float32`: 0.61, 3.91 and 38.3 s for the same three runs). For a case like
+this one, use a steady solver. The reasons are the method and the mesh: OpenFOAM iterates directly to the
+steady state on a mesh graded towards the cylinder, while the LBM marches through the transient in small explicit steps on a uniform grid.
+The times leave out meshing (under 0.3 s for these meshes) and the construction of the simulation. The case takes 28 lines
+here and 276 in 11 files for OpenFOAM. Unsteady flows, where both codes must resolve time, have not been compared yet
+([issue #173](https://github.com/hanafsky/LatticeBoltzmann.jl/issues/173)). The full tables, the settings tried and the
+differences between the two set-ups are in `benchmark/README.md`, section "Cost per accuracy against OpenFOAM"
+(result files `cylinder2d1-openfoam-20261221-222515.json` and `cylinder2d1-lbm-20261221-222515.json`).
+
 ## What is left
 
 - **Bandwidth-bound GPU runs are at the limit of this algorithm.** In `Float32`, D2Q9 and D3Q19 run
@@ -293,5 +315,5 @@ M2 and have not been measured on x86 CPUs.
   in `Float64` on the RTX A2000 Laptop GPU, D3Q27 `Cumulant` reaches 11–13 % of the copy bandwidth
   against 27–29 % for `BGK`. In `Float32` on the RTX 4090 it keeps up with `BGK`
   ([Kernel tuning](@ref)), so this matters on GPUs with little arithmetic per byte.
-- No comparison with other LBM codes has been measured yet; it will follow the rules of section 5
+- No comparison with other LBM codes has been measured yet (OpenFOAM, above, is a finite-volume code); it will follow the rules of section 5
   of `benchmark/PROTOCOL.md`.

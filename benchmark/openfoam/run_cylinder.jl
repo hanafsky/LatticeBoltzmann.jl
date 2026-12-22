@@ -8,8 +8,10 @@
 #
 # Usage, from the repository root:
 #
-#     OF_WORKDIR=<scratch directory> julia --project=scripts -t auto benchmark/openfoam/run_cylinder.jl
+#     julia --project=scripts -t auto benchmark/openfoam/run_cylinder.jl
 #
+# The runs go to a new temporary directory that is deleted at the end, or to a new subdirectory of
+# `OF_WORKDIR` that is kept. `OF_INSTALLED_AS` is stored in the result file (how OpenFOAM was installed).
 # `OF_PARTS` is a comma-separated subset of the parts (default `compare,lbm1`):
 #
 # - `compare`: OpenFOAM with 1 and 4 processes and the LBM on the CPU (this process's threads) and
@@ -24,7 +26,8 @@ include(joinpath(@__DIR__, "..", "accuracy.jl"))
 
 const OPENFOAM = get(ENV, "OPENFOAM", "openfoam2612")
 const CASE = joinpath(@__DIR__, "cylinder2d1")
-const WORKDIR = get(() -> mktempdir(), ENV, "OF_WORKDIR")
+# A new directory per session, so that nothing that exists is overwritten; it is kept if `OF_WORKDIR` is set
+const WORKDIR = haskey(ENV, "OF_WORKDIR") ? mktempdir(mkpath(ENV["OF_WORKDIR"]); cleanup = false) : mktempdir()
 
 # ## Running OpenFOAM
 
@@ -40,7 +43,6 @@ and the wall times of `blockMesh` and `setExprFields`.
 function make_case(name; parameters...)
     dir = joinpath(WORKDIR, name)
     rm(dir; recursive = true, force = true)
-    mkpath(WORKDIR)
     cp(CASE, dir)
     cp(joinpath(dir, "0.orig"), joinpath(dir, "0"))
     set_parameters(dir; parameters...)
@@ -100,6 +102,7 @@ function solve(dir, ranks; iterations, forces)
             end
         end
     end
+    t0 == 0 && error("simpleFoam did not start its time loop")
     length(times) == iterations || error("simpleFoam stopped after $(length(times)) of $iterations iterations")
     cd, cl = Float64[], Float64[]
     if forces
@@ -239,7 +242,7 @@ function openfoam_environment()
     env["openfoam"] = Dict("name" => "OpenFOAM (openfoam.com)", "version" => "v" * v[1], "build" => v[2],
                            "licence" => "GPL-3.0-or-later",
                            "mpi" => something(match(r"Open MPI\)? ([\d.]+)", out), [nothing])[1],
-                           "installed_as" => "Homebrew cask openfoam@2612 (OpenFOAM.app, native arm64 build)")
+                           "installed_as" => get(ENV, "OF_INSTALLED_AS", nothing))
     return env
 end
 

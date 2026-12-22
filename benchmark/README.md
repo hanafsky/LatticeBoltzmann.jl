@@ -271,14 +271,14 @@ benchmark's own processes.
 over 20 iterations. Median wall time of the iterations of 9 runs (3 at n = 128). The errors at the
 stop are those of the run with 4 processes.
 
-| n | cells | iterations | C_D error | C_D error, converged | C_L error, converged | 1 process | 4 processes |
-|---|---|---|---|---|---|---|---|
-| 8 | 640 | 80 | −1.171 % | −1.171 % | +19.6 % | 0.035 s | 0.037 s |
-| 16 | 2 560 | 80 | −0.296 % | −0.294 % | +3.5 % | 0.114 s | 0.065 s |
-| 32 | 10 240 | 80 | −0.068 % | −0.067 % | +0.63 % | 0.61 s | 0.21 s |
-| 64 | 40 960 | 160 | −0.016 % | −0.013 % | +0.14 % | 8.1 s | 2.5 s |
-| 128 | 163 840 | 420 | −0.026 % | −0.002 % | +0.035 % | 127 s | 37 s |
-| 128, stop at 10⁻⁵ | 163 840 | 580 (560 with 1 process) | −0.004 % | −0.002 % | +0.035 % | 165 s | 51 s |
+| n | cells | iterations | C_D error | C_D error, converged | C_L error | C_L error, converged | 1 process | 4 processes |
+|---|---|---|---|---|---|---|---|---|
+| 8 | 640 | 80 | −1.171 % | −1.171 % | +16.1 % | +19.6 % | 0.035 s | 0.037 s |
+| 16 | 2 560 | 80 | −0.296 % | −0.294 % | +1.4 % | +3.5 % | 0.114 s | 0.065 s |
+| 32 | 10 240 | 80 | −0.068 % | −0.067 % | +0.13 % | +0.63 % | 0.61 s | 0.21 s |
+| 64 | 40 960 | 160 | −0.016 % | −0.013 % | +1.1 % | +0.14 % | 8.1 s | 2.5 s |
+| 128 | 163 840 | 420 | −0.026 % | −0.002 % | −0.4 % | +0.035 % | 127 s | 37 s |
+| 128, stop at 10⁻⁵ | 163 840 | 580 (560 with 1 process) | −0.004 % | −0.002 % | +0.7 % | +0.035 % | 165 s | 51 s |
 
 **LatticeBoltzmann.jl** (the case of `accuracy.jl` with its default settings, stopped when C_D changes by
 less than 10⁻⁴ over one flow-through). Median time in `step!` of 3 runs (1 at N = 80). The last column is
@@ -288,7 +288,7 @@ a GPU in single precision, for reference, and not the like-for-like comparison.
 |---|---|---|---|---|---|---|---|---|---|
 | A | 10 | 9 503 | 33 150 | +1.89 % | +10.9 % | 9.3 s | 3.06 s | 3.00 s | 0.61 s |
 | A | 20 | 37 044 | 66 150 | +1.45 % | +2.5 % | 81 s | 25.9 s | 23.8 s | 2.93 s |
-| A | 40 | 146 246 | 132 150 | +1.30 % | +0.3 % | | 281 s | 188 s | 19.2 s |
+| A | 40 | 146 246 | 132 150 | +1.30 % | +0.3 % | | 281 s | 188 s | 19.1 s |
 | B | 20 | 37 044 | 88 200 | +0.52 % | +1.8 % | 107 s | 32.7 s | 31.6 s | 3.91 s |
 | B | 40 | 146 246 | 264 300 | +0.117 % | −0.4 % | | 561 s | 379 s | 38.3 s |
 | B | 80 | 581 130 | 1 408 800 | +0.027 % | +0.3 % | | | | 770 s |
@@ -296,19 +296,22 @@ a GPU in single precision, for reference, and not the like-for-like comparison.
 (C_L errors are those of `Float64` on the CPU, of Metal at N = 80. Series B on the CPU goes beyond the protocol, which
 asks for series A only, because series A levels off at 1.3 %; N = 80 would take hours on the CPU and was not run.)
 
-**Time to the same accuracy.** Each LBM run next to the coarsest OpenFOAM mesh from which on the
+**Time to the same accuracy.** Each LBM run that no other LBM run beats in both error and time (series A at N = 20 and 40
+takes about as long as or longer than series B at N = 20 and is less accurate), next to the coarsest OpenFOAM mesh from which on the
 error is at most as large. No interpolation, so the OpenFOAM error is always the smaller one.
 
 | LBM run, C_D error | LBM, 4 threads `Float64` | OpenFOAM, C_D error | OpenFOAM, 4 processes | Ratio | Ratio, 1 thread / 1 process | LBM on Metal / OpenFOAM, 4 processes |
 |---|---|---|---|---|---|---|
-| A, N = 10: 1.89 % | 3.06 s | n = 8: 1.17 % | 0.037 s | 80× | 270× | 16× |
+| A, N = 10: 1.89 % | 3.06 s | n = 8: 1.17 % | 0.037 s | 80× | 260× | 17× |
 | B, N = 20: 0.52 % | 32.7 s | n = 16: 0.30 % | 0.065 s | 500× | 940× | 60× |
 | B, N = 40: 0.117 % | 561 s | n = 32: 0.068 % | 0.21 s | 2600× | | 180× |
 | B, N = 80: 0.027 % | | n = 64: 0.016 % | 2.5 s | | | 310× |
 
 The ratio of the CPU runs grows with the accuracy. The smallest OpenFOAM times are below the 0.1 s
 that the protocol asks of a sample, and those with 4 processes spread more (0.035 to 0.042 s at n = 8), so
-read the first ratios as orders of magnitude.
+read the first ratios as orders of magnitude. The clock
+reads the solver's output as it arrives, which adds the delay of a pipe (and of `mpirun`); the median CPU time that the solver
+reports itself, which also includes its start, is within 0.03 s of it at every n up to 64.
 
 **Not in the times.** OpenFOAM's `blockMesh` took 0.12–0.24 s up to n = 64 (0.62 s at n = 128),
 `setExprFields` 0.11–0.16 s and `decomposePar` 0.18–0.40 s, all with the start of the program. On the
@@ -338,7 +341,7 @@ about 800 times less than the LBM run next to it. The construction of the LBM si
 one run each; time until C_D stays within 10⁻⁴ of its converged value). The settings were chosen
 on n = 32 and 64 and kept for every mesh. At n = 32: SIMPLEC with a velocity relaxation
 of 0.97 (used) 0.48 s; 0.99, 0.95, 0.9 and 0.8 took 0.48, 0.57, 0.97 and 1.73 s; SIMPLE with 0.7 / 0.3 took 2.69 s.
-GAMG for the pressure (used) against PCG: 0.48 and 0.94 s, and 7.0 and 12.9 s at n = 64. At n = 64 a relaxation of
+GAMG for the pressure (used) against PCG: 0.48 and 0.94 s, and 7.0 and 12.8 s at n = 64. At n = 64 a relaxation of
 0.99 was faster (4.7 instead of 7.0 s), so the fine meshes are not at their optimum. `linearUpwind` for
 the convection gave smaller C_D errors (+0.21 %, −0.01 %, −0.004 % at n = 8, 16, 32), but with a sign change and a larger
 C_L error; `linear`, with its regular second-order convergence, was kept. A simpler
@@ -371,7 +374,7 @@ and C_L (`docs/src/tutorials/cylinder_benchmark.md`, the first two code blocks) 
 OpenFOAM count includes 7 lines of header per file and the switches that the driver script sets; the driver itself is
 not counted. Mesh design is the real difference: the LBM needs none, OpenFOAM's took several attempts here.
 
-To repeat: `OF_WORKDIR=<scratch directory> julia --project=scripts -t auto benchmark/openfoam/run_cylinder.jl`
+To repeat: `julia --project=scripts -t auto benchmark/openfoam/run_cylinder.jl`
 (about 2 hours; `OF_PARTS` selects parts, see the top of the script).
 
 ## Baseline on an NVIDIA GPU (issue #112)

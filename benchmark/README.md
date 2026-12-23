@@ -18,6 +18,8 @@ named next to the table.
   (Schäfer–Turek 2D-1 and the 3D Taylor–Green vortex at Re = 1600).
 - `openfoam/`: 2D-1 with OpenFOAM next to the LBM: the case (`cylinder2d1/`) and the script that meshes,
   runs and times it (`run_cylinder.jl`).
+- `waterlily/`: a cylinder in a uniform stream with WaterLily.jl next to the LBM (`run_waterlily.jl`), with OpenFOAM
+  references for both inlets (`openfoam_reference/`). Has its own environment.
 - `common.jl`: shared helpers (statistics, environment record, JSON output).
 
 ## Running
@@ -539,6 +541,81 @@ and 11 lines that record the history.
 
 To repeat: `julia --project=scripts -t 4 benchmark/openfoam/run_cylinder2d2.jl` (about 2.7 hours; `OF_PARTS` selects other parts). The
 figure: `julia --project=scripts benchmark/openfoam/plot_error_time.jl`.
+
+## Cost per accuracy against WaterLily.jl: cylinder in a uniform stream (issue #115)
+
+**Neither code wins everywhere.** On this 2D cylinder, with the LBM at U = 0.05 (U = 0.1 is about twice as fast at Re = 100
+and less accurate):
+
+- **On the CPU the two are close per unit of time at Re = 100** (within 30 % at the same number of cells per diameter), and WaterLily takes 1.1 to 3.9
+  times as long to the steady state at Re = 20.
+- **On the GPU of the M2 LatticeBoltzmann.jl is 7 to 19 times faster** at the same number of cells per diameter.
+- **Accuracy depends on the quantity.** At the same D and U = 0.05, LatticeBoltzmann.jl has the smaller error in the drag at Re = 20 and in the amplitude of the
+  lift. WaterLily has the smaller error in the mean drag at Re = 100 on the coarsest grid.
+- **WaterLily is far better in the oscillation of the drag.** Its swing at Re = 100 is within 10 % of the reference, while that of
+  LatticeBoltzmann.jl is 3 to 10 times too large, which we attribute to pressure waves between its inlet and outlet (on development runs it
+  depended on how the inflow was started). The package has no boundary condition that absorbs them.
+
+WaterLily.jl 1.13.0 solves the incompressible Navier–Stokes equations on a Cartesian grid, with the body smoothed over about a
+cell. Apple M2, Julia 1.12.5, 4 threads. Measured 2026-12-24 (local time) by `waterlily/run_waterlily.jl` with the rules of PROTOCOL.md, section 5,
+"WaterLily.jl, cylinder in a uniform stream". Files: `results/waterlily-re20-20261223-190307.json` (D = 32 and 64),
+`results/waterlily-re20-20261223-215925.json` (D = 16) and `results/waterlily-re100-20261223-205049.json`. The D = 16 cases at Re = 20 were measured
+again right after the main run, because one of its samples had been disturbed (6.9 s instead of 1.5 s, on 1.3 cores instead of 4.7); the
+coefficients were the same.
+
+**Each code is compared with a reference for its own inlet.** LatticeBoltzmann.jl gives both velocity components at the inlet, WaterLily only the
+normal one, and in this box that changes C_D by 3 %. The references were computed with OpenFOAM on the same box
+(`waterlily/openfoam_reference/`, results `waterlily-reference-openfoam-*.json`). The box is small (16 D x 8 D), so the values are not
+those of a cylinder in an unbounded stream.
+
+**Re = 20, steady.** Wall time from the start to the steady state, including the evaluation of the force every 0.25 D/U; median of 3 rounds.
+"Rest of the waves" is half the range of C_D in the last window, relative to its mean; the error is that of the mean.
+
+| Code | D | U | Steps | C_D | Error | Rest of the waves | CPU `Float64` | CPU `Float32` | Metal `Float32` |
+|---|---|---|---|---|---|---|---|---|---|
+| LatticeBoltzmann.jl | 16 | 0.1 | 8 720 | 2.6209 | +1.81 % | ±0.6 % | 2.37 s | 1.48 s | 2.17 s |
+| LatticeBoltzmann.jl | 16 | 0.05 | 14 160 | 2.5884 | +0.54 % | ±1.5 % | 3.30 s | 2.09 s | 1.89 s |
+| LatticeBoltzmann.jl | 32 | 0.05 | 28 320 | 2.5856 | +0.43 % | ±1.0 % | 24.6 s | 15.0 s | 6.71 s |
+| LatticeBoltzmann.jl | 64 | 0.05 | 46 400 | 2.5855 | +0.43 % | ±1.0 % | 172 s | 97.8 s | 29.3 s |
+| WaterLily.jl | 16 | | 2 830 | 2.4179 | −2.94 % | < 0.01 % | 3.67 s | 3.01 s | 14.1 s |
+| WaterLily.jl | 32 | | 9 633 | 2.4505 | −1.63 % | < 0.01 % | 41.2 s | 26.5 s | 68.0 s |
+| WaterLily.jl | 64 | | 35 262 | 2.4697 | −0.86 % | < 0.01 % | 666 s | 357 s | 550 s |
+
+(Steps, C_D and errors of the `Float64` runs. Those in `Float32` differ by at most 0.01 points.)
+
+- The error of WaterLily falls steadily, by a factor of 1.8 to 1.9 per halving of the cell. That of LatticeBoltzmann.jl stops at 0.43 % at
+  U = 0.05. We did not separate the causes; the finite Mach number is one candidate.
+- For an error within 2 %, LatticeBoltzmann.jl needs D = 16 with U = 0.1 (1.81 %) and WaterLily D = 32 (1.63 %): 2.37 s
+  against 41.2 s on the CPU in `Float64` (17 times faster) and 2.17 s against 68.0 s on Metal (31 times). This holds for the mean of C_D; a single value
+  of the LBM is off by the rest of the waves as well.
+- At this low Reynolds number the explicit viscous term limits WaterLily's time step, so its number of steps per D/U grows almost fourfold per halving of the cell and
+  is about that of the LBM at D = 64. **Re = 20 is therefore an unfavourable case for WaterLily.**
+
+**Re = 100, vortex shedding.** Errors over the last 5 periods of a run to 150 D/U; wall time per D/U in the periodic state without force evaluation,
+median of 3 rounds. One shedding period is about 5.5 D/U.
+
+| Code | D | U | Mean C_D | C_L amplitude | St | Swing of C_D / reference | CPU `Float64` | CPU `Float32` | Metal `Float32` |
+|---|---|---|---|---|---|---|---|---|---|
+| LatticeBoltzmann.jl | 16 | 0.1 | +5.03 % | +7.97 % | +0.10 % | 0.098 / 0.0235 | 0.0305 s | 0.0189 s | 0.0071 s |
+| LatticeBoltzmann.jl | 16 | 0.05 | +3.08 % | +5.34 % | −0.46 % | 0.239 / 0.0235 | 0.0606 s | 0.0373 s | 0.0142 s |
+| LatticeBoltzmann.jl | 32 | 0.05 | +0.86 % | +1.17 % | −0.00 % | 0.126 / 0.0235 | 0.522 s | 0.274 s | 0.0841 s |
+| LatticeBoltzmann.jl | 64 | 0.05 | +0.58 % | +0.71 % | +0.11 % | 0.079 / 0.0235 | 4.54 s | 2.63 s | 0.670 s |
+| WaterLily.jl | 16 | | −0.93 % | −6.79 % | +0.39 % | 0.020 / 0.0220 | 0.0582 s | 0.0414 s | 0.195 s |
+| WaterLily.jl | 32 | | −1.97 % | −5.66 % | +0.79 % | 0.020 / 0.0220 | 0.468 s | 0.292 s | 0.718 s |
+| WaterLily.jl | 64 | | −1.20 % | −3.16 % | +0.49 % | 0.021 / 0.0220 | 5.83 s | 2.79 s | 4.88 s |
+
+- **Mean drag within 2 %: WaterLily is cheaper on the CPU, LatticeBoltzmann.jl on the GPU.** It stays within 2 % from D = 16 on (0.058 s); LatticeBoltzmann.jl needs D = 32
+  (0.522 s, error 0.86 %), 9 times as long in `Float64` and 6.6 times in `Float32`. On Metal it is the other way round, 0.084 s against 0.195 s. WaterLily's error does not fall steadily here, so its 0.93 % at D = 16 is not taken as converged.
+- **Amplitude of the lift: LatticeBoltzmann.jl is cheaper.** D = 32 gives 1.2 % in 0.522 s; WaterLily has 3.2 % at D = 64 in 5.83 s.
+- **Strouhal number:** all runs are within 0.8 %.
+- **Swing of C_D: only WaterLily gets it right.** If the time history of the drag matters in an external flow, the LBM set-up used here is not suitable.
+- WaterLily takes 41, 108 and 318 steps per D/U, the LBM at U = 0.05 takes 320, 640 and 1 280; each step of WaterLily solves for the pressure
+  (2 multigrid cycles per step at D = 16) and costs more.
+
+**Limits of the comparison.** One small 2D geometry on one machine; the GPU is that of a laptop chip and the largest grid has 0.5 million cells, so nothing follows for large 3D
+runs or other GPUs. WaterLily runs with its default settings. The outlets differ (fixed density against a convective outflow), and so do
+the starts: the LBM needs an inflow that rises slowly to limit the pressure waves, WaterLily starts at once. The transient at Re = 100 is not in the times.
+Moving bodies, which WaterLily is made for, are not part of this comparison.
 
 ## Baseline on an NVIDIA GPU (issue #112)
 

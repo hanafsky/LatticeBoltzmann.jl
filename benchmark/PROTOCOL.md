@@ -391,7 +391,8 @@ measurement (issue #115). The scripts are in `benchmark/waterlily/`; `run_waterl
   0.05 D/U, by the function that evaluates the reference. The errors are shown one by one and not combined.
 - **Time at Re = 20:** from the start to the steady state, which is reached when the means of C_D over two consecutive
   windows of 11 D/U (two periods of the longest wave at U = 0.05) differ by less than 0.1 %. C_D is sampled every
-  0.25 D/U and this is part of the time. 3 rounds, the median.
+  0.25 D/U and this is part of the time. 3 rounds, the median. (Added after the measurement: the D = 16 cases were
+  measured again in a separate run of 3 rounds, because one sample of the main run had been disturbed.)
 - **Time at Re = 100:** wall time per D/U in the periodic state without force evaluation, over 11 D/U (2.75 for D = 64). 3 rounds,
   the median, both codes alternating. The start-up is not part of it; its triggers differ (a spot of cross flow in WaterLily, a pulse
   of cross flow at the inlet in the LBM).

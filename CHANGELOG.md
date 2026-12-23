@@ -18,6 +18,9 @@ Numbers in parentheses are GitHub issues and pull requests.
 - The same comparison on the unsteady case 2D-2 (vortex shedding, Re = 100): per shedding period OpenFOAM is 1.5 to 4.6 times faster
   at errors above 1.5 % with default settings, 3 to 6 times at 0.7 % and 1.5 to 17 times at 0.3 % (measured with the faster CPU step below). The performance page of the manual shows both cases in one
   error-against-time figure. (#173)
+- Benchmark against WaterLily.jl on a cylinder in a uniform stream at Re = 20 and 100 (`benchmark/waterlily/`), with OpenFOAM references. At the same
+  resolution (LBM inflow speed 0.05) the two are close on the CPU at Re = 100 and LatticeBoltzmann.jl is 7 to 19 times faster on the GPU of an Apple M2; for the mean drag at Re = 100 within 2 %
+  WaterLily is cheaper on the CPU, and its oscillation of the drag is much more accurate. (#115)
 
 ### Changed
 

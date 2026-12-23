@@ -253,8 +253,8 @@ Files: `results/tgv1600-Metal-Float32-N64-192-20261214-011647.json`,
 ## Cost per accuracy against OpenFOAM: Schäfer–Turek 2D-1 (issue #173)
 
 **On this steady case OpenFOAM is far faster at the same accuracy.** With 4 processes against 4 threads in
-`Float64`, OpenFOAM needed 0.07 s for a C_D error of 0.3 %, where the LBM needed 33 s for 0.5 %, and
-0.21 s for 0.07 %, where the LBM needed 561 s (over nine minutes) for 0.12 %. It also stays ahead of the LBM on the GPU of the
+`Float64`, OpenFOAM needed 0.07 s for a C_D error of 0.3 %, where the LBM needed 24 s for 0.5 %, and
+0.21 s for 0.07 %, where the LBM needed 245 s (four minutes) for 0.12 %. It also stays ahead of the LBM on the GPU of the
 same chip.
 
 Same Mac mini (Apple M2) as the baseline above, macOS (Darwin 27.0), mains power. LatticeBoltzmann 0.6.0
@@ -263,7 +263,13 @@ double precision, Open MPI 5.0.11). Measured 2026-12-22 by `openfoam/run_cylinde
 PROTOCOL.md, section 5, "OpenFOAM, 2D-1". Files: `results/cylinder2d1-openfoam-20261221-222515.json`,
 `results/cylinder2d1-lbm-20261221-222515.json` (4 threads and Metal, alternating with OpenFOAM),
 `results/cylinder2d1-lbm-t1-20261222-002323.json` (1 thread) and
-`results/cylinder2d1-lbm-B-N80-Metal-20261222-003614.json`. A desktop session was open. The 1-minute load average was 3.0 at the
+`results/cylinder2d1-lbm-B-N80-Metal-20261222-003614.json`.
+The CPU times of the LBM were measured again on 2026-12-23 (`OF_PARTS=lbm-retime`) with the faster CPU step for open boundaries and
+interpolated walls (#216, after 0.6.0): `results/cylinder2d1-lbm-retime-20261223-025210.json` and, for 1 thread,
+`results/cylinder2d1-lbm-retime-t1-20261223-030924.json`. C_D, C_L and the number of steps are identical to those of 0.6.0 in every run.
+OpenFOAM and Metal were not repeated. To check that the machine was as fast as before, the kernel of 0.6.0 was timed too, over a twelfth of the steps: 100 MLUPS
+against 95 in the earlier session at N = 20 (series A) and 69 against 69 at N = 40 (series B). So up to 6 % of the gain at N = 20 may come from the machine.
+A desktop session was open. In the first session the 1-minute load average was 3.0 at the
 start, with no other program above a quarter of a core in `top`; later values (2.6 to 7.5) include the
 benchmark's own processes.
 
@@ -281,43 +287,47 @@ stop are those of the run with 4 processes.
 | 128, stop at 10⁻⁵ | 163 840 | 580 (560 with 1 process) | −0.004 % | −0.002 % | +0.7 % | +0.035 % | 165 s | 51 s |
 
 **LatticeBoltzmann.jl** (the case of `accuracy.jl` with its default settings, stopped when C_D changes by
-less than 10⁻⁴ over one flow-through). Median time in `step!` of 3 runs (1 at N = 80). The last column is
+less than 10⁻⁴ over one flow-through). Median time in `step!` of 3 runs (1 at N = 80, and 1 at N = 40 on the CPU,
+where two shorter samples gave the same rate within 4 %). The last column is
 a GPU in single precision, for reference, and not the like-for-like comparison.
 
 | Series | N | nodes | steps | C_D error | C_L error | CPU `Float64`, 1 thread | CPU `Float64`, 4 threads | CPU `Float32`, 4 threads | Metal `Float32` (GPU) |
 |---|---|---|---|---|---|---|---|---|---|
-| A | 10 | 9 503 | 33 150 | +1.89 % | +10.9 % | 9.3 s | 3.06 s | 3.00 s | 0.61 s |
-| A | 20 | 37 044 | 66 150 | +1.45 % | +2.5 % | 81 s | 25.9 s | 23.8 s | 2.93 s |
-| A | 40 | 146 246 | 132 150 | +1.30 % | +0.3 % | | 281 s | 188 s | 19.1 s |
-| B | 20 | 37 044 | 88 200 | +0.52 % | +1.8 % | 107 s | 32.7 s | 31.6 s | 3.91 s |
-| B | 40 | 146 246 | 264 300 | +0.117 % | −0.4 % | | 561 s | 379 s | 38.3 s |
+| A | 10 | 9 503 | 33 150 | +1.89 % | +10.9 % | 7.2 s | 2.23 s | 1.53 s | 0.61 s |
+| A | 20 | 37 044 | 66 150 | +1.45 % | +2.5 % | 53 s | 18.1 s | 11.1 s | 2.93 s |
+| A | 40 | 146 246 | 132 150 | +1.30 % | +0.3 % | | 128 s | 77.6 s | 19.1 s |
+| B | 20 | 37 044 | 88 200 | +0.52 % | +1.8 % | 70 s | 24.0 s | 14.8 s | 3.91 s |
+| B | 40 | 146 246 | 264 300 | +0.117 % | −0.4 % | | 245 s | 153 s | 38.3 s |
 | B | 80 | 581 130 | 1 408 800 | +0.027 % | +0.3 % | | | | 770 s |
 
-(C_L errors are those of `Float64` on the CPU, of Metal at N = 80. Series B on the CPU goes beyond the protocol, which
-asks for series A only, because series A levels off at 1.3 %; N = 80 would take hours on the CPU and was not run.)
+With 0.6.0 the five runs took 3.06, 25.9, 281, 32.7 and 561 s with 4 threads in `Float64`: the new step is 1.4 times faster at N = 10 and 20 and
+2.2 to 2.3 times at N = 40 (`Float32`: 2.0 to 2.5 times).
 
-**Time to the same accuracy.** Each LBM run that no other LBM run beats in both error and time (series A at N = 20 and 40
-takes about as long as or longer than series B at N = 20 and is less accurate), next to the coarsest OpenFOAM mesh from which on the
+(C_L errors are those of `Float64` on the CPU, of Metal at N = 80. Series B on the CPU goes beyond the protocol, which
+asks for series A only, because series A levels off at 1.3 %; N = 80 would take well over an hour on the CPU and was not run.)
+
+**Time to the same accuracy.** Series A at N = 10 and series B (series A at N = 40 is slower and less accurate than
+series B at N = 20; at N = 20 it takes three quarters of the time of series B for nearly three times the error, 490× the time of n = 8), next to the coarsest OpenFOAM mesh from which on the
 error is at most as large. No interpolation, so the OpenFOAM error is always the smaller one.
 
-| LBM run, C_D error | LBM, 4 threads `Float64` | OpenFOAM, C_D error | OpenFOAM, 4 processes | Ratio | Ratio, 1 thread / 1 process | LBM on Metal / OpenFOAM, 4 processes |
-|---|---|---|---|---|---|---|
-| A, N = 10: 1.89 % | 3.06 s | n = 8: 1.17 % | 0.037 s | 80× | 260× | 17× |
-| B, N = 20: 0.52 % | 32.7 s | n = 16: 0.30 % | 0.065 s | 500× | 940× | 60× |
-| B, N = 40: 0.117 % | 561 s | n = 32: 0.068 % | 0.21 s | 2600× | | 180× |
-| B, N = 80: 0.027 % | | n = 64: 0.016 % | 2.5 s | | | 310× |
+| LBM run, C_D error | LBM, 4 threads `Float64` | OpenFOAM, C_D error | OpenFOAM, 4 processes | Ratio | Ratio with 0.6.0 | Ratio, 1 thread / 1 process | LBM on Metal / OpenFOAM, 4 processes |
+|---|---|---|---|---|---|---|---|
+| A, N = 10: 1.89 % | 2.23 s | n = 8: 1.17 % | 0.037 s | 60× | 80× | 200× | 17× |
+| B, N = 20: 0.52 % | 24.0 s | n = 16: 0.30 % | 0.065 s | 370× | 500× | 620× | 60× |
+| B, N = 40: 0.117 % | 245 s | n = 32: 0.068 % | 0.21 s | 1150× | 2600× | | 180× |
+| B, N = 80: 0.027 % | | n = 64: 0.016 % | 2.5 s | | | | 310× |
 
 The ratio of the CPU runs grows with the accuracy. The smallest OpenFOAM times are below the 0.1 s
 that the protocol asks of a sample, and those with 4 processes spread more (0.035 to 0.042 s at n = 8), so
 read the first ratios as orders of magnitude. The clock
 reads the solver's output as it arrives, which adds the delay of a pipe (and of `mpirun`); the median CPU time that the solver
 reports itself, which also includes its start, is within 0.03 s of it at every n
-up to 64. At n = 8 with 4 processes that is 0.05 s against 0.037 s, which would make the first ratio 60× instead of 80×.
+up to 64. At n = 8 with 4 processes that is 0.05 s against 0.037 s, which would make the first ratio 45× instead of 60×.
 
 **Not in the times.** OpenFOAM's `blockMesh` took 0.12–0.24 s up to n = 64 (0.62 s at n = 128),
 `setExprFields` 0.11–0.16 s and `decomposePar` 0.18–0.40 s, all with the start of the program. On the
 coarse meshes that is more than the solution itself; with all three added, n = 32 takes 0.7 s, still
-about 800 times less than the LBM run next to it. The construction of the LBM simulation and Julia's compilation are not timed either.
+about 350 times less than the LBM run next to it. The construction of the LBM simulation and Julia's compilation are not timed either.
 
 **Checks.**
 
@@ -367,7 +377,7 @@ on the block diagonals). So OpenFOAM can be made somewhat faster than shown here
 - *Outflow.* OpenFOAM: zero pressure and zero normal gradient of the velocity. LBM: fixed density. Neither is
   exactly the do-nothing condition of the reference.
 - *Precision and parallelism.* Both in `Float64` in the comparison; MPI processes against
-  threads. From 1 to 4, OpenFOAM gains 2.8× at n = 32 and 3.3× at n = 64, the LBM 3.0–3.3× at N = 10 and 20.
+  threads. From 1 to 4, OpenFOAM gains 2.8× at n = 32 and 3.3× at n = 64, the LBM 2.9–3.2× at N = 10 and 20.
 - *Settings.* The LBM ran with the settings of `accuracy.jl`, while the OpenFOAM settings
   were tuned as described. No faster LBM settings were searched for: other inflow speeds, other operators, `EsotericPull` and
   8 threads were not tried.

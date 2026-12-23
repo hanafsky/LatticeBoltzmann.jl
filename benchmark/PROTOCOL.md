@@ -312,7 +312,8 @@ timed runs. The script is `benchmark/openfoam/run_cylinder.jl`, the case `benchm
 - **Repetition.** Three rounds, OpenFOAM and the LBM alternating; in every round 3 runs of each
   OpenFOAM case (1 at `n` = 128) and 1 of each LBM case. The median is reported. Outside the rounds: the LBM on
   1 thread (3 runs, after them) and the LBM at N = 80 on Metal (1 run). (This sentence was added after
-  the measurement.)
+  the measurement.) The CPU times of the LBM were measured again after 0.6.0, without OpenFOAM in between: 3 runs for N ≤ 20 and
+  1 run at N = 40, checked by two shorter samples.
 - **Same accuracy.** A code reaches an error if its |C_D error| is at most that at one resolution and
   at every finer one, so that a sign change of the error is not counted as accuracy.
 

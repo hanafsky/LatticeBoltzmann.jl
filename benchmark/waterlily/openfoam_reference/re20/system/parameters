@@ -16,6 +16,7 @@ iterations  1000;       // SIMPLE iterations
 forces      true;       // write C_D and C_L every iteration
 ranks       4;          // subdomains for decomposePar
 
+inletU      fixedValue;
 outletU     zeroGradient;
 outletP     fixedValue; // p = 0
 wallP       zeroGradient;

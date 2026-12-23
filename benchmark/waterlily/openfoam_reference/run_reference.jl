@@ -7,12 +7,17 @@
 # the mesh, the boundary conditions and the schemes from `common/`. C_D and C_L are the total force on the
 # cylinder (pressure and viscous) over 0.5 U² D.
 #
+# The two codes do not have the same inlet. LatticeBoltzmann.jl gives both velocity components, (1, 0). WaterLily gives
+# the normal component only and has a zero normal gradient of the tangential one (`BC!`). With the inlet 4 D from the
+# cylinder this changes C_D at Re = 20 by 3 %, so each code has its own reference: the parts `re20` and `re100` for
+# LatticeBoltzmann.jl, `re20-slip` and `re100-slip` (`inletU = fixedNormalSlip`) for WaterLily.
+#
 # Usage, from the repository root (`OPENFOAM`, `OF_WORKDIR` and `OF_INSTALLED_AS` as in
 # `benchmark/openfoam/run_cylinder.jl`, whose functions run the solvers):
 #
 #     julia --project=scripts benchmark/waterlily/openfoam_reference/run_reference.jl
 #
-# `OF_PARTS` is a comma-separated subset of `re20,re100,re100-ring` (default: all). Every part writes its own result
+# `OF_PARTS` is a comma-separated subset of `re20,re100,re100-ring,re20-slip,re100-slip` (default: all). Every part writes its own result
 # file, again after each run, so that an interrupted session keeps what is done. `re100-ring` was added after the
 # results of `re100`, whose forces do not converge at a clean second order: a second family of meshes.
 
@@ -276,9 +281,43 @@ function re100_ring()
     save()
 end
 
+# ## The inlet of WaterLily
+
+const SLIP = (inletU = "fixedNormalSlip",)
+
+"Re = 20 with the inlet of WaterLily: the mesh levels of `re20`, and the finest with another wall pressure and a longer box."
+function re20_slip()
+    env, file, rows = openfoam_environment(), default_result_path("waterlily-reference"; tag = "openfoam-re20-slip"), Dict{String,Any}[]
+    summary = Dict{String,Any}()
+    save() = write_results(file, "openfoam-reference-re20-slip", env, rows; settings = settings(20; levels = RE20_LEVELS, summary))
+    add(args...; kwargs...) = (push!(rows, re20_run(args...; SLIP..., kwargs...)); save())
+    foreach(n -> add("slip", n), RE20_LEVELS)
+    summary["slip"] = extrapolate([row["cd"] for row in rows], 2)
+    print_extrapolation("slip", summary["slip"])
+    add("slip-wall-p", 128; wallP = "fixedFluxExtrapolatedPressure")
+    add("slip-box32", 128; length = 32)
+end
+
+"Re = 100 with the inlet of WaterLily, on the three coarser levels of `re100`."
+function re100_slip()
+    env, file, rows = openfoam_environment(), default_result_path("waterlily-reference"; tag = "openfoam-re100-slip"), Dict{String,Any}[]
+    summary, levels, from = Dict{String,Any}(), RE100_LEVELS[1:3], nothing
+    save() = write_results(file, "openfoam-reference-re100-slip", env, rows; settings = settings(100; levels, summary))
+    for (n, dt) in levels
+        from, row = re100_run("slip", n, dt; t_end = from === nothing ? FROM_START : FROM_STATE, from, SLIP...)
+        push!(rows, row)
+        save()
+    end
+    for q in string.(QUANTITIES)
+        summary[q] = extrapolate([row[q] for row in rows], 1.5)
+        print_extrapolation(q, summary[q])
+    end
+    save()
+end
+
 if abspath(PROGRAM_FILE) == @__FILE__
-    parts = split(get(ENV, "OF_PARTS", "re20,re100,re100-ring"), ',')
-    runners = Dict("re20" => re20, "re100" => re100, "re100-ring" => re100_ring)
-    all(in(keys(runners)), parts) || throw(ArgumentError("OF_PARTS must be a subset of re20,re100,re100-ring"))
+    runners = Dict("re20" => re20, "re100" => re100, "re100-ring" => re100_ring, "re20-slip" => re20_slip, "re100-slip" => re100_slip)
+    parts = split(get(ENV, "OF_PARTS", "re20,re100,re100-ring,re20-slip,re100-slip"), ',')
+    all(in(keys(runners)), parts) || throw(ArgumentError("OF_PARTS must be a subset of $(join(sort!(collect(keys(runners))), ','))"))
     foreach(p -> runners[p](), parts)
 end

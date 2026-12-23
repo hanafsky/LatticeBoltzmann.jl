@@ -17,6 +17,7 @@ duration    10;         // time to simulate from the latest time on
 forces      true;       // write C_D and C_L every step
 ranks       4;          // subdomains for decomposePar
 
+inletU      fixedValue;
 outletU     zeroGradient;
 outletP     fixedValue; // p = 0
 wallP       zeroGradient;

@@ -12,8 +12,9 @@
 #
 #     julia --project=scripts benchmark/waterlily/openfoam_reference/run_reference.jl
 #
-# `OF_PARTS` is a comma-separated subset of `re20,re100` (default: both). Every part writes its own result file,
-# again after each run, so that an interrupted session keeps what is done.
+# `OF_PARTS` is a comma-separated subset of `re20,re100,re100-ring` (default: all). Every part writes its own result
+# file, again after each run, so that an interrupted session keeps what is done. `re100-ring` was added after the
+# results of `re100`, whose forces do not converge at a clean second order: a second family of meshes.
 
 include(joinpath(@__DIR__, "..", "..", "openfoam", "run_cylinder2d2.jl"))
 
@@ -255,9 +256,29 @@ function re100()
     save()
 end
 
+"""
+The three coarser levels of Re = 100 on a second family of meshes: `gr = 2` instead of 4, so that the cells at the
+cylinder are about 1.5 times as thick and those next to the square thinner. Its limit should be the same.
+"""
+function re100_ring()
+    env, file, rows = openfoam_environment(), default_result_path("waterlily-reference"; tag = "openfoam-re100-ring"), Dict{String,Any}[]
+    summary, levels, from = Dict{String,Any}(), RE100_LEVELS[1:3], nothing
+    save() = write_results(file, "openfoam-reference-re100-ring", env, rows; settings = settings(100; levels, summary))
+    for (n, dt) in levels
+        from, row = re100_run("ring", n, dt; t_end = from === nothing ? FROM_START : FROM_STATE, from, gr = 2)
+        push!(rows, row)
+        save()
+    end
+    for q in string.(QUANTITIES)
+        summary[q] = extrapolate([row[q] for row in rows], 1.5)
+        print_extrapolation(q, summary[q])
+    end
+    save()
+end
+
 if abspath(PROGRAM_FILE) == @__FILE__
-    parts = split(get(ENV, "OF_PARTS", "re20,re100"), ',')
-    runners = Dict("re20" => re20, "re100" => re100)
-    all(in(keys(runners)), parts) || throw(ArgumentError("OF_PARTS must be a subset of re20,re100"))
+    parts = split(get(ENV, "OF_PARTS", "re20,re100,re100-ring"), ',')
+    runners = Dict("re20" => re20, "re100" => re100, "re100-ring" => re100_ring)
+    all(in(keys(runners)), parts) || throw(ArgumentError("OF_PARTS must be a subset of re20,re100,re100-ring"))
     foreach(p -> runners[p](), parts)
 end

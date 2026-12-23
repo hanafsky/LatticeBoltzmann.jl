@@ -299,13 +299,13 @@ On the steady Schäfer–Turek case 2D-1 (flow past a
 cylinder in a channel, Re = 20) the time to the same error of the drag coefficient was measured against OpenFOAM
 v2612 (`simpleFoam`, body-fitted mesh) on the Apple M2, both in `Float64`, 4 processes against 4 threads:
 
-| LatticeBoltzmann.jl 0.6.0 | C_D error | Time | OpenFOAM | C_D error | Time |
+| LatticeBoltzmann.jl | C_D error | Time | OpenFOAM | C_D error | Time |
 |---|---|---:|---|---|---:|
-| 9 503 nodes | 1.89 % | 3.06 s | 640 cells | 1.17 % | 0.037 s |
-| 37 044 nodes | 0.52 % | 32.7 s | 2 560 cells | 0.30 % | 0.065 s |
-| 146 246 nodes | 0.117 % | 561 s | 10 240 cells | 0.068 % | 0.21 s |
+| 9 503 nodes | 1.89 % | 2.23 s | 640 cells | 1.17 % | 0.037 s |
+| 37 044 nodes | 0.52 % | 24.0 s | 2 560 cells | 0.30 % | 0.065 s |
+| 146 246 nodes | 0.117 % | 245 s | 10 240 cells | 0.068 % | 0.21 s |
 
-**OpenFOAM is faster by a factor of about 80 to 2600**, more so the higher the accuracy, and it is also faster than this
+**OpenFOAM is faster by a factor of about 60 to 1150**, more so the higher the accuracy, and it is also faster than this
 package on the M2's GPU (`Float32`: 0.61, 3.91 and 38.3 s for the same three runs). For a case like
 this one, use a steady solver. The reasons are the method and the mesh: OpenFOAM iterates directly to the
 steady state on a mesh graded towards the cylinder, while the LBM marches through the transient in small explicit steps on a uniform grid.
@@ -331,15 +331,15 @@ the CPU in the first two rows, equal in the third and slower in the last; that c
 The flow also takes about twice as long to become periodic here (8–10 s against about 4 s of physical time), which these times leave out.
 In the runs above the inflow speed falls with the grid spacing; at a fixed speed (`umax = 0.06`) the error stops at 2.2 % because of the Mach number.
 
-The CPU times of this package in this table are those of the version after 0.6.0, in which a step with open boundaries or interpolated walls is
-faster on the CPU with the same results (see [CPU kernels and threads](@ref)). 0.6.0 took 0.63, 2.96, 14.1 and 88 s. The steady case above was
-measured with 0.6.0 and has not been repeated.
+The CPU times of this package in both tables are those of the version after 0.6.0, in which a step with open boundaries or interpolated walls is
+faster on the CPU with the same results (see [CPU kernels and threads](@ref)). 0.6.0 took 3.06, 32.7 and 561 s in the
+steady case and 0.63, 2.96, 14.1 and 88 s here.
 
 These are two small 2D cases on one machine, with a simple body that a structured mesh fits well. The full tables, the settings tried and the
 differences between the two set-ups are in `benchmark/README.md`, sections "Cost per accuracy against OpenFOAM"
 (result files `cylinder2d1-openfoam-20261221-222515.json`, `cylinder2d1-lbm-20261221-222515.json`,
 `cylinder2d2-openfoam-20261222-031243.json`, `cylinder2d2-openfoam-levels-20261222-063247.json` and `cylinder2d2-lbm-20261222-031243.json`,
-and `cylinder2d2-lbm-retime-20261222-233450.json` for the CPU times).
+and `cylinder2d1-lbm-retime-20261223-025210.json` and `cylinder2d2-lbm-retime-20261222-233450.json` for the CPU times).
 
 ## What is left
 

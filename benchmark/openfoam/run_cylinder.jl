@@ -17,6 +17,8 @@
 # - `compare`: OpenFOAM with 1 and 4 processes and the LBM on the CPU (this process's threads) and
 #   on Metal, alternating, in `OF_ROUNDS` (3) rounds
 # - `lbm1`: the smaller LBM cases on one thread, in a new Julia process
+# - `lbm-retime`: the CPU times of the LBM cases of `compare` and `lbm1` again, for a version of the package that
+#   computes the same values in less time; stops if C_D, C_L or the number of steps differ
 # - `fine`: the LBM of series B at N = 80 on Metal, once (on the CPU it would take hours)
 # - `history`: C_D against time of one LBM case, to check its stopping rule
 # - `tuning`: the solver settings that were tried for OpenFOAM
@@ -291,6 +293,55 @@ function one_thread()
     end
 end
 
+"""
+    lbm_retime(; accuracy)
+
+The CPU times of the LBM again (part `lbm-retime`), next to the values of an earlier result file. Whole runs: 3 rounds
+for N <= 20 and one for N = 40. Every N = 40 case and the controls are also timed over a twelfth of the steps
+(`segment_mlups`, 2 times); the controls are the kernel used up to 0.6.0 (`one_pass_mlups`), which shows whether the
+machine is as fast as in the earlier session.
+"""
+function lbm_retime(; accuracy = Threads.nthreads(:default) == 1 ? "cylinder2d1-lbm-t1-20261222-002323.json" :
+                                                                  "cylinder2d1-lbm-20261221-222515.json")
+    env = environment()
+    print_environment(stdout, env)
+    threads = Threads.nthreads(:default)
+    old = filter(r -> r["backend"] == "CPU" && r["round"] == 1, JSON.parsefile(joinpath(@__DIR__, "..", "results", accuracy))["results"])
+    path = default_result_path("cylinder2d1"; tag = threads == 1 ? "lbm-retime-t1" : "lbm-retime")
+    settings = merge(LBM_SETTINGS, Dict{String,Any}("values_checked_against" => accuracy))
+    rows = Dict{String,Any}[]
+    for round in 1:3, r in (isodd(round) ? old : reverse(old))
+        r["N"] > 20 && round > 1 && continue
+        T = r["T"] == "Float32" ? Float32 : Float64
+        row = only(lbm_cases(round, Any[(r["series"], (r["N"],), T, CPU())]))
+        for k in ("cd", "cl", "steps")
+            row[k] == r[k] || error("$k = $(row[k]) differs from $(r[k]) in $accuracy; run `compare` instead")
+        end
+        push!(rows, row)
+        write_results(path, "cylinder2d1", env, rows; settings)
+    end
+    if threads > 1
+        for row in rows
+            control = row["T"] == "Float64" && (row["series"], row["N"]) in (("A", 20), ("B", 40))
+            row["round"] == 1 && (row["N"] == 40 || control) || continue
+            c = cylinder_2d1(row["N"]; umax = row["umax"], T = row["T"] == "Float32" ? Float32 : Float64)
+            n = row["steps"] ÷ 12
+            step!(c.sim, 20)
+            rate(f) = (t0 = time_ns(); f(); row["nodes"] * n / ((time_ns() - t0) / 1e3))
+            row["segment_mlups"] = [rate(() -> step!(c.sim, n)) for _ in 1:2]
+            if control
+                old_step(k) = LatticeBoltzmann._step_one_pass!(c.sim, Val(false), k)
+                old_step(20)
+                row["one_pass_mlups"] = [rate(() -> old_step(n)) for _ in 1:2]
+            end
+            println(row["series"], " ", row["N"], " ", row["T"], ": whole ", row["mlups"], ", segments ", row["segment_mlups"],
+                    ", one pass ", get(row, "one_pass_mlups", nothing))
+        end
+        write_results(path, "cylinder2d1", env, rows; settings)
+        run(addenv(`$(Base.julia_cmd()) --project=$(Base.active_project()) -t 1 $(@__FILE__)`, "OF_PARTS" => "lbm-retime"))
+    end
+end
+
 function fine()
     metal = metal_backend()
     metal === nothing && error("no Metal device")
@@ -345,7 +396,7 @@ end
 
 if abspath(PROGRAM_FILE) == @__FILE__
     parts = split(get(ENV, "OF_PARTS", "compare,lbm1"), ',')
-    runners = Dict("compare" => compare, "lbm1" => one_thread, "fine" => fine, "history" => history, "tuning" => tuning)
+    runners = Dict("compare" => compare, "lbm1" => one_thread, "lbm-retime" => lbm_retime, "fine" => fine, "history" => history, "tuning" => tuning)
     all(in(keys(runners)), parts) || throw(ArgumentError("OF_PARTS must be a subset of $(join(sort(collect(keys(runners))), ", "))"))
     foreach(p -> runners[p](), parts)
 end

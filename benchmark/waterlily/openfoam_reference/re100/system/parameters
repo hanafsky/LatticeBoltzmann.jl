@@ -1,0 +1,32 @@
+FoamFile
+{
+    version 2.0;
+    format  ascii;
+    class   dictionary;
+    object  parameters;
+}
+
+// The settings that the driver (../../run_reference.jl) varies. Units: D = U = 1.
+nu          0.01;       // 1/Re, Re = 100
+n           48;         // cells per quarter of the cylinder, a multiple of 4
+length      16;         // box length
+margin      4;          // distance of the cylinder centre from the inlet, the bottom and the top
+gr          4;          // last / first cell size, cylinder to square
+deltaT      0.009;      // time step; a shedding period is between 5 and 6
+duration    10;         // time to simulate from the latest time on
+forces      true;       // write C_D and C_L every step
+ranks       4;          // subdomains for decomposePar
+
+inletU      fixedValue;
+outletU     zeroGradient;
+outletP     fixedValue; // p = 0
+wallP       zeroGradient;
+
+application pimpleFoam;
+nOuter      3;          // PIMPLE loops per step
+nCorr       2;          // pressure corrections per loop
+pTol        1e-6;       // pressure: normalized residual to reach
+pRelTol     0.1;        // pressure: or reduction of the residual, except in the last correction
+uTol        1e-7;       // velocity: normalized residual to reach
+ddt         backward;
+convection  Gauss linear;

@@ -341,6 +341,32 @@ differences between the two set-ups are in `benchmark/README.md`, sections "Cost
 `cylinder2d2-openfoam-20261222-031243.json`, `cylinder2d2-openfoam-levels-20261222-063247.json` and `cylinder2d2-lbm-20261222-031243.json`,
 and `cylinder2d1-lbm-retime-20261223-025210.json` and `cylinder2d2-lbm-retime-20261222-233450.json` for the CPU times).
 
+## Compared with WaterLily.jl
+
+[WaterLily.jl](https://github.com/WaterLily-jl/WaterLily.jl) is an incompressible Navier–Stokes solver in Julia, also on a Cartesian grid. Both codes computed a
+cylinder in a uniform stream (2D, box 16 D × 8 D) on the Apple M2 with 4 threads or on its GPU. **Neither wins everywhere.** The table shows the vortex shedding at
+Re = 100, with D the number of cells across the cylinder, the LBM at an inflow speed of 0.05 in lattice units, and the time per D/U (a shedding period is about 5.5 D/U):
+
+| Code | D | Mean C_D | C_L amplitude | Swing of C_D (reference) | CPU `Float64` | GPU `Float32` |
+|---|---|---|---|---|---:|---:|
+| LatticeBoltzmann.jl | 16 | +3.1 % | +5.3 % | 0.239 (0.0235) | 0.061 s | 0.014 s |
+| LatticeBoltzmann.jl | 32 | +0.9 % | +1.2 % | 0.126 (0.0235) | 0.52 s | 0.084 s |
+| LatticeBoltzmann.jl | 64 | +0.6 % | +0.7 % | 0.079 (0.0235) | 4.5 s | 0.67 s |
+| WaterLily.jl | 16 | −0.9 % | −6.8 % | 0.020 (0.0220) | 0.058 s | 0.19 s |
+| WaterLily.jl | 32 | −2.0 % | −5.7 % | 0.020 (0.0220) | 0.47 s | 0.72 s |
+| WaterLily.jl | 64 | −1.2 % | −3.2 % | 0.021 (0.0220) | 5.8 s | 4.9 s |
+
+- **Speed.** At the same D the two are within 30 % of each other on the CPU, and this package is 7 to 14 times faster on the GPU. To the steady state at Re = 20,
+  WaterLily takes 1.1 to 3.9 times as long on the CPU and 7 to 19 times on the GPU; its explicit viscous term makes that case unfavourable for it.
+- **Accuracy.** The amplitude of the lift is more accurate here. For the mean drag at Re = 100 within 2 %, WaterLily gets by with D = 16 and is 9 times cheaper on
+  the CPU in `Float64`; on the GPU this package is 2.3 times cheaper.
+- **Pressure waves.** The LBM is weakly compressible, and its inlet and outlet reflect pressure waves, which this package has no boundary condition to
+  absorb. We attribute to them that the drag oscillates 3 to 10 times too much. For the time history of the drag in a flow like this one, WaterLily is the better choice.
+
+The inlets of the two codes differ, which changes C_D by 3 % in this box, so each is compared with an OpenFOAM reference for its own inlet. This is one small 2D case; it says
+nothing about large 3D runs or moving bodies. The full tables and conditions are in `benchmark/README.md`, section "Cost per accuracy against WaterLily.jl"
+(result files `waterlily-re20-20261223-190307.json`, `waterlily-re20-20261223-215925.json` and `waterlily-re100-20261223-205049.json`).
+
 ## What is left
 
 - **Bandwidth-bound GPU runs are at the limit of this algorithm.** In `Float32`, D2Q9 and D3Q19 run
@@ -357,5 +383,5 @@ and `cylinder2d1-lbm-retime-20261223-025210.json` and `cylinder2d2-lbm-retime-20
   in `Float64` on the RTX A2000 Laptop GPU, D3Q27 `Cumulant` reaches 11–13 % of the copy bandwidth
   against 27–29 % for `BGK`. In `Float32` on the RTX 4090 it keeps up with `BGK`
   ([Kernel tuning](@ref)), so this matters on GPUs with little arithmetic per byte.
-- No comparison with other LBM codes has been measured yet (OpenFOAM, above, is a finite-volume code); it will follow the rules of section 5
+- No comparison with other LBM codes has been measured yet (OpenFOAM and WaterLily.jl, above, are not LBM codes); it will follow the rules of section 5
   of `benchmark/PROTOCOL.md`.

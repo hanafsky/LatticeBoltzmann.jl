@@ -1,0 +1,22 @@
+FoamFile
+{
+    version 2.0;
+    format  ascii;
+    class   volVectorField;
+    object  U;
+}
+
+#include "../system/parameters"
+
+dimensions      [0 1 -1 0 0 0 0];
+internalField   uniform (1 0 0);
+boundaryField
+{
+    // fixedValue: both components given; fixedNormalSlip: the normal one given, zero gradient of the tangential one
+    inlet        { type $inletU; value uniform (1 0 0); fixedValue uniform (1 0 0); }
+    outlet       { type $outletU; value uniform (1 0 0); }  // zeroGradient does not read the value
+    bottom       { type cyclic; }
+    top          { type cyclic; }
+    cylinder     { type noSlip; }
+    frontAndBack { type empty; }
+}

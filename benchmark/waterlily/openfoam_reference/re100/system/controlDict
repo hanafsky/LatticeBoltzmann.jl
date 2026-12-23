@@ -1,0 +1,28 @@
+FoamFile
+{
+    version 2.0;
+    format  ascii;
+    class   dictionary;
+    object  controlDict;
+}
+
+#include "parameters"
+
+application       $application;
+startFrom         latestTime;
+startTime         0;
+stopAt            nextWrite;            // one output, after $duration
+endTime           1e6;
+deltaT            $deltaT;
+adjustTimeStep    no;
+writeControl      runTime;
+writeInterval     $duration;
+writeFormat       binary;
+writePrecision    14;
+timePrecision     12;
+runTimeModifiable no;
+
+functions
+{
+    #include "coefficients"
+}

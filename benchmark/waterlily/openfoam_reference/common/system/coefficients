@@ -1,0 +1,20 @@
+// C_D and C_L in every step, total force (pressure + viscous). Included in the controlDicts.
+coefficients
+{
+    type            forceCoeffs;
+    libs            (forces);
+    enabled         $forces;
+    writeControl    timeStep;
+    writeInterval   1;
+    log             no;
+    patches         (cylinder);
+    rho             rhoInf;
+    rhoInf          1;
+    magUInf         1;
+    lRef            1;          // diameter
+    Aref            0.1;        // diameter x thickness of the mesh
+    CofR            (4 4 0);
+    dragDir         (1 0 0);
+    liftDir         (0 1 0);
+    pitchAxis       (0 0 1);
+}

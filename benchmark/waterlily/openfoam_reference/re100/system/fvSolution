@@ -1,0 +1,42 @@
+FoamFile
+{
+    version 2.0;
+    format  ascii;
+    class   dictionary;
+    object  fvSolution;
+}
+
+#include "parameters"
+
+solvers
+{
+    p
+    {
+        solver          GAMG;
+        smoother        DIC;
+        tolerance       $pTol;
+        relTol          $pRelTol;
+    }
+    pFinal
+    {
+        $p;
+        relTol          0;
+    }
+    "(U|UFinal)"
+    {
+        solver          smoothSolver;
+        smoother        symGaussSeidel;
+        tolerance       $uTol;
+        relTol          0;
+    }
+}
+
+PIMPLE
+{
+    momentumPredictor          yes;
+    nOuterCorrectors           $nOuter;
+    nCorrectors                $nCorr;
+    nNonOrthogonalCorrectors   0;
+    pRefCell                   0;       // used only if the outlet does not fix p
+    pRefValue                  0;
+}

@@ -1,0 +1,21 @@
+FoamFile
+{
+    version 2.0;
+    format  ascii;
+    class   volScalarField;
+    object  p;
+}
+
+#include "../system/parameters"
+
+dimensions      [0 2 -2 0 0 0 0];       // pressure / density
+internalField   uniform 0;
+boundaryField
+{
+    inlet        { type zeroGradient; }
+    outlet       { type $outletP; value uniform 0; }        // zeroGradient does not read the value
+    bottom       { type cyclic; }
+    top          { type cyclic; }
+    cylinder     { type $wallP; }
+    frontAndBack { type empty; }
+}

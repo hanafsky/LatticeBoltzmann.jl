@@ -279,7 +279,7 @@ before the comparison and corrected here.
 | Lettuce | Python, PyTorch; optional native CUDA extension (README) | MIT | Has a `lettuce benchmark` command (README); what it times must be checked before using its numbers. Operators (BGK, TRT, KBC, regularized) and lattices *unverified*. Measure with and without the native extension. |
 | Palabos | C++, MPI; a GPU version *unverified* | AGPL-3.0 | CPU comparison with MPI at the same core count as our threads. Operators and boundary conditions *unverified*. Run only; no code is taken into this repository. |
 | OpenLB | C++, MPI, GPU (CUDA) *unverified* | GPL-2.0-or-later | As Palabos. |
-| WaterLily.jl | Julia; unsteady incompressible Navier–Stokes on a Cartesian grid, pressure Poisson equation by geometric multigrid, solid bodies by the Boundary Data Immersion Method, serial, multi-threaded CPU or GPU backends (README). Not LBM. | MIT | MLUPS is not comparable. Compare cost per accuracy only, on the cylinder cases of #115 (C_D at Re = 20, Strouhal number at Re = 100). State the differences: incompressible vs weakly compressible, and how the time step is chosen (adaptive from a CFL-type condition *unverified*, vs fixed by the lattice). |
+| WaterLily.jl | Julia; unsteady incompressible Navier–Stokes on a Cartesian grid, pressure Poisson equation by geometric multigrid, solid bodies by the Boundary Data Immersion Method, serial, multi-threaded CPU or GPU backends (README). Not LBM. | MIT | MLUPS is not comparable. Compare cost per accuracy only, on the cylinder cases of #115 (C_D at Re = 20, Strouhal number at Re = 100). State the differences: incompressible vs weakly compressible, and how the time step is chosen (adaptive from a CFL-type condition vs fixed by the lattice). Rules in [WaterLily.jl, cylinder in a uniform stream](#waterlilyjl-cylinder-in-a-uniform-stream). |
 | OpenFOAM (openfoam.com, v2612) | C++, MPI; finite volumes on unstructured meshes, not LBM | GPL-3.0-or-later | MLUPS is not comparable. Compare cost per accuracy only, on 2D-1 and 2D-2 (#173). Rules in [OpenFOAM, 2D-1](#openfoam-2d-1) and [OpenFOAM, 2D-2](#openfoam-2d-2). Run only; the case files in `benchmark/openfoam/` are our own, nothing is copied from OpenFOAM's source or tutorials. |
 | FluidX3D | OpenCL on GPUs and CPUs (repository description) | "Free for non-commercial use" (repository description); not an OSI licence | Its code is not read, run or ported (repository policy). Only its published numbers are quoted, with the source (URL, date, version) and labelled as published values. Its published numbers may use reduced-precision storage of the distributions (*unverified*); record the storage precision that the source states for each quoted number. |
 
@@ -361,6 +361,45 @@ measurement. The script is `benchmark/openfoam/run_cylinder2d2.jl`; the case is 
   the reference at one N, is a separate row labelled "tuned".
 - **Same accuracy.** As for 2D-1: a code reaches an error if its error is at most that at one resolution and at every
   finer one.
+
+### WaterLily.jl, cylinder in a uniform stream
+
+Written after development runs of both codes had shown their accuracy at Re = 20 and 100, and before the timed
+measurement (issue #115). The scripts are in `benchmark/waterlily/`; `run_waterlily.jl` runs everything.
+
+- **Problem.** A cylinder of diameter D in a uniform stream U, 2D: box 16 D x 8 D, the cylinder 4 D behind the inlet at mid
+  height, periodic sides. Re = 20 (steady) and Re = 100 (vortex shedding). Chosen because both codes express it without
+  additional code, not because it is an unbounded stream: the box changes C_D by more than 20 %.
+- **The inlets differ.** LatticeBoltzmann.jl gives both velocity components at the inlet. WaterLily gives the normal one and
+  has a zero normal gradient of the tangential one. In this box that changes C_D by 3 %. So **each code is
+  compared with a reference for its own inlet**, computed with OpenFOAM on the same box (`openfoam_reference/`). A
+  first comparison with one common reference gave WaterLily errors of 4 to 5 % that hardly fell with the resolution; they
+  were the difference between the two problems.
+- **The outlets differ too:** fixed density against a convective outflow. In OpenFOAM, the kind of outlet and a box twice
+  as long change C_D by less than 0.01 % and the amplitude of C_L by less than 0.05 %.
+- **Reference values** (uncertainty). Both velocity components given: Re = 20 C_D 2.5744 (0.01 %); Re = 100 mean C_D 1.5576
+  (0.04 %), C_L amplitude 0.3772 (0.3 %), St 0.18485 (0.04 %), swing of C_D (max - min) 0.0235. Normal component given: Re = 20
+  C_D 2.4911 (0.03 %); Re = 100 mean C_D 1.5053 (0.07 %), C_L amplitude 0.3640 (0.5 %), St 0.1811 (0.1 %), swing 0.0220.
+- **Settings.** WaterLily: its defaults (QUICK, body smoothed over one cell, adaptive time step from its CFL condition, multigrid
+  tolerance 2e-3), force from `total_force`. LatticeBoltzmann.jl: `TRT`, D2Q9, interpolated bounce-back, `TwoGrid`, at (D, U) =
+  (16, 0.1), (16, 0.05), (32, 0.05), (64, 0.05). WaterLily: D = 16, 32, 64.
+- **Pressure waves.** The inlet and the outlet of the LBM reflect pressure waves, and the package has no boundary condition
+  that absorbs them. Its flow therefore starts from rest with an inflow that rises over 400 U D/U (U in lattice units), 3.6
+  periods of the longest wave, and its coefficients are averages in time. WaterLily is incompressible and has no such waves; it
+  starts impulsively. The rest of the waves shows in the swing of C_D, which is reported as a separate column.
+- **Quantities at Re = 100.** Mean C_D, amplitude of C_L and St over the last 5 periods of a run to t = 150 D/U, sampled every
+  0.05 D/U, by the function that evaluates the reference. The errors are shown one by one and not combined.
+- **Time at Re = 20:** from the start to the steady state, which is reached when the means of C_D over two consecutive
+  windows of 11 D/U (two periods of the longest wave at U = 0.05) differ by less than 0.1 %. C_D is sampled every
+  0.25 D/U and this is part of the time. 3 rounds, the median.
+- **Time at Re = 100:** wall time per D/U in the periodic state without force evaluation, over 11 D/U (2.75 for D = 64). 3 rounds,
+  the median, both codes alternating. The start-up is not part of it; its triggers differ (a spot of cross flow in WaterLily, a pulse
+  of cross flow at the inlet in the LBM).
+- **Hardware.** One process per code, never both at work, 4 threads. Both use the KernelAbstractions CPU backend, and both
+  keep 4.9 cores busy with 4 threads (CPU time over wall time, recorded). `Float64` and `Float32` on the CPU, `Float32` on the GPU
+  (Metal).
+- **Same accuracy.** A speed ratio at equal error is stated only where the errors of the two codes overlap; otherwise
+  the errors and times stand next to each other.
 
 ## 6. Publishing the results
 

@@ -1,0 +1,28 @@
+FoamFile
+{
+    version 2.0;
+    format  ascii;
+    class   dictionary;
+    object  parameters;
+}
+
+// The settings that the driver (../../run_reference.jl) varies. Units: D = U = 1.
+nu          0.05;       // 1/Re, Re = 20
+n           48;         // cells per quarter of the cylinder, a multiple of 4
+length      16;         // box length
+margin      4;          // distance of the cylinder centre from the inlet, the bottom and the top
+gr          4;          // last / first cell size, cylinder to square
+iterations  1000;       // SIMPLE iterations
+forces      true;       // write C_D and C_L every iteration
+ranks       4;          // subdomains for decomposePar
+
+outletU     zeroGradient;
+outletP     fixedValue; // p = 0
+wallP       zeroGradient;
+
+relaxU      0.97;       // SIMPLEC
+relaxP      1;
+pRelTol     0.1;        // reduction of the pressure residual per iteration
+tolerance   1e-12;      // floor of the linear solvers (normalized residual)
+ddt         steadyState;
+convection  bounded Gauss linear;

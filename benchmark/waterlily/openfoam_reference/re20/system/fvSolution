@@ -1,0 +1,42 @@
+FoamFile
+{
+    version 2.0;
+    format  ascii;
+    class   dictionary;
+    object  fvSolution;
+}
+
+#include "parameters"
+
+solvers
+{
+    p
+    {
+        solver          GAMG;
+        smoother        GaussSeidel;
+        tolerance       $tolerance;
+        relTol          $pRelTol;
+        maxIter         100;
+    }
+    U
+    {
+        solver          smoothSolver;
+        smoother        symGaussSeidel;
+        tolerance       $tolerance;
+        relTol          0.1;
+    }
+}
+
+SIMPLE
+{
+    consistent                 yes;
+    nNonOrthogonalCorrectors   0;
+    pRefCell                   0;       // used only if the outlet does not fix p
+    pRefValue                  0;
+}
+
+relaxationFactors
+{
+    fields    { p $relaxP; }
+    equations { U $relaxU; }
+}

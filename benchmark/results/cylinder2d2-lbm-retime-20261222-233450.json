@@ -1,0 +1,552 @@
+{
+  "environment": {
+    "arch": "aarch64",
+    "cpu": "Apple M2",
+    "cpu_cores": {
+      "efficiency": 4,
+      "performance": 4,
+      "physical": 8
+    },
+    "cpu_threads_logical": 4,
+    "date_utc": "2026-12-22T23:30:15.705",
+    "git_commit": "57b83a162bca4f04f2679105fd17f385fef83e66",
+    "git_dirty": false,
+    "gpu": {
+      "metal": {
+        "Metal.jl": "1.13.0",
+        "device": "Apple M2",
+        "working_set_bytes": 19069665280
+      }
+    },
+    "julia": "1.12.5",
+    "julia_threads_default": 4,
+    "julia_threads_interactive": 1,
+    "ka_cpu_backend": "POCLBackend",
+    "ka_cpu_workers": 4,
+    "loadavg_end": [
+      6.75537109375,
+      5.25732421875,
+      4.13916015625
+    ],
+    "loadavg_start": [
+      3.39453125,
+      2.91015625,
+      3.1318359375
+    ],
+    "machine": "arm64-apple-darwin24.0.0",
+    "memory_bytes": 25769803776,
+    "note": "",
+    "os": "Darwin 27.0.0",
+    "packages": {
+      "JSON": "1.13.4",
+      "KernelAbstractions": "0.10.9",
+      "LatticeBoltzmann": "0.6.0"
+    },
+    "python": null
+  },
+  "kind": "cylinder2d2",
+  "protocol": "benchmark/PROTOCOL.md",
+  "results": [
+    {
+      "N": 20,
+      "T": "Float64",
+      "accuracy_from": "cylinder2d2-lbm-20261222-031243.json",
+      "backend": "CPU",
+      "cdmax": 3.3425350469960557,
+      "clmax": 0.9842473861501743,
+      "clmin": -1.0167203268509046,
+      "error": 0.03567745050832268,
+      "nodes": 37044,
+      "operator": "TRT",
+      "period_s": [
+        0.2708860864631201,
+        0.27010459256999725,
+        0.26953341137468867
+      ],
+      "period_s_loadavg_1min": [
+        4.837890625,
+        6.75830078125,
+        6.75830078125
+      ],
+      "period_s_round": [
+        1,
+        2,
+        3
+      ],
+      "periodic_state": false,
+      "series": "tuned",
+      "st": 0.3026543903947558,
+      "steps_per_period": 993.904055128545,
+      "threads": 4,
+      "umax": 0.1
+    },
+    {
+      "N": 20,
+      "T": "Float32",
+      "accuracy_from": "cylinder2d2-lbm-20261222-031243.json",
+      "backend": "CPU",
+      "cdmax": 3.342535060932704,
+      "clmax": 0.9842525617030178,
+      "clmin": -1.016727933457263,
+      "error": 0.03567745482656382,
+      "nodes": 37044,
+      "operator": "TRT",
+      "period_s": [
+        0.16665195419802142,
+        0.16738845243472497,
+        0.16671517042888126
+      ],
+      "period_s_loadavg_1min": [
+        4.837890625,
+        6.5634765625,
+        6.75830078125
+      ],
+      "period_s_round": [
+        1,
+        2,
+        3
+      ],
+      "periodic_state": false,
+      "series": "tuned",
+      "st": 0.3026544727081309,
+      "steps_per_period": 993.904055128545,
+      "threads": 4,
+      "umax": 0.1
+    },
+    {
+      "N": 20,
+      "T": "Float64",
+      "accuracy_from": "cylinder2d2-lbm-20261222-031243.json",
+      "backend": "CPU",
+      "cdmax": 3.2747218012480928,
+      "clmax": 0.9401531743799424,
+      "clmin": -0.9715016072045678,
+      "error": 0.048750494761950314,
+      "nodes": 37044,
+      "operator": "TRT",
+      "period_one_pass_s": [
+        0.68195575,
+        0.608065666,
+        0.610214166
+      ],
+      "period_s": [
+        0.45205402838446,
+        0.45005777675595054,
+        0.4502188028782289
+      ],
+      "period_s_loadavg_1min": [
+        5.0908203125,
+        6.5634765625,
+        6.75830078125
+      ],
+      "period_s_round": [
+        1,
+        2,
+        3
+      ],
+      "periodic_state": false,
+      "series": "A",
+      "st": 0.30147881500408547,
+      "steps_per_period": 1656.5067585475751,
+      "threads": 4,
+      "umax": 0.06
+    },
+    {
+      "N": 20,
+      "T": "Float32",
+      "accuracy_from": "cylinder2d2-lbm-20261222-031243.json",
+      "backend": "CPU",
+      "cdmax": 3.2747196895595962,
+      "clmax": 0.940158108860954,
+      "clmin": -0.9715107277859454,
+      "error": 0.04874156430989694,
+      "nodes": 37044,
+      "operator": "TRT",
+      "period_s": [
+        0.27807721194647345,
+        0.277389777973433,
+        0.27753845828749335
+      ],
+      "period_s_loadavg_1min": [
+        5.0908203125,
+        6.5634765625,
+        6.77734375
+      ],
+      "period_s_round": [
+        1,
+        2,
+        3
+      ],
+      "periodic_state": false,
+      "series": "A",
+      "st": 0.3014789590681158,
+      "steps_per_period": 1656.5067585475751,
+      "threads": 4,
+      "umax": 0.06
+    },
+    {
+      "N": 30,
+      "T": "Float64",
+      "accuracy_from": "cylinder2d2-lbm-20261222-031243.json",
+      "backend": "CPU",
+      "cdmax": 3.2897712170020648,
+      "clmax": 1.0126156235956778,
+      "clmin": -1.0471811321239375,
+      "error": 0.02638977436769222,
+      "nodes": 82625,
+      "operator": "TRT",
+      "period_s": [
+        1.4379026111346054,
+        1.4346511473425765,
+        1.437408547494882
+      ],
+      "period_s_loadavg_1min": [
+        5.24365234375,
+        6.5634765625,
+        6.875
+      ],
+      "period_s_round": [
+        1,
+        2,
+        3
+      ],
+      "periodic_state": false,
+      "series": "A",
+      "st": 0.30134345884934377,
+      "steps_per_period": 2484.7601378213626,
+      "threads": 4,
+      "umax": 0.06
+    },
+    {
+      "N": 30,
+      "T": "Float32",
+      "accuracy_from": "cylinder2d2-lbm-20261222-031243.json",
+      "backend": "CPU",
+      "cdmax": 3.289772705737266,
+      "clmax": 1.012630664260873,
+      "clmin": -1.047198113805611,
+      "error": 0.026405019624230048,
+      "nodes": 82625,
+      "operator": "TRT",
+      "period_s": [
+        0.8764100222191886,
+        0.8767345602237866,
+        0.8780607378701044
+      ],
+      "period_s_loadavg_1min": [
+        5.24365234375,
+        6.61279296875,
+        6.875
+      ],
+      "period_s_round": [
+        1,
+        2,
+        3
+      ],
+      "periodic_state": false,
+      "series": "A",
+      "st": 0.301343626721991,
+      "steps_per_period": 2484.7601378213626,
+      "threads": 4,
+      "umax": 0.06
+    },
+    {
+      "N": 30,
+      "T": "Float64",
+      "accuracy_from": "cylinder2d2-lbm-20261222-031243.json",
+      "backend": "CPU",
+      "cdmax": 3.270367963429814,
+      "clmax": 1.002270614436649,
+      "clmin": -1.037282684461402,
+      "error": 0.015904046743952946,
+      "nodes": 82625,
+      "operator": "TRT",
+      "period_s": [
+        2.118480853168414,
+        2.1150660581104463,
+        2.1209358092950135
+      ],
+      "period_s_loadavg_1min": [
+        5.7470703125,
+        6.57958984375,
+        6.96484375
+      ],
+      "period_s_round": [
+        1,
+        2,
+        3
+      ],
+      "periodic_state": false,
+      "series": "B",
+      "st": 0.3011623729566626,
+      "steps_per_period": 3727.140206732043,
+      "threads": 4,
+      "umax": 0.04
+    },
+    {
+      "N": 30,
+      "T": "Float32",
+      "accuracy_from": "cylinder2d2-lbm-20261222-031243.json",
+      "backend": "CPU",
+      "cdmax": 3.270369786378292,
+      "clmax": 1.0022906287001292,
+      "clmin": -1.0373029773593068,
+      "error": 0.015924333252376067,
+      "nodes": 82625,
+      "operator": "TRT",
+      "period_s": [
+        1.3112655967399829,
+        1.3102756063709504,
+        1.313702595463735
+      ],
+      "period_s_loadavg_1min": [
+        5.7470703125,
+        6.369140625,
+        6.80712890625
+      ],
+      "period_s_round": [
+        1,
+        2,
+        3
+      ],
+      "periodic_state": false,
+      "series": "B",
+      "st": 0.30116269391536193,
+      "steps_per_period": 3727.140206732043,
+      "threads": 4,
+      "umax": 0.04
+    },
+    {
+      "N": 40,
+      "T": "Float64",
+      "accuracy_from": "cylinder2d2-lbm-20261222-031243.json",
+      "backend": "CPU",
+      "cdmax": 3.271203539647149,
+      "clmax": 1.0084375535496934,
+      "clmin": -1.0440089737496803,
+      "error": 0.022245369826082932,
+      "nodes": 146246,
+      "operator": "TRT",
+      "period_one_pass_s": [
+        7.058554042,
+        7.106308875,
+        7.083142333
+      ],
+      "period_s": [
+        3.1303558222503667,
+        3.151285339277377,
+        3.066987773720497
+      ],
+      "period_s_loadavg_1min": [
+        5.76708984375,
+        6.2626953125,
+        6.982421875
+      ],
+      "period_s_round": [
+        1,
+        2,
+        3
+      ],
+      "periodic_state": false,
+      "series": "A",
+      "st": 0.301822647588596,
+      "steps_per_period": 3313.0135170951503,
+      "threads": 4,
+      "umax": 0.06
+    },
+    {
+      "N": 40,
+      "T": "Float32",
+      "accuracy_from": "cylinder2d2-lbm-20261222-031243.json",
+      "backend": "CPU",
+      "cdmax": 3.271207543136376,
+      "clmax": 1.0084643111957388,
+      "clmin": -1.0440385656973517,
+      "error": 0.02227434489454672,
+      "nodes": 146246,
+      "operator": "TRT",
+      "period_s": [
+        1.9139006999275896,
+        1.9722535337877796,
+        1.9145173083262728
+      ],
+      "period_s_loadavg_1min": [
+        5.72265625,
+        6.28564453125,
+        6.91064453125
+      ],
+      "period_s_round": [
+        1,
+        2,
+        3
+      ],
+      "periodic_state": false,
+      "series": "A",
+      "st": 0.3018229835954377,
+      "steps_per_period": 3313.0135170951503,
+      "threads": 4,
+      "umax": 0.06
+    },
+    {
+      "N": 40,
+      "T": "Float64",
+      "accuracy_from": "cylinder2d2-lbm-20261222-031243.json",
+      "backend": "CPU",
+      "cdmax": 3.2482856254912384,
+      "clmax": 0.9937889195259979,
+      "clmin": -1.0284201924932794,
+      "error": 0.00730697918668318,
+      "nodes": 146246,
+      "operator": "TRT",
+      "period_s": [
+        6.200574382657651,
+        6.132012242322338,
+        6.166933322510922
+      ],
+      "period_s_loadavg_1min": [
+        5.66455078125,
+        6.28564453125,
+        6.99755859375
+      ],
+      "period_s_round": [
+        1,
+        2,
+        3
+      ],
+      "periodic_state": false,
+      "series": "B",
+      "st": 0.3015363730330949,
+      "steps_per_period": 6626.027034190301,
+      "threads": 4,
+      "umax": 0.03
+    },
+    {
+      "N": 40,
+      "T": "Float32",
+      "accuracy_from": "cylinder2d2-lbm-20261222-031243.json",
+      "backend": "CPU",
+      "cdmax": 3.24829622804405,
+      "clmax": 0.9938243442764506,
+      "clmin": -1.028449233390318,
+      "error": 0.007342885803939466,
+      "nodes": 146246,
+      "operator": "TRT",
+      "period_s": [
+        3.8235737134359193,
+        3.8213558721037404,
+        3.828048805313428
+      ],
+      "period_s_loadavg_1min": [
+        5.771484375,
+        6.310546875,
+        6.91748046875
+      ],
+      "period_s_round": [
+        1,
+        2,
+        3
+      ],
+      "periodic_state": false,
+      "series": "B",
+      "st": 0.3015367247761895,
+      "steps_per_period": 6626.027034190301,
+      "threads": 4,
+      "umax": 0.03
+    },
+    {
+      "N": 60,
+      "T": "Float64",
+      "accuracy_from": "cylinder2d2-lbm-20261222-031243.json",
+      "backend": "CPU",
+      "cdmax": 3.2356916623195104,
+      "clmax": 0.9892812283307029,
+      "clmin": -1.0239818081667342,
+      "error": 0.00273797191378586,
+      "nodes": 327608,
+      "operator": "TRT",
+      "period_s": [
+        34.99855943721356,
+        34.33874370691871,
+        34.40630175880863
+      ],
+      "period_s_loadavg_1min": [
+        6.69921875,
+        6.4248046875,
+        6.8212890625
+      ],
+      "period_s_round": [
+        1,
+        2,
+        3
+      ],
+      "periodic_state": false,
+      "series": "B",
+      "st": 0.3017677998987942,
+      "steps_per_period": 14908.560826928173,
+      "threads": 4,
+      "umax": 0.02
+    },
+    {
+      "N": 20,
+      "T": "Float64",
+      "backend": "CPU",
+      "cdmax": 3.2747218012480928,
+      "cdmax_error": 0.014665659014898276,
+      "clmax": 0.9401531743799424,
+      "clmax_error": -0.047058348659062235,
+      "clmin": -0.9715016072045678,
+      "clmin_error": 0.048750494761950314,
+      "cycle_spread": 0.0015391780762759452,
+      "diagnostics_s": 9.355121218999978,
+      "diverged": false,
+      "error": 0.048750494761950314,
+      "loadavg_1min": 3.39453125,
+      "nodes": 37044,
+      "operator": "TRT",
+      "period_s": [
+        0.45760885315870853,
+        0.46454469761852335,
+        0.4574416609649949
+      ],
+      "period_s_loadavg_1min": [
+        6.69921875,
+        6.75830078125,
+        6.75537109375
+      ],
+      "period_s_round": [
+        1,
+        2,
+        3
+      ],
+      "periodic": true,
+      "periodic_state": true,
+      "series": "A, whole run",
+      "settled_time": 8.715888327968091,
+      "st": 0.30147881500408547,
+      "st_error": -0.0011966107736368008,
+      "steps": 75000,
+      "steps_per_period": 1656.5067585475751,
+      "t_end": 15.0,
+      "tau": 0.524,
+      "threads": 4,
+      "total_s": 21.123299771999978,
+      "umax": 0.06
+    }
+  ],
+  "schema": "LatticeBoltzmann.jl benchmark v1",
+  "settings": {
+    "case": "Schäfer–Turek 2D-2",
+    "cycles_evaluated": 5,
+    "error": "largest magnitude of the relative errors of C_Dmax, C_Lmax, C_Lmin and St",
+    "period_s_physical": 0.331301351709515,
+    "reference": {
+      "cdmax": 3.22739,
+      "clmax": 0.98658,
+      "clmin": -1.02129,
+      "st": 0.30184
+    },
+    "reference_source": "FEATFLOW bdforces_q2_lv6_dt4",
+    "reference_status": "official data",
+    "t_end": 15.0
+  }
+}

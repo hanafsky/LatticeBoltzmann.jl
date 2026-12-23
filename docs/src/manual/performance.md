@@ -288,8 +288,8 @@ M2 and have not been measured on x86 CPUs.
 ## Compared with OpenFOAM
 
 MLUPS says nothing about how long a given accuracy takes. This was measured against OpenFOAM on one steady and one
-unsteady flow past a cylinder. **On the CPU, OpenFOAM is faster in both cases**: far faster on the steady one, by a factor of 1.2
-to 6.5 on the unsteady one at errors above 1.5 %, and by more at higher accuracy.
+unsteady flow past a cylinder. **On the CPU, OpenFOAM is faster in both cases**: far faster on the steady one, by a factor of 1.5
+to 4.6 on the unsteady one at errors above 1.5 % (default settings), and by more at higher accuracy.
 
 ![Error against wall time of OpenFOAM and LatticeBoltzmann.jl for the steady case 2D-1 and the unsteady case 2D-2](../assets/openfoam_error_time.svg)
 
@@ -318,27 +318,28 @@ At Re = 100 the flow is periodic and both codes must follow it in time. The erro
 the maximum of C_D, the maximum and minimum of C_L, and the Strouhal number; the time is the wall time per shedding period
 (`pimpleFoam`, otherwise as above; next to each LBM run the coarsest OpenFOAM mesh that is at least as accurate):
 
-| LatticeBoltzmann.jl 0.6.0 | Error | Time, CPU | Time, M2 GPU (`Float32`) | OpenFOAM | Error | Time, CPU |
+| LatticeBoltzmann.jl | Error | Time, CPU | Time, M2 GPU (`Float32`) | OpenFOAM | Error | Time, CPU |
 |---|---|---:|---:|---|---|---:|
-| 37 044 nodes | 4.9 % | 0.63 s | 0.075 s | 4 080 cells | 1.9 % | 0.31 s |
-| 82 625 nodes | 1.6 % | 2.96 s | 0.31 s | 9 180 cells | 0.56 % | 1.02 s |
-| 146 246 nodes | 0.73 % | 14.1 s | 0.98 s | 9 180 cells | 0.56 % | 1.02 s |
-| 327 608 nodes | 0.27 % | 88 s | 4.8 s | 16 320 cells | 0.21 % | 1.99 s |
+| 37 044 nodes | 4.9 % | 0.45 s | 0.075 s | 4 080 cells | 1.9 % | 0.31 s |
+| 82 625 nodes | 1.6 % | 2.12 s | 0.31 s | 9 180 cells | 0.56 % | 1.02 s |
+| 146 246 nodes | 0.73 % | 6.17 s | 0.98 s | 9 180 cells | 0.56 % | 1.02 s |
+| 327 608 nodes | 0.27 % | 34.4 s | 4.8 s | 16 320 cells | 0.21 % | 1.99 s |
 
-**OpenFOAM is 2 to 3 times faster in the first two rows, 14 times in the third and 44 times in the last.** Its small errors in the last two rows partly come
-from errors that cancel; against the next finer mesh each time (16 320 cells, 1.99 s; 65 280 cells, 22.6 s) the factors are 7 and 4. On the GPU, this package is faster than OpenFOAM on
+**OpenFOAM is 1.5 to 2 times faster in the first two rows, 6 times in the third and 17 times in the last.** Its small errors in the last two rows partly come
+from errors that cancel; against the next finer mesh each time (16 320 cells, 1.99 s; 65 280 cells, 22.6 s) the factors are 3 and 1.5. On the GPU, this package is faster than OpenFOAM on
 the CPU in the first two rows, equal in the third and slower in the last; that compares different hardware and precision.
 The flow also takes about twice as long to become periodic here (8–10 s against about 4 s of physical time), which these times leave out.
 In the runs above the inflow speed falls with the grid spacing; at a fixed speed (`umax = 0.06`) the error stops at 2.2 % because of the Mach number.
 
-On the CPU, open boundaries and interpolated walls slow this package down over the whole domain: the last two rows ran at 76 and 58 MLUPS
-(million node updates per second), against about 160 on the same grids without them. This has been fixed after 0.6.0 (see
-[CPU kernels and threads](@ref)); the times above are those of 0.6.0 and have not been measured again.
+The CPU times of this package in this table are those of the version after 0.6.0, in which a step with open boundaries or interpolated walls is
+faster on the CPU with the same results (see [CPU kernels and threads](@ref)). 0.6.0 took 0.63, 2.96, 14.1 and 88 s. The steady case above was
+measured with 0.6.0 and has not been repeated.
 
 These are two small 2D cases on one machine, with a simple body that a structured mesh fits well. The full tables, the settings tried and the
 differences between the two set-ups are in `benchmark/README.md`, sections "Cost per accuracy against OpenFOAM"
 (result files `cylinder2d1-openfoam-20261221-222515.json`, `cylinder2d1-lbm-20261221-222515.json`,
-`cylinder2d2-openfoam-20261222-031243.json`, `cylinder2d2-openfoam-levels-20261222-063247.json` and `cylinder2d2-lbm-20261222-031243.json`).
+`cylinder2d2-openfoam-20261222-031243.json`, `cylinder2d2-openfoam-levels-20261222-063247.json` and `cylinder2d2-lbm-20261222-031243.json`,
+and `cylinder2d2-lbm-retime-20261222-233450.json` for the CPU times).
 
 ## What is left
 

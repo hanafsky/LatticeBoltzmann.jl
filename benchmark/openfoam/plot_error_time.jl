@@ -12,7 +12,8 @@ median(x) = (s = sort(x); n = length(s); (s[(n+1)÷2] + s[n÷2+1]) / 2)
 
 const FILES = (of1 = "cylinder2d1-openfoam-20261221-222515.json",
                lbm1 = ("cylinder2d1-lbm-20261221-222515.json", "cylinder2d1-lbm-B-N80-Metal-20261222-003614.json"),
-               of2 = ("cylinder2d2-openfoam-20261222-031243.json", "cylinder2d2-openfoam-levels-20261222-063247.json"), lbm2 = "cylinder2d2-lbm-20261222-031243.json")
+               of2 = ("cylinder2d2-openfoam-20261222-031243.json", "cylinder2d2-openfoam-levels-20261222-063247.json"), lbm2 = "cylinder2d2-lbm-20261222-031243.json",
+               lbm2_cpu = "cylinder2d2-lbm-retime-20261222-233450.json")   # the CPU times after 0.6.0
 
 "Points (time, error in %, resolution) of one LBM series: the median time over the rounds, sorted by resolution."
 function lbm_points(rows, series, T, backend, time, error)
@@ -29,7 +30,7 @@ of1 = [(r["wall_median_s"], 100abs(r["cd_error"]), r["n"]) for r in results(FILE
        if r["processes"] == 4 && r["tol"] == (r["n"] == 128 ? 1e-5 : 1e-4)]
 of2 = sort([(median(r["period_s_4p"]), 100r["error"], r["n"]) for r in reduce(vcat, results.(FILES.of2))])
 rows1 = reduce(vcat, results.(FILES.lbm1))
-rows2 = filter(r -> !r["diverged"], results(FILES.lbm2))
+rows2 = [filter(r -> !r["diverged"] && r["backend"] != "CPU", results(FILES.lbm2)); results(FILES.lbm2_cpu)]
 panel1 = (s, T, b) -> lbm_points(rows1, s, T, b, r -> r["step_s"], "cd_error")
 panel2 = (s, T, b) -> lbm_points(rows2, s, T, b, r -> r["period_s"], "error")
 

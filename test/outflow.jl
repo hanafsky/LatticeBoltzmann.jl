@@ -104,10 +104,10 @@ using LatticeBoltzmann: open_boundary_limits, moments, equilibrium, collide, SVe
                 δold, uold = moments(ntuple(q -> f0[I, q], 9), lat, F0)
                 δ, u1 = moments(out, lat, F0)
                 m, mold = (1 + δ) * LB.sdot(u1, n), (1 + δold) * LB.sdot(uold, n)
-                mbar = (mold + (δold - 0.002) / √3) / (1 + δold - 0.002)
+                mbar = (mold + (δold - 0.002) / √3) * 1.002 / (1 + δold)
                 mbar += (mold - mbar) / 50
                 @test δ - m ≈ S atol = 1e-15
-                @test δ - 0.002 ≈ -(m - mbar) / (1 / √3 - mbar) atol = 1e-15
+                @test δ - 0.002 ≈ -(m - mbar) / (1 / √3 - mbar / 1.002) atol = 1e-15
                 @test abs(u1[2]) < 1e-15
             else
                 ## The velocity after the step (collision keeps it) is the average of the velocity from the mass
@@ -121,20 +121,21 @@ using LatticeBoltzmann: open_boundary_limits, moments, equilibrium, collide, SVe
 
     ## A plane pressure pulse running at the outflow on top of a uniform flow: the largest density deviation that
     ## comes back, relative to the pulse (scripts/71_nonreflecting_outflow.jl)
-    function reflection(lat, outflow; T = Float64, nx = 161, x0 = 80, U = 0.05, A = 1e-3)
+    function reflection(lat, outflow; T = Float64, nx = 161, x0 = 80, U = 0.05, A = 1e-3, ρb = 1.0)
         dims = lat isa D2Q9 ? (nx, 4) : (nx, 4, 4)
         pulse(i) = A * exp(-((i - x0) / 8)^2)
         along(x) = ntuple(d -> d == 1 ? x : 0.0, length(dims))
-        sim = Simulation(lat, dims; collision = TRT(ν = 0.02), T, outflow, density = (I...) -> 1 + pulse(I[1]),
-                         velocity = (I...) -> along(U + pulse(I[1]) / √3), velocity_bc = (I...) -> I[1] == 1 ? along(U) : nothing,
-                         density_bc = (I...) -> I[1] == nx ? 1.0 : nothing)
+        sim = Simulation(lat, dims; collision = TRT(ν = 0.02), T, outflow, density = (I...) -> ρb + pulse(I[1]),
+                         velocity = (I...) -> along(U + pulse(I[1]) / √3 / ρb), velocity_bc = (I...) -> I[1] == 1 ? along(U) : nothing,
+                         density_bc = (I...) -> I[1] == nx ? ρb : nothing)
         step!(sim, round(Int, (nx - x0 + 45) * √3))
-        return maximum(abs, density(sim) .- 1) / A
+        return maximum(abs, density(sim) .- ρb) / A
     end
 
     @testset "reflection of a pressure pulse" begin
         @test reflection(D2Q9(), RegularizedOutflow()) > 0.8
         @test reflection(D2Q9(), AbsorbingOutflow()) < 0.03
+        @test reflection(D2Q9(), AbsorbingOutflow(); ρb = 1.3) < 0.03
         @test reflection(D3Q19(), AbsorbingOutflow(); T = Float32) < 0.03
     end
 
@@ -148,6 +149,13 @@ using LatticeBoltzmann: open_boundary_limits, moments, equilibrium, collide, SVe
         @test_throws ArgumentError AbsorbingOutflow(time = NaN)
         @test_throws ArgumentError Simulation(D2Q9(), (20, 6); kw..., outflow = AbsorbingOutflow(), streaming = EsotericPull())
         @test open_boundary_limits(BGK(ν = 0.1), AbsorbingOutflow()).outflow == 15
+        ## A new density is approached over the averaging time, from any density
+        sim = Simulation(D2Q9(), (20, 6); kw..., T = Float64, outflow = AbsorbingOutflow(time = 100))
+        set_density_bc!(sim, (i, j) -> i == 20 ? 2.0 : nothing)
+        step!(sim)
+        @test density(sim)[19, 3] < 1.1
+        step!(sim, 5000)
+        @test density(sim)[19, 3] ≈ 2 atol = 1e-3
     end
 
     @testset "porous neighbour of the outflow" begin

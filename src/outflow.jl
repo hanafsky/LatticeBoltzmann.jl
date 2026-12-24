@@ -99,7 +99,7 @@ almost completely, and so does a velocity inflow, so that waves run back and for
 disturb the force on a body for a long time. Here the density follows the wave instead: with `m` the momentum along the
 inward normal, `m̄` its running average over `time` steps and `ρ_b` the given density,
 
-    ρ - ρ_b = -(m - m̄) / (c_s - m̄),
+    ρ - ρ_b = -(m - m̄) / (c_s - m̄/ρ_b),
 
 the relation between density and momentum in a plane wave that leaves along the normal on top of the mean flow
 (a characteristic boundary condition as in Izquierdo & Fueyo, Phys. Rev. E 78, 046707 (2008), reduced to its simplest form: normal
@@ -202,7 +202,7 @@ end
 end
 
 # The average `m̄` is not stored: the condition of the previous step, solved for it, gives it from the density and
-# momentum the node had then, `m̄ = (m + c_s δ)/(1 + δ)` with `δ = ρ - ρ_b`. (After `set_density_bc!`, `m̄` is thereby the one for which
+# momentum the node had then, `m̄ = (m + c_s δ) ρ_b/ρ` with `δ = ρ - ρ_b`. (After `set_density_bc!`, `m̄` is thereby the one for which
 # the node keeps its density at first.)
 @inline function outflow_state(outflow::AbsorbingOutflow, fl::NTuple{Q,T}, t::UInt8, δρb::T, v::SVector{D,T}, ρ,
                                lat::AbstractLattice{D,Q}, I::CartesianIndex{D}, f, incoming, op) where {D,Q,T}
@@ -212,11 +212,11 @@ end
     δρold, vold = moments(ntuple(@inline(q -> @inbounds(f[I, q])), Val(Q)), lat, zero(SVector{D,T}))
     mold = (1 + δρold) * sdot(vold, n)
     δ = δρold - δρb
-    mbar = (mold + cs * δ) / (1 + δ)
+    mbar = (mold + cs * δ) * ((1 + δρb) / (1 + δρold))
     mbar += (mold - mbar) / outflow.time
     ## `S = δρ - m` is given by the incoming distributions; `v` satisfies it for the given density
     S = δρb - (1 + δρb) * sdot(v, n)
-    Z = cs - mbar
+    Z = cs - mbar / (1 + δρb)
     δρ = (Z * δρb + S + mbar) / (1 + Z)
     va = (δρ - S) / (1 + δρ) * n
     return regularized_rebuild(fl, t, δρ, va, lat), δρ, va

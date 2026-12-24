@@ -313,6 +313,9 @@ end
 
 The checks, the cost and the relation to the adjoint and to [`DistributedSimulation`](@ref) are as for
 [`set_velocity_bc!`](@ref).
+
+With `outflow = AbsorbingOutflow()` the density at the boundary approaches the new value over about its averaging time
+instead of taking it in the next step.
 """
 function set_density_bc!(sim::Simulation{D,Q,T}, density_bc; scale::Real = 1) where {D,Q,T}
     _ndensity(sim.open_values) == 0 && _no_density_nodes()

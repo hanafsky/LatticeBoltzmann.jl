@@ -198,6 +198,7 @@ Instead of a layer, the density boundary nodes themselves can be treated differe
 | `RegularizedOutflow()` (default) | reference | as in the table above |
 | `AveragedOutflow()` | unchanged | 15–22 (BGK), 10–15 (Regularized), 30–45 (TRT Λ = 3/16), no growth up to 45 (RecursiveRegularized) |
 | `ExtrapolatedOutflow()` | changes next to the outflow (about `1e-3` of the maximum velocity at the boundary node) | no growth up to 45 |
+| `AbsorbingOutflow()` | unchanged once settled | as `AveragedOutflow()`; also lets pressure waves leave (a plane pulse is reflected by about 1 % instead of 92 %) |
 
 ```julia
 sim = Simulation(D2Q9(), (nx, ny); collision = BGK(ν = ν), solid = wall,
@@ -205,6 +206,8 @@ sim = Simulation(D2Q9(), (nx, ny); collision = BGK(ν = ν), solid = wall,
                  outflow = ExtrapolatedOutflow())   # no warning and no layer needed for U/ν = 12.5
 ```
 
+- `AbsorbingOutflow(; time)`: for external flows where the time history of the drag matters, and for a shorter start-up. `time` is the averaging
+  time in steps (default `3 L / c_s`). Do not use it with a pressure prescribed in time: the outlet follows `set_density_bc!` over about `time` steps.
 - It does not change the velocity inflow: a TRT inflow above its limit still needs a layer on the inflow side.
 
 ## Force evaluation: `wall_force`

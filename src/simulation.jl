@@ -63,8 +63,8 @@ types and converted internally to concrete types of precision `T`.
   boundary nodes and `nothing` elsewhere. The pressure is `p = (ρ - 1) / 3`. Change the values between steps
   with [`set_density_bc!`](@ref)
 - `outflow = RegularizedOutflow()`: treatment of the density boundary nodes. [`ExtrapolatedOutflow`](@ref)
-  and [`AveragedOutflow`](@ref) raise the stability limit described below (`TwoGrid` only; see
-  [`AbstractOutflow`](@ref))
+  and [`AveragedOutflow`](@ref) raise the stability limit described below, and [`AbsorbingOutflow`](@ref) also lets
+  pressure waves leave (`TwoGrid` only; see [`AbstractOutflow`](@ref))
 - `sponge`: sponge layer. A function that takes the indices and returns the factor applied to the kinematic
   viscosity at that node (a positive number; `nothing` means 1), or an array of factors. [`sponge_layer`](@ref)
   builds a layer in front of the outflow
@@ -217,6 +217,7 @@ function build_simulation(lattice::AbstractLattice{D,Q}, dims, owned; collision:
     check_collision(collision, lattice)
     _check_outflow(outflow, streaming)
     sz = ntuple(d -> Int(dims[d]), Val(D))
+    outflow = _working_outflow(outflow, T, sz)
     Fh = _host_force(T, force, sz)
 
     ## Solid nodes from the shape (SDF). If `solid` is also given, take the union
@@ -499,6 +500,8 @@ end
 # depend on it. The outflow limits are the largest U/ν without growth in a uniform flow at τ = 0.506, 0.512
 # and 0.524 (scripts/60_outflow_stabilization.jl), measured up to U/ν = 45 (and U ≤ 0.13):
 #
+# (`AbsorbingOutflow` gave the values of the column `AveragedOutflow` in the same measurement, issue #220.)
+#
 # | Operator               | AveragedOutflow | ExtrapolatedOutflow |
 # |------------------------|-----------------|---------------------|
 # | BGK                    | 15 (grows at 22) | 45 (no growth)     |
@@ -515,13 +518,13 @@ function open_boundary_limits(op::AbstractCollision, outflow::AbstractOutflow)
     return (inflow = limits.inflow, outflow = isfinite(limits.outflow) ? outflow_limit(op, outflow) : Inf)
 end
 outflow_limit(op::AbstractCollision, ::AbstractOutflow) = Inf
-outflow_limit(op::BGK, ::AveragedOutflow) = 15.0
-outflow_limit(op::Regularized, ::AveragedOutflow) = 10.0
-outflow_limit(op::RecursiveRegularized, ::AveragedOutflow) = 45.0
+outflow_limit(op::BGK, ::Union{AveragedOutflow,AbsorbingOutflow}) = 15.0
+outflow_limit(op::Regularized, ::Union{AveragedOutflow,AbsorbingOutflow}) = 10.0
+outflow_limit(op::RecursiveRegularized, ::Union{AveragedOutflow,AbsorbingOutflow}) = 45.0
 outflow_limit(op::Union{BGK,Regularized,RecursiveRegularized}, ::ExtrapolatedOutflow) = 45.0
-function outflow_limit(op::TRT, outflow::Union{AveragedOutflow,ExtrapolatedOutflow})
+function outflow_limit(op::TRT, outflow::Union{AveragedOutflow,AbsorbingOutflow,ExtrapolatedOutflow})
     Λ = (1 / op.ωp - 1 / 2) * (1 / op.ωm - 1 / 2)
-    return Λ >= 0.18 ? (outflow isa AveragedOutflow ? 30.0 : 45.0) : 15.0
+    return Λ >= 0.18 ? (outflow isa ExtrapolatedOutflow ? 45.0 : 30.0) : 15.0
 end
 
 # Compare the lattice Reynolds number of the open boundaries with the limits, as far as can be seen at

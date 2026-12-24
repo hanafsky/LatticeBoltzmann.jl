@@ -5,7 +5,8 @@
 #
 # Starts one process per code (`worker.jl`) with `WL_THREADS` threads (default 4) and sends them the cases in turn, never two
 # at once. `WL_PARTS`: subset of `re20,re100` (default both). `WL_QUICK=1`: a short run on small grids that only tests the
-# script. `WL_D`: subset of the diameters, e.g. `16` (default all). `benchmark/waterlily` must be instantiated.
+# script. `WL_OUTFLOW=absorbing`: the LBM alone, with
+# `AbsorbingOutflow` and an inflow that rises over 100 U D/U (issue #220). `WL_D`: subset of the diameters, e.g. `16` (default all). `benchmark/waterlily` must be instantiated.
 
 import TOML
 include(joinpath(@__DIR__, "openfoam_reference", "run_reference.jl"))
@@ -21,6 +22,7 @@ const REFERENCE = Dict(
     ("WaterLily", 100) => (cd = 1.5053, cl = 0.3640, st = 0.1811, cd_swing = 0.0220))
 
 const DIAMETERS = parse.(Int, split(get(ENV, "WL_D", "16,32,64"), ','))
+const ABSORBING = get(ENV, "WL_OUTFLOW", "") == "absorbing"
 const SETUPS = (("Float64", "CPU"), ("Float32", "CPU"), ("Float32", "Metal"))
 const GRIDS = QUICK ? [("LatticeBoltzmann", 16, 0.05), ("WaterLily", 16, nothing)] :
     [("LatticeBoltzmann", 16, 0.1), ("WaterLily", 16, nothing), ("LatticeBoltzmann", 16, 0.05), ("WaterLily", 32, nothing),
@@ -47,8 +49,9 @@ function cases(Re)
     return [begin
                 case = Dict{String,Any}("D" => D, "Re" => Re, "type" => type, "device" => device)
                 U === nothing || (case["U"] = U)
+                ABSORBING && merge!(case, Dict("outflow" => "absorbing", "ramp" => 100U))
                 (; code, case, id = join((code, D, U, type, device), "-"))
-            end for (type, device) in SETUPS for (code, D, U) in GRIDS if D in DIAMETERS]
+            end for (type, device) in SETUPS for (code, D, U) in GRIDS if D in DIAMETERS && !(ABSORBING && code == "WaterLily")]
 end
 
 label(c) = @sprintf("%-16s D = %2d %-9s %s %-5s", c.code, c.case["D"], haskey(c.case, "U") ? "U = $(c.case["U"])" : "", c.case["type"], c.case["device"])

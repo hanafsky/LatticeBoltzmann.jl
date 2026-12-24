@@ -27,10 +27,14 @@ using LatticeBoltzmann: open_boundary_limits, moments, equilibrium, collide, SVe
         base = poiseuille(RegularizedOutflow())
         avg = poiseuille(AveragedOutflow())
         ext = poiseuille(ExtrapolatedOutflow())
-        @test base.r.converged && avg.r.converged && ext.r.converged
+        abso = poiseuille(AbsorbingOutflow(time = 100))
+        @test base.r.converged && avg.r.converged && ext.r.converged && abso.r.converged
         ## The average keeps the steady solution of the default
         @test maximum(abs, avg.u .- base.u) / avg.umax < 1e-9
         @test maximum(abs, avg.ρ .- base.ρ) < 1e-10
+        ## So does the absorbing outflow, once its average has settled
+        @test maximum(abs, abso.u .- base.u) / abso.umax < 1e-7
+        @test maximum(abs, abso.ρ .- base.ρ) < 1e-8
         ## The extrapolation changes it next to the outflow only, and stays as close to the parabola (the
         ## difference from the parabola, 3e-2 here, is the compressibility error of this short channel)
         @test maximum(abs, ext.u .- base.u) / ext.umax < 3e-3
@@ -60,11 +64,12 @@ using LatticeBoltzmann: open_boundary_limits, moments, equilibrium, collide, SVe
         @test !(grown < 1e-3)                                   # grows (or diverges) with the default
         @test strip(op, ExtrapolatedOutflow()) < 1e-8
         op isa BGK && @test strip(op, AveragedOutflow()) < 1e-8
+        op isa BGK && @test strip(op, AbsorbingOutflow()) < 1e-8
     end
 
     ## The update of the density boundary nodes, recomputed by hand from the distributions before the step.
     ## A cylinder close to the outflow gives the inner neighbours links with interpolated wall distances.
-    @testset "node update at the outflow ($(nameof(typeof(outflow))))" for outflow in (AveragedOutflow(), ExtrapolatedOutflow())
+    @testset "node update at the outflow ($(nameof(typeof(outflow))))" for outflow in (AveragedOutflow(), ExtrapolatedOutflow(), AbsorbingOutflow(time = 50))
         nx, ny = 24, 12
         lat = D2Q9()
         wall(i, j) = j == 1 || j == ny
@@ -91,6 +96,19 @@ using LatticeBoltzmann: open_boundary_limits, moments, equilibrium, collide, SVe
                 δρJ, uJ = moments(gJ, lat, F0)
                 g = equilibrium(0.002, uJ, lat) .+ gJ .- equilibrium(δρJ, uJ, lat)
                 @test collect(out) ≈ collect(collide(sim.collision, g, 0.002, uJ, lat, F0)) atol = 1e-15
+            elseif outflow isa AbsorbingOutflow
+                ## Density and momentum after the step satisfy the mass relation (`S = δρ - m` is that of the given
+                ## density) and the wave relation with the average carried over from the step before
+                _, _, um = LB.open_boundary(LB.pull_interpolated(f0, flags, qw, lat, I), flags[I], F0, 0.002, lat)
+                S = 0.002 - 1.002 * LB.sdot(um, n)
+                δold, uold = moments(ntuple(q -> f0[I, q], 9), lat, F0)
+                δ, u1 = moments(out, lat, F0)
+                m, mold = (1 + δ) * LB.sdot(u1, n), (1 + δold) * LB.sdot(uold, n)
+                mbar = (mold + (δold - 0.002) / √3) / (1 + δold - 0.002)
+                mbar += (mold - mbar) / 50
+                @test δ - m ≈ S atol = 1e-15
+                @test δ - 0.002 ≈ -(m - mbar) / (1 / √3 - mbar) atol = 1e-15
+                @test abs(u1[2]) < 1e-15
             else
                 ## The velocity after the step (collision keeps it) is the average of the velocity from the mass
                 ## relation and the normal velocity of the node one step before
@@ -99,6 +117,37 @@ using LatticeBoltzmann: open_boundary_limits, moments, equilibrium, collide, SVe
                 @test moments(out, lat, F0)[2] ≈ (um + LB.sdot(uold, n) * n) / 2 atol = 1e-15
             end
         end
+    end
+
+    ## A plane pressure pulse running at the outflow on top of a uniform flow: the largest density deviation that
+    ## comes back, relative to the pulse (scripts/71_nonreflecting_outflow.jl)
+    function reflection(lat, outflow; T = Float64, nx = 161, x0 = 80, U = 0.05, A = 1e-3)
+        dims = lat isa D2Q9 ? (nx, 4) : (nx, 4, 4)
+        pulse(i) = A * exp(-((i - x0) / 8)^2)
+        along(x) = ntuple(d -> d == 1 ? x : 0.0, length(dims))
+        sim = Simulation(lat, dims; collision = TRT(ν = 0.02), T, outflow, density = (I...) -> 1 + pulse(I[1]),
+                         velocity = (I...) -> along(U + pulse(I[1]) / √3), velocity_bc = (I...) -> I[1] == 1 ? along(U) : nothing,
+                         density_bc = (I...) -> I[1] == nx ? 1.0 : nothing)
+        step!(sim, round(Int, (nx - x0 + 45) * √3))
+        return maximum(abs, density(sim) .- 1) / A
+    end
+
+    @testset "reflection of a pressure pulse" begin
+        @test reflection(D2Q9(), RegularizedOutflow()) > 0.8
+        @test reflection(D2Q9(), AbsorbingOutflow()) < 0.03
+        @test reflection(D3Q19(), AbsorbingOutflow(); T = Float32) < 0.03
+    end
+
+    @testset "AbsorbingOutflow: averaging time and combinations" begin
+        kw = (; collision = BGK(ν = 0.1), density_bc = (i, j) -> i == 20 ? 1.0 : nothing,
+              velocity_bc = (i, j) -> i == 1 ? (0.01, 0.0) : nothing)
+        ## The default is 3 L / c_s, in the precision of the simulation
+        @test Simulation(D2Q9(), (20, 6); kw..., outflow = AbsorbingOutflow()).outflow.time === Float32(3 * √3 * 20)
+        @test Simulation(D2Q9(), (20, 6); kw..., outflow = AbsorbingOutflow(time = 7)).outflow.time === 7.0f0
+        @test_throws ArgumentError AbsorbingOutflow(time = 0.5)
+        @test_throws ArgumentError AbsorbingOutflow(time = NaN)
+        @test_throws ArgumentError Simulation(D2Q9(), (20, 6); kw..., outflow = AbsorbingOutflow(), streaming = EsotericPull())
+        @test open_boundary_limits(BGK(ν = 0.1), AbsorbingOutflow()).outflow == 15
     end
 
     @testset "porous neighbour of the outflow" begin

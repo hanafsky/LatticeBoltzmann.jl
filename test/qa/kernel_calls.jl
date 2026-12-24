@@ -138,7 +138,7 @@ function kernel_call_cases(backend)
     ## The other treatments of the outflow (issue #63), which read the neighbour of the boundary node: with
     ## interpolated bounce-back, with openings, and with open boundaries only (no shape). The code does not
     ## depend on the lattice, so D3Q19 is checked in one case only (to keep the compile time down)
-    for outflow in (AveragedOutflow(), ExtrapolatedOutflow()), lat in (D2Q9(),)
+    for outflow in (AveragedOutflow(), ExtrapolatedOutflow(), AbsorbingOutflow()), lat in (D2Q9(),)
         D = spacedim(lat)
         op = BGK(ν = 0.05)
         push!(cases, ("$(name(lat)) $(name(op)) $(name(outflow)) open + interpolated", interp,

@@ -14,10 +14,21 @@
 # 増幅して発散した。
 #
 # - `:node`: 節点ごとに適用する(LODI に近い)。
+# - `:package`: `:node` をパッケージに入れたもの(`AbsorbingOutflow`)。
 # - `:mean`: S と m̄ を出口の断面で平均する。非圧縮の渦は断面の流量を変えないので、平面波だけに効く。
 #
+# ## 結論
+#
+# - 平面パルスの反射率は 92 % から 0.1〜3 % に下がった(時定数 k = N/(L/c_s) = 1〜30。k = 3 で 0.9 %)。
+# - 円柱(#115 の箱、Re = 100、U = 0.05)の抗力の揺れ幅は、D = 16 で 0.25 → 0.026、D = 32 で 0.13 → 0.024(基準値 0.0235)。
+#   平均の抗力、揚力の振幅、St はほとんど変わらない。
+# - 節点ごと(`:node`)の方が断面平均(`:mean`、D = 16 で 0.052)より良い。節点の中で閉じるので、こちらを `AbsorbingOutflow` にした。
+# - k = 1〜10 では結果がほとんど変わらない。k = 30 では t = 100 D/U でも平均が落ち着かない(平均の抗力 +4.8 %)。
+# - 流入をなめらかに上げる時間は 20 D/U から 2 D/U に縮めても、同じ値に落ち着いた。
+# - 流入は反射するままにした。片方で吸収すれば波は往復しない。
+#
 #     julia --project=scripts -t 2 scripts/71_nonreflecting_outflow.jl pulse
-#     julia --project=scripts -t 2 scripts/71_nonreflecting_outflow.jl cylinder <Re> <D> <U> <fixed|node|mean> <N/(L/c_s)> <ramp [D/U]> <t_end>
+#     julia --project=scripts -t 2 scripts/71_nonreflecting_outflow.jl cylinder <Re> <D> <U> <fixed|node|mean|package> <N/(L/c_s)> <ramp [D/U]> <t_end>
 
 include(joinpath(@__DIR__, "..", "benchmark", "waterlily", "lbm_case.jl"))
 using Printf
@@ -51,7 +62,7 @@ end
 
 "次のステップの出口の密度を決めて与える"
 function absorb!(a::Absorber, sim)
-    a.mode == :fixed && return
+    a.mode in (:fixed, :package) && return
     ny = length(a.ρ)
     S = [incoming_sum(sim, j) for j in 1:ny]
     a.mode == :mean && fill!(S, sum(S) / ny)
@@ -62,6 +73,8 @@ function absorb!(a::Absorber, sim)
     return
 end
 
+treatment(mode, N) = mode == :package ? AbsorbingOutflow(time = N) : RegularizedOutflow()
+
 # ## 平面パルスの反射率
 # 一様流 U に右向きのパルス(δρ = u'/c_s)を重ね、出口で反射して戻る波の最大値を測る。
 
@@ -71,7 +84,7 @@ function pulse(mode, k; nx = 401, ny = 8, U = 0.05, A = 1e-3, w = 12)
     N = k * nx / CS
     sim = Simulation(D2Q9(), (nx, ny); collision = TRT(ν = 0.01), T = Float64, density = (i, j) -> 1 + g(i),
                      velocity = (i, j) -> (U + CS * g(i), 0.0), velocity_bc = (i, j) -> i == 1 ? (U, 0.0) : nothing,
-                     density_bc = (i, j) -> i == nx ? 1.0 : nothing)
+                     density_bc = (i, j) -> i == nx ? 1.0 : nothing, outflow = treatment(mode, N))
     a = Absorber(sim, mode, N)
     fill!(a.mbar, -U)
     steps = round(Int, (nx - x0 + 100) / CS)       # 反射波が中央の少し右(i = 300)に来る時刻
@@ -98,7 +111,7 @@ function advance_absorbing!(c, a, Δt)
 end
 
 function run(Re, D, U, mode, k, ramp, t_end)
-    c = cylinder(D; Re, U, T = Float64, ramp, tilt = Re > 50 ? 0.2 : 0)
+    c = cylinder(D; Re, U, T = Float64, ramp, tilt = Re > 50 ? 0.2 : 0, outflow = treatment(mode, k * 16D / CS))
     a = Absorber(c.sim, mode, k * 16D / CS)
     t, cd, cl = Float64[], Float64[], Float64[]
     while now(c) < t_end
@@ -133,7 +146,7 @@ end
 if abspath(PROGRAM_FILE) == @__FILE__
     if ARGS[1] == "pulse"
         println("reflection fixed: ", round(pulse(:fixed, 1); digits = 4))
-        for mode in (:node, :mean), k in (1, 3, 10, 30)
+        for mode in (:node, :mean, :package), k in (1, 3, 10, 30)
             println("reflection $mode k = $k: ", round(pulse(mode, k); digits = 4))
         end
     else

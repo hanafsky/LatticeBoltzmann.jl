@@ -38,12 +38,13 @@ eigenvalue that passes below -1 as ``U/\nu`` rises (`scripts/60_outflow_stabiliz
 | [`RegularizedOutflow`](@ref) (default) | normal velocity from the incoming distributions (regularized boundary condition) | reference | 5–8 (`BGK`, regularized operators), 18–22 (`TRT`, ``\Lambda = 3/16``) |
 | [`AveragedOutflow`](@ref) | the same normal velocity, averaged with that of the previous step | unchanged (agrees to rounding) | 15–22 (`BGK`), 10–15 (`Regularized`), 30–45 (`TRT`, ``\Lambda = 3/16``); no growth up to 45 (`RecursiveRegularized`) |
 | [`ExtrapolatedOutflow`](@ref) | non-equilibrium extrapolation from the inner neighbour | changes next to the boundary (about `1e-3` of the maximum velocity at the boundary node) | no growth up to 45 (`BGK`, `Regularized`, `RecursiveRegularized`, `TRT` with ``\Lambda = 3/16``) |
+| [`AbsorbingOutflow`](@ref) | the density follows a leaving pressure wave and relaxes to the given one | unchanged once settled | as `AveragedOutflow` |
 
 The limits were measured in a 2D uniform flow at ``\tau`` = 0.506–0.524. The construction
 warning uses the lower end of each range; for `TRT` with a smaller ``\Lambda`` it uses 15 for
-both options (measured without growth at the outflow up to 15).
+all of them (measured without growth at the outflow up to 15).
 
-Both options are only available with `streaming = TwoGrid()`, and neither works with the
+These options are only available with `streaming = TwoGrid()`, and none works with the
 adjoint or [`DistributedSimulation`](@ref) (`ArgumentError`). They do not change the
 velocity inflow, whose limit with `TRT` stays at 10–14; there, a [`sponge_layer`](@ref) behind
 the inflow is still needed.
@@ -53,6 +54,23 @@ sim = Simulation(D2Q9(), (nx, ny); collision = Regularized(ν = 0.004), solid = 
                  velocity_bc = inflow, density_bc = outlet, velocity = profile,
                  outflow = ExtrapolatedOutflow())   # U/ν = 15 at the outflow, no sponge layer
 ```
+
+### Pressure waves
+
+The LBM is weakly compressible, and a fixed density at the outlet reflects a pressure wave almost completely (92 % of a plane pulse), as
+does a velocity inlet. After a sudden start, or when a body sheds vortices, waves then run between the two for a long time and show in
+the drag. `outflow = AbsorbingOutflow()` lets them leave (about 1 % of a plane pulse comes back):
+
+```julia
+sim = Simulation(D2Q9(), (nx, ny); collision = TRT(ν = ν), shape = Sphere((4D, 4D), D / 2),
+                 velocity_bc = (i, j) -> i == 1 ? (U, 0.0) : nothing,
+                 density_bc = (i, j) -> i == nx ? 1.0 : nothing, outflow = AbsorbingOutflow())
+```
+
+For a cylinder in a uniform stream at Re = 100, the oscillation of the drag fell from 5 to 10 times that of an incompressible reference
+to within about 10 % of it (`scripts/71_nonreflecting_outflow.jl`). Use it when the time history of a force matters, or to shorten the start-up. It is not meant
+for an outlet whose pressure is prescribed in time, because the boundary follows the given density slowly. A sponge layer does not
+replace it: it damps vortices and short waves, not long pressure waves.
 
 ## Grid
 

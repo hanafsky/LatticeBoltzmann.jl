@@ -331,7 +331,7 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                 @test flow(; shape = circle, interpolated = false, streaming = EsotericPull()) isa Simulation
             end,
             "`outflow = AveragedOutflow()`" => function ()
-                for outflow in (AveragedOutflow(), ExtrapolatedOutflow())
+                for outflow in (AveragedOutflow(), ExtrapolatedOutflow(), AbsorbingOutflow())
                     @test_throws r"only available with streaming = TwoGrid\(\)" flow(; open..., outflow, streaming = EsotericPull())
                     @test_throws r"adjoint does not support outflow" adjoint_gradient(adjoint_sim(; open..., outflow),
                                                                                     KineticEnergy(), 1)

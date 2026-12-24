@@ -16,7 +16,7 @@ mutable struct Case{S,B}
 end
 
 """
-    cylinder(D; Re, U, T = Float64, backend = CPU(), ramp = 400U, tilt = 0)
+    cylinder(D; Re, U, T = Float64, backend = CPU(), ramp = 400U, tilt = 0, outflow = RegularizedOutflow())
 
 The box of `waterlily_case.jl` in lattice units: `D` cells across the cylinder, inflow speed `U`, both velocity components
 given at the inlet, fixed density at the outlet, periodic sides, interpolated bounce-back on the cylinder, `TRT`.
@@ -26,9 +26,9 @@ inflow rises smoothly over `ramp` D/U. The period of the longest wave is 4 L / c
 them. `tilt` is the largest cross flow of the inlet, relative to `U`, in a smooth pulse during the ramp; it triggers
 the vortex shedding.
 """
-function cylinder(D::Int; Re, U, T = Float64, backend = CPU(), ramp = 400U, tilt = 0)
+function cylinder(D::Int; Re, U, T = Float64, backend = CPU(), ramp = 400U, tilt = 0, outflow = RegularizedOutflow())
     nx, ny = 16D + 1, 8D
-    sim = Simulation(D2Q9(), (nx, ny); collision = TRT(ν = U * D / Re), T, backend,
+    sim = Simulation(D2Q9(), (nx, ny); collision = TRT(ν = U * D / Re), T, backend, outflow,
                      grid = Grid((nx, ny); origin = (-0.5, 0.0)), shape = Sphere((4.0D, 4.0D), D / 2),
                      velocity_bc = (i, j) -> i == 1 ? (U, 0.0) : nothing, density_bc = (i, j) -> i == nx ? 1.0 : nothing)
     return Case(sim, issolid(sim), Float64(U), D, Float64(ramp), Float64(tilt), 0)
@@ -36,7 +36,8 @@ end
 
 function create(q)
     T, backend = q["type"] == "Float64" ? Float64 : Float32, q["device"] == "CPU" ? CPU() : metal_backend()
-    return cylinder(q["D"]; Re = q["Re"], U = q["U"], T, backend, tilt = q["Re"] > 50 ? 0.2 : 0)
+    outflow = get(q, "outflow", "") == "absorbing" ? AbsorbingOutflow() : RegularizedOutflow()
+    return cylinder(q["D"]; Re = q["Re"], U = q["U"], T, backend, ramp = get(q, "ramp", 400q["U"]), tilt = q["Re"] > 50 ? 0.2 : 0, outflow)
 end
 
 now(c::Case) = c.steps * c.U / c.D

@@ -12,6 +12,8 @@ Numbers in parentheses are GitHub issues and pull requests.
 
 ### Added
 
+- `outflow = AbsorbingOutflow()`: a density outlet that lets pressure waves leave instead of reflecting them (a plane pulse comes back with about 1 %
+  instead of 92 %). The drag of a body in an external flow no longer oscillates with the waves between inlet and outlet. (#220)
 - Benchmark against OpenFOAM on the steady Schäfer–Turek case 2D-1 (`benchmark/openfoam/`): time to the same
   error of the drag coefficient. OpenFOAM is about 60 to 1150 times faster on this case (Apple M2, `Float64`, 4 processes
   against 4 threads, measured with the faster CPU step below); the tables and the differences between the set-ups are in `benchmark/README.md`. (#173)

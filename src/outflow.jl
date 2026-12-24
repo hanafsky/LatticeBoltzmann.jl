@@ -15,7 +15,7 @@
 
 Treatment of the density boundary nodes (`density_bc`), chosen with the `outflow` keyword of
 `Simulation`: [`RegularizedOutflow`](@ref) (the default), [`AveragedOutflow`](@ref),
-[`ExtrapolatedOutflow`](@ref).
+[`ExtrapolatedOutflow`](@ref), [`AbsorbingOutflow`](@ref).
 """
 abstract type AbstractOutflow end
 
@@ -92,6 +92,55 @@ Only with `streaming = TwoGrid()`; not supported by the adjoint or `DistributedS
 struct ExtrapolatedOutflow <: AbstractOutflow end
 
 """
+    AbsorbingOutflow(; time = nothing)
+
+Density boundary nodes that let pressure waves leave. A boundary with a fixed density reflects a pressure wave
+almost completely, and so does a velocity inflow, so that waves run back and forth between the two and
+disturb the force on a body for a long time. Here the density follows the wave instead: with `m` the momentum along the
+inward normal, `m̄` its running average over `time` steps and `ρ_b` the given density,
+
+    ρ - ρ_b = -(m - m̄) / (c_s - m̄),
+
+the relation between density and momentum in a plane wave that leaves along the normal on top of the mean flow
+(a characteristic boundary condition as in Izquierdo & Fueyo, Phys. Rev. E 78, 046707 (2008), reduced to its simplest form: normal
+direction only, relaxed towards the given density through `m̄`). It is solved
+together with the mass relation of [`RegularizedOutflow`](@ref) in the same step, and the distributions are rebuilt as
+there, with zero tangential velocity. In a steady state `m = m̄` and `ρ = ρ_b`, so the steady solution is that of `RegularizedOutflow`.
+
+`time` is the averaging time in steps. Waves with a period well below `2π time` are absorbed; the mean density at the boundary settles
+to `ρ_b` within a few `time`. The default is `3 L / c_s` with `L` the largest size of the domain. In
+scripts/71_nonreflecting_outflow.jl a plane pulse was reflected by 92 % with the default outflow and by about 1 % with this one, and the
+oscillation of the drag of a cylinder fell to the level of an incompressible reference; the results
+hardly changed between 1 and 10 `L / c_s`, while at 30 the mean had not settled after 100 `D/U`.
+
+- One absorbing end is enough for waves along the channel: the inflow still reflects, once.
+- Waves that meet the boundary at an angle are absorbed less.
+- [`density`](@ref) returns the given density at the boundary nodes, not the one that follows the wave.
+- A new density given with [`set_density_bc!`](@ref) is reached over about `time` steps, so
+  this is not the choice for an imposed pressure signal.
+
+- With 16-bit storage the rounding of the distributions enters the average: a plane pulse was reflected by 5 to 9 %, and the mean density at the
+  outflow was off by up to `4e-4` (`FP16S`; `1e-5` with `FP16C`).
+
+The stability limit in `U/ν` is that of [`AveragedOutflow`](@ref) (15 for `BGK`, 10 for `Regularized`, 30 for `TRT` with `Λ = 3/16`, no growth up
+to 45 for `RecursiveRegularized`). Only with `streaming = TwoGrid()`; not supported by the adjoint or `DistributedSimulation`.
+"""
+struct AbsorbingOutflow{T<:Union{Nothing,Real}} <: AbstractOutflow
+    time::T
+    function AbsorbingOutflow(time::T) where {T<:Union{Nothing,Real}}
+        time === nothing || (isfinite(time) && time >= 1) || throw(ArgumentError(
+            "the averaging time of AbsorbingOutflow must be a finite number of at least 1 step: got $time"))
+        return new{T}(time)
+    end
+end
+AbsorbingOutflow(; time = nothing) = AbsorbingOutflow(time)
+
+# The treatment as the kernels use it: numbers in the precision of the simulation, defaults filled in
+_working_outflow(outflow::AbstractOutflow, ::Type{T}, sz) where {T} = outflow
+_working_outflow(outflow::AbsorbingOutflow, ::Type{T}, sz) where {T} =
+    AbsorbingOutflow(T(outflow.time === nothing ? 3 * sqrt(3) * maximum(sz) : outflow.time))
+
+"""
     node_state(outflow, fl, t, ρ, u, lattice, F, I, f, incoming, op)
 
 `node_state` with the treatment `outflow` of the density boundary nodes. `f` holds the
@@ -150,6 +199,27 @@ end
     feqJ = equilibrium(δρJ, mJ, lat)
     feq = equilibrium(δρ, vJ, lat)
     return ntuple(@inline(q -> feq[q] + (gJ[q] - feqJ[q])), Val(Q)), δρ, vJ
+end
+
+# The average `m̄` is not stored: the condition of the previous step, solved for it, gives it from the density and
+# momentum the node had then, `m̄ = (m + c_s δ)/(1 + δ)` with `δ = ρ - ρ_b`. (After `set_density_bc!`, `m̄` is thereby the one for which
+# the node keeps its density at first.)
+@inline function outflow_state(outflow::AbsorbingOutflow, fl::NTuple{Q,T}, t::UInt8, δρb::T, v::SVector{D,T}, ρ,
+                               lat::AbstractLattice{D,Q}, I::CartesianIndex{D}, f, incoming, op) where {D,Q,T}
+    c = velocities(lat)
+    n = SVector{D,T}(@inbounds c[node_normal(t)])
+    cs = sqrt(T(1) / 3)
+    δρold, vold = moments(ntuple(@inline(q -> @inbounds(f[I, q])), Val(Q)), lat, zero(SVector{D,T}))
+    mold = (1 + δρold) * sdot(vold, n)
+    δ = δρold - δρb
+    mbar = (mold + cs * δ) / (1 + δ)
+    mbar += (mold - mbar) / outflow.time
+    ## `S = δρ - m` is given by the incoming distributions; `v` satisfies it for the given density
+    S = δρb - (1 + δρb) * sdot(v, n)
+    Z = cs - mbar
+    δρ = (Z * δρb + S + mbar) / (1 + Z)
+    va = (δρ - S) / (1 + δρ) * n
+    return regularized_rebuild(fl, t, δρ, va, lat), δρ, va
 end
 
 # Factor from `moments` to the velocity of node `J` in the collision: 1 without porosity. The method for

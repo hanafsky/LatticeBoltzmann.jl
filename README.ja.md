@@ -63,7 +63,7 @@ Julia で書いた格子ボルツマン法(LBM)の流体ソルバーです。
   ステップの合間に値を差し替えられる(脈動流、立ち上げのランプ: `set_velocity_bc!`、`set_density_bc!`)。
   スポンジ層(`sponge`、`sponge_layer`)は、緩和時間が 1/2 に近い計算の流出を安定にする。
   緩和時間が小さいときに流出口のモードが育つのは、`outflow = AveragedOutflow()` か
-  `ExtrapolatedOutflow()` で抑えられる。
+  `ExtrapolatedOutflow()` で抑えられる。`AbsorbingOutflow()` は圧力波を反射せずに逃がす。
 - リンクの集合としての速度の開口(`openings`、`VelocityOpening`)。斜めの流入口や、面の一部だけの開口。
 - 多孔質: 節点ごとの逆透過率による Brinkman の抵抗 `-α ρ u`(`brinkman`)。
 - 形状: 符号付き距離関数(`Sphere`、`Box`、`HalfSpace`、`Cylinder` と、`∪`、`∩`、`\`、`!` による合成)、

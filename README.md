@@ -61,7 +61,7 @@ package and rendered with the scripts in [`demo/`](demo/).
   changeable between steps for pulsating flow or a ramped start (`set_velocity_bc!`, `set_density_bc!`).
   Sponge layers (`sponge`, `sponge_layer`) stabilize outflows when the relaxation time is close to 1/2,
   and `outflow = AveragedOutflow()` or `ExtrapolatedOutflow()` removes the growth of the outflow mode
-  at low relaxation times.
+  at low relaxation times. `outflow = AbsorbingOutflow()` lets pressure waves leave.
 - Velocity openings as sets of links (`openings`, `VelocityOpening`) for inclined inlets and openings
   that cover only part of a face.
 - Porous media by a Brinkman drag `-α ρ u` with a per-node inverse permeability (`brinkman`).

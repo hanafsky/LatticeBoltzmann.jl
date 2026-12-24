@@ -12,6 +12,8 @@ Numbers in parentheses are GitHub issues and pull requests.
 
 ### Added
 
+- `outflow = AbsorbingOutflow()`: a density outlet that lets pressure waves leave instead of reflecting them (a plane pulse comes back with about 1 %
+  instead of 92 %). The drag of a body in an external flow no longer oscillates with the waves between inlet and outlet. (#220)
 - Benchmark against OpenFOAM on the steady Schäfer–Turek case 2D-1 (`benchmark/openfoam/`): time to the same
   error of the drag coefficient. OpenFOAM is about 60 to 1150 times faster on this case (Apple M2, `Float64`, 4 processes
   against 4 threads, measured with the faster CPU step below); the tables and the differences between the set-ups are in `benchmark/README.md`. (#173)
@@ -20,7 +22,8 @@ Numbers in parentheses are GitHub issues and pull requests.
   error-against-time figure. (#173)
 - Benchmark against WaterLily.jl on a cylinder in a uniform stream at Re = 20 and 100 (`benchmark/waterlily/`), with OpenFOAM references. At the same
   resolution (LBM inflow speed 0.05) the two are close on the CPU at Re = 100 and LatticeBoltzmann.jl is 7 to 19 times faster on the GPU of an Apple M2; for the mean drag at Re = 100 within 2 %
-  WaterLily is cheaper on the CPU, and its oscillation of the drag is much more accurate. (#115)
+  WaterLily is cheaper on the CPU, and its oscillation of the drag is much more accurate
+  than that of the LBM with the default outflow. (#115)
 
 ### Changed
 

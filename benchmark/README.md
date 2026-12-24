@@ -552,9 +552,10 @@ and less accurate):
 - **On the GPU of the M2 LatticeBoltzmann.jl is 7 to 19 times faster** at the same number of cells per diameter.
 - **Accuracy depends on the quantity.** At the same D and U = 0.05, LatticeBoltzmann.jl has the smaller error in the drag at Re = 20 and in the amplitude of the
   lift. WaterLily has the smaller error in the mean drag at Re = 100 on the coarsest grid.
-- **WaterLily is far better in the oscillation of the drag.** Its swing at Re = 100 is within 10 % of the reference, while that of
-  LatticeBoltzmann.jl is 3 to 10 times too large, which we attribute to pressure waves between its inlet and outlet (on development runs it
-  depended on how the inflow was started). The package has no boundary condition that absorbs them.
+- **The oscillation of the drag needs `AbsorbingOutflow` in the LBM.** WaterLily's swing at Re = 100 is within 10 % of the reference, while that of
+  LatticeBoltzmann.jl with its default outflow is 3 to 10 times too large, which we attribute to pressure waves between its inlet and outlet (on development runs it
+  depended on how the inflow was started). `AbsorbingOutflow`, added after
+  this comparison (#220), brings it within 1 % of the reference at D = 32 and 64; see the end of this section.
 
 WaterLily.jl 1.13.0 solves the incompressible Navier–Stokes equations on a Cartesian grid, with the body smoothed over about a
 cell. Apple M2, Julia 1.12.5, 4 threads. Measured 2026-12-24 (local time) by `waterlily/run_waterlily.jl` with the rules of PROTOCOL.md, section 5,
@@ -608,7 +609,8 @@ median of 3 rounds. One shedding period is about 5.5 D/U.
   (0.522 s, error 0.86 %), 9 times as long in `Float64` and 6.6 times in `Float32`. On Metal it is the other way round, 0.084 s against 0.195 s. WaterLily's error does not fall steadily here, so its 0.93 % at D = 16 is not taken as converged.
 - **Amplitude of the lift: LatticeBoltzmann.jl is cheaper.** D = 32 gives 1.2 % in 0.522 s; WaterLily has 3.2 % at D = 64 in 5.83 s.
 - **Strouhal number:** all runs are within 0.8 %.
-- **Swing of C_D: only WaterLily gets it right.** If the time history of the drag matters in an external flow, the LBM set-up used here is not suitable.
+- **Swing of C_D: only WaterLily gets it right** with the default outflow of the LBM used in this table. If the time history of the drag matters, use
+  `AbsorbingOutflow` (below).
 - WaterLily takes 41, 108 and 318 steps per D/U, the LBM at U = 0.05 takes 320, 640 and 1 280; each step of WaterLily solves for the pressure
   (2 multigrid cycles per step at D = 16) and costs more.
 
@@ -616,6 +618,31 @@ median of 3 rounds. One shedding period is about 5.5 D/U.
 runs or other GPUs. WaterLily runs with its default settings. The outlets differ (fixed density against a convective outflow), and so do
 the starts: the LBM needs an inflow that rises slowly to limit the pressure waves, WaterLily starts at once. The transient at Re = 100 is not in the times.
 Moving bodies, which WaterLily is made for, are not part of this comparison.
+
+### With `AbsorbingOutflow` (issue #220)
+
+Added after the comparison, because of its result: the same LBM cases with `outflow = AbsorbingOutflow()` (default averaging time) and an inflow that rises over 100 U
+D/U instead of 400 U. Measured 2026-12-25 (local time) by the same script with `WL_OUTFLOW=absorbing`, 3 rounds, without WaterLily in between:
+`results/waterlily-re20-20261224-222922.json` and `results/waterlily-re100-20261224-224535.json`.
+
+| D | U | Re = 20: C_D error | Rest of the waves | CPU `Float64` | CPU `Float32` | Metal `Float32` |
+|---|---|---|---|---|---|---|
+| 16 | 0.1 | +1.34 % | ±0.6 % | 1.78 s | 1.10 s | 0.86 s |
+| 16 | 0.05 | +0.51 % | ±0.02 % | 2.51 s | 1.58 s | 0.87 s |
+| 32 | 0.05 | +0.41 % | ±0.02 % | 18.0 s | 11.1 s | 3.87 s |
+| 64 | 0.05 | +0.40 % | ±0.02 % | 154 s | 87.5 s | 25.3 s |
+
+| D | U | Re = 100: mean C_D | C_L amplitude | St | Swing of C_D (default outflow; reference 0.0235) | CPU `Float64` | CPU `Float32` | Metal `Float32` |
+|---|---|---|---|---|---|---|---|---|
+| 16 | 0.1 | +4.79 % | +7.70 % | +0.08 % | 0.0317 (0.098) | 0.0347 s | 0.0219 s | 0.0077 s |
+| 16 | 0.05 | +3.10 % | +4.71 % | −0.47 % | 0.0261 (0.239) | 0.0694 s | 0.0438 s | 0.0140 s |
+| 32 | 0.05 | +0.90 % | +1.27 % | +0.02 % | 0.0237 (0.126) | 0.519 s | 0.314 s | 0.0888 s |
+| 64 | 0.05 | +0.60 % | +0.93 % | +0.14 % | 0.0234 (0.079) | 4.53 s | 2.61 s | 0.686 s |
+
+- The swing of C_D is that of the reference within 1 % from D = 32 on, and the residual waves at Re = 20 are 60 to 75 times smaller at U = 0.05. The other errors change by at most
+  0.7 points.
+- The steady state at Re = 20 is reached in 10 to 27 % less time on the CPU, mostly because the inflow can rise faster.
+- A step costs 14 to 17 % more on the CPU at D = 16 and 15 % in `Float32` at D = 32, nothing measurable at D = 64, and up to 8 % more on Metal.
 
 ## Baseline on an NVIDIA GPU (issue #112)
 

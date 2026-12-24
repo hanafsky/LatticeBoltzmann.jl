@@ -67,8 +67,8 @@ sim = Simulation(D2Q9(), (nx, ny); collision = TRT(ν = ν), shape = Sphere((4D,
                  density_bc = (i, j) -> i == nx ? 1.0 : nothing, outflow = AbsorbingOutflow())
 ```
 
-For a cylinder in a uniform stream at Re = 100, the oscillation of the drag fell from 5 to 10 times that of an incompressible reference
-to within about 10 % of it (`scripts/71_nonreflecting_outflow.jl`). Use it when the time history of a force matters, or to shorten the start-up. It is not meant
+For a cylinder in a uniform stream at Re = 100, the oscillation of the drag fell from 3 to 10 times that of an incompressible reference to within 1 % of it
+with 32 or 64 cells across the cylinder, and 11 % above it with 16 (`benchmark/README.md`). Use it when the time history of a force matters, or to shorten the start-up. It is not meant
 for an outlet whose pressure is prescribed in time, because the boundary follows the given density slowly. A sponge layer does not
 replace it: it damps vortices and short waves, not long pressure waves.
 

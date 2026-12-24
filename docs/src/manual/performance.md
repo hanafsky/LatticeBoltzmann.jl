@@ -360,12 +360,14 @@ Re = 100, with D the number of cells across the cylinder, the LBM at an inflow s
   WaterLily takes 1.1 to 3.9 times as long on the CPU and 7 to 19 times on the GPU; its explicit viscous term makes that case unfavourable for it.
 - **Accuracy.** The amplitude of the lift is more accurate here. For the mean drag at Re = 100 within 2 %, WaterLily gets by with D = 16 and is 9 times cheaper on
   the CPU in `Float64`; on the GPU this package is 2.3 times cheaper.
-- **Pressure waves.** The LBM is weakly compressible, and its inlet and outlet reflect pressure waves, which this package has no boundary condition to
-  absorb. We attribute to them that the drag oscillates 3 to 10 times too much. For the time history of the drag in a flow like this one, WaterLily is the better choice.
+- **Pressure waves.** The LBM is weakly compressible, and its inlet and default outlet reflect pressure waves, which make the drag oscillate 3 to 10 times too much in the
+  table. [`AbsorbingOutflow`](@ref), added because of this comparison, removes them: the same runs then give a swing of 0.026, 0.0237 and 0.0234 for D = 16, 32 and 64, with the other errors
+  changed by at most 0.7 points and the time per D/U by −1 to +17 %. Use it when the time history of the force matters.
 
 The inlets of the two codes differ, which changes C_D by 3 % in this box, so each is compared with an OpenFOAM reference for its own inlet. This is one small 2D case; it says
 nothing about large 3D runs or moving bodies. The full tables and conditions are in `benchmark/README.md`, section "Cost per accuracy against WaterLily.jl"
-(result files `waterlily-re20-20261223-190307.json`, `waterlily-re20-20261223-215925.json` and `waterlily-re100-20261223-205049.json`).
+(result files `waterlily-re20-20261223-190307.json`, `waterlily-re20-20261223-215925.json` and `waterlily-re100-20261223-205049.json`; with `AbsorbingOutflow`
+`waterlily-re20-20261224-222922.json` and `waterlily-re100-20261224-224535.json`).
 
 ## What is left
 

@@ -383,8 +383,9 @@ measurement (issue #115). The scripts are in `benchmark/waterlily/`; `run_waterl
 - **Settings.** WaterLily: its defaults (QUICK, body smoothed over one cell, adaptive time step from its CFL condition, multigrid
   tolerance 2e-3), force from `total_force`. LatticeBoltzmann.jl: `TRT`, D2Q9, interpolated bounce-back, `TwoGrid`, at (D, U) =
   (16, 0.1), (16, 0.05), (32, 0.05), (64, 0.05). WaterLily: D = 16, 32, 64.
-- **Pressure waves.** The inlet and the outlet of the LBM reflect pressure waves, and the package has no boundary condition
-  that absorbs them. Its flow therefore starts from rest with an inflow that rises over 400 U D/U (U in lattice units), 3.6
+- **Pressure waves.** The inlet and the outlet of the LBM reflect pressure waves, and the package had no boundary condition
+  that absorbs them. (Added after the measurement: `AbsorbingOutflow` of #220 does. The LBM cases were measured again with it and an inflow that
+  rises over 100 U D/U, and are reported separately.) Its flow therefore starts from rest with an inflow that rises over 400 U D/U (U in lattice units), 3.6
   periods of the longest wave, and its coefficients are averages in time. WaterLily is incompressible and has no such waves; it
   starts impulsively. The rest of the waves shows in the swing of C_D, which is reported as a separate column.
 - **Quantities at Re = 100.** Mean C_D, amplitude of C_L and St over the last 5 periods of a run to t = 150 D/U, sampled every

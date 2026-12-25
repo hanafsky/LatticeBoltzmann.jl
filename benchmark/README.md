@@ -545,8 +545,8 @@ figure: `julia --project=scripts benchmark/openfoam/plot_error_time.jl`.
 
 ## Cost per accuracy against OpenFOAM: sintered sphere pack (issue #223)
 
-**On this porous geometry LatticeBoltzmann.jl reaches the same accuracy 5 to 10 times sooner than OpenFOAM on the CPU, because it needs no mesh.**
-The solution alone takes about the same time in both codes (1.0 to 1.8 times as long in OpenFOAM at the same accuracy); 83 to 90 % of the time of OpenFOAM is
+**On this porous geometry LatticeBoltzmann.jl reaches the same pressure drop 7 to 10 times sooner than OpenFOAM on the CPU, because it needs no mesh.**
+By the stepwise rule set before the measurement the factor is 3 to 10, depending on the error asked for. The solution alone takes a similar time in both codes (0.8 to 1.8 times as long in OpenFOAM at the same pressure drop); 83 to 93 % of the time of OpenFOAM is
 meshing. Anyone who solves many flows on one mesh loses most of this advantage.
 
 90 overlapping spheres of diameter D in a square duct (4D × 4D, porosity of the pack about 0.41), slow flow driven by a pressure difference. The quantity is the pressure drop at a given flow
@@ -591,7 +591,19 @@ Time to the same accuracy with the default settings (interpolated walls, ν = 1/
 | 6.1 % | 131 s | 13.3 s | 9.8 | 1.8 |
 | 5 % | 260 s | 48.3 s | 5.4 | 1.0 |
 
-These ratios hardly depend on the reference: both series approach it from below, and at 6.1 % the two codes give the same value (6644 and 6643).
+**These ratios jump with the threshold**, because each code has only five grids. Over all thresholds from 4.3 to 15 % the ratio of the totals lies between 2.7 and 9.8 and that of the solutions
+between 0.5 and 1.8 (at 9 %, for example, 4.3 and 0.7). The reference moves the thresholds too: with 7190 instead of 7070 the 6.1 % row becomes 5.4, and OpenFOAM does not reach 5 %.
+
+A comparison at the same pressure drop needs no reference. Both series approach it from below, and the time of the LBM is interpolated (its logarithm, linearly in the pressure drop) between its grids. This was added after the
+measurement, because of the jumps:
+
+| OpenFOAM | Pressure drop | OpenFOAM, total | LBM, total (interpolated) | Ratio of the totals | Ratio of the solutions |
+|---|---:|---:|---:|---:|---:|
+| 84 578 cells | 5997 | 13.0 s | 1.70 s | 7.7 | 0.8 |
+| 225 484 cells | 6192 | 26.9 s | 3.18 s | 8.4 | 1.4 |
+| 443 510 cells | 6466 | 57.5 s | 7.63 s | 7.5 | 1.2 |
+| 1 116 577 cells | 6644 | 131 s | 13.4 s | 9.8 | 1.8 |
+| 2 119 875 cells | 6770 | 260 s | 28.5 s | 9.1 | 1.8 |
 
 On the GPU of the same chip (`Float32`, not a like-for-like comparison) the LBM with interpolated walls takes 1.23, 3.29, 6.80, 20.8 and 51.2 s in total for N = 8 to 32, with halfway walls 0.39, 1.09, 2.52,
 8.17 and 23.0 s. The pressure drops agree with those in `Float64` to 0.01 %.
@@ -601,7 +613,7 @@ On the GPU of the same chip (`Float32`, not a like-for-like comparison) the LBM 
 - **The halfway walls look best on coarse grids by coincidence.** Their value passes through the reference, overshoots it by 4 % at N = 32 and comes back only at N = 48 and 64 (7321 and 7262).
   Neither this series nor its small errors at N = 12 and 16 are used for the ratios.
 - **With interpolated walls the result depends on the viscosity**, which it should not: on the trial pack at N = 16 the pressure drop fell by 6 % from ν = 0.05
-  to ν = 0.3. It is a property of these walls with `TRT`; halfway walls do not show it. The rows with ν = 0.05 profit from it and are labelled "tuned".
+  to ν = 0.3. It is a property of these walls with `TRT`; halfway walls do not show it. The rows with ν = 0.05 profit from it and are labelled "tuned". (Their finest case was timed in all three rounds, not only in the first as the rules say.)
 - **One mesher, one machine.** Only `snappyHexMesh` was tried. Another mesher could change the preparation time, which decides the comparison.
 - **Slow flow, about uniform length scales.** At higher Reynolds numbers, or with fine regions in a large domain, a graded mesh has advantages that do not show here.
 

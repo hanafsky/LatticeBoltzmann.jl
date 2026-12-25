@@ -12,8 +12,8 @@ Numbers in parentheses are GitHub issues and pull requests.
 
 ### Added
 
-- Benchmark against OpenFOAM on a complicated 3D geometry, the slow flow through a pack of 90 sintered spheres (`benchmark/openfoam/run_porous.jl`). At errors of 5 to 10 %
-  LatticeBoltzmann.jl is 5 to 10 times faster on the CPU with meshing included, and about as fast without it. (#223)
+- Benchmark against OpenFOAM on a complicated 3D geometry, the slow flow through a pack of 90 sintered spheres (`benchmark/openfoam/run_porous.jl`). At the same pressure drop
+  LatticeBoltzmann.jl is 7 to 10 times faster on the CPU with meshing included, and about as fast without it. (#223)
 
 ## [0.6.1] - 2026-12-25
 

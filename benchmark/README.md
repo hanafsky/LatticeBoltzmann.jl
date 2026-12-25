@@ -267,7 +267,7 @@ PROTOCOL.md, section 5, "OpenFOAM, 2D-1". Files: `results/cylinder2d1-openfoam-2
 `results/cylinder2d1-lbm-t1-20261222-002323.json` (1 thread) and
 `results/cylinder2d1-lbm-B-N80-Metal-20261222-003614.json`.
 The CPU times of the LBM were measured again on 2026-12-23 (`OF_PARTS=lbm-retime`) with the faster CPU step for open boundaries and
-interpolated walls (#216, after 0.6.0): `results/cylinder2d1-lbm-retime-20261223-025210.json` and, for 1 thread,
+interpolated walls (#216, released in 0.6.1): `results/cylinder2d1-lbm-retime-20261223-025210.json` and, for 1 thread,
 `results/cylinder2d1-lbm-retime-t1-20261223-030924.json`. C_D, C_L and the number of steps are identical to those of 0.6.0 in every run.
 OpenFOAM and Metal were not repeated. To check that the machine was as fast as before, the kernel of 0.6.0 was timed too, over a twelfth of the steps: 100 MLUPS
 against 95 in the earlier session at N = 20 (series A) and 69 against 69 at N = 40 (series B). So up to 6 % of the gain at N = 20 may come from the machine.
@@ -414,7 +414,7 @@ section 5, "OpenFOAM, 2D-2". Files: `results/cylinder2d2-openfoam-20261222-03124
 computation was started during the runs. The three rounds agree within 6 %.
 
 **The CPU times of the LBM were measured again on 2026-12-23**, after the step on the CPU had been made faster for domains with open boundaries
-or interpolated walls (#216, after 0.6.0; the values are the same bit for bit): `results/cylinder2d2-lbm-retime-20261222-233450.json` and, for 1 thread,
+or interpolated walls (#216, released in 0.6.1; the values are the same bit for bit): `results/cylinder2d2-lbm-retime-20261222-233450.json` and, for 1 thread,
 `results/cylinder2d2-lbm-t1-20261222-233632.json`. The part is `OF_PARTS=lbm-retime,lbm1`. The errors are those of the first measurement; the whole run
 at N = 20 was repeated and gave identical values. To check that the machine was as fast as the day before, the kernel of 0.6.0 was timed too:
 0.610 s at N = 20 and 7.08 s at N = 40 (series A) against 0.628 and 6.80 s. The timing runs start from the initial state, since every step does the

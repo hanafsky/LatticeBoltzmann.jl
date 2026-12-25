@@ -79,7 +79,7 @@ The fields were computed with this package and rendered with the scripts in the
 - The Manual explains each part of the package, how to
   [choose a collision operator](@ref "Choosing a collision operator"), and what to do when a
   run diverges or a geometry does not load ([Troubleshooting](@ref)). Measured speeds on the
-  CPU, Metal and CUDA are collected in [Performance](@ref).
+  CPU, Metal and CUDA, and comparisons with OpenFOAM and WaterLily.jl, are collected in [Performance](@ref).
 - The [API reference](@ref) lists the docstrings that are not covered in the Manual,
   and [Internals](@ref) the docstrings of names that are not exported.
 

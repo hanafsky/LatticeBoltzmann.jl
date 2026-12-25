@@ -323,7 +323,8 @@ The skill texts are in English.
   [Heat transfer](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/heat_transfer/); when a run
   diverges, see [Troubleshooting](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/troubleshooting/).
 - The validation runs and the literature values they are compared with: see [Validation](#validation).
-- Performance records (MLUPS on CPU, Metal and CUDA): the
+- Performance records (MLUPS on CPU, Metal and CUDA) and the time to a given error compared with
+  OpenFOAM and WaterLily.jl: the
   [Performance](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/performance/) page of the
   documentation, and the full tables in [benchmark/README.md](benchmark/README.md).
 

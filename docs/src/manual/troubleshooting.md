@@ -89,6 +89,8 @@ outlet keeps a period-2 oscillation whose amplitude is set by the start (see
   openings, with for example ``s = (1 - \cos(\pi t / T_r))/2``. If a pulsation follows, multiply
   it by the ramp rather than starting it at the end of the ramp, so that the slope of ``s`` has
   no jump ([A branching pipe: pulsating inflow and forces on the junction](@ref)).
+- If the drag of a body in an external flow keeps oscillating with these waves, let them leave
+  through the outlet with `outflow = AbsorbingOutflow()` ([Pressure waves](@ref)).
 
 A run that no longer diverges is not necessarily right: check the result against a finer grid
 or a different operator.

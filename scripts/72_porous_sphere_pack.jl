@@ -158,3 +158,62 @@ function duct_permeability(file, N; m = 3, ν = 1 / 6, Re = 0.05, T = Float32, b
     flush(stdout)
     return p
 end
+
+# ## 圧力差で流す
+#
+# 流入の速度を決めると、管の圧力が上がり切るまで待つ必要がある。両端の圧力を決め、初めから直線の圧力分布を与えれば
+# 待ち時間が短くなるはず。流量が落ち着くまで進め、`Re = 0.05` での圧力差に直した値(Stokes 流れなので比例)を返す。
+
+function duct_pressure_driven(file, N; m = 3, ν = 1 / 6, Re = 0.02, dpguess = 120.0, T = Float32,
+                              backend = MetalBackend(), interpolated = true, tol = 2e-4, check = 100, verbose = false)
+    t0 = time()
+    r = N / 2
+    cs = [SVector{3,Float64}(parse.(Float64, split(l))) * N .+ 2r for l in eachline(file)]
+    dims = ((m + 2) * N, m * N + 2, m * N + 2)
+    shape = DuctPack(SpherePack(cs, r, Float64((m + 4) * N)), Float64(N), Float64(m * N))
+    Δρ = 3 * dpguess * Re / 0.05 * ν^2 / N^2
+    ## 圧力は充填の部分(長さ m)でだけ下がると見る
+    ρ0(i, j, k) = 1 + Δρ * (0.5 - clamp((i - 0.5 - N) / (m * N), 0, 1))
+    grid = Grid(dims; origin = (0.0, -1.0, -1.0), spacing = 1.0)
+    sim = Simulation(D3Q19(), dims; collision = TRT(ν = ν), T, backend, shape, grid, interpolated, density = ρ0,
+                     density_bc = (i, j, k) -> i == 1 ? 1 + Δρ / 2 : i == dims[1] ? 1 - Δρ / 2 : nothing)
+    setup = time() - t0
+    ## 質量の流量を充填の内側の全断面で平均する(定常では断面によらない)
+    inner = (N+1):((m + 1) * N)
+    flux(s) = sum(Float64.(Array(density(s))[inner, :, :]) .* Float64.(Array(velocity(s))[inner, :, :, 1])) /
+              (length(inner) * (m * N)^2)
+    step!(sim, 2)
+    t0, U = time(), 0.0
+    while sim.nsteps < 40_000
+        step!(sim, check)
+        new = flux(sim)
+        verbose && @printf("   %6d  %.6g\n", sim.nsteps, 0.05 / (new * N / ν) * Δρ / 3 * N^2 / ν^2)
+        done = abs(new - U) < tol * abs(new)
+        U = new
+        done && break
+    end
+    wall = time() - t0
+    p = 0.05 / (U * N / ν) * Δρ / 3 * N^2 / ν^2
+    @printf("pressure-driven N = %2d %-7s %s %s  dp = %.3f  Re = %.3f  steps %5d  setup %5.1f s  run %5.1f s\n",
+            N, interpolated ? "interp" : "halfway", T, nameof(typeof(backend)), p, U * N / ν, sim.nsteps, setup, wall)
+    flush(stdout)
+    return p
+end
+
+# ## ここまでの結果(球 32 個、`3D × 3D` の管、2026-12-25、Apple M2、1 回の測定)
+#
+# `U = 0.05`(`ν = D = 1`)に直した圧力差。CPU、倍精度、4 スレッドまたは 4 プロセス。
+#
+# | コード(圧力差で流す) | 格子 | 圧力差 | 準備 / 格子作り | 計算 |
+# |---|---|---|---|---|
+# | LBM、補間壁 | N = 12 | 110.67 | 0.6 s | 1.7 s |
+# | LBM、補間壁 | N = 16 | 114.55 | 1.0 s | 5.6 s |
+# | OpenFOAM | 25.6 万セル | 109.74 | 16 s | 17 s |
+# | OpenFOAM | 44.7 万セル | 113.79 | 32 s | 21 s |
+# | OpenFOAM | 73.4 万セル | 114.51 | 35 s | 96 s |
+#
+# - LBM の N = 24(Metal、単精度)は 117.62。正しい値はまだ決めていない。
+# - 流入の速度を決めると LBM は約 13,000 ステップかかる。圧力差で流すと 900〜1,400 ステップ。
+# - 速度を決めた LBM の圧力差(N = 12 で 116.2)は高めに出る。管の圧力の分だけ入口の密度が上がり(N = 12 で約 7 %)、
+#   質量の流量が増えるため、と見積もった。OpenFOAM では2つの流し方の差は 0.4 % 以内。
+# - OpenFOAM の設定(格子の細分化、離散化、収束の判定)はまだ調整していない。

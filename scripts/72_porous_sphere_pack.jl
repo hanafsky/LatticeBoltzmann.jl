@@ -103,3 +103,58 @@ end
 if abspath(PROGRAM_FILE) == @__FILE__
     porous_pilot()
 end
+
+# ## 四角い管に詰めた充填(OpenFOAM と同じ問題)
+#
+# 断面 `m × m`、長さ `m + 2`(単位は `D`)の管の中央に球を置く。前後に `D` ずつ空間を設け、側面は滑りなしの壁。
+# 流入は一様流、流出は圧力一定。圧力差 `Δp` から `k = ν U (m + 2) / Δp` とする(前後の空間も含む見かけの値)。
+# 中心の表 `file` は OpenFOAM のケースと同じもの。
+
+struct DuctPack <: AbstractShape{3}
+    pack::SpherePack
+    shift::Float64                            # 充填の左端の位置
+    width::Float64
+end
+
+function LatticeBoltzmann.sdf(s::DuctPack, x::SVector{3})
+    p = SVector{3,Float64}(x) - SVector(s.shift, 0.0, 0.0)
+    wall = min(p[2], p[3], s.width - p[2], s.width - p[3])
+    ## 充填は周期的に扱われるので、元の位置から外れた写しを除くために箱を大きめに取ってある
+    return min(wall, sdf(s.pack, p .+ 2 * s.pack.radius))
+end
+
+function duct_permeability(file, N; m = 3, ν = 1 / 6, Re = 0.05, T = Float32, backend = MetalBackend(),
+                           interpolated = true, tol = 2e-4)
+    t0 = time()
+    r = N / 2
+    cs = [SVector{3,Float64}(parse.(Float64, split(l))) * N .+ 2r for l in eachline(file)]
+    ## 側面の壁の固体の層を 1 節点ずつ加える。h = 1、管の内側は節点 2 から mN + 1
+    dims = ((m + 2) * N, m * N + 2, m * N + 2)
+    shape = DuctPack(SpherePack(cs, r, Float64((m + 4) * N)), Float64(N), Float64(m * N))
+    U = Re * ν / N
+    grid = Grid(dims; origin = (0.0, -1.0, -1.0), spacing = 1.0)
+    sim = Simulation(D3Q19(), dims; collision = TRT(ν = ν), T, backend, shape, grid, interpolated,
+                     velocity = (I...) -> (U, 0.0, 0.0),
+                     velocity_bc = (i, j, k) -> i == 1 ? (U, 0.0, 0.0) : nothing,
+                     density_bc = (i, j, k) -> i == dims[1] ? 1.0 : nothing)
+    setup = time() - t0
+    inner = .!issolid(sim)
+    plane(ρ, i) = sum(Float64.(ρ[i, :, :]) .* inner[i, :, :]) / count(inner[i, :, :])
+    step!(sim, 2)
+    t0, Δp = time(), 0.0
+    while sim.nsteps < 40_000
+        step!(sim, 200)
+        ρ = Array(density(sim))
+        new = (plane(ρ, 2) - plane(ρ, dims[1] - 1)) / 3
+        done = abs(new - Δp) < tol * abs(new)
+        Δp = new
+        done && break
+    end
+    wall = time() - t0
+    ## OpenFOAM のケース(ν = 1、U = 0.05、D = 1)の圧力差に直す
+    p = Δp * N^2 / ν^2
+    @printf("N = %2d %-7s %s porosity %.4f  dp = %.3f (U D/nu = %.3g)  steps %5d  setup %5.1f s  run %5.1f s\n",
+            N, interpolated ? "interp" : "halfway", T, count(inner) / (m^2 * (m + 2) * N^3), p, Re, sim.nsteps, setup, wall)
+    flush(stdout)
+    return p
+end

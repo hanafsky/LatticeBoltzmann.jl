@@ -15,6 +15,7 @@ Numbers in parentheses are GitHub issues and pull requests.
 - `wall_interpolation = CentralInterpolation()`: interpolated walls (central linear interpolation, CLI) that remove the dependence of the walls on the
   viscosity in lattice units in slow flow with `TRT` at a fixed `Λ`. For permeabilities: on a pack of 90 spheres 12 nodes per diameter give the pressure drop within the 1.7 % uncertainty of the reference, where the default is 9 % too low. The default,
   now also available by name as `BouzidiInterpolation()`, is unchanged. Not available with `openings`, the adjoint and `DistributedSimulation`. (#225)
+- Tutorial "Permeability of a porous medium": from a pack of grains or a 3D image to a permeability in m² and darcy, with a check of the resolution.
 - Benchmark against OpenFOAM on a complicated 3D geometry, the slow flow through a pack of 90 sintered spheres (`benchmark/openfoam/run_porous.jl`). At the same pressure drop
   LatticeBoltzmann.jl is 7 to 10 times faster on the CPU with meshing included, and about as fast without it. (#223)
 

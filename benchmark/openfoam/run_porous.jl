@@ -12,6 +12,7 @@
 # - `compare`: the timed runs, OpenFOAM and the LBM alternating, in `OF_ROUNDS` (3) rounds. Needs `OF_HISTORY`, the
 #   result file of `history`, if that part is not run in the same session
 # - `reference`: finer grids of both codes, once
+# - `central`: `history` and `compare` for `CentralInterpolation` only (added after the measurement, issue #225)
 #
 # `POROUS_SMOKE=1` runs two small cases of each code to check the script.
 
@@ -108,7 +109,12 @@ settled(drops) = something(findlast(p -> abs(p / drops[end] - 1) > TOL, drops), 
 const LBM_CASES = SMOKE ? ((8, true, 1 / 6), (8, false, 1 / 6)) :
                   (((N, true, 1 / 6) for N in (8, 12, 16, 24, 32))..., ((N, false, 1 / 6) for N in (8, 12, 16, 24, 32))...,
                    ((N, true, 0.05) for N in (12, 16, 24))...)
-lbm_name(N, interpolated, ν) = "N$(N)-$(interpolated ? "interpolated" : "halfway")-nu$(round(ν; digits = 3))"
+# Added after the measurement (issue #225), run by the part `central`: `CentralInterpolation`, and one earlier case to compare the speed
+# of the machine
+const CENTRAL_CASES = SMOKE ? ((8, :central, 1 / 6),) :
+                      (((N, :central, 1 / 6) for N in (8, 12, 16, 24, 32))..., (12, :central, 0.05), (16, true, 1 / 6))
+wall_name(interpolated) = interpolated === :central ? "central" : interpolated ? "interpolated" : "halfway"
+lbm_name(N, interpolated, ν) = "N$(N)-$(wall_name(interpolated))-nu$(round(ν; digits = 3))"
 
 "Pressure drop every `check` steps on Metal in `Float32` (checked against the CPU in `Float64` by the timed runs)"
 function lbm_history(N, interpolated, ν; steps = 3000, check = 50)
@@ -182,27 +188,34 @@ function reference()
     save("reference", [lbm; history_openfoam(10, 3)], env)
 end
 
-"Cases that take minutes are timed in the first round only"
-is_long(name) = name in (of_name(16, 2), lbm_name(32, true, 1 / 6), lbm_name(32, false, 1 / 6))
+function central()
+    env = environment()
+    cases = [CENTRAL_CASES...; SMOKE ? [] : [(48, :central, 1 / 6)]]
+    old = save("central-history", [history_lbm(c...) for c in cases], env)
+    return compare(old; of_cases = (), lbm_cases = CENTRAL_CASES, kind = "central-compare")
+end
 
-function compare(old; rounds = SMOKE ? 1 : parse(Int, get(ENV, "OF_ROUNDS", "3")))
+"Cases that take minutes are timed in the first round only"
+is_long(name) = name in (of_name(16, 2), lbm_name(32, true, 1 / 6), lbm_name(32, false, 1 / 6), lbm_name(32, :central, 1 / 6))
+
+function compare(old; of_cases = OF_CASES, lbm_cases = LBM_CASES, kind = "compare", rounds = SMOKE ? 1 : parse(Int, get(ENV, "OF_ROUNDS", "3")))
     env, rows = environment(), Dict{String,Any}[]
     count_of(name, key) = only(r for r in old if r["name"] == name)[key]
     backends = ((Float64, CPU()), (Float32, Metal.MetalBackend()))
-    for (T, backend) in backends, interpolated in (true, false)          # compile
+    for (T, backend) in backends, interpolated in (true, false, :central)          # compile
         time_lbm(8, interpolated, 1 / 6, 100; T, backend)
     end
-    for round in 1:rounds, k in 1:max(length(OF_CASES), length(LBM_CASES))
-        if k <= length(OF_CASES) && (round == 1 || !is_long(of_name(OF_CASES[k]...)))
-            name = of_name(OF_CASES[k]...)
-            m = mesh_openfoam(OF_CASES[k]...)
+    for round in 1:rounds, k in 1:max(length(of_cases), length(lbm_cases))
+        if k <= length(of_cases) && (round == 1 || !is_long(of_name(of_cases[k]...)))
+            name = of_name(of_cases[k]...)
+            m = mesh_openfoam(of_cases[k]...)
             s = solve_openfoam(m.dir, count_of(name, "iterations"))
             push!(rows, todict(; code = "OpenFOAM", name, round, m.cells, prepare_s = m.mesh_s, m.snappy_s, s.wall_s, drop = s.drops[end]))
         end
-        if k <= length(LBM_CASES) && (round == 1 || !is_long(lbm_name(LBM_CASES[k]...)))
-            name = lbm_name(LBM_CASES[k]...)
+        if k <= length(lbm_cases) && (round == 1 || !is_long(lbm_name(lbm_cases[k]...)))
+            name = lbm_name(lbm_cases[k]...)
             for (T, backend) in backends
-                t = time_lbm(LBM_CASES[k]..., count_of(name, "steps"); T, backend)
+                t = time_lbm(lbm_cases[k]..., count_of(name, "steps"); T, backend)
                 push!(rows, todict(; code = "LBM", name, round, type = string(T), backend = string(nameof(typeof(backend))),
                                    prepare_s = t.setup_s, t.wall_s, t.drop))
             end
@@ -216,7 +229,7 @@ function compare(old; rounds = SMOKE ? 1 : parse(Int, get(ENV, "OF_ROUNDS", "3")
         flush(stdout)
     end
     foreach(r -> delete!(r, "shown"), rows)
-    return save("compare", rows, env)
+    return save(kind, rows, env)
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__
@@ -224,6 +237,7 @@ if abspath(PROGRAM_FILE) == @__FILE__
     println("work directory: ", WORKDIR)
     old = "history" in parts ? history() : nothing
     "reference" in parts && reference()
+    "central" in parts && central()
     if "compare" in parts
         old === nothing && (old = JSON.parsefile(ENV["OF_HISTORY"])["results"])
         compare(old)

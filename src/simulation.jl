@@ -80,6 +80,9 @@ types and converted internally to concrete types of precision `T`.
 - `interpolated`: whether to use interpolated bounce-back (linear Bouzidi) with the distance to the wall.
   Defaults to `true` when `shape` is given. Curved and inclined walls are then no longer restricted to
   halfway between nodes
+- `wall_interpolation = BouzidiInterpolation()`: how interpolated bounce-back uses the distance to the wall.
+  [`CentralInterpolation`](@ref) makes slow flow with `TRT` independent of the viscosity in lattice units (for permeabilities).
+  Not available with `openings` and the adjoint
 - `openings`: openings of the shape, as pairs `key => VelocityOpening(u)`. Each opening is a set of links:
   the links from a fluid node to a solid node that cross the opening. `key` is the name of a region of
   kind `inlet` or `outlet` of a CAD geometry (a link belongs to the region of the triangle it crosses
@@ -137,7 +140,7 @@ mutable struct Simulation{D,Q,T<:AbstractFloat,L<:AbstractLattice{D,Q},C<:Abstra
                           S<:AbstractStreaming,B,
                           AF<:AbstractArray{T},AG<:AbstractArray{UInt8,D},AR<:AbstractArray{T,D},
                           FF<:Union{SVector{D,T},NodeForce{D,T}},O<:Union{Nothing,LinkOpenings},V,
-                          OF<:AbstractOutflow,AD<:AbstractArray{T}}
+                          OF<:AbstractOutflow,AD<:AbstractArray{T},W<:AbstractWallInterpolation}
     const lattice::L
     const collision::C
     const streaming::S
@@ -178,6 +181,8 @@ mutable struct Simulation{D,Q,T<:AbstractFloat,L<:AbstractLattice{D,Q},C<:Abstra
     const boundary_nodes::Vector{CartesianIndex{D}}
     const nopen::Int
     const nfluid::Int
+    ## How the wall distances are used (`wall_interpolation`)
+    const wall_interpolation::W
     nsteps::Int
 end
 
@@ -192,11 +197,12 @@ function Simulation(lattice::AbstractLattice{D,Q}, dims; collision::AbstractColl
                     density = 1, velocity = nothing, nonequilibrium::Bool = true,
                     velocity_bc = nothing, density_bc = nothing, sponge = nothing,
                     brinkman = nothing, shape = nothing, grid = nothing,
-                    interpolated::Bool = shape !== nothing, openings = nothing,
+                    interpolated::Bool = shape !== nothing,
+                    wall_interpolation::AbstractWallInterpolation = BouzidiInterpolation(), openings = nothing,
                     outflow::AbstractOutflow = RegularizedOutflow(), storage = nothing) where {D,Q}
     return build_simulation(lattice, dims, nothing; collision, T, backend, streaming, force, solid,
                             wall_velocity, density, velocity, nonequilibrium, velocity_bc, density_bc,
-                            sponge, brinkman, shape, grid, interpolated, openings, outflow, storage)
+                            sponge, brinkman, shape, grid, interpolated, wall_interpolation, openings, outflow, storage)
 end
 
 # The body of `Simulation`. `owned` is the range of nodes where the open-boundary layout is checked
@@ -210,7 +216,8 @@ function build_simulation(lattice::AbstractLattice{D,Q}, dims, owned; collision:
                           density = 1, velocity = nothing, nonequilibrium::Bool = true,
                           velocity_bc = nothing, density_bc = nothing, sponge = nothing,
                           brinkman = nothing, shape = nothing, grid = nothing,
-                          interpolated::Bool = shape !== nothing, openings = nothing,
+                          interpolated::Bool = shape !== nothing,
+                          wall_interpolation::AbstractWallInterpolation = BouzidiInterpolation(), openings = nothing,
                           outflow::AbstractOutflow = RegularizedOutflow(), storage = nothing) where {D,Q}
     length(dims) == D || throw(ArgumentError("the length of dims must equal the lattice dimension $D"))
     S = _check_storage(T, storage)
@@ -285,6 +292,12 @@ function build_simulation(lattice::AbstractLattice{D,Q}, dims, owned; collision:
         _check_open_neighbors(flags, u, lattice, owned)
     end
 
+    if !(wall_interpolation isa BouzidiInterpolation)
+        interpolated || throw(ArgumentError(
+            "wall_interpolation requires interpolated bounce-back (shape, with interpolated = true)"))
+        openings === nothing || throw(ArgumentError(
+            "openings are only available with the default wall_interpolation = BouzidiInterpolation()"))
+    end
     ## With openings, the crossings found for the wall distances are kept, unrounded, to classify the links
     hits = Dict{Tuple{CartesianIndex{D},Int},Float64}()
     qw = if interpolated
@@ -330,7 +343,7 @@ function build_simulation(lattice::AbstractLattice{D,Q}, dims, owned; collision:
     _to_postcollision!(f, u, flags, lattice, op, Fh, nonequilibrium && velocity !== nothing)
     _check_storage_range(f, S)
     return _simulation(lattice, op, streaming, Fh, backend, f, flags, ρ, u, qw, oph, moving_walls,
-                       open_boundaries, outflow, S)
+                       open_boundaries, outflow, wall_interpolation, S)
 end
 
 # A uniform force: a tuple, an `SVector` or a vector (a per-node force array has `D + 1` dimensions)
@@ -636,6 +649,7 @@ function _simulation(lattice::L, collision::C, streaming::S, forceh, backend::B,
                      fh::Array{T}, flagsh::Array{UInt8,D}, ρh::Array{T,D},
                      uh::Array{T}, qwh::Array{T}, oph, moving_walls::Bool,
                      open_boundaries::Bool, outflow::AbstractOutflow,
+                     wall_interpolation::AbstractWallInterpolation,
                      ::Type{F}) where {D,Q,T,L<:AbstractLattice{D,Q},C,S,B,F}
     collision = _to_backend(backend, collision)
     flags = KA.allocate(backend, UInt8, size(flagsh))
@@ -661,10 +675,10 @@ function _simulation(lattice::L, collision::C, streaming::S, forceh, backend::B,
     force, last_force = _force_to_backend(backend, forceh), _force_to_backend(backend, forceh)
     ov = open_boundaries ? OpenValues(backend, flagsh, ρh, uh) : nothing
     return Simulation{D,Q,T,L,typeof(collision),S,B,typeof(u),typeof(flags),typeof(ρ),typeof(force),
-                      typeof(openings),typeof(ov),typeof(outflow),typeof(f)}(
+                      typeof(openings),typeof(ov),typeof(outflow),typeof(f),typeof(wall_interpolation)}(
         lattice, collision, streaming, force, last_force, false, backend, f, ftmp, flags, ρ, u, qw, openings,
         moving_walls, open_boundaries, ov, outflow, _boundary_nodes(backend, streaming, flagsh, lattice)...,
-        count(!=(SOLID), flagsh), 0)
+        count(!=(SOLID), flagsh), wall_interpolation, 0)
 end
 
 _openings_to_backend(backend, ::Nothing) = nothing
@@ -711,6 +725,7 @@ function Base.show(io::IO, sim::Simulation{D,Q,T}) where {D,Q,T}
           has_sponge(sim.collision) ? " + sponge" : "",
           sim.collision isa Brinkman ? " + brinkman" : "", sim.force isa NodeForce ? " + force field" : "",
           sim.openings === nothing ? "" : " + openings",
+          sim.wall_interpolation isa BouzidiInterpolation ? "" : " + $(nameof(typeof(sim.wall_interpolation)))",
           ", ", nameof(typeof(sim.backend)),
           ", ", sim.nsteps, " steps)")
 end
@@ -1052,8 +1067,8 @@ function _second_pass!(sim::Simulation, nodes)
             sim.outflow, nodes; ndrange = nd)
     elseif !isempty(sim.qw)
         stream_collide_interpolated_nodes_kernel!(sim.backend)(
-            sim.ftmp, sim.f, sim.flags, sim.ρ, sim.u, sim.qw, sim.lattice, sim.collision, sim.force, sim.outflow,
-            nodes; ndrange = nd)
+            sim.ftmp, sim.f, sim.flags, sim.ρ, sim.u, _distances(sim.wall_interpolation, sim.qw), sim.lattice,
+            sim.collision, sim.force, sim.outflow, nodes; ndrange = nd)
     elseif sim.open_boundaries
         stream_collide_nodes_kernel!(sim.backend)(
             sim.ftmp, sim.f, sim.flags, sim.ρ, sim.u, sim.lattice, sim.collision, sim.force,
@@ -1068,10 +1083,11 @@ end
 
 function _step!(sim::Simulation{D,Q,T,L,C,TwoGrid}, ::InterpolatedWalls, n::Int) where {D,Q,T,L,C}
     kernel! = stream_collide_interpolated_kernel!(sim.backend)
+    qw = _distances(sim.wall_interpolation, sim.qw)
     nd = size(sim.flags)
     for _ in 1:n
         _before_kernel!(sim, sim.nsteps)
-        kernel!(sim.ftmp, sim.f, sim.flags, sim.ρ, sim.u, sim.qw, sim.lattice, sim.collision,
+        kernel!(sim.ftmp, sim.f, sim.flags, sim.ρ, sim.u, qw, sim.lattice, sim.collision,
                 sim.force, sim.outflow;
                 ndrange = nd)
         sim.f, sim.ftmp = sim.ftmp, sim.f
@@ -1241,7 +1257,7 @@ function wall_force(sim::Simulation, body)
     sim.streaming isa TwoGrid ||
         throw(ArgumentError("wall_force is only available with streaming = TwoGrid()"))
     sim.moving_walls && throw(ArgumentError("wall_force is only available when the walls are stationary"))
-    f, flags, qw = Array(sim.f), Array(sim.flags), Array(sim.qw)
+    f, flags, qw = Array(sim.f), Array(sim.flags), _host_distances(sim)
     openings = _host_openings(sim.openings)
     if body isa AbstractArray
         size(body) == size(flags) ||
@@ -1254,6 +1270,8 @@ end
 _host_openings(::Nothing) = nothing
 _host_openings(o::LinkOpenings{P}) where {P} = LinkOpenings{P}(Array(o.value), Array(o.kind), o.scale)
 
+_host_distances(sim::Simulation) = _distances(sim.wall_interpolation, Array(sim.qw))
+
 # The distributions entering node `I` at the next step, with the wall treatment of `step!` for a simulation
 # with stationary walls (on the host). `qw` is empty and `openings` is `nothing` when unused; `F` is the
 # force (used by pressure openings).
@@ -1264,7 +1282,7 @@ _host_openings(o::LinkOpenings{P}) where {P} = LinkOpenings{P}(Array(o.value), A
 end
 
 # `nodes` is the range of fluid nodes to sum over (in the distributed run, the interior without the halo).
-function _wall_force(f::Array{T}, flags::Array{UInt8,D}, qw::Array{T},
+function _wall_force(f::Array{T}, flags::Array{UInt8,D}, qw,
                      lat::AbstractLattice{D,Q}, body,
                      nodes::CartesianIndices{D} = CartesianIndices(flags); openings = nothing,
                      force = zero(SVector{D,T})) where {T,D,Q}

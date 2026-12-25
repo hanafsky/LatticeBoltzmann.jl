@@ -218,6 +218,73 @@ subtracted as well.
     end
 end
 
+"""
+    AbstractWallInterpolation
+
+How interpolated bounce-back uses the distance to the wall (`wall_interpolation` of [`Simulation`](@ref)):
+[`BouzidiInterpolation`](@ref) (default) or [`CentralInterpolation`](@ref).
+"""
+abstract type AbstractWallInterpolation end
+
+"""
+    BouzidiInterpolation()
+
+Linear interpolated bounce-back of Bouzidi, Firdaouss & Lallemand, Phys. Fluids 13, 3452 (2001), the default. The
+position of the wall it stands for shifts slightly with the viscosity in lattice units, also with
+[`TRT`](@ref) at a fixed `Λ`. The error vanishes at second order in the grid spacing, but on coarse grids a permeability
+depends on `ν`.
+"""
+struct BouzidiInterpolation <: AbstractWallInterpolation end
+
+"""
+    CentralInterpolation()
+
+Central linear interpolation (CLI) of Ginzburg, Verhaeghe & d'Humières, Commun. Comput. Phys. 3, 427 (2008), in the form
+of eq. (14) of arXiv:1508.02960. It reads the same two nodes as [`BouzidiInterpolation`](@ref). With [`TRT`](@ref) at a
+fixed `Λ`, steady slow (Stokes) flow does not depend on the viscosity in lattice units, so neither does a permeability. Use it for
+porous media. With `BGK` the dependence on the viscosity remains, as for halfway bounce-back.
+
+Not available with `openings` and with the adjoint. Like the default it does not conserve mass exactly.
+"""
+struct CentralInterpolation <: AbstractWallInterpolation end
+
+# The wall distances as the kernels get them. The type selects the method of `pull_interpolated`
+struct CentralDistances{A}
+    d::A
+end
+Adapt.adapt_structure(to, w::CentralDistances) = CentralDistances(Adapt.adapt(to, w.d))
+Base.isempty(w::CentralDistances) = isempty(w.d)
+
+_distances(::BouzidiInterpolation, qw) = qw
+_distances(::CentralInterpolation, qw) = CentralDistances(qw)
+
+"""
+    pull_interpolated(f, flags, qw::CentralDistances, lattice, I)
+
+The same for [`CentralInterpolation`](@ref). With `q`, `o` and `d` as above,
+
+    f[I, o] + κ (f[I + c_q, o] - f[I, q]),   κ = (1 - 2d) / (1 + 2d)
+
+for every `d`; halfway bounce-back if the neighbour on the far side is solid.
+"""
+@inline function pull_interpolated(f::AbstractArray{T}, flags, qw::CentralDistances, lat::AbstractLattice{D,Q},
+                                   I::CartesianIndex{D}) where {T,D,Q}
+    c = velocities(lat)
+    sz = size(flags)
+    return ntuple(Val(Q)) do q
+        @inline
+        J = upstream(I, c[q], sz)
+        @inbounds if flags[J] != SOLID
+            f[J, q]
+        else
+            o = opposite(q)
+            d = qw.d[I, q]
+            K = upstream(I, -c[q], sz)
+            flags[K] != SOLID ? f[I, o] + (1 - 2d) / (1 + 2d) * (f[K, o] - f[I, q]) : f[I, o]
+        end
+    end
+end
+
 # Kinds of the links in `LinkOpenings`
 const WALL_LINK = 0x00       # a wall (or not a link into a solid node)
 const VELOCITY_LINK = 0x01   # crosses a velocity opening. The value is `6 w_q (c_q · u)`

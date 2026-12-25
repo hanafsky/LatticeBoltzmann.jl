@@ -58,6 +58,7 @@ end
 The LBM simulation with `N` cells per diameter, and a function that returns the pressure drop at the current flow rate,
 in units of `ν U / D` with `U` the mean velocity over the cross-section. `dp` is a guess of this number; it only
 sets the applied density difference (the pack of 90 spheres has about 6500, so its Reynolds number is about 0.008).
+`interpolated` is `true` (`BouzidiInterpolation`), `false` (halfway walls) or `:central` (`CentralInterpolation`).
 """
 function porous_lbm(centers, width, N; T = Float64, backend = CPU(), interpolated = true, ν = 1 / 6, Re = 0.02, dp = 2400.0)
     h = 1 / N
@@ -67,7 +68,8 @@ function porous_lbm(centers, width, N; T = Float64, backend = CPU(), interpolate
     Δρ = 3 * dp * Re * ν^2 / N^2
     ## the initial pressure falls linearly over the pack
     start(i, j, k) = 1 + Δρ * (0.5 - clamp(((i - 0.5) * h - 1) / width, 0, 1))
-    sim = Simulation(D3Q19(), dims; collision = TRT(ν = ν), T, backend, grid, interpolated,
+    sim = Simulation(D3Q19(), dims; collision = TRT(ν = ν), T, backend, grid, interpolated = interpolated !== false,
+                     wall_interpolation = interpolated === :central ? CentralInterpolation() : BouzidiInterpolation(),
                      shape = SpherePackDuct(centers, Float64(width)), density = start,
                      density_bc = (i, j, k) -> i == 1 ? 1 + Δρ / 2 : i == dims[1] ? 1 - Δρ / 2 : nothing)
     ## The mass flow is averaged over all cross-sections of the pack; in the steady state it is the same in each

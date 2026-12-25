@@ -1,0 +1,62 @@
+FoamFile
+{
+    version 2.0;
+    format  ascii;
+    class   dictionary;
+    object  snappyHexMeshDict;
+}
+
+#include "parameters"
+
+castellatedMesh true;
+snap            true;
+addLayers       false;
+
+geometry
+{
+    #include "spheres"          // written by run_porous.jl
+}
+
+castellatedMeshControls
+{
+    maxLocalCells        20000000;
+    maxGlobalCells       40000000;
+    minRefinementCells   0;
+    maxLoadUnbalance     0.1;
+    nCellsBetweenLevels  2;
+    features             ();
+    refinementSurfaces   { "s.*" { level ($level $level); patchInfo { type wall; } } }
+    refinementRegions    {}
+    resolveFeatureAngle  30;
+    locationInMesh       (-0.863 1.5123 1.5171);
+    allowFreeStandingZoneFaces false;
+}
+
+snapControls
+{
+    nSmoothPatch           3;
+    tolerance              2;
+    nSolveIter             30;
+    nRelaxIter             5;
+    nFeatureSnapIter       10;
+    implicitFeatureSnap    true;
+    explicitFeatureSnap    false;
+    multiRegionFeatureSnap true;
+}
+
+addLayersControls
+{
+    relativeSizes true; layers {} expansionRatio 1; finalLayerThickness 0.3; minThickness 0.1;
+    nGrow 0; featureAngle 60; nRelaxIter 3; nSmoothSurfaceNormals 1; nSmoothNormals 3;
+    nSmoothThickness 10; maxFaceThicknessRatio 0.5; maxThicknessToMedialRatio 0.3;
+    minMedialAxisAngle 90; nBufferCellsNoExtrude 0; nLayerIter 50;
+}
+
+meshQualityControls
+{
+    maxNonOrtho 65; maxBoundarySkewness 20; maxInternalSkewness 4; maxConcave 80; minVol 1e-13;
+    minTetQuality 1e-15; minArea -1; minTwist 0.02; minDeterminant 0.001; minFaceWeight 0.05;
+    minVolRatio 0.01; minTriangleTwist -1; nSmoothScale 4; errorReduction 0.75;
+}
+
+mergeTolerance 1e-6;

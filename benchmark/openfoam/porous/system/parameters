@@ -1,0 +1,16 @@
+FoamFile
+{
+    version 2.0;
+    format  ascii;
+    class   dictionary;
+    object  parameters;
+}
+
+// Set by run_porous.jl
+width        3;      // side of the square duct, in sphere diameters
+xEnd         4;      // the duct runs from x = -1 to xEnd = width + 1
+nx           40;     // background cells
+ny           24;
+level        2;      // refinement level at the spheres
+iterations   100;
+ranks        4;

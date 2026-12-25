@@ -362,6 +362,38 @@ measurement. The script is `benchmark/openfoam/run_cylinder2d2.jl`; the case is 
 - **Same accuracy.** As for 2D-1: a code reaches an error if its error is at most that at one resolution and at every
   finer one.
 
+### OpenFOAM, sphere pack
+
+Written after a trial on a smaller pack (32 spheres, duct 3D × 3D, `scripts/72_porous_sphere_pack.jl`), on which the settings of both codes were
+chosen, and before the measurement. The trial had already shown that the LBM is faster there with meshing included.
+The script is `benchmark/openfoam/run_porous.jl`, the OpenFOAM case `benchmark/openfoam/porous/`, the geometry and
+the LBM case `benchmark/openfoam/porous_case.jl`.
+
+- **Problem.** 90 spheres of diameter D at random positions, at least 0.8 D apart, so that neighbours overlap and form necks (a sintered
+  pack), in a square duct 4D × 4D with no-slip walls. The pack is 4D long, with 1D of empty duct on both sides. A pressure
+  difference drives a slow flow (Re = U D/ν about 0.008). Both codes read the same table of sphere centers.
+- **Why not periodic.** The faces of a snapped mesh do not match across periodic sides, which would put OpenFOAM at a disadvantage.
+- **Quantity.** The pressure drop at a given flow rate, `Δp D / (ν U)`, with U the mean velocity over the whole cross-section. The permeability
+  is proportional to its inverse.
+- **Reference.** None in the literature. It is estimated from the finest grids of both codes, which approach it in different ways; the
+  spread between their extrapolations is reported as its uncertainty, and errors below it are not ranked.
+- **Method, OpenFOAM.** `snappyHexMesh` on the exact spheres (no STL), refined at the spheres only, then `simpleFoam` with second-order schemes. The resolution
+  is varied with the background mesh, at refinement level 2. In the trial, the refinement at the surface set
+  the result; the refinement inside the pores, explicit feature lines along the necks and the settings of the snapping
+  changed it by less than 0.5 %, and the solver settings by up to 2 %. On the pack of 90 spheres the scheme `corrected` diverged; `limited 0.5` is used on all meshes.
+- **Method, LBM.** D3Q19, `TRT` with the default Λ, ν = 1/6, `TwoGrid`, interpolated walls (the default) and halfway walls. With interpolated walls the
+  permeability depends on ν; runs with ν = 0.05, which was closer to the finer grids in the trial, are separate rows labelled "tuned".
+- **Stopping rule.** Each case is first run far past the point where it settles, with the pressure drop recorded (OpenFOAM: 100 iterations, every
+  iteration; LBM: 3000 steps, every 50). The timed runs do the number of iterations or steps after which the pressure drop stays
+  within 10⁻³ of its last value.
+- **Time.** Preparation and solution are reported separately, and their sum is the headline number. OpenFOAM: the wall time of `blockMesh`, `decomposePar`
+  and `snappyHexMesh` (4 processes) with their start, then the wall time of the iteration loop. LBM: building the `Simulation` (solid nodes and wall
+  distances), then the steps. Not included: starting Julia and compiling (reported once), starting `simpleFoam` and reading the mesh, `checkMesh`.
+- **Hardware.** 4 MPI processes against 4 threads in `Float64` is the like-for-like comparison. The LBM on the GPU in `Float32` is shown and labelled.
+- **Repetition.** Three rounds, OpenFOAM and the LBM alternating; the finest case of each series in the first round only. The median is reported.
+- **Effort.** Lines of the case files and meshes or runs that failed are reported too.
+- **Same accuracy.** As for 2D-1: a code reaches an error if its error is at most that at one resolution and at every finer one.
+
 ### WaterLily.jl, cylinder in a uniform stream
 
 Written after development runs of both codes had shown their accuracy at Re = 20 and 100, and before the timed

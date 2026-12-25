@@ -28,6 +28,7 @@ export write_fields, read_fields, field2d
 export Smagorinsky, WALE, eddy_viscosity
 export TwoGrid, EsotericPull
 export FP16S, FP16C, storage_format
+export AbstractWallInterpolation, BouzidiInterpolation, CentralInterpolation
 export AbstractOutflow, RegularizedOutflow, AveragedOutflow, ExtrapolatedOutflow, AbsorbingOutflow
 export DistributedSimulation, LocalExchange, gather, local_field, select_device!
 export ScalarField, scalar, diffusivity, set_source!, set_scalar!, boundary_flux

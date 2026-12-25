@@ -1,0 +1,441 @@
+{
+  "environment": {
+    "arch": "aarch64",
+    "cpu": "Apple M2",
+    "cpu_cores": {
+      "efficiency": 4,
+      "performance": 4,
+      "physical": 8
+    },
+    "cpu_threads_logical": 4,
+    "date_utc": "2026-12-25T22:04:12.633",
+    "git_commit": "7b28bd92e8ba8bf39b32c7791bcd63cae5def797",
+    "git_dirty": false,
+    "gpu": {
+      "metal": {
+        "Metal.jl": "1.13.0",
+        "device": "Apple M2",
+        "working_set_bytes": 19069665280
+      }
+    },
+    "julia": "1.12.5",
+    "julia_threads_default": 4,
+    "julia_threads_interactive": 1,
+    "ka_cpu_backend": "POCLBackend",
+    "ka_cpu_workers": 4,
+    "loadavg_end": [
+      4.42431640625,
+      5.49462890625,
+      5.3857421875
+    ],
+    "loadavg_start": [
+      3.77294921875,
+      4.6708984375,
+      4.828125
+    ],
+    "machine": "arm64-apple-darwin24.0.0",
+    "memory_bytes": 25769803776,
+    "note": "",
+    "os": "Darwin 27.0.0",
+    "packages": {
+      "JSON": "1.13.4",
+      "KernelAbstractions": "0.10.9",
+      "LatticeBoltzmann": "0.6.1"
+    },
+    "python": null
+  },
+  "kind": "porous-central-compare",
+  "protocol": "benchmark/PROTOCOL.md",
+  "results": [
+    {
+      "backend": "POCLBackend",
+      "code": "LBM",
+      "drop": 6858.928288225919,
+      "name": "N8-central-nu0.167",
+      "prepare_s": 0.593493292,
+      "round": 1,
+      "type": "Float64",
+      "wall_s": 0.968514375
+    },
+    {
+      "backend": "MetalBackend",
+      "code": "LBM",
+      "drop": 6858.953955962452,
+      "name": "N8-central-nu0.167",
+      "prepare_s": 0.593420084,
+      "round": 1,
+      "type": "Float32",
+      "wall_s": 0.478808416
+    },
+    {
+      "backend": "POCLBackend",
+      "code": "LBM",
+      "drop": 7056.889862436233,
+      "name": "N12-central-nu0.167",
+      "prepare_s": 1.422327292,
+      "round": 1,
+      "type": "Float64",
+      "wall_s": 4.943431125
+    },
+    {
+      "backend": "MetalBackend",
+      "code": "LBM",
+      "drop": 7056.9293787674505,
+      "name": "N12-central-nu0.167",
+      "prepare_s": 1.418201709,
+      "round": 1,
+      "type": "Float32",
+      "wall_s": 1.435028584
+    },
+    {
+      "backend": "POCLBackend",
+      "code": "LBM",
+      "drop": 7085.030077593203,
+      "name": "N16-central-nu0.167",
+      "prepare_s": 2.631122584,
+      "round": 1,
+      "type": "Float64",
+      "wall_s": 9.948279875
+    },
+    {
+      "backend": "MetalBackend",
+      "code": "LBM",
+      "drop": 7085.057803669181,
+      "name": "N16-central-nu0.167",
+      "prepare_s": 2.6206395,
+      "round": 1,
+      "type": "Float32",
+      "wall_s": 3.126284125
+    },
+    {
+      "backend": "POCLBackend",
+      "code": "LBM",
+      "drop": 7113.140179585934,
+      "name": "N24-central-nu0.167",
+      "prepare_s": 6.29492625,
+      "round": 1,
+      "type": "Float64",
+      "wall_s": 38.717647333
+    },
+    {
+      "backend": "MetalBackend",
+      "code": "LBM",
+      "drop": 7113.194204254674,
+      "name": "N24-central-nu0.167",
+      "prepare_s": 6.201383917,
+      "round": 1,
+      "type": "Float32",
+      "wall_s": 10.920236333
+    },
+    {
+      "backend": "POCLBackend",
+      "code": "LBM",
+      "drop": 7089.479148103916,
+      "name": "N32-central-nu0.167",
+      "prepare_s": 11.959307583,
+      "round": 1,
+      "type": "Float64",
+      "wall_s": 110.752370292
+    },
+    {
+      "backend": "MetalBackend",
+      "code": "LBM",
+      "drop": 7089.50521815595,
+      "name": "N32-central-nu0.167",
+      "prepare_s": 12.163945667,
+      "round": 1,
+      "type": "Float32",
+      "wall_s": 30.174992208
+    },
+    {
+      "backend": "POCLBackend",
+      "code": "LBM",
+      "drop": 7056.665663371799,
+      "name": "N12-central-nu0.05",
+      "prepare_s": 1.510636375,
+      "round": 1,
+      "type": "Float64",
+      "wall_s": 3.287169458
+    },
+    {
+      "backend": "MetalBackend",
+      "code": "LBM",
+      "drop": 7056.517404040299,
+      "name": "N12-central-nu0.05",
+      "prepare_s": 1.481289667,
+      "round": 1,
+      "type": "Float32",
+      "wall_s": 0.805145625
+    },
+    {
+      "backend": "POCLBackend",
+      "code": "LBM",
+      "drop": 6643.485084550817,
+      "name": "N16-interpolated-nu0.167",
+      "prepare_s": 2.931188125,
+      "round": 1,
+      "type": "Float64",
+      "wall_s": 14.048540334
+    },
+    {
+      "backend": "MetalBackend",
+      "code": "LBM",
+      "drop": 6643.509195891728,
+      "name": "N16-interpolated-nu0.167",
+      "prepare_s": 2.877239959,
+      "round": 1,
+      "type": "Float32",
+      "wall_s": 4.1168925
+    },
+    {
+      "backend": "POCLBackend",
+      "code": "LBM",
+      "drop": 6858.928288225919,
+      "name": "N8-central-nu0.167",
+      "prepare_s": 0.632104834,
+      "round": 2,
+      "type": "Float64",
+      "wall_s": 1.168557208
+    },
+    {
+      "backend": "MetalBackend",
+      "code": "LBM",
+      "drop": 6858.953955962452,
+      "name": "N8-central-nu0.167",
+      "prepare_s": 0.604934875,
+      "round": 2,
+      "type": "Float32",
+      "wall_s": 0.653043084
+    },
+    {
+      "backend": "POCLBackend",
+      "code": "LBM",
+      "drop": 7056.889862436233,
+      "name": "N12-central-nu0.167",
+      "prepare_s": 1.431783334,
+      "round": 2,
+      "type": "Float64",
+      "wall_s": 4.888846916
+    },
+    {
+      "backend": "MetalBackend",
+      "code": "LBM",
+      "drop": 7056.9293787674505,
+      "name": "N12-central-nu0.167",
+      "prepare_s": 1.439524833,
+      "round": 2,
+      "type": "Float32",
+      "wall_s": 1.420250667
+    },
+    {
+      "backend": "POCLBackend",
+      "code": "LBM",
+      "drop": 7085.030077593203,
+      "name": "N16-central-nu0.167",
+      "prepare_s": 5.49795575,
+      "round": 2,
+      "type": "Float64",
+      "wall_s": 16.340359125
+    },
+    {
+      "backend": "MetalBackend",
+      "code": "LBM",
+      "drop": 7085.057803669181,
+      "name": "N16-central-nu0.167",
+      "prepare_s": 3.140209167,
+      "round": 2,
+      "type": "Float32",
+      "wall_s": 3.1491605
+    },
+    {
+      "backend": "POCLBackend",
+      "code": "LBM",
+      "drop": 7113.140179585934,
+      "name": "N24-central-nu0.167",
+      "prepare_s": 9.731621792,
+      "round": 2,
+      "type": "Float64",
+      "wall_s": 44.581710292
+    },
+    {
+      "backend": "MetalBackend",
+      "code": "LBM",
+      "drop": 7113.194204254674,
+      "name": "N24-central-nu0.167",
+      "prepare_s": 6.305318625,
+      "round": 2,
+      "type": "Float32",
+      "wall_s": 10.92614775
+    },
+    {
+      "backend": "POCLBackend",
+      "code": "LBM",
+      "drop": 7056.665663371799,
+      "name": "N12-central-nu0.05",
+      "prepare_s": 1.443544209,
+      "round": 2,
+      "type": "Float64",
+      "wall_s": 3.057535125
+    },
+    {
+      "backend": "MetalBackend",
+      "code": "LBM",
+      "drop": 7056.517404040299,
+      "name": "N12-central-nu0.05",
+      "prepare_s": 1.437685084,
+      "round": 2,
+      "type": "Float32",
+      "wall_s": 0.811284292
+    },
+    {
+      "backend": "POCLBackend",
+      "code": "LBM",
+      "drop": 6643.485084550817,
+      "name": "N16-interpolated-nu0.167",
+      "prepare_s": 2.696592208,
+      "round": 2,
+      "type": "Float64",
+      "wall_s": 11.656205583
+    },
+    {
+      "backend": "MetalBackend",
+      "code": "LBM",
+      "drop": 6643.509195891728,
+      "name": "N16-interpolated-nu0.167",
+      "prepare_s": 2.672383291,
+      "round": 2,
+      "type": "Float32",
+      "wall_s": 4.014363042
+    },
+    {
+      "backend": "POCLBackend",
+      "code": "LBM",
+      "drop": 6858.928288225919,
+      "name": "N8-central-nu0.167",
+      "prepare_s": 0.608184,
+      "round": 3,
+      "type": "Float64",
+      "wall_s": 1.180186042
+    },
+    {
+      "backend": "MetalBackend",
+      "code": "LBM",
+      "drop": 6858.953955962452,
+      "name": "N8-central-nu0.167",
+      "prepare_s": 0.602342167,
+      "round": 3,
+      "type": "Float32",
+      "wall_s": 0.458630375
+    },
+    {
+      "backend": "POCLBackend",
+      "code": "LBM",
+      "drop": 7056.889862436233,
+      "name": "N12-central-nu0.167",
+      "prepare_s": 1.440164917,
+      "round": 3,
+      "type": "Float64",
+      "wall_s": 5.409392584
+    },
+    {
+      "backend": "MetalBackend",
+      "code": "LBM",
+      "drop": 7056.9293787674505,
+      "name": "N12-central-nu0.167",
+      "prepare_s": 1.445678917,
+      "round": 3,
+      "type": "Float32",
+      "wall_s": 1.425827542
+    },
+    {
+      "backend": "POCLBackend",
+      "code": "LBM",
+      "drop": 7085.030077593203,
+      "name": "N16-central-nu0.167",
+      "prepare_s": 2.64835125,
+      "round": 3,
+      "type": "Float64",
+      "wall_s": 11.211710417
+    },
+    {
+      "backend": "MetalBackend",
+      "code": "LBM",
+      "drop": 7085.057803669181,
+      "name": "N16-central-nu0.167",
+      "prepare_s": 2.957019875,
+      "round": 3,
+      "type": "Float32",
+      "wall_s": 3.081321541
+    },
+    {
+      "backend": "POCLBackend",
+      "code": "LBM",
+      "drop": 7113.140179585934,
+      "name": "N24-central-nu0.167",
+      "prepare_s": 6.321027542,
+      "round": 3,
+      "type": "Float64",
+      "wall_s": 43.957119208
+    },
+    {
+      "backend": "MetalBackend",
+      "code": "LBM",
+      "drop": 7113.194204254674,
+      "name": "N24-central-nu0.167",
+      "prepare_s": 6.361110042,
+      "round": 3,
+      "type": "Float32",
+      "wall_s": 10.919040333
+    },
+    {
+      "backend": "POCLBackend",
+      "code": "LBM",
+      "drop": 7056.665663371799,
+      "name": "N12-central-nu0.05",
+      "prepare_s": 1.458791959,
+      "round": 3,
+      "type": "Float64",
+      "wall_s": 3.035555834
+    },
+    {
+      "backend": "MetalBackend",
+      "code": "LBM",
+      "drop": 7056.517404040299,
+      "name": "N12-central-nu0.05",
+      "prepare_s": 1.437861666,
+      "round": 3,
+      "type": "Float32",
+      "wall_s": 0.811206
+    },
+    {
+      "backend": "POCLBackend",
+      "code": "LBM",
+      "drop": 6643.485084550817,
+      "name": "N16-interpolated-nu0.167",
+      "prepare_s": 2.723397708,
+      "round": 3,
+      "type": "Float64",
+      "wall_s": 11.610930708
+    },
+    {
+      "backend": "MetalBackend",
+      "code": "LBM",
+      "drop": 6643.509195891728,
+      "name": "N16-interpolated-nu0.167",
+      "prepare_s": 2.642438542,
+      "round": 3,
+      "type": "Float32",
+      "wall_s": 4.017843083
+    }
+  ],
+  "schema": "LatticeBoltzmann.jl benchmark v1",
+  "settings": {
+    "openfoam": "v2612",
+    "ranks": 4,
+    "smoke": false,
+    "spheres": 90,
+    "threads": 4,
+    "tolerance": 0.001,
+    "width": 4
+  }
+}

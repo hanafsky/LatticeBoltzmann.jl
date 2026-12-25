@@ -374,7 +374,7 @@ end
 function _eddy_viscosity(::Smagorinsky, sim::Simulation{D,Q,T}, flags::Array{UInt8,D},
                          u::Array{T}) where {D,Q,T}
     f = Array(sim.f)
-    incoming = _incoming(sim, f, flags, u, Array(sim.qw), _host_openings(sim.openings))
+    incoming = _incoming(sim, f, flags, u, _host_distances(sim), _host_openings(sim.openings))
     op = Adapt.adapt(Array, sim.collision)
     ## The eddy viscosity of the next step: the force of the next step (`sim.force`), on the host
     return _smagorinsky_field(op, incoming, flags, Array(sim.ρ), u, sim.lattice, _host_copy(sim.force);

@@ -455,6 +455,12 @@ end
         Fc, Fg = wall_force(cpu, body), wall_force(gpu, body)
         @test Fc[1] > 0
         @test maximum(abs, Fc .- Fg) < 1e-4 * abs(Fc[1])
+        ## the central interpolation passes the wall distances in a wrapper
+        cpu, gpu = both(lat, dims; nsteps = 500, collision = TRT(ν = 0.05), shape, wall_interpolation = CentralInterpolation(),
+                        force = ntuple(d -> d == 1 ? 1e-5 : 0, D))
+        du, dρ = compare(cpu, gpu)
+        @test du < RTOL
+        @test dρ < RTOL
     end
 
     @testset "CAD geometry (wall distances from a mesh)" begin

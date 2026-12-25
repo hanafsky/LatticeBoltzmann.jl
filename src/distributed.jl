@@ -614,7 +614,7 @@ function _distributed(sim::Simulation{D}, dec::Decomposition{D}, xcomm, gpu_awar
         sim = typeof(sim)(sim.lattice, sim.collision, sim.streaming, sim.force, sim.last_force,
                           sim.force_pending, sim.backend, sim.f, sim.ftmp, sim.flags, sim.ρ, sim.u, sim.qw,
                           sim.openings, sim.moving_walls, true, sim.open_values, sim.outflow, sim.boundary_nodes, sim.nopen,
-                          sim.nfluid, sim.nsteps)
+                          sim.nfluid, sim.wall_interpolation, sim.nsteps)
     end
     hb = HaloBuffers(sim.backend, eltype(sim), sim.lattice, dec)
     host = host_staging(xcomm, sim.backend, gpu_aware) ? HaloBuffers(CPU(), eltype(sim), sim.lattice, dec) : nothing
@@ -758,7 +758,7 @@ function wall_force(dsim::DistributedSimulation{D}, body) where {D}
     end
     exchange_halos!(dsim)
     F = collectively(dsim.comm) do
-        _wall_force(Array(sim.f), Array(sim.flags), Array(sim.qw), sim.lattice, _localize(body, dec),
+        _wall_force(Array(sim.f), Array(sim.flags), _host_distances(sim), sim.lattice, _localize(body, dec),
                     interior(dec))
     end
     return global_sum(dsim.comm, F::SVector{D,Float64})

@@ -1,6 +1,6 @@
 # Interpolated bounce-back (linear Bouzidi) and the force on a body (momentum exchange method).
 using LatticeBoltzmann, Test
-using LatticeBoltzmann: pull_interpolated, SVector
+using LatticeBoltzmann: pull_interpolated, SVector, CentralDistances
 
 @testset "interpolated bounce-back and forces" begin
     ## Channel with walls at y = a and y = b. The walls are not halfway between lattice nodes
@@ -117,6 +117,87 @@ using LatticeBoltzmann: pull_interpolated, SVector
             J = CartesianIndex(mod1.(Tuple(I) .- Tuple(c[q]), 12))
             !s[I] && s[J] && J[2] == 1 && @test sim.qw[I, q] <= 0.5
         end
+    end
+
+    @testset "central interpolation: formula" begin
+        lat = D2Q9()
+        c = velocities(lat)
+        q = findfirst(==(SVector(1, 0)), c)
+        o = opposite(q)
+        flags = zeros(UInt8, 4, 3)
+        flags[1, :] .= 0x01
+        flags[4, :] .= 0x01
+        f = rand(4, 3, 9)
+        qw = fill(0.5, 4, 3, 9)
+        I = CartesianIndex(2, 2)
+        at(d) = (qw[I, q] = d; pull_interpolated(f, flags, CentralDistances(qw), lat, I)[q])
+        @test at(0.5) ≈ f[2, 2, o]
+        @test at(0.25) ≈ f[2, 2, o] + (f[3, 2, o] - f[2, 2, q]) / 3
+        @test at(1.0) ≈ f[2, 2, o] - (f[3, 2, o] - f[2, 2, q]) / 3
+        flags[3, :] .= 0x01
+        @test at(0.25) ≈ f[2, 2, o]
+        flags[3, :] .= 0x00
+        @test pull_interpolated(f, flags, CentralDistances(qw), lat, CartesianIndex(3, 2))[q] == f[2, 2, q]
+    end
+
+    ## Slow flow through a square array of cylinders. Returns the permeability `ν U / g` and the simulation
+    function cylinder_array(ν, wall_interpolation; L = 16, a = 4.3)
+        g = 1e-5 * ν^2
+        sim = Simulation(D2Q9(), (L, L); collision = TRT(ν = ν), T = Float64, force = (g, 0.0),
+                         shape = Sphere((L / 2 + 0.3, L / 2 + 0.2), a), wall_interpolation)
+        step!(sim, round(Int, 3L^2 / ν))
+        return ν * sum(view(velocity(sim), :, :, 1)) / L^2 / g, sim, g
+    end
+
+    @testset "central interpolation: permeability independent of the viscosity" begin
+        k = [cylinder_array(ν, CentralInterpolation())[1] for ν in (0.05, 1 / 6, 0.5)]
+        @test maximum(k) / minimum(k) - 1 < 1e-5
+        b = [cylinder_array(ν, BouzidiInterpolation())[1] for ν in (0.05, 0.5)]
+        @test b[2] / b[1] - 1 > 0.02
+        ## Both approach the same value (measured: within 0.2 and 0.9 % of the grid with L = 48)
+        fine = cylinder_array(1 / 6, CentralInterpolation(); L = 48, a = 12.9)[1] / 9
+        central, bouzidi = (cylinder_array(1 / 6, w; L = 32, a = 8.6)[1] / 4 for w in (CentralInterpolation(), BouzidiInterpolation()))
+        @test abs(central / fine - 1) < 0.005
+        @test 0.005 < bouzidi / fine - 1 < 0.02
+    end
+
+    @testset "central interpolation: force, turbulence model, two passes" begin
+        _, sim, g = cylinder_array(1 / 6, CentralInterpolation())
+        solid = issolid(sim)
+        @test wall_force(sim, solid)[1] ≈ g * count(!, solid) rtol = 1e-6
+        @test occursin("CentralInterpolation", sprint(show, sim))
+        ## The two-pass step of the CPU gives the values of the general kernel bit for bit. (The grid is large
+        ## enough for two passes.) `eddy_viscosity` and `wall_force` rebuild the incoming distributions on their own;
+        ## the force must be the momentum lost over the next step
+        make() = Simulation(D2Q9(), (96, 64); collision = Smagorinsky(TRT(ν = 0.01)), T = Float64,
+                            shape = Sphere((30.3, 32.2), 7.4), wall_interpolation = CentralInterpolation(),
+                            velocity = (i, j) -> (0.05, 0.01 * sinpi(j / 32)))
+        A, B = make(), make()
+        @test LatticeBoltzmann._use_two_passes(A)
+        step!(A, 20)
+        LatticeBoltzmann._step_one_pass!(B, Val(false), 20)
+        @test A.f == B.f
+        momentum(s) = (m = zero(SVector{2,Float64}); c = velocities(s.lattice); F = Array(s.f);
+                       foreach(I -> s.flags[I] == 0x01 || (m += sum(F[I, q] * c[q] for q in 1:9)), CartesianIndices(s.flags)); m)
+        before, force = momentum(A), wall_force(A, issolid(A))
+        step!(A, 1)
+        @test momentum(A) ≈ before - force atol = 1e-11
+        ## In the kernel the eddy viscosity follows from the incoming distributions; compare the two on the state itself
+        fl = pull_interpolated(B.f, B.flags, CentralDistances(B.qw), B.lattice, CartesianIndex(23, 32))
+        ρu = LatticeBoltzmann.moments(fl, B.lattice, zero(SVector{2,Float64}))
+        @test eddy_viscosity(B)[23, 32] ≈ LatticeBoltzmann.eddy_viscosity(B.collision, fl, ρu..., B.lattice, zero(SVector{2,Float64}))
+    end
+
+    @testset "central interpolation: argument checks" begin
+        kw = (collision = TRT(ν = 0.1), wall_interpolation = CentralInterpolation())
+        shape = Sphere((8.0, 8.0), 3.2)
+        @test_throws ArgumentError Simulation(D2Q9(), (16, 16); kw...)
+        @test_throws ArgumentError Simulation(D2Q9(), (16, 16); shape, interpolated = false, kw...)
+        @test_throws ArgumentError Simulation(D2Q9(), (16, 16); shape, kw...,
+                                              openings = (p -> p[1] < 8) => VelocityOpening((0.01, 0.0)))
+        sim = Simulation(D2Q9(), (16, 16); shape, T = Float64, force = (1e-6, 0.0), kw...)
+        @test_throws ArgumentError adjoint_gradient(sim, KineticEnergy(), 2)
+        @test_throws ArgumentError wall_force_objective(sim, issolid(sim), 1)
     end
 
     @testset "argument checks" begin

@@ -58,7 +58,8 @@ Julia で書いた格子ボルツマン法(LBM)の流体ソルバーです。
 
 - 領域の端は既定で周期境界。壁は固体節点で作る halfway bounce-back で、動かせる
   (`wall_velocity`、`set_wall_velocity!`)。
-- 曲がった壁を正しい位置に置く補間 bounce-back(線形 Bouzidi)。
+- 曲がった壁を正しい位置に置く補間 bounce-back(線形 Bouzidi)。透過率の計算(`TRT` での遅い流れ)には、
+  この壁が格子単位の粘性に依存しなくなる `wall_interpolation = CentralInterpolation()` がある。
 - 開境界: 速度を与える流入(`velocity_bc`)と、密度(圧力)を与える流出(`density_bc`)。
   ステップの合間に値を差し替えられる(脈動流、立ち上げのランプ: `set_velocity_bc!`、`set_density_bc!`)。
   スポンジ層(`sponge`、`sponge_layer`)は、緩和時間が 1/2 に近い計算の流出を安定にする。

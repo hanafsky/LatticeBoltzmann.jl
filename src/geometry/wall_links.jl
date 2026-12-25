@@ -177,7 +177,7 @@ function wall_force(sim::Simulation{D,Q}, w::WallLinks) where {D,Q}
     sim.moving_walls && throw(ArgumentError("wall_force is only available when the walls are stationary"))
     (w.dims == size(sim.flags) && w.nq == Q) || throw(ArgumentError(
         "the wall links of region \"$(w.name)\" were built for another lattice ($(w.dims), Q = $(w.nq))"))
-    f, flags, qw = Array(sim.f), Array(sim.flags), Array(sim.qw)
+    f, flags, qw = Array(sim.f), Array(sim.flags), _host_distances(sim)
     return _wall_force_links(f, flags, qw, sim.lattice, w, _host_openings(sim.openings), _host_copy(sim.force))
 end
 
@@ -187,7 +187,7 @@ wall_force(sim::Simulation, g::CADGeometry, grid::Grid, name::AbstractString) =
 # The momentum exchange of `_wall_force` (simulation.jl) over the links of `w`. The nodes are in the order
 # of `CartesianIndices` and the directions ascending, as in `_wall_force`, so for the same set of links the
 # sum is the same to the last bit.
-function _wall_force_links(f::Array{T}, flags::Array{UInt8,D}, qw::Array{T}, lat::AbstractLattice{D,Q},
+function _wall_force_links(f::Array{T}, flags::Array{UInt8,D}, qw, lat::AbstractLattice{D,Q},
                            w::WallLinks{D}, openings = nothing, force = zero(SVector{D,T})) where {T,D,Q}
     c = velocities(lat)
     sz = size(flags)

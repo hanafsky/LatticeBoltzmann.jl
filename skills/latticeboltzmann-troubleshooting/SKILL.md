@@ -93,9 +93,8 @@ compare the maximum vorticity or the total energy with another operator and a fi
   hand, compare or average two consecutive states (take them with `distribution(sim)` and put the average
   back with `set_distribution!`; with `EsotericPull` the raw arrays of odd and even steps differ in layout), and prefer starting from the inflow profile: from rest, the oscillation
   also shifts the time-averaged flow near the outlet (cylinder drag by 1e-4) (issue #79, notebooks/43).
-- **The drag of a body in an external flow oscillates too much or settles very slowly**: pressure waves run between the velocity inlet
-  and the density outlet, which both reflect them. Use `outflow = AbsorbingOutflow()` (`TwoGrid` only; not for the adjoint,
-  `DistributedSimulation` or an outlet pressure prescribed in time), and raise the inflow smoothly.
+- **The drag of a body in an external flow oscillates too much**: pressure waves run between the inlet and the outlet. Use
+  `outflow = AbsorbingOutflow()` (limits: see the simulation-setup skill) and raise the inflow smoothly.
 - **Heat transfer (`ThermalFlow`)**: a Nusselt number about 21 % too small on a circular cylinder, at any
   resolution, comes from the default area of `nusselt` (the halfway staircase, about `4D`): pass `area = π * D`.
   Shifting every temperature (T_ref included; °C or K) shifts the result to rounding, unless a hand-built field lacks `advect_deviation = true`.
@@ -112,17 +111,13 @@ compare the maximum vorticity or the total energy with another operator and a fi
 
 ## Slow
 
-- **Number of CPU threads**: the KernelAbstractions CPU backend runs in parallel on Julia threads. Check
-  `Threads.nthreads()` against the number of cores. On Apple silicon with Julia 1.12, `julia -t auto` starts
-  one thread per performance core only (4 on an Apple M2); giving every core with `julia -t 8` made the CPU
-  kernels 1.1–1.5× faster in most cases, but some were slower (D3Q19 128³ BGK Float64: 69 → 63 MLUPS).
-  Measure both for your case (benchmark/README.md, issue #119).
-- **Dims**: dims where the read and write streams of the directions fall on the same cache sets (powers of 2,
-  96³ and so on) are slow. On the CPU the arrays get automatic padding to avoid this (constants tuned for the
-  Apple M2; not measured on other CPUs; benchmark/README.md).
-- **Moving, interpolated or open boundaries on the CPU**: up to 0.6.0 they slowed down the whole domain (1.1–3.9×). Since 0.6.1 `TwoGrid` avoids most of this on
-  grids of 4096 nodes or more, if the fluid nodes away from such boundaries are more than about two thirds of the grid in `Float64` (one third in
-  `Float32`); `EsotericPull` does not.
+- **Number of CPU threads**: the CPU backend runs on Julia threads; check `Threads.nthreads()` against the number of cores. On Apple silicon
+  `julia -t auto` (1.12) starts one thread per performance core only (4 on an M2). `julia -t 8` made most CPU kernels 1.1–1.5× faster there,
+  but some slower (D3Q19 128³ BGK Float64: 69 → 63 MLUPS). Measure both (benchmark/README.md, issue #119).
+- **Dims**: powers of 2, 96³ and other dims where the streams of the directions fall on the same cache sets are slow. On the CPU the arrays
+  are padded automatically to avoid this (tuned for the Apple M2; not measured on other CPUs; benchmark/README.md).
+- **Moving, interpolated or open boundaries on the CPU**: they slow down the whole domain (1.1–3.9×) with `EsotericPull`, on grids below
+  4096 nodes and in domains with few fluid nodes (conditions: manual page "Performance"); otherwise since 0.6.1 only the nodes next to them.
 - **`EsotericPull` and Float64**: slower than `TwoGrid` on the CPU in Float64 (benchmark/README.md).
 - **Float64 on the GPU**: use Float32 on the GPU (Metal cannot handle Float64).
 - **GPU memory bandwidth**: `step!` on a GPU is limited by memory traffic. For unsteady flows, 16-bit storage

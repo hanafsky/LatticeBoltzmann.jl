@@ -288,8 +288,10 @@ M2 and have not been measured on x86 CPUs.
 ## Compared with OpenFOAM
 
 MLUPS says nothing about how long a given accuracy takes. This was measured against OpenFOAM on one steady and one
-unsteady flow past a cylinder. **On the CPU, OpenFOAM is faster in both cases**: far faster on the steady one, by a factor of 1.5
-to 4.6 on the unsteady one at errors above 1.5 % (default settings), and by more at higher accuracy.
+unsteady flow past a cylinder and on the flow through a pack of sintered spheres. **On the CPU, OpenFOAM is faster for both cylinders**: far faster on the steady one, by a factor of 1.5
+to 4.6 on the unsteady one at errors above 1.5 % (default settings), and by more at higher accuracy. **For the porous pack this package reaches the same result 7 to 10 times sooner**, because it needs no mesh.
+
+As a rule of thumb from these three cases: a simple body that a structured mesh fits well is a case for OpenFOAM; a complicated geometry whose mesh costs more than the solution is a case for this package.
 
 ![Error against wall time of OpenFOAM and LatticeBoltzmann.jl for the steady case 2D-1 and the unsteady case 2D-2](../assets/openfoam_error_time.svg)
 
@@ -335,11 +337,34 @@ The CPU times of this package in both tables are those of 0.6.1, in which a step
 faster on the CPU with the same results (see [CPU kernels and threads](@ref)). 0.6.0 took 3.06, 32.7 and 561 s in the
 steady case and 0.63, 2.96, 14.1 and 88 s here.
 
-These are two small 2D cases on one machine, with a simple body that a structured mesh fits well. The full tables, the settings tried and the
+### Flow through a sintered sphere pack
+
+90 overlapping spheres of diameter D in a square duct, slow flow driven by a pressure difference. The quantity is the pressure drop at a given flow rate (its inverse is
+proportional to the permeability). The time includes the preparation: meshing with `snappyHexMesh` for OpenFOAM, building the `Simulation` here. Apple M2, `Float64`, 4 processes against 4 threads, default (interpolated) walls:
+
+| OpenFOAM | Pressure drop | Preparation + solution | LatticeBoltzmann.jl | Pressure drop | Preparation + solution |
+|---|---:|---:|---|---:|---:|
+| 225 484 cells | 6192 | 24 + 3.0 s | 8 nodes per D | 5987 | 0.6 + 1.0 s |
+| 443 510 cells | 6466 | 51 + 7.1 s | 12 nodes per D | 6429 | 1.4 + 5.4 s |
+| 1 116 577 cells | 6644 | 111 + 20 s | 16 nodes per D | 6643 | 2.7 + 10.7 s |
+| 2 119 875 cells | 6770 | 216 + 44 s | 24 nodes per D | 6858 | 6.4 + 42 s |
+
+- **At the same pressure drop this package is 7 to 10 times faster in total** (its times interpolated between the grids). Counted by whole grids, the factor for a given error is between 3 and 10.
+- **The advantage is the mesh, not the solver.** The solutions alone take 0.8 to 1.8 times as long in OpenFOAM. If you solve many flows on one mesh, most of the advantage is gone.
+- **There is no literature value.** The reference, 7070 ± 1.7 %, comes from extrapolating the finest grids of both codes, so errors below about 2 % cannot be ranked.
+- **On the M2's GPU** (`Float32`) the four runs of this package take 1.2, 3.3, 6.8 and 21 s in total.
+- **Check the resolution when you compute a permeability.** With 16 nodes per sphere diameter the pressure drop is still about 6 % too low, and with interpolated walls it depends on the viscosity (by about 6 %
+  between ν = 0.05 and 0.3 in lattice units at that resolution, on a smaller pack of 32 spheres). Halfway walls (`interpolated = false`) do not depend on it, but do not converge monotonically here.
+
+### Conditions and files
+
+The cylinders are two small 2D cases on one machine, with a simple body that a structured mesh fits well. The full tables, the settings tried and the
 differences between the two set-ups are in `benchmark/README.md`, sections "Cost per accuracy against OpenFOAM"
 (result files `cylinder2d1-openfoam-20261221-222515.json`, `cylinder2d1-lbm-20261221-222515.json`,
 `cylinder2d2-openfoam-20261222-031243.json`, `cylinder2d2-openfoam-levels-20261222-063247.json` and `cylinder2d2-lbm-20261222-031243.json`,
 and `cylinder2d1-lbm-retime-20261223-025210.json` and `cylinder2d2-lbm-retime-20261222-233450.json` for the CPU times).
+The sphere pack is one geometry, meshed with one mesher (files `porous-history-20261225-112437.json`, `porous-reference-20261225-120108.json` and
+`porous-compare-20261225-123613.json`).
 
 ## Compared with WaterLily.jl
 

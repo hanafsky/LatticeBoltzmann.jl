@@ -17,7 +17,8 @@ named next to the table.
 - `accuracy.jl`: cost per accuracy, error against verified references versus run time
   (Schäfer–Turek 2D-1 and the 3D Taylor–Green vortex at Re = 1600).
 - `openfoam/`: 2D-1 with OpenFOAM next to the LBM: the case (`cylinder2d1/`) and the script that meshes,
-  runs and times it (`run_cylinder.jl`).
+  runs and times it (`run_cylinder.jl`); the same for 2D-2 (`run_cylinder2d2.jl`) and a sintered
+  sphere pack (`porous/`, `run_porous.jl`).
 - `waterlily/`: a cylinder in a uniform stream with WaterLily.jl next to the LBM (`run_waterlily.jl`), with OpenFOAM
   references for both inlets (`openfoam_reference/`). Has its own environment.
 - `common.jl`: shared helpers (statistics, environment record, JSON output).
@@ -541,6 +542,90 @@ and 11 lines that record the history.
 
 To repeat: `julia --project=scripts -t 4 benchmark/openfoam/run_cylinder2d2.jl` (about 2.7 hours; `OF_PARTS` selects other parts). The
 figure: `julia --project=scripts benchmark/openfoam/plot_error_time.jl`.
+
+## Cost per accuracy against OpenFOAM: sintered sphere pack (issue #223)
+
+**On this porous geometry LatticeBoltzmann.jl reaches the same pressure drop 7 to 10 times sooner than OpenFOAM on the CPU, because it needs no mesh.**
+By the stepwise rule set before the measurement the factor is 3 to 10, depending on the error asked for. The solution alone takes a similar time in both codes (0.8 to 1.8 times as long in OpenFOAM at the same pressure drop); 83 to 93 % of the time of OpenFOAM is
+meshing. Anyone who solves many flows on one mesh loses most of this advantage.
+
+90 overlapping spheres of diameter D in a square duct (4D × 4D, porosity of the pack about 0.41), slow flow driven by a pressure difference. The quantity is the pressure drop at a given flow
+rate, `Δp D / (ν U)`. Rules: PROTOCOL.md, section 5, "OpenFOAM, sphere pack", committed before the measurement and after a trial on 32 spheres
+that had already shown the LBM ahead. Measured 2026-12-25 on the Apple M2 by `openfoam/run_porous.jl` with OpenFOAM v2612 and LatticeBoltzmann.jl 0.6.1:
+`results/porous-history-20261225-112437.json`, `results/porous-reference-20261225-120108.json` and `results/porous-compare-20261225-123613.json`.
+
+**Reference: 7070 ± 120 (1.7 %).** There is no literature value. First- and second-order extrapolation from the two finest grids gives 6951 to 7101 for OpenFOAM
+(64 and 80 cells per D at the surface), 7004 to 7014 for the LBM with interpolated walls and 7084 to 7186 with halfway walls (N = 48 and 64).
+The reference is the middle of this range and the uncertainty half its width. The runs with N = 64 were still changing by about 0.1 % at the end; those with ν = 0.05 by
+0.3 %, and they are not used. **Errors below about 2 % are not ranked.**
+
+Preparation is meshing for OpenFOAM and the construction of the `Simulation` for the LBM. Seconds, median of 3 rounds (*: one run); 4 processes
+against 4 threads, `Float64`:
+
+| Code | Grid | Pressure drop | Error | Preparation | Solution | Total |
+|---|---|---:|---:|---:|---:|---:|
+| OpenFOAM | 84 578 cells | 5997 | −15.2 % | 11.8 | 0.89 | 13.0 |
+| OpenFOAM | 225 484 cells | 6192 | −12.4 % | 23.9 | 3.01 | 26.9 |
+| OpenFOAM | 443 510 cells | 6466 | −8.5 % | 50.8 | 7.09 | 57.5 |
+| OpenFOAM | 1 116 577 cells | 6644 | −6.0 % | 110.5 | 19.7 | 131 |
+| OpenFOAM * | 2 119 875 cells | 6770 | −4.2 % | 216 | 43.7 | 260 |
+| LBM, interpolated | N = 8, 55 488 nodes | 5987 | −15.3 % | 0.60 | 1.04 | 1.65 |
+| LBM, interpolated | N = 12, 180 000 nodes | 6429 | −9.1 % | 1.44 | 5.35 | 6.79 |
+| LBM, interpolated | N = 16, 418 176 nodes | 6643 | −6.0 % | 2.67 | 10.7 | 13.3 |
+| LBM, interpolated | N = 24, 1 382 976 nodes | 6858 | −3.0 % | 6.42 | 41.8 | 48.3 |
+| LBM, interpolated * | N = 32, 3 244 800 nodes | 6928 | −2.0 % | 11.8 | 125 | 137 |
+| LBM, halfway | N = 8 | 6581 | −6.9 % | 0.02 | 1.11 | 1.13 |
+| LBM, halfway | N = 12 | 6965 | −1.5 % | 0.07 | 4.95 | 5.02 |
+| LBM, halfway | N = 16 | 7162 | +1.3 % | 0.16 | 11.7 | 11.8 |
+| LBM, halfway | N = 24 | 7339 | +3.8 % | 0.57 | 43.4 | 44.0 |
+| LBM, halfway * | N = 32 | 7358 | +4.1 % | 1.27 | 129 | 130 |
+| LBM, interpolated, tuned (ν = 0.05) | N = 12 | 6839 | −3.3 % | 1.48 | 2.71 | 4.18 |
+| LBM, interpolated, tuned (ν = 0.05) | N = 16 | 6939 | −1.9 % | 2.66 | 7.44 | 10.1 |
+| LBM, interpolated, tuned (ν = 0.05) | N = 24 | 7035 | −0.5 % | 6.34 | 30.4 | 36.7 |
+
+Time to the same accuracy with the default settings (interpolated walls, ν = 1/6):
+
+| Error at most | OpenFOAM | LBM | Ratio of the totals | Ratio of the solutions |
+|---|---:|---:|---:|---:|
+| 10 % | 57.5 s | 6.79 s | 8.5 | 1.3 |
+| 6.1 % | 131 s | 13.3 s | 9.8 | 1.8 |
+| 5 % | 260 s | 48.3 s | 5.4 | 1.0 |
+
+**These ratios jump with the threshold**, because each code has only five grids. Over all thresholds from 4.3 to 15 % the ratio of the totals lies between 2.7 and 9.8 and that of the solutions
+between 0.5 and 1.8 (at 9 %, for example, 4.3 and 0.7). The reference moves the thresholds too: with 7190 instead of 7070 the 6.1 % row becomes 5.4, and OpenFOAM does not reach 5 %.
+
+A comparison at the same pressure drop needs no reference. Both series approach it from below, and the time of the LBM is interpolated (its logarithm, linearly in the pressure drop) between its grids. This was added after the
+measurement, because of the jumps:
+
+| OpenFOAM | Pressure drop | OpenFOAM, total | LBM, total (interpolated) | Ratio of the totals | Ratio of the solutions |
+|---|---:|---:|---:|---:|---:|
+| 84 578 cells | 5997 | 13.0 s | 1.70 s | 7.7 | 0.8 |
+| 225 484 cells | 6192 | 26.9 s | 3.18 s | 8.4 | 1.4 |
+| 443 510 cells | 6466 | 57.5 s | 7.63 s | 7.5 | 1.2 |
+| 1 116 577 cells | 6644 | 131 s | 13.4 s | 9.8 | 1.8 |
+| 2 119 875 cells | 6770 | 260 s | 28.5 s | 9.1 | 1.8 |
+
+On the GPU of the same chip (`Float32`, not a like-for-like comparison) the LBM with interpolated walls takes 1.23, 3.29, 6.80, 20.8 and 51.2 s in total for N = 8 to 32, with halfway walls 0.39, 1.09, 2.52,
+8.17 and 23.0 s. The pressure drops agree with those in `Float64` to 0.01 %.
+
+**What not to read into the table.**
+
+- **The halfway walls look best on coarse grids by coincidence.** Their value passes through the reference, overshoots it by 4 % at N = 32 and comes back only at N = 48 and 64 (7321 and 7262).
+  Neither this series nor its small errors at N = 12 and 16 are used for the ratios.
+- **With interpolated walls the result depends on the viscosity**, which it should not: on the trial pack at N = 16 the pressure drop fell by 6 % from ν = 0.05
+  to ν = 0.3. It is a property of these walls with `TRT`; halfway walls do not show it. The rows with ν = 0.05 profit from it and are labelled "tuned". (Their finest case was timed in all three rounds, not only in the first as the rules say.)
+- **One mesher, one machine.** Only `snappyHexMesh` was tried. Another mesher could change the preparation time, which decides the comparison.
+- **Slow flow, about uniform length scales.** At higher Reynolds numbers, or with fine regions in a large domain, a graded mesh has advantages that do not show here.
+
+**Effort.** `snappyHexMesh` produced a usable mesh at the first setting. `checkMesh` reports 2 to 4 strongly skewed faces (skewness above 4) on every mesh; the solver converged
+all the same. A discretization chosen on the trial pack (`corrected`) diverged on the 90 spheres; `limited 0.5` converged on all
+meshes. Meshing variants (feature lines along the necks, faster snapping, other refinement inside the pores) changed the result by less than 0.5 %. The OpenFOAM case has 226 lines in 11 files, without the list of
+spheres, which the script writes. The LBM case has 41, 23 of them the distance function of the pack.
+
+**Not in the times.** Starting Julia and compiling: about 7 s (a fresh process needs 8.8 s for N = 8 instead of 1.7 s), once per session. For OpenFOAM: the start of `simpleFoam`, reading the
+mesh, and `checkMesh`.
+
+To repeat: `OF_PARTS=history,compare,reference julia --project=scripts -t 4 benchmark/openfoam/run_porous.jl` (about 1.5 hours).
 
 ## Cost per accuracy against WaterLily.jl: cylinder in a uniform stream (issue #115)
 

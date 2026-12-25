@@ -39,6 +39,8 @@ Passing `shape` determines the solid nodes from the shape and uses interpolated 
 
 - Permeability or drag in slow flow: use `TRT` and `wall_interpolation = CentralInterpolation()`. With the default the result depends on `ν` in lattice
   units (cubic sphere array, 16 nodes per period: −0.9 to −7.8 % for ν = 0.02 to 0.5; central: −0.5 % for every ν). Not with `openings`, the adjoint or `DistributedSimulation`.
+  Worked example, also from a 3D image (`solid = image`, one node per voxel; splitting the voxels converges to the staircase, not to the smooth pores): docs, tutorial
+  "Permeability of a porous medium".
 - Coordinates: `grid = Grid(dims; origin, spacing)`. Node `I` is at the cell center
   `origin + (I - 1/2) * spacing`. If `grid` is omitted, it is `Grid(dims)`.
 - SDF shapes: `Sphere(center, radius)` (a circle in 2D), `Box(lo, hi)`, `HalfSpace(point, normal)`,

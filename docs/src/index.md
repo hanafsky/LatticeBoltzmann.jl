@@ -74,7 +74,8 @@ The fields were computed with this package and rendered with the scripts in the
   [a branching pipe with an inclined inlet, a pulsating inflow and the forces on the junction](@ref "A branching pipe: pulsating inflow and forces on the junction"),
   [an optimized design turned back into a CAD solid](@ref "From an optimized design back to CAD"),
   [the flow past a cylinder in a channel](@ref "Cylinder in a channel"),
-  [three-dimensional flow on a GPU](@ref "Three dimensions and GPUs"), and
+  [three-dimensional flow on a GPU](@ref "Three dimensions and GPUs"), the
+  [permeability of a porous medium](@ref "Permeability of a porous medium"), and
   [what to check when a complex geometry gives trouble](@ref "Complex geometries: troubleshooting").
 - The Manual explains each part of the package, how to
   [choose a collision operator](@ref "Choosing a collision operator"), and what to do when a

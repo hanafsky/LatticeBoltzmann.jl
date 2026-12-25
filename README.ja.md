@@ -305,7 +305,8 @@ LatticeBoltzmann.install_skills(joinpath(pwd(), ".agents", "skills"))  # Codex a
   (build123d の領域、斜めの入口、脈動する流入、流量と力)、熱流体はチュートリアル
   [From build123d to heat transfer](https://hanafsky.com/LatticeBoltzmann.jl/dev/tutorials/cad_to_heat/)
   (空気の流路に置いた発熱ブロック)とマニュアルの
-  [Heat transfer](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/heat_transfer/)、計算が発散したときは
+  [Heat transfer](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/heat_transfer/)、充填層や CT 画像の透過率は
+  チュートリアル [Permeability of a porous medium](https://hanafsky.com/LatticeBoltzmann.jl/dev/tutorials/permeability/)、計算が発散したときは
   [Troubleshooting](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/troubleshooting/) を見てください。
 - 検証の計算と、比べた文献の値: [検証](#検証) を参照してください。
 - 速さの記録(CPU、Metal、CUDA の MLUPS)と、同じ誤差に達する時間の OpenFOAM、WaterLily.jl との比較: ドキュメントの

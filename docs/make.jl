@@ -25,6 +25,7 @@ makedocs(;
             "From an optimized design back to CAD" => "tutorials/optimization_to_cad.md",
             "Cylinder in a channel" => "tutorials/cylinder_benchmark.md",
             "Three dimensions and GPUs" => "tutorials/three_d_gpu.md",
+            "Permeability of a porous medium" => "tutorials/permeability.md",
             "Complex geometries: troubleshooting" => "tutorials/complex_geometry.md",
         ],
         "Manual" => [

@@ -322,7 +322,9 @@ The skill texts are in English.
   (build123d regions, an inclined inlet, a pulsating inflow, flow rates and forces); for heat transfer,
   the tutorial [From build123d to heat transfer](https://hanafsky.com/LatticeBoltzmann.jl/dev/tutorials/cad_to_heat/)
   (a heated block in an air duct) and the manual page
-  [Heat transfer](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/heat_transfer/); when a run
+  [Heat transfer](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/heat_transfer/); for the permeability of a
+  pack or a CT image, the tutorial
+  [Permeability of a porous medium](https://hanafsky.com/LatticeBoltzmann.jl/dev/tutorials/permeability/); when a run
   diverges, see [Troubleshooting](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/troubleshooting/).
 - The validation runs and the literature values they are compared with: see [Validation](#validation).
 - Performance records (MLUPS on CPU, Metal and CUDA) and the time to a given error compared with

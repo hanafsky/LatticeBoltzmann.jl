@@ -354,7 +354,7 @@ proportional to the permeability). The time includes the preparation: meshing wi
 - **There is no literature value.** The reference, 7070 ± 1.7 %, comes from extrapolating the finest grids of both codes, so errors below about 2 % cannot be ranked.
 - **On the M2's GPU** (`Float32`) the four runs of this package take 1.2, 3.3, 6.8 and 21 s in total.
 - **For a permeability, use `wall_interpolation = CentralInterpolation()`** ([Viscosity and the wall position](@ref)). The default walls make the pressure drop depend on the viscosity in lattice units and leave it
-  about 6 % too low with 16 nodes per diameter. The central ones were added because of this comparison and measured afterwards:
+  about 6 % too low with 16 nodes per diameter. The central ones were added because of this comparison (in 0.6.2) and measured afterwards:
 
 | Nodes per D | Pressure drop | Preparation + solution, CPU | Total, M2 GPU (`Float32`) |
 |---|---:|---:|---:|

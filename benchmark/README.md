@@ -610,7 +610,7 @@ On the GPU of the same chip (`Float32`, not a like-for-like comparison) the LBM 
 
 ### With `CentralInterpolation` (issue #225)
 
-The dependence on the viscosity described below led to a second kind of interpolated walls, `wall_interpolation = CentralInterpolation()`. **With it the coarsest grid, N = 8, is closer to
+The dependence on the viscosity described below led to a second kind of interpolated walls, `wall_interpolation = CentralInterpolation()` (released in 0.6.2). **With it the coarsest grid, N = 8, is closer to
 the reference than the finest OpenFOAM mesh of the timed runs, in 1.8 s instead of 260 s.** Added after the comparison and measured on 2026-12-26 by the part `OF_PARTS=central`:
 `results/porous-central-history-20261225-220411.json` and `results/porous-central-compare-20261225-221338.json` (dates in UTC). Seconds, median of 3 rounds (*: one run):
 

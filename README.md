@@ -342,7 +342,8 @@ The skill texts are in English.
 - **Combinations rejected by `Simulation`** (with an `ArgumentError`): interpolated bounce-back
   (`shape`) with moving walls or `EsotericPull()`; open boundaries with a body force or with moving
   walls touching them; `brinkman` with `WALE` (Smagorinsky is allowed); `CentralMoment` and `Cumulant` on D3Q19;
-  `wall_force` with `EsotericPull()` or moving walls. The inverse permeability `brinkman` must lie in
+  `wall_force` with `EsotericPull()` or moving walls; `CentralInterpolation()` with `openings`, the adjoint or
+  `DistributedSimulation`. The inverse permeability `brinkman` must lie in
   `0 ≤ α < 2` and be zero on open-boundary nodes.
 - **Open boundaries** (`velocity_bc`, `density_bc`) must lie on flat faces: each open-boundary node needs exactly one ordinary fluid
   neighbour along an axis (the inward normal) and no ordinary fluid node on its outer side, and a node

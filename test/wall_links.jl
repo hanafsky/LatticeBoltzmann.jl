@@ -39,14 +39,15 @@ function links_of(w::WallLinks)
 end
 
 @testset "wall_force by region name" begin
-    @testset "two closed bodies, interpolated = $interpolated" for interpolated in (true, false)
+    @testset "two closed bodies, interpolated = $interpolated, $(nameof(typeof(wall_interpolation)))" for (interpolated, wall_interpolation) in
+            ((true, BouzidiInterpolation()), (false, BouzidiInterpolation()), (true, CentralInterpolation()))
         mktempdir() do dir
             ## Two spheres away from the lattice nodes, separated by fluid, in a periodic box
             geom = write_geometry(dir, ["ball" => stl_sphere((10.3, 12.2, 12.4), 4.6, 3),
                                         "pebble" => stl_sphere((26.8, 11.7, 12.6), 3.4, 3)])
             grid = Grid((40, 24, 24))
             sim = Simulation(D3Q19(), size(grid); T = Float64, collision = TRT(ν = 0.05), shape = geom, grid,
-                             interpolated, force = (1e-5, 0, 0))
+                             interpolated, wall_interpolation, force = (1e-5, 0, 0))
             step!(sim, 200)
             ## The solid nodes of each body, from its own mesh
             ball = solid_mask(region(geom, "ball").mesh, grid)

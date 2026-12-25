@@ -106,7 +106,8 @@ Error of the drag on a cubic array of spheres (volume fraction 0.216) against Zi
 | `BouzidiInterpolation()` (default) | −0.9, −3.4, −7.8 % | −0.03, −0.8, −2.2 % |
 | `CentralInterpolation()` | −0.5 % for every `ν` | +0.1 % for every `ν` |
 
-It needs [`TRT`](@ref) (with `BGK` a dependence remains) and slow flow. It costs about as much as the default on the CPU and ran 1.2 to 1.4 times as fast on an Apple M2 GPU. It is not available with
+It needs [`TRT`](@ref) at a fixed `Λ` (with `BGK` a dependence remains) and slow flow. Other parts of a set-up can still depend on `ν`: in a duct between two density boundaries
+`ν` = 0.5 gave a pressure drop 1 % lower than 1/6 with these walls and with halfway walls alike; keep `ν` at 1/6 or below there. It costs about as much as the default on the CPU and ran 1.2 to 1.4 times as fast on an Apple M2 GPU. It is not available with
 [openings](@ref "Openings: inclined inlets and partial openings"), the adjoint and [`DistributedSimulation`](@ref) (`ArgumentError`). It has been validated for slow flow; for other
 flows the default is the one the validation cases use.
 

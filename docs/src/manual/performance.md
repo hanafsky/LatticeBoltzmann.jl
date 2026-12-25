@@ -360,7 +360,7 @@ proportional to the permeability). The time includes the preparation: meshing wi
 |---|---:|---:|---:|
 | 8 | 6859 (−3.0 %) | 0.6 + 1.2 s | 1.1 s |
 | 12 | 7057 (−0.2 %) | 1.4 + 4.9 s | 2.9 s |
-| 16 | 7085 (+0.2 %) | 2.7 + 11 s | 6.0 s |
+| 16 | 7085 (+0.2 %) | 2.6 + 11 s | 6.0 s |
 
 With them the grid of 8 nodes per diameter is closer to the reference than the finest OpenFOAM mesh above (−4.2 %), in 1.8 s instead of 260 s. The errors from 12 nodes on are below the uncertainty of the reference.
 

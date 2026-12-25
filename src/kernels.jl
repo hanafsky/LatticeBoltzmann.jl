@@ -241,8 +241,8 @@ struct BouzidiInterpolation <: AbstractWallInterpolation end
 
 Central linear interpolation (CLI) of Ginzburg, Verhaeghe & d'Humières, Commun. Comput. Phys. 3, 427 (2008), in the form
 of eq. (14) of arXiv:1508.02960. It reads the same two nodes as [`BouzidiInterpolation`](@ref). With [`TRT`](@ref) at a
-fixed `Λ`, steady slow (Stokes) flow does not depend on the viscosity in lattice units, so neither does a permeability. Use it for
-porous media. With `BGK` the dependence on the viscosity remains, as for halfway bounce-back.
+fixed `Λ`, these walls do not depend on the viscosity in lattice units in steady slow (Stokes) flow, so neither does the permeability
+of a periodic medium. Use it for porous media. With `BGK` the dependence on the viscosity remains, as for halfway bounce-back.
 
 Not available with `openings` and with the adjoint. Like the default it does not conserve mass exactly.
 """

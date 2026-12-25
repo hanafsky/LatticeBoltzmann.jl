@@ -81,7 +81,7 @@ types and converted internally to concrete types of precision `T`.
   Defaults to `true` when `shape` is given. Curved and inclined walls are then no longer restricted to
   halfway between nodes
 - `wall_interpolation = BouzidiInterpolation()`: how interpolated bounce-back uses the distance to the wall.
-  [`CentralInterpolation`](@ref) makes slow flow with `TRT` independent of the viscosity in lattice units (for permeabilities).
+  [`CentralInterpolation`](@ref) makes these walls independent of the viscosity in lattice units in slow flow with `TRT` (for permeabilities).
   Not available with `openings` and the adjoint
 - `openings`: openings of the shape, as pairs `key => VelocityOpening(u)`. Each opening is a set of links:
   the links from a fluid node to a solid node that cross the opening. `key` is the name of a region of

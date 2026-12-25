@@ -617,7 +617,7 @@ the reference than the finest OpenFOAM mesh of the timed runs, in 1.8 s instead 
 | Grid | Pressure drop | Error | Preparation | Solution, CPU `Float64` | Total | Total, GPU `Float32` |
 |---|---:|---:|---:|---:|---:|---:|
 | N = 8 | 6859 | −3.0 % | 0.61 | 1.17 | 1.79 | 1.07 |
-| N = 12 | 7057 | −0.2 % | 1.43 | 4.94 | 6.36 | 2.86 |
+| N = 12 | 7057 | −0.2 % | 1.43 | 4.94 | 6.37 | 2.86 |
 | N = 16 | 7085 | +0.2 % | 2.65 | 11.2 | 13.9 | 6.04 |
 | N = 24 | 7113 | +0.6 % | 6.32 | 44.0 | 50.3 | 17.2 |
 | N = 32 * | 7089 | +0.3 % | 12.0 | 111 | 123 | 42.3 |
@@ -625,7 +625,7 @@ the reference than the finest OpenFOAM mesh of the timed runs, in 1.8 s instead 
 
 - From N = 12 on, the errors are below the uncertainty of the reference (1.7 %) and cannot be ranked. N = 48 gives 7071 (one run on the GPU, still changing by 0.06 %). The reference was fixed before these walls existed and was not changed.
 - ν = 0.05 and 1/6 give the same pressure drop to 0.01 %; with the default walls they differ by 6 % at N = 12.
-- One case of the first measurement was timed again to compare the speed of the machine: N = 16 with the default walls took 14.3 s in total against 13.3 s.
+- One case of the first measurement was timed again to compare the speed of the machine: N = 16 with the default walls took 14.4 s in total against 13.3 s.
 - OpenFOAM was not measured again, and no counterpart to this change was looked for there. The ratio holds for this geometry; how fine a grid is needed depends on the width of the pores.
 
 **What not to read into the table.**

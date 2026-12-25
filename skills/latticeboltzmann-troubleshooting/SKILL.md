@@ -93,6 +93,9 @@ compare the maximum vorticity or the total energy with another operator and a fi
   hand, compare or average two consecutive states (take them with `distribution(sim)` and put the average
   back with `set_distribution!`; with `EsotericPull` the raw arrays of odd and even steps differ in layout), and prefer starting from the inflow profile: from rest, the oscillation
   also shifts the time-averaged flow near the outlet (cylinder drag by 1e-4) (issue #79, notebooks/43).
+- **The drag of a body in an external flow oscillates too much or settles very slowly**: pressure waves run between the velocity inlet
+  and the density outlet, which both reflect them. Use `outflow = AbsorbingOutflow()` (`TwoGrid` only; not for the adjoint,
+  `DistributedSimulation` or an outlet pressure prescribed in time), and raise the inflow smoothly.
 - **Heat transfer (`ThermalFlow`)**: a Nusselt number about 21 % too small on a circular cylinder, at any
   resolution, comes from the default area of `nusselt` (the halfway staircase, about `4D`): pass `area = π * D`.
   Shifting every temperature (T_ref included; °C or K) shifts the result to rounding, unless a hand-built field lacks `advect_deviation = true`.
@@ -117,7 +120,8 @@ compare the maximum vorticity or the total energy with another operator and a fi
 - **Dims**: dims where the read and write streams of the directions fall on the same cache sets (powers of 2,
   96³ and so on) are slow. On the CPU the arrays get automatic padding to avoid this (constants tuned for the
   Apple M2; not measured on other CPUs; benchmark/README.md).
-- **Moving, interpolated or open boundaries on the CPU**: 1.1–3.9× slower everywhere up to 0.6.0 and with `EsotericPull`; fixed later for `TwoGrid`.
+- **Moving, interpolated or open boundaries on the CPU**: up to 0.6.0 they slowed down the whole domain (1.1–3.9×). Since 0.6.1 `TwoGrid` avoids this on
+  grids of 4096 nodes or more that are mostly fluid; `EsotericPull` does not.
 - **`EsotericPull` and Float64**: slower than `TwoGrid` on the CPU in Float64 (benchmark/README.md).
 - **Float64 on the GPU**: use Float32 on the GPU (Metal cannot handle Float64).
 - **GPU memory bandwidth**: `step!` on a GPU is limited by memory traffic. For unsteady flows, 16-bit storage

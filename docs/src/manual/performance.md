@@ -238,7 +238,7 @@ Apple M2", issue #119):
   is not vectorized. With `TwoGrid`, a step on the CPU therefore first runs the branch-free kernel on all
   nodes, then the general kernel again on the open-boundary nodes and, if any wall moves or is interpolated, on all
   nodes next to walls. The results are the same bit for bit. Up to 0.6.0 the general kernel ran on every node; the step
-  in two passes is 1.1–3.2× faster in `Float64` and 1.8–3.9× in `Float32` (M2, 4 threads, open
+  in two passes (since 0.6.1) is 1.1–3.2× faster in `Float64` and 1.8–3.9× in `Float32` (M2, 4 threads, open
   channels, D2Q9, D3Q19 and D3Q27; `scripts/70_cpu_two_pass.jl`). Grids below 4096 nodes keep the single pass, and so do
   domains with few fluid nodes (roughly under two thirds of the nodes in `Float64`, one third in `Float32`), where it is
   usually faster. `EsotericPull` and GPUs are not affected.
@@ -331,7 +331,7 @@ the CPU in the first two rows, equal in the third and slower in the last; that c
 The flow also takes about twice as long to become periodic here (8–10 s against about 4 s of physical time), which these times leave out.
 In the runs above the inflow speed falls with the grid spacing; at a fixed speed (`umax = 0.06`) the error stops at 2.2 % because of the Mach number.
 
-The CPU times of this package in both tables are those of the version after 0.6.0, in which a step with open boundaries or interpolated walls is
+The CPU times of this package in both tables are those of 0.6.1, in which a step with open boundaries or interpolated walls is
 faster on the CPU with the same results (see [CPU kernels and threads](@ref)). 0.6.0 took 3.06, 32.7 and 561 s in the
 steady case and 0.63, 2.96, 14.1 and 88 s here.
 

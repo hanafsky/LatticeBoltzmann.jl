@@ -1,6 +1,6 @@
 name = "LatticeBoltzmann"
 uuid = "e4dc6e6b-ca06-4d94-8280-fb291308231b"
-version = "0.6.0"
+version = "0.6.1"
 authors = ["hanafsky and contributors"]
 
 [deps]

@@ -10,6 +10,8 @@ Numbers in parentheses are GitHub issues and pull requests.
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-25
+
 ### Added
 
 - `outflow = AbsorbingOutflow()`: a density outlet that lets pressure waves leave instead of reflecting them (a plane pulse comes back with about 1 %
@@ -23,7 +25,8 @@ Numbers in parentheses are GitHub issues and pull requests.
 - Benchmark against WaterLily.jl on a cylinder in a uniform stream at Re = 20 and 100 (`benchmark/waterlily/`), with OpenFOAM references. At the same
   resolution (LBM inflow speed 0.05) the two are close on the CPU at Re = 100 and LatticeBoltzmann.jl is 7 to 19 times faster on the GPU of an Apple M2; for the mean drag at Re = 100 within 2 %
   WaterLily is cheaper on the CPU, and its oscillation of the drag is much more accurate
-  than that of the LBM with the default outflow. (#115)
+  than that of the LBM with the default outflow (with `AbsorbingOutflow` the LBM is within 1 % of the reference from 32 cells
+  across the cylinder). (#115)
 
 ### Changed
 
@@ -303,7 +306,8 @@ tag `v0.1.0`.
   collision operators other than BGK and TRT.
 - Bundled Agent Skills (`LatticeBoltzmann.install_skills()`).
 
-[Unreleased]: https://github.com/hanafsky/LatticeBoltzmann.jl/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/hanafsky/LatticeBoltzmann.jl/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/hanafsky/LatticeBoltzmann.jl/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/hanafsky/LatticeBoltzmann.jl/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/hanafsky/LatticeBoltzmann.jl/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/hanafsky/LatticeBoltzmann.jl/compare/v0.3.0...v0.4.0

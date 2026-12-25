@@ -307,7 +307,7 @@ LatticeBoltzmann.install_skills(joinpath(pwd(), ".agents", "skills"))  # Codex a
   [Heat transfer](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/heat_transfer/)、計算が発散したときは
   [Troubleshooting](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/troubleshooting/) を見てください。
 - 検証の計算と、比べた文献の値: [検証](#検証) を参照してください。
-- 速さの記録(CPU、Metal、CUDA の MLUPS): ドキュメントの
+- 速さの記録(CPU、Metal、CUDA の MLUPS)と、同じ誤差に達する時間の OpenFOAM、WaterLily.jl との比較: ドキュメントの
   [Performance](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/performance/) のページと、
   全部の表がある [benchmark/README.md](benchmark/README.md)(どちらも英語)。
 

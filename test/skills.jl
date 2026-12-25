@@ -330,6 +330,16 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                 @test_throws r"interpolated bounce-back \(shape\) is only available with streaming = TwoGrid\(\)" flow(; shape = circle, streaming = EsotericPull())
                 @test flow(; shape = circle, interpolated = false, streaming = EsotericPull()) isa Simulation
             end,
+            "`wall_interpolation = CentralInterpolation()`" => function ()
+                central = (; shape = circle, wall_interpolation = CentralInterpolation())
+                @test flow(; central...) isa Simulation
+                @test_throws r"requires interpolated bounce-back" flow(; central..., interpolated = false)
+                @test_throws r"only available with the default wall_interpolation" flow(; central...,
+                    openings = (p -> true) => VelocityOpening((0.01, 0.0)))
+                @test_throws r"adjoint does not support wall_interpolation" adjoint_gradient(adjoint_sim(; central...), KineticEnergy(), 1)
+                @test_throws r"does not support the arguments wall_interpolation" DistributedSimulation(D2Q9(), (16, 8);
+                    comm = LocalExchange(), collision = TRT(ν = 0.1), central...)
+            end,
             "`outflow = AveragedOutflow()`" => function ()
                 for outflow in (AveragedOutflow(), ExtrapolatedOutflow(), AbsorbingOutflow())
                     @test_throws r"only available with streaming = TwoGrid\(\)" flow(; open..., outflow, streaming = EsotericPull())

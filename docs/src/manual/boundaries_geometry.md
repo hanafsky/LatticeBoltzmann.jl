@@ -88,6 +88,28 @@ Pages = ["geometry/sdf.jl", "geometry/links.jl"]
 Private = false
 ```
 
+### Viscosity and the wall position
+
+The default interpolation (linear Bouzidi) places the wall slightly differently for different viscosities in lattice units, also with `TRT`. The error falls at second order in the grid spacing, but on coarse
+grids a permeability then depends on `ν`, which it should not in slow flow. [`CentralInterpolation`](@ref) removes this:
+
+```julia
+sim = Simulation(D3Q19(), dims; collision = TRT(ν = 1 / 6), shape, force = (g, 0, 0),
+                 wall_interpolation = CentralInterpolation())
+```
+
+Error of the drag on a cubic array of spheres (volume fraction 0.216) against Zick & Homsy, for `ν` = 0.02, 1/6 and 0.5 (`scripts/73_viscosity_independent_walls.jl`):
+
+| Walls | 16 nodes per period | 32 nodes per period |
+|---|---|---|
+| halfway (`interpolated = false`) | +1.6 % for every `ν` | +2.4 % for every `ν` |
+| `BouzidiInterpolation()` (default) | −0.9, −3.4, −7.8 % | −0.03, −0.8, −2.2 % |
+| `CentralInterpolation()` | −0.5 % for every `ν` | +0.1 % for every `ν` |
+
+It needs [`TRT`](@ref) (with `BGK` a dependence remains) and slow flow. It costs about as much as the default on the CPU and ran 1.2 to 1.4 times as fast on an Apple M2 GPU. It is not available with
+[openings](@ref "Openings: inclined inlets and partial openings"), the adjoint and [`DistributedSimulation`](@ref) (`ArgumentError`). It has been validated for slow flow; for other
+flows the default is the one the validation cases use.
+
 ## Triangle meshes (STL)
 
 ```@autodocs

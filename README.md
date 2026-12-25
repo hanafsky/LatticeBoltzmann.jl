@@ -56,7 +56,8 @@ package and rendered with the scripts in [`demo/`](demo/).
 
 - Periodic edges by default. Walls are solid nodes with halfway bounce-back, and they can move
   (`wall_velocity`, `set_wall_velocity!`).
-- Curved walls at their true position by interpolated (linear Bouzidi) bounce-back.
+- Curved walls at their true position by interpolated (linear Bouzidi) bounce-back. For permeabilities,
+  `wall_interpolation = CentralInterpolation()` removes the dependence on the viscosity in lattice units.
 - Open boundaries: velocity inlets (`velocity_bc`) and density/pressure outlets (`density_bc`),
   changeable between steps for pulsating flow or a ramped start (`set_velocity_bc!`, `set_density_bc!`).
   Sponge layers (`sponge`, `sponge_layer`) stabilize outflows when the relaxation time is close to 1/2,

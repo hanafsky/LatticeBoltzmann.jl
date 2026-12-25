@@ -353,8 +353,16 @@ proportional to the permeability). The time includes the preparation: meshing wi
 - **The advantage is the mesh, not the solver.** The solutions alone take 0.8 to 1.8 times as long in OpenFOAM. If you solve many flows on one mesh, most of the advantage is gone.
 - **There is no literature value.** The reference, 7070 ± 1.7 %, comes from extrapolating the finest grids of both codes, so errors below about 2 % cannot be ranked.
 - **On the M2's GPU** (`Float32`) the four runs of this package take 1.2, 3.3, 6.8 and 21 s in total.
-- **Check the resolution when you compute a permeability.** With 16 nodes per sphere diameter the pressure drop is still about 6 % too low, and with interpolated walls it depends on the viscosity (by about 6 %
-  between ν = 0.05 and 0.3 in lattice units at that resolution, on a smaller pack of 32 spheres). Halfway walls (`interpolated = false`) do not depend on it, but do not converge monotonically here.
+- **For a permeability, use `wall_interpolation = CentralInterpolation()`** ([Viscosity and the wall position](@ref)). The default walls make the pressure drop depend on the viscosity in lattice units and leave it
+  about 6 % too low with 16 nodes per diameter. The central ones were added because of this comparison and measured afterwards:
+
+| Nodes per D | Pressure drop | Preparation + solution, CPU | Total, M2 GPU (`Float32`) |
+|---|---:|---:|---:|
+| 8 | 6859 (−3.0 %) | 0.6 + 1.2 s | 1.1 s |
+| 12 | 7057 (−0.2 %) | 1.4 + 4.9 s | 2.9 s |
+| 16 | 7085 (+0.2 %) | 2.7 + 11 s | 6.0 s |
+
+With them the grid of 8 nodes per diameter is closer to the reference than the finest OpenFOAM mesh above (−4.2 %), in 1.8 s instead of 260 s. The errors from 12 nodes on are below the uncertainty of the reference.
 
 ### Conditions and files
 
@@ -364,7 +372,7 @@ differences between the two set-ups are in `benchmark/README.md`, sections "Cost
 `cylinder2d2-openfoam-20261222-031243.json`, `cylinder2d2-openfoam-levels-20261222-063247.json` and `cylinder2d2-lbm-20261222-031243.json`,
 and `cylinder2d1-lbm-retime-20261223-025210.json` and `cylinder2d2-lbm-retime-20261222-233450.json` for the CPU times).
 The sphere pack is one geometry, meshed with one mesher (files `porous-history-20261225-112437.json`, `porous-reference-20261225-120108.json` and
-`porous-compare-20261225-123613.json`).
+`porous-compare-20261225-123613.json`; with `CentralInterpolation` `porous-central-history-20261225-220411.json` and `porous-central-compare-20261225-221338.json`).
 
 ## Compared with WaterLily.jl
 

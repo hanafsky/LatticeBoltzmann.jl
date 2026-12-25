@@ -78,7 +78,7 @@ compare the maximum vorticity or the total energy with another operator and a fi
 - **Wall position**: a halfway wall lies halfway between a solid node and a fluid node. If `j == 1` and
   `j == ny` are solid, the channel width is `ny - 2` and the distance from the wall is `j - 3/2`. With BGK,
   the Regularized family and Cumulant, the wall position shifts slightly with `τ` (decreasing with the square
-  of the node spacing). Only TRT (Λ = 3/16) is independent of `τ`.
+  of the node spacing). Only TRT (Λ = 3/16) is independent of `τ`; with `shape` add `wall_interpolation = CentralInterpolation()`.
 - **Curved walls**: a staircase of solid nodes gives too large a drag for a circle. Use `shape` (interpolated
   bounce-back). For Schäfer-Turek 2D-1 (diameter 10 nodes), C_D is 5.88 with halfway, 5.68 with interpolated,
   and the reference value is 5.5795 (notebooks/07).

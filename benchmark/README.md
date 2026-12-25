@@ -608,12 +608,32 @@ measurement, because of the jumps:
 On the GPU of the same chip (`Float32`, not a like-for-like comparison) the LBM with interpolated walls takes 1.23, 3.29, 6.80, 20.8 and 51.2 s in total for N = 8 to 32, with halfway walls 0.39, 1.09, 2.52,
 8.17 and 23.0 s. The pressure drops agree with those in `Float64` to 0.01 %.
 
+### With `CentralInterpolation` (issue #225)
+
+The dependence on the viscosity described below led to a second kind of interpolated walls, `wall_interpolation = CentralInterpolation()`. **With it the coarsest grid, N = 8, is closer to
+the reference than the finest OpenFOAM mesh of the timed runs, in 1.8 s instead of 260 s.** Added after the comparison and measured on 2026-12-26 by the part `OF_PARTS=central`:
+`results/porous-central-history-20261225-220411.json` and `results/porous-central-compare-20261225-221338.json` (dates in UTC). Seconds, median of 3 rounds (*: one run):
+
+| Grid | Pressure drop | Error | Preparation | Solution, CPU `Float64` | Total | Total, GPU `Float32` |
+|---|---:|---:|---:|---:|---:|---:|
+| N = 8 | 6859 | −3.0 % | 0.61 | 1.17 | 1.79 | 1.07 |
+| N = 12 | 7057 | −0.2 % | 1.43 | 4.94 | 6.36 | 2.86 |
+| N = 16 | 7085 | +0.2 % | 2.65 | 11.2 | 13.9 | 6.04 |
+| N = 24 | 7113 | +0.6 % | 6.32 | 44.0 | 50.3 | 17.2 |
+| N = 32 * | 7089 | +0.3 % | 12.0 | 111 | 123 | 42.3 |
+| N = 12, ν = 0.05 | 7057 | −0.2 % | 1.46 | 3.06 | 4.50 | 2.25 |
+
+- From N = 12 on, the errors are below the uncertainty of the reference (1.7 %) and cannot be ranked. N = 48 gives 7071 (one run on the GPU, still changing by 0.06 %). The reference was fixed before these walls existed and was not changed.
+- ν = 0.05 and 1/6 give the same pressure drop to 0.01 %; with the default walls they differ by 6 % at N = 12.
+- One case of the first measurement was timed again to compare the speed of the machine: N = 16 with the default walls took 14.3 s in total against 13.3 s.
+- OpenFOAM was not measured again, and no counterpart to this change was looked for there. The ratio holds for this geometry; how fine a grid is needed depends on the width of the pores.
+
 **What not to read into the table.**
 
 - **The halfway walls look best on coarse grids by coincidence.** Their value passes through the reference, overshoots it by 4 % at N = 32 and comes back only at N = 48 and 64 (7321 and 7262).
   Neither this series nor its small errors at N = 12 and 16 are used for the ratios.
 - **With interpolated walls the result depends on the viscosity**, which it should not: on the trial pack at N = 16 the pressure drop fell by 6 % from ν = 0.05
-  to ν = 0.3. It is a property of these walls with `TRT`; halfway walls do not show it. The rows with ν = 0.05 profit from it and are labelled "tuned". (Their finest case was timed in all three rounds, not only in the first as the rules say.)
+  to ν = 0.3. It is a property of these walls with `TRT`; halfway walls and `CentralInterpolation` do not show it. The rows with ν = 0.05 profit from it and are labelled "tuned". (Their finest case was timed in all three rounds, not only in the first as the rules say.)
 - **One mesher, one machine.** Only `snappyHexMesh` was tried. Another mesher could change the preparation time, which decides the comparison.
 - **Slow flow, about uniform length scales.** At higher Reynolds numbers, or with fine regions in a large domain, a graded mesh has advantages that do not show here.
 

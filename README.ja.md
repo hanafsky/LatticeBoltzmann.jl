@@ -322,7 +322,8 @@ LatticeBoltzmann.install_skills(joinpath(pwd(), ".agents", "skills"))  # Codex a
   確かめました。
 - **`Simulation` が受け付けない組み合わせ**(`ArgumentError`): 補間 bounce-back(`shape`)と動く壁または
   `EsotericPull()`、開境界と体積力、開境界に接する動く壁、`brinkman` と `WALE`(Smagorinsky とは併用できる)、D3Q19 での
-  `CentralMoment` と `Cumulant`、`EsotericPull()` か動く壁での `wall_force`。逆透過率 `brinkman` は
+  `CentralMoment` と `Cumulant`、`EsotericPull()` か動く壁での `wall_force`、
+  `CentralInterpolation()` と `openings`・随伴・`DistributedSimulation`。逆透過率 `brinkman` は
   `0 ≤ α < 2` で、開境界の節点では 0 にする。
 - **開境界**(`velocity_bc`、`density_bc`)は平らな面に置きます。開境界の節点には、軸方向の隣にただの流体節点がちょうど1つ(その向きが
   内向きの法線)必要で、外側にただの流体節点があってはいけません。1つの節点に `velocity_bc` と

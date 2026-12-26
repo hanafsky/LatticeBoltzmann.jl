@@ -182,6 +182,8 @@ documentation of Metal.jl or CUDA.jl.
 
 - **The result looks wrong but the run does not diverge:** see the checks of resolution, walls,
   conservation and forces in [Complex geometries: troubleshooting](@ref).
+- **A permeability or a drag in slow flow changes with `ν` or `τ`:** use [`TRT`](@ref), and with interpolated walls
+  `wall_interpolation = CentralInterpolation()`; see [Viscosity and the wall position](@ref).
 - **The run is slow:** start Julia with threads (`julia -t auto`), call [`velocity`](@ref),
   [`wall_force`](@ref) and [`write_vti`](@ref) only every few tens of steps or less often (they
   copy data to the host), and see [GPU backends](@ref). On Apple silicon with Julia 1.12, `-t auto`

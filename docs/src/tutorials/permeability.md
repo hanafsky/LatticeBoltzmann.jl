@@ -138,12 +138,49 @@ r = permeability(size(image); solid = image)
 ```
 
 - **The image limits the accuracy.** It holds a staircase instead of the smooth surface. With one node per voxel this pack gives ``k/D^2`` = 1.84, 1.67 and 1.67 × 10⁻³ for 8, 16 and 32 voxels per diameter: 6 % above and 4 % below the value of the smooth grains.
-- **Do not split the voxels to check the resolution.** That converges to the permeability of the staircase, not of the grains: with 1, 2 and 3 nodes per voxel edge the result falls from 1.84 to 1.38 and 1.24 × 10⁻³ for 8 voxels per diameter, and from 1.67 to
-  1.43 and 1.35 × 10⁻³ for 16. Compare scans (or crops) of different voxel size instead.
+- **The grid adds a second error.** Many pores are only a few voxels wide, and one node per voxel hardly resolves the flow in them. In this pack that error raises the permeability while the staircase lowers it, so they partly cancel. Do not
+  count on that for another image.
+- **Splitting the voxels shows the error of the grid only.** The result converges to the permeability of the staircase, not of the grains: with 1, 2 and 3 nodes per voxel edge it falls from 1.84 to 1.38 and 1.24 × 10⁻³ for 8 voxels per diameter, and from
+  1.67 to 1.43 and 1.35 × 10⁻³ for 16. To see the error of the image, compare scans of different voxel size.
 - **Edges.** The domain is periodic and a scan is not, so pores that reach one face meet other pores or solid on the opposite one. Mirroring the image along the flow, `cat(image, reverse(image; dims = 1); dims = 1)`, makes the
   faces match there at twice the cost.
 - **Sample size.** A small cube is not the rock. Compute several crops and compare; for the other directions, turn the force and average the
   velocity component along it (the `1` in `view(velocity(sim), :, :, :, 1)`).
+
+### Two real rocks
+
+`scripts/75_ct_permeability.jl` computes two segmented images that others have used: a [Fontainebleau sandstone](https://github.com/fkrzikalla/drp-benchmarks) (288 × 288 × 300 voxels of 7.5 µm) and a
+[Berea sandstone](https://www.imperial.ac.uk/engineering/departments/earth-science/research/research-groups/pore-scale-modelling/micro-ct-images-and-networks/berea-sandstone/) (400³ voxels of 5.345 µm). The images are not part of this package.
+Permeabilities in millidarcy, with one node per voxel and `TRT(ν = 0.01, Λ = Λ)`:
+
+| | x | y | z | mean |
+|---|---|---|---|---|
+| Fontainebleau, `Λ = 3/16` (default) | 1550 | 1344 | 1614 | 1502 |
+| Fontainebleau, `Λ = 0.01` | 963 | 826 | 1023 | 938 |
+| published, lattice Boltzmann ([Andrä et al. 2013](https://doi.org/10.1016/j.cageo.2012.09.008)) | 1556 | 1328 | 1624 | 1503 |
+| published, GeoDict (same source) | 1975 | 1693 | 2073 | 1914 |
+| Berea, `Λ = 3/16` (default) | 1926 | 1833 | 1760 | 1839 |
+| Berea, `Λ = 0.01` | 1436 | 1371 | 1304 | 1370 |
+| published, lattice Boltzmann (Imperial College London, the page linked above) | 1360 | 1304 | 1193 | 1286 |
+
+Other lattice Boltzmann results for the same Berea image are [1302](https://doi.org/10.3390/app13169112) and [1785](https://arxiv.org/abs/2506.09242) (one direction). The published values disagree by tens of percent, and so do
+ours when only the magic parameter `Λ` changes. Agreement with one published number is therefore weak evidence: two codes can share the same error of the grid.
+
+Splitting the voxels of a 96³ crop shows the size of that error:
+
+| Nodes per voxel edge | Fontainebleau, `Λ = 3/16` | `Λ = 0.01` | Berea, `Λ = 3/16` | `Λ = 0.01` |
+|---|---|---|---|---|
+| 1 | 2801 | 2052 | 948 | 646 |
+| 2 | 2381 | 1995 | 784 | 634 |
+| 3 | 2182 | 1985 | 729 | 649 |
+| 4 | 2138 | 1996 | 700 | 643 |
+
+Linear extrapolation in the node spacing gives roughly 1850–2000 and 600–660 millidarcy, depending on the points used. By this estimate the default `Λ` with one node per voxel is 40–60 % too high for these staircase geometries,
+and `Λ = 0.01` is close to the limit without splitting.
+We cannot explain that, and errors may cancel, so it is not a general recommendation.
+
+For your own image, repeat the run with another `Λ`, for example `collision = TRT(ν = 0.01, Λ = 0.01)`. A large change is a quick sign that the grid is too coarse; a small one does not prove that it is fine enough.
+For that, split the voxels of a crop, `repeat(image; inner = (2, 2, 2))` with half the voxel size, and see how much the permeability itself changes.
 
 ## How it compares
 

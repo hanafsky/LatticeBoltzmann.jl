@@ -13,7 +13,8 @@ Numbers in parentheses are GitHub issues and pull requests.
 ### Changed
 
 - Tutorial "Permeability of a porous medium": two segmented images of real rocks compared with published values, and new advice for CT images. With one node per voxel
-  the permeability can be tens of percent off and depends on the magic parameter `Λ` of `TRT`; varying `Λ` is a quick test, splitting the voxels of a crop shows the error of the grid. (#229)
+  the permeability can be tens of percent off and depends on the magic parameter `Λ` of `TRT`; splitting each voxel
+  into 3 nodes per edge with `Λ = 0.01` came close to the limit of fine grids in the cases tried. (#229)
 
 ## [0.6.2] - 2026-12-26
 

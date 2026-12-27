@@ -176,11 +176,26 @@ Splitting the voxels of a 96³ crop shows the size of that error:
 | 4 | 2138 | 1996 | 700 | 643 |
 
 Linear extrapolation in the node spacing gives roughly 1850–2000 and 600–660 millidarcy, depending on the points used. By this estimate the default `Λ` with one node per voxel is 40–60 % too high for these staircase geometries,
-and `Λ = 0.01` is close to the limit without splitting.
-We cannot explain that, and errors may cancel, so it is not a general recommendation.
+and `Λ = 0.01` happens to be close to the limit without splitting.
 
-For your own image, repeat the run with another `Λ`, for example `collision = TRT(ν = 0.01, Λ = 0.01)`. A large change is a quick sign that the grid is too coarse; a small one does not prove that it is fine enough.
-For that, split the voxels of a crop, `repeat(image; inner = (2, 2, 2))` with half the voxel size, and see how much the permeability itself changes.
+Do not rely on that. `scripts/76_magic_parameter_pores.jl` measures the error of the permeability in small shapes, in percent; "split 3" has 3 nodes per voxel edge:
+
+| Shape (widths in voxels) | `Λ = 0.01` | split 3 | `Λ = 3/16` | split 3 |
+|---|---|---|---|---|
+| straight square duct, width 1 | −95 | −5.5 | −11 | +7.5 |
+| straight square duct, width 2 | −10 | −1.4 | +11 | +2.4 |
+| staircase duct at 45°, width 2 | −63 | +3 | +158 | +54 |
+| staircase duct at 45°, width 3 | −45 | +8 | +87 | +32 |
+| rooms of width 3, necks of width 1 | −21 | 0 | +349 | +53 |
+| rooms of width 4, necks of width 2 | −29 | +1 | +75 | +18 |
+| rooms of width 6, necks of width 2 | −27 | +1 | +82 | +19 |
+
+The straight ducts are compared with the exact solution, the others with an extrapolation from finer grids. That reference is uncertain too: extrapolating with one `Λ` or the other changes it by 3–17 %. The default `Λ` overestimates the flow around corners, while `Λ = 0.01` without splitting underestimates
+the permeability of all these shapes and nearly closes a straight duct of one node.
+
+For a CT image we therefore suggest `collision = TRT(ν = 0.01, Λ = 0.01)` with 3 nodes per voxel edge: `repeat(image; inner = (3, 3, 3))`, and a third of the voxel size.
+Two nodes were enough for the two rock crops above, where the result changes by about 2 % between 2 and 4 nodes, but still gave 22–26 % too little in the narrowest shapes of the table.
+This rests on two rocks and a few simple shapes, so compare 2 and 3 nodes on a crop of your own image. That checks the error of the grid, not the error of the image.
 
 ## How it compares
 

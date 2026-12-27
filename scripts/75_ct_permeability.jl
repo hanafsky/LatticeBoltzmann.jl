@@ -7,7 +7,8 @@
 #
 # 流れの向きの前後に `buffer` 層の空間を設け、両端の密度を決めて流す。`k = ν U L / Δp`(U は岩石全体の平均流速)。
 # `drive = :force`(既定)では、同じ領域を周期境界と体積力で流す(力は空間の部分にもかかるので `Δp = g (L + 空間)`)。
-# 粘性が小さいほど圧力が早く落ち着く。TRT の結果は Λ だけで決まり粘性によらないので、小さい粘性(0.01)で計算する。
+# 粘性が小さいほど圧力が早く落ち着く。遅い流れで halfway bounce-back の壁なら、TRT の結果は Λ で決まり粘性にはほとんどよらない
+# (この画像の 96³ の一部で、ν = 0.02 と 1/6 の差は約 0.3 %)ので、小さい粘性(0.01)で計算する。
 
 using LatticeBoltzmann, Metal, Printf, Statistics
 
@@ -21,8 +22,9 @@ rock_image(rock) = reshape(read(joinpath(DATA, rock.file)), rock.dims) .!= 0
 ## 流れの向き `axis` を第1軸へ
 turned(image, axis) = axis == 1 ? image : permutedims(image, axis == 2 ? (2, 1, 3) : (3, 1, 2))
 
-function ct_permeability(image; axis = 1, buffer = 20, walled = false, drive = :force, ν = 0.01, collision = TRT(; ν), Δρ = 0.002,
+function ct_permeability(image; axis = 1, buffer = 20, walled = false, drive = :force, collision = TRT(; ν = 0.01), Δρ = 0.002,
                          T = Float32, backend = MetalBackend(), streaming = EsotericPull(), check = 500, tol = 5e-4, maxsteps = 20_000, verbose = false)
+    ν = viscosity(collision)
     rock = turned(image, axis)
     L, n2, n3 = size(rock)
     w = walled ? 1 : 0
@@ -97,17 +99,20 @@ function check_splitting(name = :fontainebleau; n = 96, corner = 81, ms = 1:3, �
     image = rock_image(rock)[r, r, r]
     for m in ms, Λ in Λs
         run_case("$name $(n)³, $m node(s) per voxel, Λ = $(round(Λ; digits = 4))", merge(rock, (; voxel = rock.voxel / m)),
-                 repeat(image; inner = (m, m, m)); buffer = 20m, ν = 0.01m^2, collision = TRT(; ν = 0.01m^2, Λ), tol = 2e-4)
+                 repeat(image; inner = (m, m, m)); buffer = 20m, collision = TRT(; ν = 0.01m^2, Λ), tol = 2e-4)
         GC.gc()
     end
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__
     check_method()
-    check_splitting()
-    whole(:fontainebleau)
-    whole(:berea)
-    whole(:berea; axes = 1, Λs = (1 / 100, 1 / 12, 1 / 4))
+    for name in (:fontainebleau, :berea)
+        whole(name; Λs = (1 / 100, 3 / 16))
+        check_splitting(name)
+        check_splitting(name; ms = 4, Λs = (1 / 100, 3 / 16))    # 1 件 20〜30 分
+    end
+    whole(:berea; axes = 1, Λs = (1 / 12, 1 / 4))
+    whole(:berea; axes = 1, walled = true)
 end
 
 # ## 結果(2026-12-27、Apple M2、Metal、単精度、TRT、`EsotericPull`)。単位は mD
@@ -119,7 +124,7 @@ end
 # | Fontainebleau | 1549.5 | 1343.7 | 1613.9 | 1502 |
 # | 文献の LBM(doi:10.1016/j.cageo.2012.09.008 の結果表) | 1556 | 1328 | 1624 | 1503 |
 # | 文献の GeoDict(同上) | 1975 | 1693 | 2073 | 1914 |
-# | Berea | 1926.1 | 1832.5 | 1759.8 | 1840 |
+# | Berea | 1926.1 | 1832.5 | 1759.8 | 1839 |
 # | 文献の LBM(Imperial College London) | 1360 | 1304 | 1193 | 1286 |
 #
 # Berea の x 方向は Λ で変わる: Λ = 0.01 / 1/12 / 3/16 / 1/4 で 1436.4 / 1754.9 / 1926.1 / 1999.1。側面を壁にすると 1846.1(Λ = 3/16)。
@@ -133,8 +138,9 @@ end
 # | 3 | 1985 | 2182 | 2467 | 649 | 729 | 845 |
 # | 4 | 1996 | 2138 | - | 643 | 700 | - |
 #
-# Λ = 3/16 の値は細かくするほど下がり、Λ = 0.01 の値はほとんど動かない。1/m で外挿した極限は Fontainebleau が約 1900〜2000、
-# Berea が約 610〜650。1 ボクセル 1 格子の Λ = 3/16 は、この極限より 4〜5 割ほど高い。分割した計算の誤差は 1 % ほどある。
+# Λ = 3/16 の値は細かくするほど下がり、Λ = 0.01 の値はほとんど動かない。1/m の1次式で外挿した極限は、使う点によって
+# Fontainebleau が約 1850〜2000、Berea が約 600〜660。1次で収束することは確かめていない。1 ボクセル 1 格子の Λ = 3/16 は、この見積もりより
+# 4〜6 割ほど高い。分割の計算では粘性も m² 倍にしている。Fontainebleau の m = 2 で ν を 0.01 にすると 2362(0.04 では 2381)で、差は 0.8 %。
 # 極限は「ボクセルの階段状の形」の透過率で、実物の岩石の透過率ではない。
 #
 # 画像全体を Λ = 0.01 で計算した場合(x / y / z、平均):

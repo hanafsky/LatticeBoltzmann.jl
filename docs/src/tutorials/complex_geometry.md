@@ -69,8 +69,8 @@ names the node):
 - A node cannot have both a velocity and a density. The functions are not called for
   solid nodes, but excluding the walls explicitly keeps the intent clear, as in
   `i == 1 && !wall(i, j) ? (u, 0.0) : nothing`.
-- Open boundaries cannot be combined with a body force `force`, and the walls next to them
-  must be static.
+- A body force `force` must be given per node (an array or a function, not a tuple), and the walls
+  next to open boundaries must be static.
 
 Open boundaries have a **stability limit** on the ratio of the boundary speed to the
 viscosity, ``U/\nu`` (a grid Reynolds number). Above it, a checkerboard mode grows at the

@@ -244,6 +244,9 @@ function NernstPlanckPoisson(sim::Union{Nothing,Simulation}, ions, poisson::Abst
         sim.force isa NodeForce || throw(ArgumentError(
             "the Simulation needs a per-node force for the electric force ρ_e E: build it with " *
             "force = zeros(dims..., $D)"))
+        ## The Poisson solver treats the edges of the domain as periodic and knows nothing of the open boundaries
+        sim.open_boundaries && throw(ArgumentError(
+            "NernstPlanckPoisson does not support a Simulation with open boundaries (velocity_bc, density_bc)"))
     end
     mob = ntuple(k -> z[k] * T(_uniform_diffusivity(fields[k], "NernstPlanckPoisson")) / VT, length(fields))
     all(isfinite, mob) && all(isfinite, map(zk -> e * zk, z)) || throw(ArgumentError(

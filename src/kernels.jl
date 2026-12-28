@@ -29,33 +29,6 @@ end
     return 1 + tuplesum(ntuple(@inline(q -> @inbounds(f[I, q])), Val(Q)))
 end
 
-"""
-    NodeForce{D,T}(F)
-
-Per-node body force: `F` is an array of shape `(dims..., D)` and `F[I, d]` is the `d`-th
-component of the force density at node `I`. A `Simulation` built with `force` given as an
-array or a function holds its force as this type; a uniform force is held as an
-`SVector{D,T}`. The kernels read the force of a node with `node_force`, so the uniform
-case compiles to the same code as before per-node forces existed.
-"""
-struct NodeForce{D,T,A<:AbstractArray{T}}
-    F::A
-end
-NodeForce{D,T}(F::AbstractArray{T}) where {D,T} = NodeForce{D,T,typeof(F)}(F)
-
-# Turn the array into its device-side form when the force is passed to a kernel
-Adapt.adapt_structure(to, nf::NodeForce{D,T}) where {D,T} = NodeForce{D,T}(Adapt.adapt(to, nf.F))
-
-"""
-    node_force(F, I)
-
-The force acting on node `I`: `F` itself for a uniform force (`SVector`), the `I`-th entry of
-the array for a [`NodeForce`](@ref). The array is read unconditionally (no branch), so the node
-loop can still be vectorized on the CPU.
-"""
-@inline node_force(F::SVector, I) = F
-@inline node_force(F::NodeForce{D,T}, I) where {D,T} = node_velocity(F.F, I, T)
-
 # Wall treatment. The kernel variant is chosen by type.
 #
 # The CPU backend (PoCL) vectorizes across the node loop (the loop over work-items). This only works when
@@ -80,6 +53,8 @@ struct OpenBoundaries{O<:AbstractOutflow}
     outflow::O
 end
 OpenBoundaries() = OpenBoundaries(RegularizedOutflow())
+# The outflow treatment may hold an array (`ForcedOutflow`, outflow.jl)
+Adapt.adapt_structure(to, w::OpenBoundaries) = OpenBoundaries(Adapt.adapt(to, w.outflow))
 # Interpolated bounce-back using the wall distances. Walls are stationary. Also handles open boundaries.
 struct InterpolatedWalls end
 # Interpolated bounce-back with openings: links that cross an opening of the shape (`openings` of
@@ -395,7 +370,7 @@ follows (regularized boundary condition, Latt & Chopard, Phys. Rev. E 77, 056703
 3. Rebuild the distributions in all directions as `f^eq + (9/2) w (c c - I/3) : Π`.
 
 Everything is local to the node and independent of the dimension, the lattice and the streaming scheme.
-The body force `F` is not included.
+No body force is included; the method with a last argument `F` includes one.
 """
 @inline function open_boundary(fl::NTuple{Q,T}, t::UInt8, ub::SVector{D,T}, δρb::T,
                                lat::AbstractLattice{D,Q}) where {D,Q,T}
@@ -415,19 +390,64 @@ The body force `F` is not included.
     return freg, δρ, v
 end
 
+"""
+    open_boundary(fl, t, ub, δρb, lattice, F)
+
+The same with the force `F` that acts on the node in this step (a per-node force, [`NodeForce`](@ref)).
+
+With Guo's forcing, the distributions entering the node carry the momentum `Σ_q c_q f_q = ρu - F/2`. Let `S₀`, `S₊` and
+`S₋` be the sums of `f` over the directions with `c·n = 0`, `> 0` (unknown) and `< 0`. Then
+
+    ρ = S₀ + S₊ + S₋,    S₊ - S₋ = ρ u·n - F·n/2,
+
+and eliminating `S₊` gives the mass relation
+
+    ρ (1 - u·n) = S₀ + 2 S₋ - F·n/2.
+
+The weights satisfy `Σ_{c·n=0} w + 2 Σ_{c·n<0} w = 1`, so with the stored deviations `h_q = f_q - w_q` and
+`S = Σ_{c·n=0} h + 2 Σ_{c·n<0} h` it reads `δρ - ρ u·n = S - F·n/2`: `S` is replaced by `S - F·n/2` in both kinds of
+boundary.
+
+The part to bounce back changes too. To first order in the gradients,
+`f_q = f^eq_q - G_q/2 + g_q`, where `G_q` is Guo's source without its relaxation factor (`Σ G = 0`, `Σ c G = F`,
+`Σ c c G = uF + Fu`), and `g_q` carries only the stress and is even in `c_q`. So `f^eq - G/2` takes the place of `f^eq` in
+steps 2 and 3. The result has the density `ρ` and the momentum `ρu - F/2` that the collision with `F` expects, and is
+exact for a fluid at rest under a constant force (`f = f^eq - G/2`, `g = 0`).
+"""
+@inline function open_boundary(fl::NTuple{Q,T}, t::UInt8, ub::SVector{D,T}, δρb::T,
+                               lat::AbstractLattice{D,Q}, F::SVector{D,T}) where {D,Q,T}
+    c = velocities(lat)
+    n = SVector{D,T}(@inbounds c[node_normal(t)])
+    cn = normal_components(c, node_normal(t))
+    S = tuplesum(ntuple(@inline(q -> ifelse(cn[q] == 0, fl[q], ifelse(cn[q] < 0, 2 * fl[q], zero(T)))), Val(Q))) -
+        sdot(n, F) / 2
+    isvelocity = node_kind(t) == VELOCITY_BC
+    δρ = isvelocity ? (S + sdot(n, ub)) / (1 - sdot(n, ub)) : δρb
+    v = isvelocity ? ub : (δρb - S) / (1 + δρb) * n
+    return regularized_rebuild(fl, t, δρ, v, lat, F), δρ, v
+end
+
+# The reconstruction for the force of the simulation. A uniform force is zero with open boundaries
+# (`_check_open_force`), and the method without a force is used, so that nothing is computed for it.
+@inline open_boundary(fl::NTuple, t::UInt8, ub, δρb, lat, F::SVector, I::CartesianIndex) =
+    open_boundary(fl, t, ub, δρb, lat)
+@inline open_boundary(fl::NTuple, t::UInt8, ub, δρb, lat, F::NodeForce, I::CartesianIndex) =
+    open_boundary(fl, t, ub, δρb, lat, node_force(F, I))
+
 # Component of each lattice velocity along the normal (lattice velocity number `k`). The set of lattice
 # velocities is taken through the argument type so that static analysis (JET), which analyses the lattice
 # as an abstract type, does not suspect dot products between velocities of different lattices.
 @inline normal_components(c::Tuple, k::Int) = map(@inline(cq -> sdot(cq, @inbounds(c[k]))), c)
 
-# Decide the distributions and macroscopic fields passed to the collision, according to the node kind.
+# Decide the distributions and macroscopic fields passed to the collision, according to the node kind. `F` is the
+# force of this step, uniform or per node.
 @inline function node_state(fl::NTuple{Q,T}, t::UInt8, ρ, u::AbstractArray{T}, lat::AbstractLattice{D,Q}, F,
                             I::CartesianIndex{D}) where {D,Q,T}
     if t == FLUID
-        δρ, v = moments(fl, lat, F)
+        δρ, v = moments(fl, lat, node_force(F, I))
         return fl, δρ, v
     else
-        return open_boundary(fl, t, node_velocity(u, I, T), @inbounds(ρ[I]) - 1, lat)
+        return open_boundary(fl, t, node_velocity(u, I, T), @inbounds(ρ[I]) - 1, lat, F, I)
     end
 end
 
@@ -467,7 +487,7 @@ end
     t = @inbounds flags[I]
     if t != SOLID
         FI = node_force(F, I)
-        fl, δρ, v = node_state(walls.outflow, pull(f, flags, u, lat, I), t, ρ, u, lat, FI, I, f,
+        fl, δρ, v = node_state(walls.outflow, pull(f, flags, u, lat, I), t, ρ, u, lat, F, I, f,
                                @inline(J -> pull(f, flags, u, lat, J)), op)
         store!(fnew, I, collide(local_collision(op, I), fl, δρ, v, lat, FI))
     end
@@ -481,7 +501,7 @@ end
     t = @inbounds flags[I]
     if t != SOLID
         FI = node_force(F, I)
-        fl, δρ, v = node_state(outflow, pull_interpolated(f, flags, qw, lat, I), t, ρ, u, lat, FI, I, f,
+        fl, δρ, v = node_state(outflow, pull_interpolated(f, flags, qw, lat, I), t, ρ, u, lat, F, I, f,
                                @inline(J -> pull_interpolated(f, flags, qw, lat, J)), op)
         store!(fnew, I, collide(local_collision(op, I), fl, δρ, v, lat, FI))
     end
@@ -494,7 +514,7 @@ end
     t = @inbounds flags[I]
     if t != SOLID
         FI = node_force(F, I)
-        fl, δρ, v = node_state(outflow, pull_openings(f, flags, qw, ops, lat, F, I), t, ρ, u, lat, FI, I, f,
+        fl, δρ, v = node_state(outflow, pull_openings(f, flags, qw, ops, lat, F, I), t, ρ, u, lat, F, I, f,
                                @inline(J -> pull_openings(f, flags, qw, ops, lat, F, J)), op)
         store!(fnew, I, collide(local_collision(op, I), fl, δρ, v, lat, FI))
     end

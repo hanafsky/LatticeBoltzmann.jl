@@ -87,8 +87,8 @@ bounce-back" is the default when `shape` is given (`interpolated = true`). With 
 
 | Combination | Allowed |
 |---|---|
-| Open boundaries (`velocity_bc` / `density_bc`) + `force` | No |
-| per-node `force` (array or function) + open boundaries (`velocity_bc` / `density_bc`) | No |
+| Open boundaries (`velocity_bc` / `density_bc`) + uniform (tuple) nonzero `force` | No. Give the same force per node: `force = (i, j) -> (g, 0.0)` |
+| per-node `force` (array or function) + open boundaries (`velocity_bc` / `density_bc`), every `outflow`, `EsotericPull`, `DistributedSimulation` | Yes. The density given on an outlet must follow the hydrostatic profile of a force along its face (references/boundaries.md) |
 | `set_force!` with an array or function on a `Simulation` built with a uniform (tuple) `force` | No |
 | A moving wall that touches an open boundary (at construction, `set_wall_velocity!`) | No |
 | Both `velocity_bc` and `density_bc` on one node | No |
@@ -117,7 +117,7 @@ bounce-back" is the default when `shape` is given (`interpolated = true`). With 
 | Adjoint + `EsotericPull`, moving walls, `sponge`, `WALE`, GPU | No |
 | Adjoint + `Smagorinsky` (`EnzymeVJP()` is the default and needs `using Enzyme`; also returns the gradient with respect to the model constant `C`) | Yes |
 | Adjoint + open boundaries (`velocity_bc` / `density_bc`), `brinkman`, interpolated bounce-back (`shape`) | Yes |
-| Adjoint + open boundaries + body force (evaluation with a replaced `force`) | No |
+| Adjoint + open boundaries + body force (a per-node `force`, or evaluation with a replaced `force`) | No |
 | adjoint right after `set_force!` (before the next `step!`) | No |
 | adjoint with a per-node `force` (array or function), and `VelocityMisfit` + `brinkman` | Yes |
 | `steady_adjoint` + a fluid region connected only to velocity boundaries | No |
@@ -131,10 +131,12 @@ bounce-back" is the default when `shape` is given (`interpolated = true`). With 
 | `PoissonSolver` + `DistributedSimulation` | No |
 | `NernstPlanckPoisson` + `DistributedSimulation` | No |
 | `ThermalFlow` + `DistributedSimulation` | No |
-| `ThermalFlow` with buoyancy (`gravity`) + open boundaries (`velocity_bc` / `density_bc`), or on a `Simulation` built with a uniform `force` | No. Forced convection (`gravity = nothing`) works with open boundaries |
+| `ThermalFlow` with buoyancy (`gravity`) on a `Simulation` built with a uniform `force` | No. Build it with `force = zeros(dims..., D)` |
+| buoyancy of `ThermalFlow` + open boundaries (`velocity_bc` / `density_bc`) | Yes. Choose T_ref near the outflow temperature (references/coupled-fields.md) |
+| `NernstPlanckPoisson` + open boundaries of the flow (`velocity_bc` / `density_bc`) | No |
 | `ThermalFlow` + `EsotericPull`, 16-bit `storage`, turbulence models, moving walls, `shape`, GPU | Yes. The temperature sees halfway walls; with a turbulence model the temperature diffuses with the molecular `κ` alone unless `Pr_t = …` is given (`κ + ν_t / Pr_t`); `Pr_t = …` without a model is an `ArgumentError` (references/coupled-fields.md) |
 | `PoissonSolver` + `Simulation` / `ScalarField` (shares the solid nodes), `shape` wall distances, GPU | Yes. Uniform `ε`; solid nodes are boundaries (references/coupled-fields.md) |
-| `NernstPlanckPoisson` + `ScalarField` boundary conditions and sources, `wall_value` / `wall_flux` of the potential, electrode `reactions` (`ButlerVolmerElectrode`), GPU | Yes. The flow needs a per-node force array, which excludes open boundaries; the adjoint does not cover the coupling (references/coupled-fields.md) |
+| `NernstPlanckPoisson` + `ScalarField` boundary conditions and sources, `wall_value` / `wall_flux` of the potential, electrode `reactions` (`ButlerVolmerElectrode`), GPU | Yes. The flow needs a per-node force array; the adjoint does not cover the coupling (references/coupled-fields.md) |
 | per-node `force` + every collision operator, turbulence models, `EsotericPull`, moving and interpolated walls, `sponge`, `brinkman`, `DistributedSimulation` (global indices), GPU | Yes. A uniform force given as an array gives bit-identical results (references/coupled-fields.md) |
 
 ## Initialization

@@ -144,7 +144,7 @@ end
     t = @inbounds flags[I]
     if t != SOLID
         FI = node_force(F, I)
-        fl, δρ, v = node_state(esoteric_pull(walls, f, flags, u, lat, I, par), t, ρ, u, lat, FI, I)
+        fl, δρ, v = node_state(esoteric_pull(walls, f, flags, u, lat, I, par), t, ρ, u, lat, F, I)
         esoteric_store!(f, flags, lat, I, collide(local_collision(op, I), fl, δρ, v, lat, FI), par, true)
     end
     return nothing

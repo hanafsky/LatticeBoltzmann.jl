@@ -99,7 +99,7 @@ and others, and their combinations) with interpolated bounce-back, `wall_force`,
 `CentralMoment`, `Cumulant`, `Smagorinsky`, the CPU and GPU backends. All fields match a single domain bit for bit (2D and 3D,
 whether the split axis is normal or parallel to the open boundary; notebooks/23 records checks with 2–4 ranks).
 
-The placement constraints for open boundaries (a well-defined normal, no fluid outside, no body force) are the same as in a
+The placement constraints for open boundaries (a well-defined normal, no fluid outside, a body force only per node) are the same as in a
 single domain. A violation throws an `ArgumentError` on the rank that holds that node in its interior, and an exception on all ranks.
 The node indices in the message are indices in that rank's window (including the halo). The stability-limit warning for open boundaries
 is decided by each rank from its own interior nodes only (so it can appear less often than in a single domain).

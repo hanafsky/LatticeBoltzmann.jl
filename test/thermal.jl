@@ -303,9 +303,8 @@ end
         step!(tf)
         @test sum(temperature(tf)[fluid]) - S0 ≈ Qw + Qin + Qout rtol = 1e-10
         @test 0 < mean_temperature(tf) < 1
-        ## buoyancy needs a per-node force, which open boundaries exclude
-        @test_throws r"per-node force cannot be combined with open boundaries" ThermalFlow(sim; κ = 0.05,
-                                                                                          gravity = (0, -1e-5))
+        ## buoyancy needs a per-node force (with open boundaries: test/open_force.jl)
+        @test_throws r"needs a Simulation built with a per-node force" ThermalFlow(sim; κ = 0.05, gravity = (0, -1e-5))
     end
 
     @testset "heated cylinder in a cross flow: staircase area and steady heat balance" begin

@@ -109,7 +109,7 @@ set_wall_value!(tf.field, (i, j) -> i == 1 ? 1.1 : i == 130 ? 0.0 : nothing)
   `gather(boundary_flux, field)`, and `step!(dsim); step!(field, dsim)`.
 - Fields and extreme temperatures match a single process bit for bit. `mean_temperature`, `heat_flux`, `nusselt` are sums over the
   ranks and differ by rounding errors (compare with a tolerance).
-- `Pr_t` works with `Smagorinsky`. `shape` (interpolated walls of the temperature) must be a signed-distance shape.
+- `Pr_t = …` works with `Smagorinsky`. `shape` (interpolated walls of the temperature) must be a signed-distance shape.
 
 ## Checking without MPI
 

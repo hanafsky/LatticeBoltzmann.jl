@@ -1474,10 +1474,11 @@ function _boundary_spec_of(field::ScalarField)
     return field.boundary_spec
 end
 
-# Rebuild the boundary arrays from `spec` (checked first; a failure leaves the field unchanged) and copy them
-_set_boundary!(field::ScalarField, spec::ScalarBoundarySpec) = _commit_boundary!(field, spec, _new_boundary(field, spec)...)
-_new_boundary(field::ScalarField{D,Q,T}, spec::ScalarBoundarySpec{D}) where {D,Q,T} =
-    _boundary_nodes(T, field.lattice, Array(field.flags), spec, field.reference)
+# Rebuild the boundary arrays from `spec` (checked first; a failure leaves the field unchanged) and copy them. The
+# `_with_…` functions below return the changed conditions and the solid flags they had to copy to the host
+_set_boundary!(field::ScalarField, (spec, flags)) = _commit_boundary!(field, spec, _new_boundary(field, spec, flags)...)
+_new_boundary(field::ScalarField{D,Q,T}, spec::ScalarBoundarySpec{D}, flags::Array{UInt8,D}) where {D,Q,T} =
+    _boundary_nodes(T, field.lattice, flags, spec, field.reference)
 function _commit_boundary!(field::ScalarField{D}, spec::ScalarBoundarySpec{D}, kind, value) where {D}
     copyto!(field.boundary.kind, kind)
     copyto!(field.boundary.value, value)
@@ -1520,7 +1521,7 @@ function _with_wall_value(field::ScalarField, wall_value, label = Tuple)
         wv[I] = v
         isnan(v) || (wf[I] = NaN)
     end
-    return ScalarBoundarySpec(wv, wf, old.inflow, old.outflow, old.normal)
+    return ScalarBoundarySpec(wv, wf, old.inflow, old.outflow, old.normal), flags
 end
 
 """
@@ -1545,7 +1546,7 @@ function _with_wall_flux(field::ScalarField, wall_flux, label = Tuple)
         wf[I] = v
         isnan(v) || (wv[I] = NaN)
     end
-    return ScalarBoundarySpec(wv, wf, old.inflow, old.outflow, old.normal)
+    return ScalarBoundarySpec(wv, wf, old.inflow, old.outflow, old.normal), flags
 end
 
 """
@@ -1569,7 +1570,7 @@ function _with_inflow(field::ScalarField, inflow, label = Tuple)
             "inflow must return a number on every inflow node: got nothing at node $(label(I))"))
         fin[I] = v
     end
-    return ScalarBoundarySpec(old.wall_value, old.wall_flux, fin, old.outflow, old.normal)
+    return ScalarBoundarySpec(old.wall_value, old.wall_flux, fin, old.outflow, old.normal), flags
 end
 
 """

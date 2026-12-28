@@ -183,29 +183,41 @@ function step!(field::DistributedScalarField, dsim::DistributedSimulation, n::In
     return field
 end
 
-local_field(f, field::DistributedScalarField) = _owned_block(f(field.window), field.decomposition)
-# On interpolated walls the amounts of the next step need the halo of the current state (called on every rank)
-function local_field(f::typeof(boundary_flux), field::DistributedScalarField)
-    field.window.wall_links === nothing || exchange_halos!(field)
+function local_field(f, field::DistributedScalarField)
+    _exchange_for!(f, field)
     return _owned_block(f(field.window), field.decomposition)
 end
 
-gather(f, field::DistributedScalarField; root::Integer = 0) =
-    gather_blocks(field.comm, local_field(f, field), field.decomposition, root)
+function gather(f, field::DistributedScalarField; root::Integer = 0)
+    _exchange_for!(f, field)
+    ## `f` may throw on one rank only
+    A = collectively(() -> _owned_block(f(field.window), field.decomposition), field.comm)
+    return gather_blocks(field.comm, A, field.decomposition, root)
+end
+
+# On interpolated walls the amounts of the next step need the halo of the current state (so `local_field` is called on
+# every rank for them)
+_exchange_for!(f, field::DistributedScalarField) = nothing
+_exchange_for!(::typeof(boundary_flux), field::DistributedScalarField) =
+    field.window.wall_links === nothing ? nothing : exchange_halos!(field)
 
 diffusivity(field::DistributedScalarField) = _uniform_diffusivity(field.window, "diffusivity(field) of a distributed run")
 
-# The setters: every rank builds and checks the new values before any rank writes
+# The setters: every rank builds and checks the new values before any rank writes. A single process takes an array of
+# the field's own type without checking its values; here the window of an array is passed as a view, which is checked
+_checked_window(name, x, dec::Decomposition) = _to_window(name, x, dec)
+_checked_window(name, x::AbstractArray, dec::Decomposition{D}) where {D} =
+    view(_to_window(name, x, dec), ntuple(_ -> Colon(), Val(D))...)
 
 function set_source!(field::DistributedScalarField, source)
     w, dec = field.window, field.decomposition
-    new = collectively(() -> _new_source(w, w.source, _to_window("source", source, dec), _global_label(dec)), field.comm)
+    new = collectively(() -> _new_source(w, w.source, _checked_window("source", source, dec), _global_label(dec)), field.comm)
     _commit_source!(w, new)
     return field
 end
 
 function set_scalar!(field::DistributedScalarField, φ)
-    target, φ₀ = collectively(() -> _scalar_target(field.window, _to_window("φ", φ, field.decomposition)), field.comm)
+    target, φ₀ = collectively(() -> _scalar_target(field.window, _checked_window("φ", φ, field.decomposition)), field.comm)
     _commit_scalar!(field.window, target, φ₀)
     return field
 end
@@ -216,8 +228,8 @@ set_inflow!(field::DistributedScalarField, inflow) = _set_boundary!(_with_inflow
 function _set_boundary!(newspec::F, field::DistributedScalarField, name, x) where {F}
     w, dec = field.window, field.decomposition
     spec, kind, value = collectively(field.comm) do
-        spec = newspec(w, _to_window(name, x, dec), _global_label(dec))
-        spec, _new_boundary(w, spec)...
+        spec, flags = newspec(w, _to_window(name, x, dec), _global_label(dec))
+        spec, _new_boundary(w, spec, flags)...
     end
     _commit_boundary!(w, spec, kind, value)
     return field
@@ -379,7 +391,7 @@ end
 
 local_field(f, tf::DistributedThermalFlow) = _owned_block(f(tf.window), tf.flow.decomposition)
 gather(f, tf::DistributedThermalFlow; root::Integer = 0) =
-    gather_blocks(tf.flow.comm, local_field(f, tf), tf.flow.decomposition, root)
+    gather_blocks(tf.flow.comm, collectively(() -> local_field(f, tf), tf.flow.comm), tf.flow.decomposition, root)
 
 temperature(::DistributedThermalFlow) = throw(ArgumentError(
     "each rank holds only its part of the temperature: gather(temperature, tf) returns the global array on rank 0, " *

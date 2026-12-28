@@ -205,7 +205,7 @@ function compare_thermal(case, procs; kw...)
     for n in (0, 1, 4)
         step!(tf, n)
         out = thermal_outputs(tf, case.walls)
-        numbers = [collect(out.sums); [Float64(x.value) for x in out.extremes]; [x.index[d] for x in out.extremes for d in 1:2]]
+        numbers = [collect(out.sums); [Float64(x.value) for x in out.extremes]; [i for x in out.extremes for i in Tuple(x.index)]]
         ok &= isequal(MPI.Allreduce(numbers, max, comm), MPI.Allreduce(numbers, min, comm))
         rank == 0 || continue
         step!(ref, n)
@@ -223,6 +223,8 @@ end
 function thermal_failures(procs)
     tf = thermal_distributed(thermal_cavity(a = 0.0); procs)
     ok = maximum_temperature(tf).index == minimum_temperature(tf).index == CartesianIndex(2, 2)
+    ## With 2 × 2 blocks the node (2, 8) belongs to rank 1 and (10, 2), the earlier one in the array, to rank 2
+    ok &= maximum_temperature(tf, (I...) -> I in ((2, 8), (10, 2))).index == CartesianIndex(10, 2)
     corner = size(tf) .- 1
     before = local_field(temperature, tf)
     throws(f) = try
@@ -232,6 +234,7 @@ function thermal_failures(procs)
     end
     ok &= throws(() -> thermal_distributed(thermal_cavity(bad = corner); procs))
     ok &= throws(() -> heat_flux(tf, (I...) -> I == corner ? 1 : false))
+    ok &= throws(() -> gather(f -> rank == nranks - 1 ? throw(ArgumentError("on one rank")) : temperature(f), tf))
     ok &= throws(() -> set_wall_value!(tf.field, (I...) -> I == size(tf) ? NaN : 1.0))
     ok &= local_field(temperature, tf) == before
     return MPI.Allreduce(ok, &, comm)
@@ -275,7 +278,7 @@ let total = 0, failed = 0
     ## time is compilation, which is slowest when 4 ranks share the few cores of a CI machine: there the CI set has
     ## the first case only, and 2 ranks have all of them. More arrangements of the blocks cost almost nothing
     tthermal = time()
-    for (k, case) in enumerate(thermal_cases())
+    for (k, case) in enumerate(FULL ? (thermal_cases()..., thermal_periodic()) : thermal_cases())
         D = length(case.dims)
         FULL || k == 1 || nranks <= 2 || continue
         choices = [Tuple(MPI.Dims_create(nranks, zeros(Int, D))); [ntuple(e -> e == d ? nranks : 1, D) for d in 1:D]]

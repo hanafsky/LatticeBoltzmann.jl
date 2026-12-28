@@ -179,6 +179,21 @@ function thermal_cylinder()
             walls = (i, j) -> !wall(i, j))
 end
 
+# Everything crosses the edges of the lattice, in the direction of both axes: a heated cylinder on the seam (interpolated
+# walls), buoyancy, `Pr_t` and a diagonal flow. With one block that exchanges with itself only this case and the periodic
+# axis of the channel use the halo, since the other cases have walls or open boundaries at the edges
+function thermal_periodic()
+    dims, shape = (9, 8), Sphere((0.4, 3.7), 1.6)
+    ## The nodes across the seam get the coordinates of the other end, so the cylinder has a half at each end
+    shape = shape ∪ Sphere((9.4, 3.7), 1.6)
+    return (; name = "periodic", lattice = D2Q9(), dims,
+            flow = (; collision = Smagorinsky(TRT(ν = 0.01)), shape, force = (i, j) -> nothing,
+                    velocity = (i, j) -> (0.03 + 0.01 * sin(j), 0.02 * cos(i))),
+            thermal = (; κ = 0.02, Λ = 1 / 4, Pr_t = 0.85, gravity = (1e-4, -1e-3), T_ref = 0.2, shape,
+                       initial = (i, j) -> 0.1 * cos(i * j), boundaries = ((i, j) -> true) => WallTemperature(1.0)),
+            walls = (i, j) -> true)
+end
+
 # The simulation and the `ThermalFlow` of a case: of the whole lattice, or distributed with the keywords `kw`
 function thermal_single(case; T = Float64, flow...)
     return ThermalFlow(Simulation(case.lattice, case.dims; T, case.flow..., flow...); case.thermal...)

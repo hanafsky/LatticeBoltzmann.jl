@@ -5,7 +5,7 @@
 const SELF = (; comm = LocalExchange(), halo = :all)
 
 @testset "heat transfer with halo exchange (one process)" begin
-    @testset "$(case.name) $(nameof(typeof(streaming))) $T gpu_aware = $gpu_aware" for case in thermal_cases(),
+    @testset "$(case.name) $(nameof(typeof(streaming))) $T gpu_aware = $gpu_aware" for case in (thermal_cases()..., thermal_periodic()),
         (streaming, T, gpu_aware) in ((TwoGrid(), Float64, :auto), (EsotericPull(), Float32, false))
 
         ## The second combination in 2D only, to save compilation
@@ -26,8 +26,7 @@ const SELF = (; comm = LocalExchange(), halo = :all)
 
     @testset "the halo of the force is not read" begin
         ## Each rank computes the buoyancy of halo nodes from a meaningless temperature. NaN there changes nothing
-        for case in thermal_cases()
-            haskey(case.thermal, :gravity) || continue
+        for case in (thermal_cavity(), thermal_periodic())
             a, b = thermal_distributed(case; SELF...), thermal_distributed(case; SELF...)
             owned = LatticeBoltzmann.interior(b.flow.decomposition)
             for _ in 1:4
@@ -87,7 +86,10 @@ const SELF = (; comm = LocalExchange(), halo = :all)
             (i, j) -> (i, j) == (3, 8) ? NaN : 1.0)
         @test_throws r"real number: got nothing at node \(4, 5\)" set_source!(b, (i, j) -> (i, j) == (4, 5) ? nothing : 1.0)
         @test_throws r"must have the size \(11, 8\) of the global lattice" set_scalar!(b, zeros(13, 10))
-        @test_throws r"set_inflow|inflow" set_inflow!(b, zeros(3, 3))
+        @test_throws r"array inflow must have the size" set_inflow!(b, zeros(3, 3))
+        for x in (fill(NaN, dims), view(fill(NaN, dims), :, :)), set! in (set_source!, set_scalar!)
+            @test_throws r"must be finite" set!(b, x)
+        end
         @test bit_equal(gather(scalar, b), before)
         step!(a, sim); step!(b, dsim)
         @test same()

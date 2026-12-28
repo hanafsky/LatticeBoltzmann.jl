@@ -261,8 +261,8 @@ include("distributed_fields.jl")
         log = @async read(out, String)
         ## Set a time limit so that a hung MPI start does not use up the CI time. The run with 4 ranks takes 180-300 s
         ## on the macOS runners and once took more than 480 s. After a run that did not finish the others are skipped
-        ## (below), so a hang costs one limit: 12 minutes, which fit in the CI jobs (up to 55 of 75 minutes on macOS and
-        ## 24 of 45 on ubuntu for the group with these tests, December 2026)
+        ## (below), so a hang costs one limit: 12 minutes, which fit in the CI jobs of the group with these tests
+        ## (up to 34 of 45 minutes on ubuntu, December 2026; the limit on macOS is 60)
         limit = 720.0
         start = time()
         finished = timedwait(() -> process_exited(proc), limit) == :ok

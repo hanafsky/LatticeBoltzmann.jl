@@ -18,9 +18,18 @@ permissions:
   contents: read
 jobs:
   test:
-    name: Julia 1 - macos-latest
+    name: Julia 1 - macos-latest - ${{ matrix.group }}
     runs-on: macos-latest
-    timeout-minutes: 75
+    # The three groups of CI.yml. One job for the whole suite no longer fits in 75 minutes
+    # (December 2026), and a group that got no runner can be rerun on its own.
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        group:
+          - core
+          - physics
+          - adjoint_mpi # includes the mpiexec tests (test/mpi.jl)
     steps:
       - uses: actions/checkout@v7
       - uses: julia-actions/setup-julia@v3
@@ -29,5 +38,7 @@ jobs:
       - uses: julia-actions/cache@v3
       - uses: julia-actions/julia-buildpkg@v1
       - uses: julia-actions/julia-runtest@v1
+        env:
+          LBM_TEST_GROUP: ${{ matrix.group }}
         with:
           coverage: false

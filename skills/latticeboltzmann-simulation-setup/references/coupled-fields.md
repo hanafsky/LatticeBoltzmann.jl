@@ -41,6 +41,9 @@ How the boundaries of the fluid are treated on the scalar side (the same for bot
 ## ScalarField (temperature, concentration)
 
 - `κ`: diffusivity (required). `τ = κ / c_s² + 1/2`. `c_s²` is 1/3 for `D2Q5()` and 1/4 for `D3Q7()`.
+  A number, or per node as an array or a function of the indices: then `∇·(κ ∇φ)` (flux form) is solved, second order, and an
+  interface halfway between nodes is exact in steady 1D conduction. Fixed after construction; `diffusivity(field)` returns the array. Not
+  accepted by `ThermalFlow`, `NernstPlanckPoisson`, `ButlerVolmerElectrode` (`ArgumentError`).
 - Lattice: when coupled with the fluid, the default is `D2Q5()` in 2D and `D3Q7()` in 3D. `D2Q9()` and others also work.
 - `Λ = nothing` (BGK) or a number (the magic parameter of TRT). For pure diffusion and flows with walls (Taylor dispersion)
   TRT (`Λ = 1/6` to `1/4`) had smaller errors; for advection–diffusion in a uniform flow without walls BGK had smaller errors (notebooks/12).
@@ -146,12 +149,15 @@ to_physical(uc, :heat_flow, heat_flux(tf, bottom))         # W per metre of dept
   `density_bc`). Buoyancy works with them too. A constant outlet density is inconsistent with a
   stratified outflow along gravity (horizontal channel, vertical outlet): a spurious flow over about one channel height. Set T_ref near the
   temperature of the outflow (= the inlet temperature if it leaves at about that; the mean outlet temperature if the walls heat it), or give
-  `density_bc` the hydrostatic profile, `∂ρ/∂y = -3β (T - T_ref) g_y` (`scripts/78_buoyancy_open_boundaries.jl`).
+  `density_bc` the hydrostatic profile, `∂ρ/∂y = -3β (T - T_ref) g_y` (`scripts/80_buoyancy_open_boundaries.jl`).
   `body_force` adds a uniform force to the buoyancy (mixed convection in a periodic channel).
 - `boundaries`: pairs `selector => condition`. Conditions: `WallTemperature(T)`, `WallHeatFlux(q)`,
   `Insulated()` (solid nodes), `InletTemperature(T)`, `OutletZeroGradient()` (open nodes). Selectors:
   a function of the indices returning `true`, a `Bool` array, or a region name of `read_geometry`
   (pass `geometry` and `grid`). Later pairs override earlier ones; a pair that selects nothing throws.
+- Turbulence: with `Smagorinsky` or `WALE` in the flow, the temperature diffuses with the molecular `κ` alone unless
+  `Pr_t = …` is given (`ThermalFlow(sim; κ, Pr_t = 0.85, …)`, first form only; no default value): then `κ + ν_t / Pr_t` per node, updated on the
+  device at every step (about 0.5–0.75 times the speed on the CPU). `diffusivity(tf.field)` is the effective diffusivity; `nusselt` divides by the molecular `κ`.
 - Outputs: `heat_flux(tf, selector)` (link by link, positive into the fluid), `nusselt(tf, selector; L, ΔT)`
   (`Nu = (Q/A) L / (κ ΔT)`, the area A is the number of axial links by default), `mean_temperature(tf)`, `temperature(tf)`,
   `maximum_temperature(tf[, selector])` and `minimum_temperature` (`(; value, index, position)`, solid nodes left out;

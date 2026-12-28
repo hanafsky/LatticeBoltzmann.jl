@@ -232,6 +232,19 @@ function kernel_call_cases(backend)
                                              inflow = (I...) -> I[1] == 1 ? 0.2 : nothing, outflow = (I...) -> I[1] == 12,
                                              source = 1.0f-4, initial = 0.5))))
     end
+    ## A diffusivity per node, alone and as κ + ν_t / Pr_t of a turbulence model
+    push!(cases, ("ScalarField D2Q5 κ per node", ["scalar_stream_collide_node_kernel!"],
+                  () -> run!(ScalarField(D2Q5(), (12, 8); κ = (i, j) -> 0.01 * i, Λ = 1 / 4, T, backend, source = 1.0f-4,
+                                         solid = (i, j) -> j == 1, wall_value = (i, j) -> 1.0, initial = 0.5))))
+    for lat in (D2Q9(), D3Q19()), streaming in (TwoGrid(), EsotericPull()), Model in (Smagorinsky, WALE)
+        D = spacedim(lat)
+        push!(cases, ("ThermalFlow Pr_t $(name(lat)) $Model $(name(streaming))",
+                      ["scalar_stream_collide_node_kernel!",
+                       Model === WALE ? "wale_diffusivity_kernel!" : "smagorinsky_diffusivity_kernel!"],
+                      () -> step!(ThermalFlow(channel(lat, Model(TRT(ν = 0.1)), streaming); κ = 0.05, Pr_t = 0.85), 2)))
+    end
+    push!(cases, ("ThermalFlow Pr_t D2Q9 open + interpolated", ["smagorinsky_diffusivity_kernel!"],
+                  () -> step!(ThermalFlow(open_channel(D2Q9(), Smagorinsky(TRT(ν = 0.1))); κ = 0.05, Pr_t = 0.85), 2)))
     for streaming in (TwoGrid(), EsotericPull())
         push!(cases, ("ScalarField coupled to D2Q9 $(name(streaming))",
                       ["scalar_stream_collide_kernel!", "scalar_macroscopic_kernel!"],

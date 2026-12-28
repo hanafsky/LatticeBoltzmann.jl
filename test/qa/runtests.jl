@@ -184,6 +184,13 @@ const NODE_UPDATE_CASES = [
             @test_call scalar_stream_collide!(gnew, g, flags, u, lat, ωs, ωa, φ₀, b, src, J)
             @test min_allocated(scalar_stream_collide!, gnew, g, flags, u, lat, ωs, ωa, φ₀, b, src, J) == 0
         end
+        ## The rates of a diffusivity per node
+        for Λ in (nothing, T(1 / 4))
+            κ = LatticeBoltzmann.NodeDiffusivity(rand(T, dims), Λ)
+            @test_opt LatticeBoltzmann.relaxation_at(κ, lat, I)
+            @test_call LatticeBoltzmann.relaxation_at(κ, lat, I)
+            @test min_allocated(LatticeBoltzmann.relaxation_at, κ, lat, I) == 0
+        end
         for src in (UniformSource(T(1e-3)), NodeSource(rand(T, dims)))
             @test_opt scalar_macroscopic!(φ, g, flags, φ₀, src, lat, I)
             @test_call scalar_macroscopic!(φ, g, flags, φ₀, src, lat, I)

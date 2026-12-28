@@ -364,8 +364,8 @@ The skill texts are in English.
   Buoyancy (`gravity`) works with open boundaries, but an outlet with a constant density is inconsistent with a
   stratified outflow along gravity (see the manual on heat transfer for the choice of `T_ref`). The temperature sees every
   wall as a halfway staircase, also where the flow uses interpolated bounce-back, so give `nusselt` the
-  true area of a curved wall (`area`). The thermal diffusivity is the molecular one (no turbulent
-  Prandtl number), and conjugate heat transfer (conduction inside solids) is not implemented.
+  true area of a curved wall (`area`). With a turbulence model, the thermal diffusivity
+  stays molecular unless a turbulent Prandtl number (`Pr_t`) is given. Conjugate heat transfer (conduction inside solids) is not implemented.
 - **Two-phase flow (`TwoPhase`) is experimental.**
   - Only `TwoGrid` streaming, periodic edges, and halfway bounce-back walls of solid nodes. The walls
     have neutral wetting (90°) unless `contact_angle` is given; the angle is meant for flat walls

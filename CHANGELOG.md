@@ -12,6 +12,10 @@ Numbers in parentheses are GitHub issues and pull requests.
 
 ### Added
 
+- Turbulent Prandtl number: `ThermalFlow(sim; κ, Pr_t, …)` with `Smagorinsky` or `WALE` in the flow diffuses the temperature with `κ + ν_t / Pr_t`.
+  Without `Pr_t` nothing changes. (#191)
+- `ScalarField` takes a diffusivity per node: `κ` as an array or a function of the indices. It solves the flux form `∇·(κ ∇φ)`, exact across a
+  jump of `κ` halfway between nodes in steady 1D conduction. Not accepted by `NernstPlanckPoisson` and `ButlerVolmerElectrode`. (#191)
 - `ThermalFlow(sim, uc; …)` with a `UnitConverter` takes its inputs in physical units: `κ` in m²/s, `gravity` in m/s², `β` in 1/K, wall heat
   fluxes in W/m², heat sources in W/m³, and temperatures in °C or K. With Unitful.jl they can be quantities (`WallTemperature(80u"°C")`). (#191)
 - `UnitConverter` takes the specific heat `c_p`, and `to_lattice` / `to_physical` the kinds `:heat_flux_density`, `:heat_source` and
@@ -23,7 +27,7 @@ Numbers in parentheses are GitHub issues and pull requests.
   reconstruction of the boundary nodes includes the force of the step. A fluid column at rest stays at rest to rounding, and mixed convection in a
   vertical channel converges to the exact profile at second order. Results without a per-node force are unchanged bit for bit. Still refused
   with open boundaries: a nonzero uniform force (give it per node), the adjoint with a force, and `NernstPlanckPoisson`. (#191)
-- Manual: how to choose `T_ref` and the outlet density when the outflow is stratified along gravity (`scripts/78_buoyancy_open_boundaries.jl`).
+- Manual: how to choose `T_ref` and the outlet density when the outflow is stratified along gravity (`scripts/80_buoyancy_open_boundaries.jl`).
 
 ### Changed
 

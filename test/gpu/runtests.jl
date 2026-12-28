@@ -710,6 +710,28 @@ end
         @test maximum(φg) > 0.1
     end
 
+    @testset "ThermalFlow with a turbulent Prandtl number $(nameof(typeof(lat))) $Model $(nameof(typeof(streaming)))" for
+        lat in (D2Q9(), D3Q19()), Model in (Smagorinsky, WALE), streaming in (TwoGrid(), EsotericPull())
+
+        ## the box of the next test with a vortical flow; κ + ν_t / Pr_t is computed on the device
+        D, n = spacedim(lat), 12
+        dims = ntuple(_ -> n, D)
+        runs = map((CPU(), GPU)) do backend
+            sim = Simulation(lat, dims; T = Float32, backend, streaming, collision = Model(TRT(ν = 0.01); C = 0.5),
+                             solid = (I...) -> I[1] == 1 || I[1] == n, force = zeros(Float32, dims..., D),
+                             velocity = (I...) -> ntuple(d -> d <= 2 ? 0.04f0 * sin(2.0f0 * π * I[3-d] / n) : 0.0f0, D))
+            tf = ThermalFlow(sim; κ = 0.01, Pr_t = 0.85, Λ = 1 / 4, gravity = ntuple(d -> d == D ? -1.0f-4 : 0.0f0, D),
+                             T_ref = 0.5, initial = 0.5,
+                             boundaries = (((I...) -> I[1] == 1) => WallTemperature(1.0),
+                                           ((I...) -> I[1] == n) => WallTemperature(0.0)))
+            step!(tf, 101)
+        end
+        @test !(runs[2].field.relaxation.κ isa Array)
+        @test maximum(abs, temperature(runs[1]) .- temperature(runs[2])) < RTOL
+        @test maximum(abs, diffusivity(runs[1].field) .- diffusivity(runs[2].field)) < RTOL / 10
+        @test maximum(diffusivity(runs[2].field)) > 0.0105
+    end
+
     @testset "ThermalFlow (buoyancy computed on the device) $(nameof(typeof(lat)))" for lat in (D2Q9(), D3Q19())
         ## a box heated from one side wall and cooled at the opposite one, gravity along the last axis
         D, n = spacedim(lat), 12

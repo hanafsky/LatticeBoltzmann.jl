@@ -248,7 +248,7 @@ function NernstPlanckPoisson(sim::Union{Nothing,Simulation}, ions, poisson::Abst
         sim.open_boundaries && throw(ArgumentError(
             "NernstPlanckPoisson does not support a Simulation with open boundaries (velocity_bc, density_bc)"))
     end
-    mob = ntuple(k -> z[k] * T(diffusivity(fields[k])) / VT, length(fields))
+    mob = ntuple(k -> z[k] * T(_uniform_diffusivity(fields[k], "NernstPlanckPoisson")) / VT, length(fields))
     all(isfinite, mob) && all(isfinite, map(zk -> e * zk, z)) || throw(ArgumentError(
         "the mobilities z D / V_T or the charges e z overflow in precision $T"))
     ## every array, ψ and ρ_e (passed to the solver) included, is of the precision and backend of the ions

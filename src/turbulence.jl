@@ -413,3 +413,110 @@ function _incoming(sim::Simulation{D,Q,T,L,C,EsotericPull}, f, flags, u, qw, ope
     par = Val(isodd(sim.nsteps))
     return I -> esoteric_pull(walls, f, flags, u, lat, I, par)
 end
+
+# ---------------------------------------------------------------------------------------
+# Eddy diffusivity on the device (turbulent Prandtl number of `ThermalFlow`, issue #191)
+# ---------------------------------------------------------------------------------------
+
+"""
+    eddy_diffusivity!(κ, sim, κ₀, Pr_t)
+
+Write `κ₀ + ν_t / Pr_t` to the device array `κ` (zero on solid nodes), with the eddy viscosity `ν_t` of the
+collision in the next step of `sim`, the values [`eddy_viscosity`](@ref)`(sim)` returns. `ν_t` leaves out
+the extra viscosity of a sponge layer. Runs on the backend of `sim`, without a copy to the host.
+
+A step gathers the distributions and then collides, so called right before `step!(sim)` this is the `ν_t` of
+the state that step leaves behind (the time of the velocity after it). For `WALE` it is, as in the collision,
+the one of the velocity before the step.
+"""
+function eddy_diffusivity!(κ::AbstractArray{T}, sim::Simulation{D,Q,T}, κ₀::T, Pr_t::T) where {D,Q,T}
+    _eddy_diffusivity!(κ, turbulence_model(sim.collision), sim, κ₀, 1 / Pr_t)
+    KA.synchronize(sim.backend)
+    return κ
+end
+
+function _eddy_diffusivity!(κ, model::WALE, sim::Simulation, κ₀, r)
+    refresh_velocity!(sim, sim.nsteps)
+    wale_diffusivity_kernel!(sim.backend)(κ, sim.flags, model, κ₀, r; ndrange = size(sim.flags))
+    return nothing
+end
+
+# The wall treatment and the parity are chosen as in `step!` (`_step_one_pass!`, `_step!`)
+function _eddy_diffusivity!(κ, ::Smagorinsky, sim::Simulation, κ₀, r)
+    if sim.openings !== nothing
+        _smagorinsky_diffusivity!(κ, sim, InterpolatedOpenings(), sim.qw, sim.openings, κ₀, r)
+    elseif !isempty(sim.qw)
+        _smagorinsky_diffusivity!(κ, sim, InterpolatedWalls(), _distances(sim.wall_interpolation, sim.qw), nothing, κ₀, r)
+    elseif sim.open_boundaries
+        _smagorinsky_diffusivity!(κ, sim, OpenBoundaries(sim.outflow), nothing, nothing, κ₀, r)
+    elseif sim.moving_walls
+        _smagorinsky_diffusivity!(κ, sim, MovingWalls(), nothing, nothing, κ₀, r)
+    else
+        _smagorinsky_diffusivity!(κ, sim, StaticWalls(), nothing, nothing, κ₀, r)
+    end
+    return nothing
+end
+
+_smagorinsky_diffusivity!(κ, sim::Simulation{D,Q,T,L,C,TwoGrid}, walls, qw, openings, κ₀, r) where {D,Q,T,L,C} =
+    _launch_smagorinsky!(κ, sim, walls, qw, openings, κ₀, r, nothing)
+function _smagorinsky_diffusivity!(κ, sim::Simulation{D,Q,T,L,C,EsotericPull}, walls, qw, openings, κ₀, r) where {D,Q,T,L,C}
+    if isodd(sim.nsteps)
+        _launch_smagorinsky!(κ, sim, walls, qw, openings, κ₀, r, Val(true))
+    else
+        _launch_smagorinsky!(κ, sim, walls, qw, openings, κ₀, r, Val(false))
+    end
+    return nothing
+end
+
+function _launch_smagorinsky!(κ, sim::Simulation, walls, qw, openings, κ₀, r, par)
+    smagorinsky_diffusivity_kernel!(sim.backend)(κ, sim.f, sim.flags, sim.ρ, sim.u, qw, openings, sim.lattice,
+                                                 sim.collision, sim.force, walls, _step_outflow(sim), κ₀, r, par;
+                                                 ndrange = size(sim.flags))
+    return nothing
+end
+
+# The distributions entering node `I` in the next step. `par` is the parity of the step for `EsotericPull` and
+# `nothing` for `TwoGrid`
+@inline _gather(walls, f, flags, u, qw, openings, lat, F, I, ::Nothing) = pull(walls, f, flags, u, lat, I)
+@inline _gather(::InterpolatedWalls, f, flags, u, qw, openings, lat, F, I, ::Nothing) =
+    pull_interpolated(f, flags, qw, lat, I)
+@inline _gather(::InterpolatedOpenings, f, flags, u, qw, openings, lat, F, I, ::Nothing) =
+    pull_openings(f, flags, qw, openings, lat, F, I)
+@inline _gather(walls, f, flags, u, qw, openings, lat, F, I, par::Val) = esoteric_pull(walls, f, flags, u, lat, I, par)
+
+# With walls at rest every node is computed, without a branch, as in `stream_collide!`
+@inline function smagorinsky_diffusivity!(κ, f, flags, ρ, u, qw, openings, lat, op, F, walls::StaticWalls, outflow,
+                                          κ₀::T, r::T, par, I) where {T}
+    FI = node_force(F, I)
+    fl = _gather(walls, f, flags, u, qw, openings, lat, F, I, par)
+    δρ, v = moments(fl, lat, FI)
+    νt = eddy_viscosity(local_collision(op, I), fl, δρ, v, lat, FI)
+    @inbounds κ[I] = ifelse(flags[I] != SOLID, κ₀ + r * νt, zero(T))
+    return nothing
+end
+
+@inline function smagorinsky_diffusivity!(κ, f, flags, ρ, u, qw, openings, lat, op, F, walls, outflow,
+                                          κ₀::T, r::T, par, I) where {T}
+    t = @inbounds flags[I]
+    if t == SOLID
+        @inbounds κ[I] = zero(T)
+    else
+        FI = node_force(F, I)
+        incoming = @inline(J -> _gather(walls, f, flags, u, qw, openings, lat, F, J, par))
+        fl, δρ, v = node_state(outflow, incoming(I), t, ρ, u, lat, F, I, f, incoming, op)
+        @inbounds κ[I] = κ₀ + r * eddy_viscosity(local_collision(op, I), fl, δρ, v, lat, FI)
+    end
+    return nothing
+end
+
+@kernel inbounds = true function smagorinsky_diffusivity_kernel!(κ, @Const(f), @Const(flags), @Const(ρ), @Const(u),
+                                                                 @Const(qw), @Const(openings), lat, op, F, walls,
+                                                                 outflow, κ₀, r, par)
+    I = @index(Global, Cartesian)
+    smagorinsky_diffusivity!(κ, f, flags, ρ, u, qw, openings, lat, op, F, walls, outflow, κ₀, r, par, I)
+end
+
+@kernel inbounds = true function wale_diffusivity_kernel!(κ, @Const(flags), model, κ₀, r)
+    I = @index(Global, Cartesian)
+    κ[I] = ifelse(flags[I] != SOLID, κ₀ + r * eddy_viscosity(model, I), zero(κ₀))
+end

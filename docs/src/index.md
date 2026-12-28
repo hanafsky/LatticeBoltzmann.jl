@@ -56,7 +56,8 @@ The fields were computed with this package and rendered with the scripts in the
 - Advection–diffusion of scalars, a conservative phase field and two-phase flow
   with a contact angle on flat walls (experimental)
 - Heat transfer: natural, forced and mixed convection with Boussinesq buoyancy, thermal boundary
-  conditions on named regions, wall heat fluxes and Nusselt numbers
+  conditions on named regions, wall heat fluxes and Nusselt numbers, and conduction inside solid
+  parts coupled with the flow (conjugate heat transfer)
 - A Poisson solver and Nernst–Planck–Poisson coupling with Butler–Volmer electrode
   reactions (electrokinetics)
 - Conversion between physical and lattice units, with a Unitful.jl extension
@@ -71,6 +72,7 @@ The fields were computed with this package and rendered with the scripts in the
 - The Tutorials go through complete cases:
   [a geometry made with build123d](@ref "From build123d to a flow simulation"),
   [cooling a heated block drawn in build123d](@ref "From build123d to heat transfer: cooling a heated block"),
+  [the temperature of a chip under a heat sink](@ref "A heat sink on a chip: conduction and air cooling"),
   [a branching pipe with an inclined inlet, a pulsating inflow and the forces on the junction](@ref "A branching pipe: pulsating inflow and forces on the junction"),
   [an optimized design turned back into a CAD solid](@ref "From an optimized design back to CAD"),
   [the flow past a cylinder in a channel](@ref "Cylinder in a channel"),

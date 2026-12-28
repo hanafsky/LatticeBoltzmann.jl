@@ -658,6 +658,17 @@ const NODE_UPDATE_CASES = [
             @test_opt target_modules = (LatticeBoltzmann,) step!(dsim, 3)
             @test min_allocated(step!, dsim, 3) == 0
         end
+        ## the halo exchange of the temperature
+        for lat in (D2Q9(), D3Q19()), T in (Float32, Float64), gpu_aware in (:auto, false)
+            D = spacedim(lat)
+            dsim = DistributedSimulation(lat, ntuple(_ -> 6, D); comm = LocalExchange(), halo = :all, gpu_aware, T,
+                                         collision = TRT(ν = 0.1), solid = (I...) -> I[end] == 1, force = (I...) -> nothing)
+            tf = ThermalFlow(dsim; κ = 0.05, gravity = ntuple(d -> d == D ? -1e-5 : 0.0, D), T_ref = 0.5,
+                             boundaries = ((I...) -> I[end] == 1) => WallTemperature(1.0))
+            @test_opt target_modules = (LatticeBoltzmann,) LatticeBoltzmann.exchange_halos!(tf.field)
+            @test_call target_modules = (LatticeBoltzmann,) LatticeBoltzmann.exchange_halos!(tf.field)
+            @test min_allocated(step!, tf, 3) == 0
+        end
     end
 
     @testset "allocations of step!" begin

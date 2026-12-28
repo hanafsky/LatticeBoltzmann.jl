@@ -33,6 +33,41 @@ Open boundaries, sponge layers, porosity, Smagorinsky, per-node body forces (giv
 global indices) and interpolated bounce-back on signed-distance shapes are supported, on the CPU and
 on GPU backends. Not supported yet: WALE, and triangle-mesh or CAD shapes.
 
+## Heat transfer and scalars
+
+[`ThermalFlow`](@ref) and [`ScalarField`](@ref) take a `DistributedSimulation` in place of a `Simulation`. The keywords
+are the same; functions, selectors and arrays are given in global indices on every rank.
+
+```julia
+# cavity_mpi.jl: natural convection in a differentially heated cavity
+using MPI, LatticeBoltzmann
+MPI.Init()
+
+H, Ra, Pr = 128, 1e6, 0.71
+N = H + 2
+ν = 0.1 * H * sqrt(Pr / Ra); κ = ν / Pr; gβ = Ra * ν * κ / H^3
+sim = DistributedSimulation(D2Q9(), (N, N); T = Float64, collision = TRT(ν = ν),
+                            solid = (i, j) -> i in (1, N) || j in (1, N),
+                            force = (i, j) -> nothing)      # a per-node force, for the buoyancy
+tf = ThermalFlow(sim; κ, Λ = 3 / 16, gravity = (0, -gβ), T_ref = 0.5,
+                 boundaries = (((i, j) -> i == 1) => WallTemperature(1.0),
+                               ((i, j) -> i == N) => WallTemperature(0.0)))
+step!(tf, 100_000)
+Nu = nusselt(tf, (i, j) -> i == 1; L = H, ΔT = 1)      # the same number on every rank
+T = gather(temperature, tf)                            # the global array on rank 0
+u = gather(velocity, tf.flow)
+```
+
+- Buoyancy, forced and mixed convection, all thermal boundary conditions, sources, `Pr_t` with [`Smagorinsky`](@ref),
+  interpolated walls of signed-distance shapes (`shape`), and inputs in physical units (`ThermalFlow(sim, uc; …)`) work.
+  Not supported: names of CAD regions and mesh or CAD shapes.
+- The flow, the temperature, and the value and node of [`maximum_temperature`](@ref) and [`minimum_temperature`](@ref)
+  match a single process bit for bit. [`mean_temperature`](@ref), [`heat_flux`](@ref) and [`nusselt`](@ref) are sums over
+  the ranks: the order of the additions changes, so they agree to rounding errors in double precision.
+- All of these, and the setters such as `set_wall_value!(tf.field, …)`, are collective: call them on every rank.
+- Each step exchanges the halos twice, once for the flow and once for the temperature. `D2Q5` and `D3Q7` send one number per node
+  of a block face, against 3 for `D2Q9` and 5 for `D3Q19`.
+
 ## Multi-GPU
 
 Give the GPU backend as for a `Simulation`, and let each rank pick its own device with
@@ -132,6 +167,6 @@ numbers.
 
 ```@autodocs
 Modules = [LatticeBoltzmann]
-Pages = ["distributed.jl"]
+Pages = ["distributed.jl", "distributed_fields.jl"]
 Private = false
 ```

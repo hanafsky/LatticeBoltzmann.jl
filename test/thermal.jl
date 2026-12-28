@@ -588,9 +588,6 @@ end
         @test_throws r"gravity must be a tuple of length 2" ThermalFlow(simF; κ = 0.05, gravity = (0, 0, -1))
         @test_throws r"body_force is added to the buoyancy" ThermalFlow(sim; κ = 0.05, body_force = (1e-5, 0))
         @test_throws r"β must be a finite" ThermalFlow(simF; κ = 0.05, gravity = (0, -1e-5), β = NaN)
-        @test_throws r"not available for DistributedSimulation" ThermalFlow(
-            DistributedSimulation(D2Q9(), (8, 8); comm = LocalExchange(), halo = :all, collision = TRT(ν = 0.1));
-            κ = 0.05)
         @test_throws r"not both" ThermalFlow(sim; κ = 0.05, wall_value = 1.0,
                                              boundaries = (wall => WallTemperature(1.0),))
         @test_throws r"selects no solid node" ThermalFlow(sim; κ = 0.05,

@@ -97,6 +97,7 @@ package and rendered with the scripts in [`demo/`](demo/).
   distributions that cross a block face. The flow fields match a single `Simulation` bit for bit.
 - Supports both streaming schemes, static and moving walls, body forces, open boundaries, sponge
   layers, porosity (`brinkman`), `Smagorinsky`, and interpolated bounce-back on signed-distance shapes.
+- Scalars and heat transfer (`ScalarField`, `ThermalFlow`) run distributed as well.
 - Runs on GPUs too: `select_device!` gives each rank its GPU, and the halos go to a GPU-aware MPI
   directly or through host buffers (`gpu_aware`).
 
@@ -351,7 +352,9 @@ The skill texts are in English.
   cannot have both `velocity_bc` and `density_bc`.
 - **MPI**: not supported yet are the `WALE` model and triangle-mesh and CAD shapes
   (`TriangleMesh`, `read_geometry`). The force on a body (`wall_force`) is summed over the ranks and
-  matches a single `Simulation` only to rounding.
+  matches a single `Simulation` only to rounding, as do the mean temperature, the heat flux and the Nusselt number.
+  Heat transfer does not take the names of CAD regions there. `TwoPhase`, `PoissonSolver` and `NernstPlanckPoisson`
+  are not distributed.
 - **Adjoint**: CPU `Array`s, `TwoGrid()`, static walls, periodic edges, open boundaries, `brinkman` and
   interpolated bounce-back. Not supported: a body force together with open boundaries, moving walls, `EsotericPull()`, sponge layers, the `WALE`
   model, `openings` and GPU backends. Gradients with respect to the prescribed boundary velocity and density are
@@ -360,7 +363,7 @@ The skill texts are in English.
   objective must be `KineticEnergy`, `FlowRate`, `BrinkmanDissipation`, `BrinkmanForce`,
   `LinearObjective` or `VelocityMisfit`. A `VelocityMisfit` observed at several times cannot be used with `steady_adjoint`,
   `objective_value` or `time = :mean`.
-- **Heat transfer (`ThermalFlow`)**: not supported with `DistributedSimulation` or the adjoint.
+- **Heat transfer (`ThermalFlow`)**: not supported with the adjoint.
   Buoyancy (`gravity`) works with open boundaries, but an outlet with a constant density is inconsistent with a
   stratified outflow along gravity (see the manual on heat transfer for the choice of `T_ref`). The temperature sees
   curved walls as a halfway staircase unless `ThermalFlow` is given the `shape`, also where the flow uses interpolated

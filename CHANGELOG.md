@@ -12,6 +12,10 @@ Numbers in parentheses are GitHub issues and pull requests.
 
 ### Added
 
+- Heat transfer and scalars with MPI: `ScalarField(dsim; …)` and `ThermalFlow(dsim; …)` on a `DistributedSimulation`, with the keywords of a single process
+  in global indices (buoyancy, all boundary conditions, sources, `Pr_t` with `Smagorinsky`, signed-distance `shape`, physical units). The flow, the temperature
+  and the extreme temperatures match a single process bit for bit; `mean_temperature`, `heat_flux` and `nusselt` are summed over the ranks and match to rounding. They return the new
+  types `DistributedScalarField` and `DistributedThermalFlow`. Not accepted: CAD region names, mesh and CAD shapes. (#191)
 - Accurate heat transfer at curved walls: `ScalarField` and `ThermalFlow` take `shape` (and `grid`), a signed-distance shape, a triangle mesh or a
   CAD geometry. Fixed wall temperatures then act at the true position of the wall (second order), given heat fluxes are per true area,
   and `nusselt` divides by the true area. In an annulus with fixed temperatures the error of the heat flow fell from 1.4 % to 0.29 % at an inner radius of 6 nodes and from 0.51 % to 0.017 % at 24. Given fluxes and insulated

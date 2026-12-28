@@ -22,21 +22,34 @@ function _scalar_shape_grid(shape, grid, sz::NTuple{D,Int}) where {D}
     return grid
 end
 
+_spacing(grid::Grid) = grid.spacing
+
 # How far two distances of the same link may differ (rounding, single precision of the flow or of a mesh)
 const WALL_DISTANCE_TOLERANCE = 1e-3
 # Whether a halfway wall of `solid` lies before the surface of the shape at the distance `d`. The margin is only for
 # rounding: a surface at the middle of a link may come out just above 1/2
 _beyond_halfway(d) = d > 0.5 + 1e-6
 
-# For a field of the flow `sim`: the shape must fit its solid nodes, and its wall distances if it has any
-function _scalar_wall_links(sim::Simulation{D,<:Any,T}, lattice::AbstractLattice{D}, shape, grid::Grid{D},
-                            flags::Array{UInt8,D}, spec) where {D,T}
+# The links, checked: some link has to cross the surface. (Without links but with crossings, the halfway walls of
+# `solid` lie before the whole surface.)
+function _crossing_links(links::ScalarWallLinks, crossed::Bool)
+    crossed || throw(ArgumentError(
+        "no link from a fluid node crosses the surface of shape (is it outside of the lattice, or inside other solid nodes?)"))
+    return links
+end
+
+# For a field of the flow `sim`: the shape must fit its solid nodes, and its wall distances if it has any.
+# Returns `(links, crossed)`, `crossed` telling whether any link crosses the surface.
+# On the local window of a distributed run, `grid` is a `WindowGrid`, only the links of the nodes `owned` by the rank are
+# found (the others are never used) and `label` gives the global indices for the messages.
+function _scalar_wall_links(sim::Simulation{D,<:Any,T}, lattice::AbstractLattice{D}, shape, grid, flags::Array{UInt8,D},
+                            spec, owned::CartesianIndices{D} = CartesianIndices(flags), label = Tuple) where {D,T}
     _check_wall_flow(sim)
     I = findfirst(_shape_mask(shape, grid) .& (flags .!= SOLID))
     I === nothing || throw(ArgumentError(
-        "the node $(Tuple(I)) lies inside shape but is not solid in the Simulation; give the shape (and grid) that " *
+        "the node $(label(I)) lies inside shape but is not solid in the Simulation; give the shape (and grid) that " *
         "the Simulation was built with, or its solid_mask as solid"))
-    isempty(sim.qw) && return _scalar_wall_links(T, lattice, shape, grid, flags, spec, (I, J, q, d) -> false)
+    isempty(sim.qw) && return _scalar_wall_links(T, lattice, shape, grid, flags, spec, (I, J, q, d) -> false, owned)
     ## The flow has distances of its own. Where it has 1/2 and the shape is farther (or not met at all), the solid node
     ## also belongs to `solid` of the Simulation, whose halfway wall is the nearer one
     qw = Array(sim.qw)
@@ -62,17 +75,17 @@ function _scalar_wall_links(sim::Simulation{D,<:Any,T}, lattice::AbstractLattice
         df = Float64(qw[I, qf])
         df == 0.5 && _beyond_halfway(d) && return true
         abs(df - d) < WALL_DISTANCE_TOLERANCE || throw(ArgumentError(
-            "the wall distance of shape at the node $(Tuple(I)) is not that of the Simulation " *
+            "the wall distance of shape at the node $(label(I)) is not that of the Simulation " *
             "($(d > 1 ? "no crossing" : d) and $df); give the " *
             "shape and grid the Simulation was built with"))
         return false
-    end)
+    end, owned)
 end
 
-# The links on the host. `ishalfway(I, J, q, d)` tells whether a wall of `solid` lies before the shape (`d = 2` for a
-# link that does not meet the surface; the result is not used then)
-function _scalar_wall_links(::Type{T}, lattice::AbstractLattice{D,Q}, shape, grid::Grid{D}, flags::Array{UInt8,D},
-                            spec, ishalfway::F) where {T,D,Q,F}
+# The links on the host, as `(links, crossed)`. `ishalfway(I, J, q, d)` tells whether a wall of `solid` lies before the
+# shape (`d = 2` for a link that does not meet the surface; the result is not used then)
+function _scalar_wall_links(::Type{T}, lattice::AbstractLattice{D,Q}, shape, grid, flags::Array{UInt8,D},
+                            spec, ishalfway::F, owned::CartesianIndices{D} = CartesianIndices(flags)) where {T,D,Q,F}
     c, w = velocities(lattice), weights(lattice, T)
     sz = size(flags)
     length(flags) <= typemax(Int32) || throw(ArgumentError("the lattice is too large for interpolated walls of a ScalarField"))
@@ -85,7 +98,7 @@ function _scalar_wall_links(::Type{T}, lattice::AbstractLattice{D,Q}, shape, gri
     crossed = false
     ## A link from outside of an open node follows the condition of that node, not that of the wall
     fromoutside(I, q) = spec.normal[I] != 0 && sum(c[q] .* c[spec.normal[I]]) > 0
-    for I in CartesianIndices(flags)
+    for I in owned
         flags[I] == SOLID && continue
         for q in 2:Q
             J = upstream(I, c[q], sz)
@@ -98,9 +111,6 @@ function _scalar_wall_links(::Type{T}, lattice::AbstractLattice{D,Q}, shape, gri
             push!(order, (I, q))
         end
     end
-    ## (without links but with crossings, the halfway walls of `solid` lie before the whole surface)
-    crossed || throw(ArgumentError(
-        "no link from a fluid node crosses the surface of shape (is it outside of the lattice, or inside other solid nodes?)"))
     n = length(order)
     node, solid, far, dir = (Vector{Int32}(undef, n) for _ in 1:4)
     W, d, p, dfar, pfar = (Vector{T}(undef, n) for _ in 1:5)
@@ -112,17 +122,19 @@ function _scalar_wall_links(::Type{T}, lattice::AbstractLattice{D,Q}, shape, gri
         d[k], p[k] = found[(L[I], q)]
         dfar[k], pfar[k] = get(found, (L[I], qb), (T(0.5), one(T)))
     end
-    return ScalarWallLinks(node, solid, far, dir, W, d, p, dfar, pfar)
+    return ScalarWallLinks(node, solid, far, dir, W, d, p, dfar, pfar), crossed
 end
 
 # A function `(I, c, inshape) -> (d, |c·n|)` or `nothing`: the fraction `d` of the link from the fluid node `I` in
 # direction `c` at which it meets the wall, and the projection on the unit normal `n` of the wall there. `inshape`
-# tells whether the solid node at the end of the link belongs to the shape.
-function _wall_crossing(shape::AbstractShape{D}, grid::Grid{D}, solid) where {D}
-    h = Float64(grid.spacing)
+# tells whether the solid node at the end of the link belongs to the shape. `grid` can also be the `WindowGrid` of a
+# distributed run.
+function _wall_crossing(shape::AbstractShape{D}, grid, solid) where {D}
+    spacing = _spacing(grid)
+    h = Float64(spacing)
     return function (I, c, inshape)
         x = position(grid, I)
-        d = Float64(wall_distance(shape, x, c, grid.spacing))
+        d = Float64(wall_distance(shape, x, c, spacing))
         d <= 1 || return nothing
         ## The gradient of the signed distance (which need not have unit length), by central differences
         x0, ε = SVector{D,Float64}(x) + (d * h) * SVector{D,Float64}(c), 1e-5 * h

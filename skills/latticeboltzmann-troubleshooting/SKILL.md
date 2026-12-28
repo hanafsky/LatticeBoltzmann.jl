@@ -173,7 +173,7 @@ The message gives the reason. Common ones:
   initial distributions out of the ±2 range of `FP16S` / `FP16C` (an initial density far above 1; keep it well below 2–3).
 - `ThermalFlow` with buoyancy (`gravity`) on a `Simulation` built with a uniform `force`
   (buoyancy needs a per-node `force` array), `NernstPlanckPoisson` on a flow with open boundaries,
-  `ThermalFlow` on a `DistributedSimulation`, and a `boundaries` pair that selects no node it applies to
+  CAD region names in a `ThermalFlow` on a `DistributedSimulation`, and a `boundaries` pair that selects no node it applies to
   (wall conditions apply to solid nodes, `InletTemperature` and `OutletZeroGradient` to non-solid nodes).
 - Outside the scope of `DistributedSimulation` (`WALE`, mesh and CAD shapes, 16-bit `storage`). A mistake in
   the placement of open boundaries gives the same message as for a single domain, but the node indices are

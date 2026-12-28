@@ -130,7 +130,8 @@ bounce-back" is the default when `shape` is given (`interpolated = true`). With 
 | `DistributedSimulation` + `EsotericPull`, moving walls, `sponge`, `force`, `Smagorinsky`, open boundaries, `brinkman`, SDF `shape` (interpolated bounce-back), GPU backends (`select_device!`, `gpu_aware`) | Yes. The fields match a single domain bit for bit. `wall_force(dsim, body)` differs only in the order of summation (references/distributed.md) |
 | `PoissonSolver` + `DistributedSimulation` | No |
 | `NernstPlanckPoisson` + `DistributedSimulation` | No |
-| `ThermalFlow` + `DistributedSimulation` | No |
+| `ScalarField`, `ThermalFlow` + `DistributedSimulation` | Yes, with the same keywords in global indices. Fields and extreme temperatures match a single process bit for bit; mean temperature, heat flux and Nusselt number to rounding (references/distributed.md) |
+| CAD region names, `geometry`, mesh and CAD `shape` in `ThermalFlow` + `DistributedSimulation` | No. Select the nodes with functions of the global indices |
 | `ThermalFlow` with buoyancy (`gravity`) on a `Simulation` built with a uniform `force` | No. Build it with `force = zeros(dims..., D)` |
 | buoyancy of `ThermalFlow` + open boundaries (`velocity_bc` / `density_bc`) | Yes. Choose T_ref near the outflow temperature (references/coupled-fields.md) |
 | `NernstPlanckPoisson` + open boundaries of the flow (`velocity_bc` / `density_bc`) | No |

@@ -67,6 +67,21 @@ function check(lat, streaming, gpu_aware, procs)
     return ok
 end
 
+# A `ThermalFlow` in single precision: the fields and the extremes bit for bit, the sums over the ranks to rounding
+function check_thermal(case, gpu_aware)
+    tf = thermal_distributed(case; T = Float32, backend = GPU, gpu_aware)
+    step!(tf, 5)
+    out = thermal_outputs(tf, case.walls)
+    ok = true
+    if rank == 0
+        ref = step!(thermal_single(case; T = Float32, backend = GPU), 5)
+        bad = thermal_mismatches(out, thermal_outputs(ref, case.walls); tol = 1e-4)
+        ok = isempty(bad)
+        println("ThermalFlow, ", case.name, " gpu_aware = ", repr(gpu_aware), ": ", ok ? "bit-identical" : "MISMATCH $bad")
+    end
+    return MPI.Allreduce(ok, &, comm)
+end
+
 let failed = 0, total = 0
     devices = MPI.Gather(device, comm)
     rank == 0 && println(BACKEND_NAME, ", ", nranks, " ranks, MPI library ", MPI.identify_implementation(),
@@ -103,6 +118,11 @@ let failed = 0, total = 0
                 failed += !ok
             end
         end
+    end
+    for case in (thermal_cases()..., thermal_periodic()), gpu_aware in (DIRECT ? (false, true) : (:auto,))
+        ok = check_thermal(case, gpu_aware)
+        total += 1
+        failed += !ok
     end
     rank == 0 && println("ranks ", nranks, ": ", total - failed, " of ", total, " combinations match bit for bit")
     MPI.Barrier(comm)

@@ -36,6 +36,7 @@ export set_wall_value!, set_wall_flux!, set_inflow!
 export ThermalFlow, AbstractThermalCondition, WallTemperature, WallHeatFlux, Insulated, InletTemperature
 export OutletZeroGradient, temperature, mean_temperature, maximum_temperature
 export minimum_temperature, heat_flux, nusselt
+export DistributedScalarField, DistributedThermalFlow
 export PhaseField, mobility, interface_width, interface_profile
 export TwoPhase, pressure, surface_tension
 export CPU
@@ -99,6 +100,7 @@ include("open_values.jl")
 include("poisson.jl")
 include("electrokinetics.jl")
 include("thermal.jl")      # uses the helpers of electrokinetics.jl and the CAD regions
+include("distributed_fields.jl")   # ScalarField and ThermalFlow on a DistributedSimulation
 include("electrode.jl")
 include("vtk.jl")
 include("fields2d.jl")

@@ -241,6 +241,9 @@ include(joinpath(@__DIR__, "mpi", "cases.jl"))
     end
 end
 
+# `ScalarField` and `ThermalFlow` on a `DistributedSimulation`, also in one process
+include("distributed_fields.jl")
+
 # (b) Several ranks. CI checks a small set (TRT, Float64) on 2 and 4 ranks. To check every combination
 # locally, set LBM_MPI_FULL=1; give the numbers of ranks as e.g. LBM_MPI_RANKS=2,3,4,8.
 # MPICH starts more ranks than physical cores as is (no need for OpenMPI's --oversubscribe).
@@ -256,9 +259,13 @@ end
         proc = run(pipeline(cmd; stdout = out, stderr = out); wait = false)
         close(out.in)
         log = @async read(out, String)
-        ## Set a time limit so that a hung MPI start does not use up the CI time
-        ## (long enough that the two runs, 2 and 4 ranks, fit in the remaining time of the CI job)
-        finished = timedwait(() -> process_exited(proc), 480.0) == :ok
+        ## Set a time limit so that a hung MPI start does not use up the CI time. The run with 4 ranks takes 180-300 s
+        ## on the macOS runners and once took more than 480 s. After a run that did not finish the others are skipped
+        ## (below), so a hang costs one limit: 12 minutes, which fit in the CI jobs (up to 55 of 75 minutes on macOS and
+        ## 18 of 45 on ubuntu for the group with these tests, December 2026)
+        limit = 720.0
+        start = time()
+        finished = timedwait(() -> process_exited(proc), limit) == :ok
         if !finished
             kill(proc)
             timedwait(() -> process_exited(proc), 30.0) == :ok || kill(proc, 9)   # SIGKILL
@@ -272,5 +279,7 @@ end
         for line in split(text, '\n')
             startswith(line, "ranks ") && println(line)
         end
+        println("mpiexec -n ", n, ": ", finished ? "" : "stopped after ", round(Int, time() - start), " s (limit ", round(Int, limit), " s)")
+        finished || break
     end
 end

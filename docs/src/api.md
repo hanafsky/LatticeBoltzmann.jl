@@ -25,28 +25,9 @@ Pages = ["simulation.jl", "outflow.jl", "node_force.jl", "kernels.jl", "esoteric
 Private = false
 ```
 
-## Poisson equation
+## Poisson equation and electrokinetics
 
-```@autodocs
-Modules = [LatticeBoltzmann]
-Pages = ["poisson.jl"]
-Private = false
-```
-
-## Electrokinetics
-
-```@autodocs
-Modules = [LatticeBoltzmann]
-Pages = ["electrokinetics.jl"]
-Private = false
-```
-
-## Electrode reactions
-
-[`ButlerVolmerElectrode`](@ref), [`react!`](@ref), [`set_overpotential!`](@ref) and
-[`electrode_current`](@ref) are documented on the manual page, under
-[Electrode reactions (Butler–Volmer)](@ref electrode-reactions). Their docstrings are kept there so
-that this page stays under the HTML size warning threshold of Documenter.
+See [API reference: Poisson equation and electrokinetics](@ref).
 
 ## Heat transfer
 
@@ -55,6 +36,7 @@ that this page stays under the HTML size warning threshold of Documenter.
 ([`temperature`](@ref), [`mean_temperature`](@ref), [`maximum_temperature`](@ref),
 [`minimum_temperature`](@ref), [`heat_flux`](@ref), [`nusselt`](@ref)) are
 documented on the manual page [Heat transfer](manual/heat_transfer.md), like the electrode reactions.
+For runs with MPI, [`DistributedThermalFlow`](@ref) and [`DistributedScalarField`](@ref) are on the page [MPI](@ref).
 
 ## Output
 

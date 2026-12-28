@@ -105,7 +105,8 @@ end
   outflow corners). With the fluid's open boundaries, weak compressibility makes the outflow `Σu`
   differ from the inflow by about 2% at `Ma ≈ 0.09`, which shows up as the same difference in `φ`
   at the outlet; the scalar mass balance itself closes to rounding.
-- Not used by `adjoint_gradient` / `DistributedSimulation` (they do not handle `ScalarField`).
+- Not used by `adjoint_gradient`. With MPI: `ScalarField(dsim; κ, …)` (references/distributed.md); only with a flow, there is
+  no distributed `ScalarField(lattice, dims; …)`.
 
 ## Heat transfer: ThermalFlow (temperature + flow, Boussinesq buoyancy)
 
@@ -183,7 +184,7 @@ to_physical(uc, :heat_flow, heat_flux(tf, bottom))         # W per metre of dept
   Ra = 1708 (`scripts/66_rayleigh_benard_onset.jl`), heated cylinder in cross flow at Re = 10–40 against
   Bharti et al. 2007 (`scripts/67_heated_cylinder.jl` with a halfway staircase for the temperature,
   `scripts/83_heated_cylinder_curved_walls.jl` with `shape` for both). Works with `EsotericPull`, GPU backends and 16-bit
-  storage (check the Nusselt number against `Float32` storage). Not with `DistributedSimulation`.
+  storage (check the Nusselt number against `Float32` storage). With MPI: `ThermalFlow(dsim; …)`, see references/distributed.md.
 
 ## Buoyancy by hand and other per-node forces
 

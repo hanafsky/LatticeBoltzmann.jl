@@ -85,6 +85,32 @@ F = wall_force(dsim, (i, j) -> 14 <= i <= 28 && !wall(i, j))   # call on every r
   It exchanges the halo first, so calling it does not change the result of the next `step!`. As in a single domain, it is only available
   with `TwoGrid()` and stationary walls.
 
+## Scalars and heat transfer
+
+`ScalarField(dsim; κ, …)`, `ThermalFlow(dsim; κ, …)`, `ThermalFlow(dsim, field; …)` and `ThermalFlow(dsim, uc; …)` take the keywords
+of the single-process forms; functions, selectors and arrays are in global indices, given on every rank. They return a
+`DistributedScalarField` and a `DistributedThermalFlow`.
+
+```julia
+wall(i, j) = i in (1, 130) || j in (1, 130)
+dsim = DistributedSimulation(D2Q9(), (130, 130); T = Float64, collision = TRT(ν = 0.02), solid = wall,
+                             force = (i, j) -> nothing)       # per-node force: needed for buoyancy
+tf = ThermalFlow(dsim; κ = 0.028, Λ = 3 / 16, gravity = (0, -1e-5), T_ref = 0.5,
+                 boundaries = (((i, j) -> i == 1) => WallTemperature(1.0), ((i, j) -> i == 130) => WallTemperature(0.0)))
+step!(tf, 1000)
+Nu = nusselt(tf, (i, j) -> i == 1; L = 128, ΔT = 1)            # the same on every rank
+hot = maximum_temperature(tf)                                   # hot.index is the global node
+T = gather(temperature, tf); u = gather(velocity, tf.flow)      # global arrays on rank 0
+set_wall_value!(tf.field, (i, j) -> i == 1 ? 1.1 : i == 130 ? 0.0 : nothing)
+```
+
+- Every call above is collective: call it on every rank, also the outputs. An input that is wrong on one rank throws on all.
+- `temperature(tf)` throws; use `gather(temperature, tf)` or `local_field(temperature, tf)`. For a scalar: `gather(scalar, field)`,
+  `gather(boundary_flux, field)`, and `step!(dsim); step!(field, dsim)`.
+- Fields and extreme temperatures match a single process bit for bit. `mean_temperature`, `heat_flux`, `nusselt` are sums over the
+  ranks and differ by rounding errors (compare with a tolerance).
+- `Pr_t = …` works with `Smagorinsky`. `shape` (interpolated walls of the temperature) must be a signed-distance shape.
+
 ## Checking without MPI
 
 With `comm = LocalExchange()` and `halo = :all`, the whole lattice stays one block, and the periodic wrap-around is replaced by a halo
@@ -108,6 +134,7 @@ These throw an `ArgumentError`:
 
 - `WALE` (it needs an exchange of the velocities of neighbouring nodes)
 - Mesh and CAD shapes (`TriangleMesh`, `read_geometry`; the voxelization cannot be built window by window)
+- In `ThermalFlow`: names of CAD regions as selectors, `geometry`, mesh and CAD shapes. `PoissonSolver` and `NernstPlanckPoisson`
 - 16-bit storage (`storage`), and any other argument not listed above (the message is "does not support the arguments …")
 - `gpu_aware` other than `:auto`, `true` or `false`, and `gpu_aware = true` on Metal (Metal arrays are always staged)
 

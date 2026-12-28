@@ -10,7 +10,7 @@ const LATTICES = (D2Q9(), D3Q19(), D3Q27())
 # The suite is split into groups so that CI can run them in parallel (see .github/workflows/CI.yml).
 # LBM_TEST_GROUP selects one group: "core", "physics" or "adjoint_mpi". Unset or "all" runs everything.
 # Files that share helpers (validation.jl with regularized.jl and cumulant.jl, geometry_stl.jl with
-# mesh_links.jl and wall_links.jl, scalar_boundaries.jl with electrokinetics.jl) must stay in the same group.
+# mesh_links.jl, wall_links.jl and scalar_walls.jl, scalar_boundaries.jl with electrokinetics.jl) must stay in the same group.
 const TEST_GROUP = get(ENV, "LBM_TEST_GROUP", "all")
 TEST_GROUP in ("all", "core", "physics", "adjoint_mpi") ||
     error("unknown LBM_TEST_GROUP = $(repr(TEST_GROUP)); use core, physics, adjoint_mpi or all")
@@ -434,6 +434,7 @@ if ingroup("core")
     include("scalar.jl")
     include("scalar_boundaries.jl")
     include("scalar_diffusivity.jl")
+    include("scalar_walls.jl")   # uses the meshes of geometry_stl.jl
     include("poisson.jl")
     include("electrokinetics.jl")
     include("electrode.jl")
@@ -457,6 +458,7 @@ if ingroup("physics")
     include("open_force.jl")
     include("thermal.jl")
     include("turbulent_prandtl.jl")
+    include("thermal_walls.jl")
     include("reference.jl")
     include("kolmogorov.jl")
     include("openings.jl")

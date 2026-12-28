@@ -109,7 +109,7 @@ bounce-back" is the default when `shape` is given (`interpolated = true`). With 
 | 16-bit `storage` with open boundaries, `shape`, moving walls, `sponge`, turbulence models, `EsotericPull`, `ScalarField` | Yes |
 | `sponge` + the six operators and the turbulence models | Yes |
 | `Smagorinsky` / `WALE` + `EsotericPull`, open boundaries, `shape`, `sponge`, `force` | Yes |
-| `ScalarField` / `PhaseField` + open boundaries, `shape`, moving walls | Yes. The scalar's domain ends stay periodic (`ScalarField` can set inflow and outflow with `inflow` / `outflow`), walls are halfway, and the wall velocity is ignored (references/coupled-fields.md) |
+| `ScalarField` / `PhaseField` + open boundaries, `shape`, moving walls | Yes. The scalar's domain ends stay periodic (`ScalarField` can set inflow and outflow with `inflow` / `outflow`), walls are halfway (`ScalarField` takes `shape` for interpolated walls of its own, not with moving walls), and the wall velocity is ignored (references/coupled-fields.md) |
 | `brinkman` + `WALE` | No |
 | `brinkman` + `Smagorinsky`(with a per-node `force`; also in the adjoint) | Yes |
 | `brinkman` values outside `0 ≤ α < 2`, or non-zero at an open-boundary node | No |
@@ -134,7 +134,7 @@ bounce-back" is the default when `shape` is given (`interpolated = true`). With 
 | `ThermalFlow` with buoyancy (`gravity`) on a `Simulation` built with a uniform `force` | No. Build it with `force = zeros(dims..., D)` |
 | buoyancy of `ThermalFlow` + open boundaries (`velocity_bc` / `density_bc`) | Yes. Choose T_ref near the outflow temperature (references/coupled-fields.md) |
 | `NernstPlanckPoisson` + open boundaries of the flow (`velocity_bc` / `density_bc`) | No |
-| `ThermalFlow` + `EsotericPull`, 16-bit `storage`, turbulence models, moving walls, `shape`, GPU | Yes. The temperature sees halfway walls; with a turbulence model the temperature diffuses with the molecular `κ` alone unless `Pr_t = …` is given (`κ + ν_t / Pr_t`); `Pr_t = …` without a model is an `ArgumentError` (references/coupled-fields.md) |
+| `ThermalFlow` + `EsotericPull`, 16-bit `storage`, turbulence models, moving walls, `shape`, GPU | Yes. The temperature sees halfway walls unless `ThermalFlow` is given `shape` too (not with moving walls or `openings`); with a turbulence model the temperature diffuses with the molecular `κ` alone unless `Pr_t = …` is given (`κ + ν_t / Pr_t`); `Pr_t = …` without a model is an `ArgumentError` (references/coupled-fields.md) |
 | `PoissonSolver` + `Simulation` / `ScalarField` (shares the solid nodes), `shape` wall distances, GPU | Yes. Uniform `ε`; solid nodes are boundaries (references/coupled-fields.md) |
 | `NernstPlanckPoisson` + `ScalarField` boundary conditions and sources, `wall_value` / `wall_flux` of the potential, electrode `reactions` (`ButlerVolmerElectrode`), GPU | Yes. The flow needs a per-node force array; the adjoint does not cover the coupling (references/coupled-fields.md) |
 | per-node `force` + every collision operator, turbulence models, `EsotericPull`, moving and interpolated walls, `sponge`, `brinkman`, `DistributedSimulation` (global indices), GPU | Yes. A uniform force given as an array gives bit-identical results (references/coupled-fields.md) |

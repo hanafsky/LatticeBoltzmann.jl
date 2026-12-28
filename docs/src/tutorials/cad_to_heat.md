@@ -154,14 +154,13 @@ outlet = region_nodes(geom, grid, "outlet")
 @printf("grid %s, fluid volume %.0f mm³ (CAD: 23500 mm³)\n", size(grid), count(!, solid) * h^3)
 ```
 
-The temperature always sees **halfway walls**: the wall lies on the cell faces between solid
-and fluid nodes. Interpolated walls (`shape = geom` in [`Simulation`](@ref)) place the walls of
-the flow at the true surface instead, so on a curved or inclined surface the flow and the
-temperature would see different walls. This tutorial builds the flow from the solid nodes as
-well (`solid = solid`), so that both always see the same walls. Here this
+By default the temperature sees **halfway walls**: the wall lies on the cell faces between solid
+and fluid nodes. Interpolated walls place the walls at the true surface instead: `shape = geom` in
+[`Simulation`](@ref) for the flow and `shape = geom` in [`ThermalFlow`](@ref) for the temperature. This tutorial builds
+both from the solid nodes (`solid = solid`), so that both see the same walls. Here this
 costs nothing: every face of the block and of the duct lies on a cell face, and the fluid
-volume of the grid equals the CAD volume. A curved or inclined heated surface would be a
-staircase for the temperature; refine the grid until the result stops changing (section 7
+volume of the grid equals the CAD volume. For a curved or inclined heated surface, give `shape = geom`
+to both (see [Curved walls](@ref heat_curved_walls)) and refine the grid until the result stops changing (section 7
 shows how).
 
 The open boundaries of the flow are those of the flow tutorial: a uniform velocity on the
@@ -252,7 +251,8 @@ The Nusselt number is ``\mathrm{Nu} = (Q/A)\,L / (\kappa \Delta T)`` in lattice 
 the length of the block as ``L``. In physical units it is ``h_\text{conv} L / k`` with the
 thermal conductivity ``k = \rho c_p \kappa`` of the air. By default [`nusselt`](@ref) takes the number of axial links through the
 surface as its area. For this block, those links give exactly the 300 mm² of the CAD model,
-so `area` could be left out. For a curved surface, give the true area, as here.
+so `area` could be left out. For a curved surface, give the true area, as here, or build the `ThermalFlow` with
+`shape = geom`, which makes the true area the default.
 
 ### Outlet temperature
 
@@ -350,8 +350,8 @@ What this does and does not show:
   gives 3.4 for the top face alone (``\mathrm{Re}_L`` = 33 on the length of the block). The
   front face of the block meets the oncoming air and transfers more, so a mean Nusselt number
   somewhat above that is expected.
-- **Walls are staircases for the temperature.** The temperature uses halfway walls, so
-  here the heated surface is exact only because it lies on the cell faces. For a curved part,
+- **Walls are staircases for the temperature unless you give `shape`.** This run uses halfway walls, and
+  the heated surface is exact only because it lies on the cell faces. For a curved part without `shape`,
   the surface seen by the temperature, and the area that [`nusselt`](@ref) counts by default,
   depend on the grid.
 - **The temperature scale does not matter.** The script also solves the case on the 1 mm grid
@@ -382,8 +382,8 @@ What this does and does not show:
   `ThermalFlow(sim, uc; …)` takes it in W/m² (see [Inputs in physical units](@ref)). The surface
   temperature is then a result. [`temperature`](@ref) gives it on the fluid nodes, half a
   spacing from the wall; on a flat wall, the surface is warmer by about
-  ``q_\text{lattice} / (2\kappa_\text{lattice})``. On a curved surface the heat let in follows
-  the staircase of solid nodes, not the CAD area, so check the total with
+  ``q_\text{lattice} / (2\kappa_\text{lattice})``. On a curved surface give `ThermalFlow` the
+  `shape`; otherwise the heat let in follows the staircase of solid nodes, not the CAD area. Check the total with
   [`heat_flux`](@ref).
 - **Resolution.** Choose the spacing from the thinnest thermal boundary layer that matters,
   then check the result on a grid twice as fine. Keep ``\tau`` and ``\tau_T`` above about

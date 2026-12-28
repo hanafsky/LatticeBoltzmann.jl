@@ -684,6 +684,27 @@ end
         @test maximum(φg) > 0.6 && minimum(φg[2:end-1, ntuple(_ -> :, D - 1)...]) < 0.45
     end
 
+    @testset "ScalarField with interpolated walls $(nameof(typeof(lat))) κ $κname" for lat in (D2Q5(), D2Q9(), D3Q7()),
+        (κname, κ) in (("uniform", 0.05), ("per node", (I...) -> 0.05 + 0.02 * sin(I[1])))
+
+        ## A ring (fixed value inside, given flux outside), with a velocity
+        D, n = spacedim(lat), 20
+        c = ntuple(d -> 10.2 - 0.1d, D)
+        shape = Sphere(c, 4.1) ∪ !Sphere(c, 8.7)
+        inside = (I...) -> sum(abs2, I .- 0.5 .- c) < 36
+        fields = map((CPU(), GPU)) do backend
+            field = ScalarField(lat, ntuple(_ -> n, D); κ, Λ = 1 / 4, T = Float32, backend, shape,
+                                velocity = (I...) -> ntuple(d -> d == 1 ? 0.02f0 : 0.0f0, D),
+                                wall_value = (I...) -> inside(I...) ? 1.0 : nothing,
+                                wall_flux = (I...) -> inside(I...) ? nothing : 1e-3)
+            step!(field, 200)
+        end
+        @test !(fields[2].wall_links.node isa Array)
+        @test maximum(abs, scalar(fields[1]) .- scalar(fields[2])) < RTOL
+        @test maximum(abs, boundary_flux(fields[1]) .- boundary_flux(fields[2])) < RTOL
+        @test maximum(scalar(fields[2])) > 0.5
+    end
+
     @testset "ScalarField boundary conditions coupled with the flow $(nameof(typeof(lat)))" for lat in (D2Q9(), D3Q19())
         ## Inflow and outflow at the open boundaries of the flow, a fixed-value wall and a uniform source
         D, nx, n = spacedim(lat), 32, 10

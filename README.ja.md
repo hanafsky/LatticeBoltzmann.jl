@@ -102,7 +102,7 @@ Julia で書いた格子ボルツマン法(LBM)の流体ソルバーです。
   流入・流出と、生成項。
 - `ThermalFlow`: 熱流体。自然対流・強制対流・混合対流。Boussinesq 近似の浮力はデバイスの上で計算する。
   CAD の名前付き領域に熱の境界条件(壁温、熱流束、断熱、流入、流出)を与え、壁の熱流束、Nusselt 数、
-  最高温度とその位置を出力する。入力は格子単位のほか、物理単位(W/m²、W/m³、°C か K)でも渡せる。de Vahl Davis の差温キャビティ、Rayleigh–Bénard 対流の始まり、一様流中の加熱円柱で検証済み。
+  最高温度とその位置を出力する。曲がった壁を真の位置に置き、熱流束を真の面積あたりで与えられる(`shape`)。入力は格子単位のほか、物理単位(W/m²、W/m³、°C か K)でも渡せる。de Vahl Davis の差温キャビティ、Rayleigh–Bénard 対流の始まり、一様流中の加熱円柱で検証済み。
 - 電位の `PoissonSolver` と、イオンの濃度・電位・流れを連成する `NernstPlanckPoisson`(電気二重層、
   電気浸透流)。電極の壁での Butler–Volmer の反応(`ButlerVolmerElectrode`)。
 - `PhaseField`: conservative Allen–Cahn 方程式による界面の輸送(既定の格子は D2Q9 / D3Q19)。
@@ -340,8 +340,9 @@ LatticeBoltzmann.install_skills(joinpath(pwd(), ".agents", "skills"))  # Codex a
   `steady_adjoint`、`objective_value`、`time = :mean` には使えません。
 - **熱流体(`ThermalFlow`)**: `DistributedSimulation` と随伴には対応していません。浮力(`gravity`)は
   開境界と併用できますが、密度一定の出口は、重力方向に成層した流出とは矛盾します(`T_ref` の選び方は
-  マニュアルの熱流体のページを参照)。温度場では、流れに補間 bounce-back を使う場合も、壁を halfway bounce-back による階段状の
-  境界として扱います。曲がった壁の `nusselt` には実際の表面積(`area`)を与えてください。乱流モデルを使っても、
+  マニュアルの熱流体のページを参照)。流れに補間 bounce-back を使う場合も、`ThermalFlow` に `shape` を渡さない限り、
+  温度場の壁は階段状(halfway)で、曲がった壁の `nusselt` には実際の表面積(`area`)が必要です。`shape` を渡しても、
+  熱流束を与えた壁と断熱壁の近くの温度は 1 次精度です。乱流モデルを使っても、
   乱流 Prandtl 数(`Pr_t`)を与えない限り、熱拡散率は分子拡散の値のままです。固体内の熱伝導を含む共役熱伝達(conjugate heat transfer)は
   実装していません。
 - **気液二相流(`TwoPhase`)は実験的です。**

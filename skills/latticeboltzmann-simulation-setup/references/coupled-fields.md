@@ -34,9 +34,10 @@ How the boundaries of the fluid are treated on the scalar side (the same for bot
 
 - Open-boundary nodes are plain fluid nodes unless something is specified, and the edges stay periodic. `ScalarField` can
   specify inflow and outflow with `inflow` / `outflow` ("Scalar boundary conditions" below). `PhaseField` has neither.
-- The wall distances of interpolated bounce-back are not used. Scalar walls are halfway walls and can be up to
-  half a lattice spacing away from the fluid walls.
-- Moving walls are treated as stationary walls.
+- The wall distances of interpolated bounce-back are not used by default: scalar walls are halfway walls and can be up to
+  half a lattice spacing away from the fluid walls. `ScalarField` (and `ThermalFlow`) take `shape` and `grid`, the ones the
+  `Simulation` was built with, to put their walls at the true position ("Curved walls" below); `PhaseField` does not.
+- Moving walls are treated as stationary walls (`ArgumentError` with `shape`).
 
 ## ScalarField (temperature, concentration)
 
@@ -81,6 +82,15 @@ end
 - `wall_value`: anti-bounce-back, the value on the wall halfway between the solid and the fluid node
   (second order). `wall_flux`: flux per unit wall area into the fluid, exact on flat walls. Solid
   nodes without either are impermeable (zero flux).
+- Curved walls: pass `shape` (SDF, triangle mesh or CAD geometry) and `grid` to `ScalarField` / `ThermalFlow`. `wall_value` is then second order at the
+  true wall, `wall_flux` counts per true area (a circle gets `π D j`, not `4D j`), `nusselt` divides by the true area. Flux and insulated walls are
+  first order in the temperature next to the wall. Use `Λ = 1/4`: with BGK and a large `κ` (about 1) the walls are no better than the staircase.
+  `ArgumentError` with moving walls, `openings`, `NernstPlanckPoisson`, `ButlerVolmerElectrode`, `PoissonSolver(field)`. Up to 9 % slower.
+  ```julia
+  body, grid = Sphere((nx / 4, ny / 2), D / 2), Grid((nx, ny))
+  sim = Simulation(D2Q9(), (nx, ny); collision = TRT(ν = ν), shape = body, grid)
+  tf = ThermalFlow(sim; κ, Λ = 1 / 4, shape = body, grid, boundaries = (issolid(sim) => WallTemperature(1.0),))
+  ```
 - Change values between steps with `set_wall_value!`, `set_wall_flux!` (a number replaces the other
   kind on those nodes), `set_inflow!`. The kind of open node is fixed at construction.
 - `boundary_flux(field)`: per fluid node, what enters through the boundaries in the next step (mass
@@ -162,7 +172,7 @@ to_physical(uc, :heat_flow, heat_flux(tf, bottom))         # W per metre of dept
   (`Nu = (Q/A) L / (κ ΔT)`, the area A is the number of axial links by default), `mean_temperature(tf)`, `temperature(tf)`,
   `maximum_temperature(tf[, selector])` and `minimum_temperature` (`(; value, index, position)`, solid nodes left out;
   `position` is `nothing` without a CAD `grid`).
-  On a curved wall the default A is the area of the halfway staircase, and refining does not fix it: about `4D`
+  On a curved wall give `ThermalFlow` the `shape`: A is then the true area. Without it the default A is the area of the halfway staircase, and refining does not fix it: about `4D`
   instead of `π D` for a circle of diameter D (Nu about 21 % too low, a factor `π/4`), about `1.5 π D²` instead of
   `π D²` for a sphere. Pass the true area, for a circle (2D) `nusselt(tf, body; L = D, ΔT, area = π * D)`.
   `write_vti("out.vti", tf)` writes density, velocity, solid and `temperature` (the temperature as is, also at
@@ -171,8 +181,8 @@ to_physical(uc, :heat_flow, heat_flux(tf, bottom))         # W per metre of dept
   second order in the diffusive scaling and vanishes in steady states (`scripts/65_thermal_flow_staggering.jl`).
 - Validation: de Vahl Davis cavity (`scripts/64_thermal_flow_cavity.jl`), Rayleigh–Bénard onset near
   Ra = 1708 (`scripts/66_rayleigh_benard_onset.jl`), heated cylinder in cross flow at Re = 10–40 against
-  Bharti et al. 2007 (`scripts/67_heated_cylinder.jl`; the temperature sees the cylinder as a halfway
-  staircase even with `shape`). Works with `EsotericPull`, GPU backends and 16-bit
+  Bharti et al. 2007 (`scripts/67_heated_cylinder.jl` with a halfway staircase for the temperature,
+  `scripts/83_heated_cylinder_curved_walls.jl` with `shape` for both). Works with `EsotericPull`, GPU backends and 16-bit
   storage (check the Nusselt number against `Float32` storage). Not with `DistributedSimulation`.
 
 ## Buoyancy by hand and other per-node forces

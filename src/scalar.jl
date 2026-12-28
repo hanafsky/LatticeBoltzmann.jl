@@ -177,6 +177,115 @@ end
 @inline _symmetric_rate(::Nothing, x, ωa) = ωa
 @inline _symmetric_rate(Λ::T, x::T, ωa::T) where {T<:AbstractFloat} = 2 * x / (2 * Λ + x)
 
+# ---- interpolated walls (issue #191) ----
+
+# The links of a `ScalarField` through the walls of a `shape`, on the device, one entry per link: the
+# fluid node `I` (`node`), the solid node `J` it comes from (`solid`) and the next node `I + c_q` away from the
+# wall (`far`), all as linear indices, the direction `q` that enters `I` (`direction`), the distance `d` from `I`
+# to the wall as a fraction of the link (`distance`), `|c_q·n|` with `n` the unit normal of the wall there
+# (`projection`), and `2 w_q` (`weight`). Where the node `far` is solid as well (a gap one node wide),
+# `far_distance` and `far_projection` are those of the link to it. `far == node` marks a link whose opposite
+# direction enters an open node from outside.
+struct ScalarWallLinks{AI<:AbstractVector{Int32},AT<:AbstractVector}
+    node::AI
+    solid::AI
+    far::AI
+    direction::AI
+    weight::AT
+    distance::AT
+    projection::AT
+    far_distance::AT
+    far_projection::AT
+end
+
+Adapt.adapt_structure(to, l::ScalarWallLinks) =
+    ScalarWallLinks(Adapt.adapt(to, l.node), Adapt.adapt(to, l.solid), Adapt.adapt(to, l.far),
+                    Adapt.adapt(to, l.direction), Adapt.adapt(to, l.weight), Adapt.adapt(to, l.distance),
+                    Adapt.adapt(to, l.projection), Adapt.adapt(to, l.far_distance), Adapt.adapt(to, l.far_projection))
+Base.length(l::ScalarWallLinks) = length(l.node)
+
+# The step kernels read one number per link from the solid node `J` upstream, `g[J, q]`, and use `g[J, q] - g*_q̄(I)`
+# on walls of fixed value and `g*_q̄(I) + g[J, q]` on flux walls (`scalar_pull`). Each of these slots belongs to
+# exactly one link, so an interpolated wall is a matter of what is written there: a pass over the list of links
+# before each step (`_update_wall_links!`) replaces the terms of the halfway walls (`bc_wall_terms`). The step
+# kernels, and with them the speed and the results of fields without interpolated walls, are untouched.
+#
+# Fixed value. The scheme is the interpolated bounce-back of Bouzidi, Firdaouss & Lallemand with the sign of the
+# anti-bounce-back (as given in Gruszczyński & Łaniewski-Wołłk, arXiv:2203.01316, Eq. 27). With
+# `d` the distance from `I` to the wall and `y = g_q̄(I, t+1) = g*_q̄(I + c_q, t)`:
+#
+#     d < 1/2:   g_q(I, t+1) = 2 w_q φ_w - 2d g*_q̄(I) - (1 - 2d) y
+#     d ≥ 1/2:   g_q(I, t+1) = [2 w_q φ_w - g*_q̄(I) + (2d - 1) g*_q(I)] / (2d)
+#
+# Check for a linear profile, `φ(I) = φ_w + d G` with `G = c_q·∇φ`, at the relaxation time `τ` of node `I`. The
+# distributions entering the node are `g_q = w_q (φ - τ G)`, `g_q̄ = w_q (φ + τ G)`, the ones leaving it
+# `g*_q = w_q (φ - (τ - 1) G)`, `g*_q̄ = w_q (φ + (τ - 1) G)` (Chapman-Enskog, first order; the advective part
+# `±w_q φ c_q·u / c_s²` is odd in `q` and carried over with the right sign by both formulas). What has to come out is
+# `w_q (φ_w + (d - τ) G)`:
+#
+#     d < 1/2:   2φ_w - 2d [φ_w + (d + τ - 1) G] - (1 - 2d) [φ_w + (d + τ) G] = φ_w + (d - τ) G
+#     d ≥ 1/2:   {φ_w - (d + τ - 1) G + (2d - 1) [φ_w + (d - τ + 1) G]} / 2d = φ_w + (d - τ) G
+#
+# So a linear profile is exact at any distance and any `τ`, and the first error is of second order (the curvature of
+# `φ`). `y` was written above as what enters node `I`: only the `τ` of that node appears, so with a diffusivity
+# per node the steady 1D profile stays exact also next to a jump of `κ`. The absolute values of the coefficients of
+# the distributions add up to 1 for every `d` in (0, 1]; neither limit is singular. At `d = 1/2` both are the
+# anti-bounce-back of the halfway walls.
+#
+# In a gap one node wide `y` comes from the other wall. If that wall has a fixed value at a distance `d′ < 1/2` as
+# well, the two formulas for `g_q` and `y` are solved together; the determinant `1 - (1 - 2d)(1 - 2d′)` only vanishes
+# with the gap itself (`MIN_GAP_DISTANCE`).
+#
+# Given flux. The halfway rule adds `2 w_q j / c_s²` to every link, which delivers `j` per link area: too much on a
+# wall inclined to the lattice. Here each link gets `2 w_q j |c_q·n| / c_s²`, `n` the unit normal of the wall. Per
+# unit area of a plane wall `c_q·n` links of direction `q` cross it (one node per unit volume), so the wall delivers
+#
+#     Σ_{c_q·n > 0} (2 w_q / c_s²) (c_q·n)² j = (1 / c_s²) Σ_q w_q (c_q·n)² j = j
+#
+# per unit of its true area, on any lattice with `Σ_q w_q c_q c_q = c_s² 1`. For the same reason the links measure the
+# area: `Σ (2 w_q / c_s²) |c_q·n|` (`_link_area`). On a wall along the axes `c_q·n = 1` and nothing changes. The exact link
+# amount is `(2 w_q / c_s²) c_q·J` with the whole flux vector `J = j n + J_t`; the tangential part `J_t` is left out. It
+# cancels in the sum over a plane wall (`Σ_q w_q (c_q·n)(c_q·J_t) = 0`) but not link by link, and the wall sits
+# halfway along the link and not at `d`. So the total heat is right and the temperature near the wall is first-order
+# accurate. The same holds for insulated walls (`j = 0`), which are the plain bounce-back.
+const MIN_GAP_DISTANCE = 0.001
+
+# What the solid node of link `n` adds to it (written to `g[J, q]`)
+@inline function interpolated_wall_term(g::AbstractArray{T}, kind, value, l::ScalarWallLinks, lat, n) where {T}
+    @inbounds begin
+        N = length(kind)
+        I, J, F, q = Int(l.node[n]), Int(l.solid[n]), Int(l.far[n]), Int(l.direction[n])
+        W, d = l.weight[n], l.distance[n]
+        back = g[I + (opposite(q) - 1) * N]   # leaves `I` towards the wall
+        kind[J] == BC_VALUE || return W * inv_cs2(lat, T) * l.projection[n] * value[J]
+        fwd = g[I + (q - 1) * N]              # leaves `I` away from the wall
+        d >= T(0.5) && return _far_wall_value(W * value[J], back, fwd, d) + back
+        tF = kind[F]
+        y = if F == I
+            ifelse(bc_code(tF) == BC_INFLOW, W * value[I] - fwd, back)
+        elseif !bc_issolid(tF)
+            g[F + (opposite(q) - 1) * N]
+        elseif tF == BC_WALL
+            fwd + W * inv_cs2(lat, T) * l.far_projection[n] * value[F]
+        elseif l.far_distance[n] >= T(0.5)
+            _far_wall_value(W * value[F], fwd, back, l.far_distance[n])
+        else
+            d, e = max(d, T(MIN_GAP_DISTANCE)), max(l.far_distance[n], T(MIN_GAP_DISTANCE))
+            b, b′ = W * value[J] - 2 * d * back, W * value[F] - 2 * e * fwd
+            (b′ - (1 - 2 * e) * b) / (2 * d + 2 * e - 4 * d * e)
+        end
+        return W * value[J] - 2 * d * back - (1 - 2 * d) * y + back
+    end
+end
+# The case `d ≥ 1/2`: `towards` and `away` are the distributions leaving the node towards and away from the wall
+@inline _far_wall_value(Wφ::T, towards::T, away::T, d::T) where {T} = (Wφ - towards + (2 * d - 1) * away) / (2 * d)
+
+@kernel inbounds = true function scalar_wall_links_kernel!(g, @Const(kind), @Const(value), @Const(links), lat)
+    n = @index(Global, Linear)
+    g[Int(links.solid[n]) + (Int(links.direction[n]) - 1) * length(kind)] =
+        interpolated_wall_term(g, kind, value, links, lat, n)
+end
+
 """
     ScalarField(lattice, dims; κ, kwargs...)
     ScalarField(sim::Simulation; κ, kwargs...)
@@ -226,12 +335,16 @@ velocity is taken from `sim` at every step (`step!(field, sim)`).
 - `source`: source term `S` (amount per node and time step). A number (uniform), an array of the shape of
   the lattice, or a function of the indices returning a number. Change it between steps with
   [`set_source!`](@ref)
+- `shape = nothing`: a shape ([`Sphere`](@ref), …, combined with `∪`, `∩`, `\\`, `!`), a triangle mesh or a CAD
+  geometry whose walls are put at their true position instead of halfway between the nodes. See "Interpolated walls" below
+- `grid = Grid(dims)`: the [`Grid`](@ref) that places `shape` on the nodes (only with `shape`)
 - `lattice` (second form only): `D2Q5()` in two dimensions and `D3Q7()` in three by default
 
 First form only:
 - `T = Float32`: precision
 - `backend = CPU()`: KernelAbstractions backend
-- `solid`: solid nodes. A `Bool` array or a function of the indices returning a `Bool`
+- `solid`: solid nodes. A `Bool` array or a function of the indices returning a `Bool`. The nodes inside `shape` are
+  solid as well
 - `velocity`: velocity field. A tuple of length `D` (uniform), a function of the indices returning a
   tuple of length `D`, or an array of shape `(dims..., D)`. At rest by default
 
@@ -246,7 +359,7 @@ conserved.
   at corners.
 - `wall_flux`: bounce-back plus `2 w_q j / c_s²` on every link through the wall. On a flat wall along the
   lattice axes the flux into the fluid is exactly `j` per unit area, for any lattice; at corners and on
-  staircase walls the links are counted as they come, without a geometric correction.
+  staircase walls the links are counted as they come, without a geometric correction (`shape` corrects them).
 - `inflow` and `outflow` cut the domain open, typically where the flow has its open boundaries
   (`velocity_bc`, `density_bc`). Such nodes must lie on a plane with fluid on one side only: each needs
   exactly one axial neighbour that is a plain fluid node (its direction is the inward normal), and the
@@ -261,9 +374,24 @@ boundary conditions later with [`set_wall_value!`](@ref), [`set_wall_flux!`](@re
 [`set_inflow!`](@ref). [`boundary_flux`](@ref) returns the flux through the boundaries.
 
 Without these keywords, open boundaries of the flow are plain fluid nodes for the scalar and the edges
-stay periodic, as in earlier versions. Interpolated walls of the flow (`shape`) are halfway walls for the
-scalar (the wall position may differ by up to half a spacing). Moving walls are treated as walls at rest;
-a wall moving along itself keeps the zero flux exact.
+stay periodic, as in earlier versions. Interpolated walls of the flow (`shape` of the `Simulation`) are halfway
+walls for the scalar unless `shape` is given here too (the wall position may differ by up to half a spacing). Moving
+walls are treated as walls at rest; a wall moving along itself keeps the zero flux exact.
+
+# Interpolated walls
+With `shape` the links from the fluid into the solid nodes of the shape use the distance `d` (a fraction of the link)
+and the normal `n` of the wall they cross, found on the lattice of the scalar. Give the `shape` and `grid` the
+`Simulation` was built with; the flow itself may have interpolated or halfway walls.
+
+- `wall_value`: interpolated anti-bounce-back (formulas and derivation at `ScalarWallLinks` in `src/scalar.jl`). Second order,
+  and exact for a linear profile at any distance, also with a diffusivity per node. Use TRT (`Λ = 1/4`): the error grows with
+  `κ`, and BGK with `κ` near 1 was no better than halfway walls.
+- `wall_flux`: each link lets `2 w_q j |c_q·n| / c_s²` in, which adds up to `j` per *true* area of the wall (`π D j` for a
+  circle, about `4D j` with halfway walls). The value next to the wall is first-order accurate, also at walls without a condition.
+- The values are given per solid node. Links that cross no surface (walls of `solid`, links of an SDF shape across a
+  periodic edge) stay halfway walls.
+- Not available with a `Simulation` that has moving walls or `openings`, nor for [`NernstPlanckPoisson`](@ref),
+  [`ButlerVolmerElectrode`](@ref) and `PoissonSolver(field)` (`ArgumentError`).
 
 # Diffusivity per node
 With `κ` given as an array or a function the field solves the flux form `∂φ/∂t + ∇·(φ u) = ∇·(κ ∇φ) + S`.
@@ -310,7 +438,8 @@ mutable struct ScalarField{D,Q,T<:AbstractFloat,L<:AbstractLattice{D,Q},B,
                            AF<:AbstractArray{T},AG<:AbstractArray{UInt8,D},AR<:AbstractArray{T,D},
                            BC<:Union{Nothing,ScalarBoundaries},
                            SR<:Union{Nothing,UniformSource{T},NodeSource{T}},
-                           DF<:Union{UniformDiffusivity{T},NodeDiffusivity{T}}}
+                           DF<:Union{UniformDiffusivity{T},NodeDiffusivity{T}},
+                           WL<:Union{Nothing,ScalarWallLinks}}
     const lattice::L
     ## Relaxation rates of the parts symmetric and antisymmetric under reversal of the direction, uniform
     ## or from a diffusivity per node
@@ -330,6 +459,8 @@ mutable struct ScalarField{D,Q,T<:AbstractFloat,L<:AbstractLattice{D,Q},B,
     ## Per-link boundary conditions on the device (`nothing`: none) and as given, on the host
     const boundary::BC
     const boundary_spec::Union{Nothing,ScalarBoundarySpec{D}}
+    ## The links through interpolated walls (`shape`), `nothing` when every wall is halfway
+    const wall_links::WL
     ## Source of the next step (`nothing`: none). `last_source` is the source of the last completed step
     ## while `set_source!` has set one no step has used yet (`source_pending`); `macroscopic!` needs it to
     ## subtract the half-step shift of that step. For a `NodeSource` the two buffers are swapped.
@@ -399,7 +530,7 @@ function ScalarField(lattice::AbstractLattice{D,Q}, dims; κ, Λ = nothing,
                      T::Type{<:AbstractFloat} = Float32, backend = CPU(), solid = nothing,
                      velocity = nothing, initial = 0, reference = 0, nonequilibrium::Bool = true,
                      wall_value = nothing, wall_flux = nothing, inflow = nothing, outflow = nothing,
-                     source = nothing, advect_deviation::Bool = false) where {D,Q}
+                     source = nothing, advect_deviation::Bool = false, shape = nothing, grid = nothing) where {D,Q}
     length(dims) == D || throw(ArgumentError("dims must have length $D (the lattice dimension)"))
     sz = ntuple(d -> Int(dims[d]), Val(D))
     solid isa AbstractArray && size(solid) != sz &&
@@ -410,10 +541,12 @@ function ScalarField(lattice::AbstractLattice{D,Q}, dims; κ, Λ = nothing,
         throw(ArgumentError("velocity must have length $D (the lattice dimension)"))
     all(>(0), sz) || throw(ArgumentError("dims must be positive integers: $sz"))
 
+    grid = _scalar_shape_grid(shape, grid, sz)
+    inshape = shape === nothing ? nothing : _shape_mask(shape, grid)
     flags = fill(FLUID, sz)
     u = zeros(T, sz..., D)
     for I in CartesianIndices(sz)
-        if solid !== nothing && _at(solid, I)
+        if (solid !== nothing && _at(solid, I)) || (inshape !== nothing && inshape[I])
             flags[I] = SOLID
         else
             v = SVector{D,T}(_scalar_velocity(velocity, I))
@@ -422,29 +555,34 @@ function ScalarField(lattice::AbstractLattice{D,Q}, dims; κ, Λ = nothing,
         end
     end
     relaxation = _host_diffusivity(T, lattice, κ, Λ, flags)
-    spec = _boundary_spec(lattice, flags, wall_value, wall_flux, inflow, outflow)
+    spec = _boundary_spec(lattice, flags, wall_value, wall_flux, inflow, outflow; always = shape !== nothing)
+    links = shape === nothing ? nothing :
+            _scalar_wall_links(T, lattice, shape, grid, flags, spec,
+                               (I, J, q, d) -> solid !== nothing && Bool(_at(solid, J)) && _beyond_halfway(d))
     src = _host_source(T, source, flags)
     g = _scalar_distribution(T, lattice, flags, u, initial, reference, relaxation, nonequilibrium, src,
                              advect_deviation)
-    return _scalarfield(lattice, relaxation, T(reference), advect_deviation, backend, g, flags, u, nothing, spec, src)
+    return _scalarfield(lattice, relaxation, T(reference), advect_deviation, backend, g, flags, u, nothing, spec, src, links)
 end
 
 function ScalarField(sim::Simulation{D,Q,T}; κ, Λ = nothing,
                      lattice::AbstractLattice = _default_scalar_lattice(Val(D)),
                      initial = 0, reference = 0, nonequilibrium::Bool = true,
                      wall_value = nothing, wall_flux = nothing, inflow = nothing, outflow = nothing,
-                     source = nothing, advect_deviation::Bool = false) where {D,Q,T}
+                     source = nothing, advect_deviation::Bool = false, shape = nothing, grid = nothing) where {D,Q,T}
     spacedim(lattice) == D || throw(ArgumentError(
         "the dimension $(spacedim(lattice)) of lattice does not match the dimension $D of the Simulation"))
     flags = Array(sim.flags)
     relaxation = _host_diffusivity(T, lattice, κ, Λ, flags)
-    spec = _boundary_spec(lattice, flags, wall_value, wall_flux, inflow, outflow)
+    spec = _boundary_spec(lattice, flags, wall_value, wall_flux, inflow, outflow; always = shape !== nothing)
+    grid = _scalar_shape_grid(shape, grid, size(flags))
+    links = shape === nothing ? nothing : _scalar_wall_links(sim, lattice, shape, grid, flags, spec)
     src = _host_source(T, source, flags)
     g = _scalar_distribution(T, lattice, flags, velocity(sim), initial, reference, relaxation, nonequilibrium, src,
                              advect_deviation)
     uempty = Array{T}(undef, ntuple(_ -> 0, Val(D + 1)))
     return _scalarfield(lattice, relaxation, T(reference), advect_deviation, sim.backend, g, flags, uempty, sim.flags,
-                        spec, src)
+                        spec, src, links)
 end
 
 # ---- building the boundary conditions on the host ----
@@ -498,10 +636,10 @@ function _warn_misplaced(name, x, flags, want_solid::Bool, used::Bool)
 end
 
 # Evaluate the boundary keywords on the nodes they apply to and find the inward normals of the open nodes.
-# `nothing` when no keyword is given (the field then has no boundary conditions at all).
+# `nothing` when no keyword is given (the field then has no boundary conditions at all), unless `always`.
 function _boundary_spec(lattice::AbstractLattice{D,Q}, flags::Array{UInt8,D}, wall_value, wall_flux,
-                        inflow, outflow) where {D,Q}
-    all(isnothing, (wall_value, wall_flux, inflow, outflow)) && return nothing
+                        inflow, outflow; always::Bool = false) where {D,Q}
+    !always && all(isnothing, (wall_value, wall_flux, inflow, outflow)) && return nothing
     sz = size(flags)
     for (name, x) in (("wall_value", wall_value), ("wall_flux", wall_flux), ("inflow", inflow), ("outflow", outflow))
         _check_boundary_size(name, x, sz)
@@ -673,7 +811,7 @@ end
 function _scalarfield(lattice::L, relaxationh, reference::T, advect_deviation::Bool, backend::B, gh::Array{T},
                       flagsh::Array{UInt8,D}, uh::Array{T}, shared_flags,
                       spec::Union{Nothing,ScalarBoundarySpec{D}} = nothing,
-                      srch = nothing) where {D,Q,T,L<:AbstractLattice{D,Q},B}
+                      srch = nothing, linksh = nothing) where {D,Q,T,L<:AbstractLattice{D,Q},B}
     g = _to_device(backend, gh)
     gtmp = _to_device(backend, gh)
     flags = shared_flags === nothing ? _to_device(backend, flagsh) : shared_flags
@@ -692,8 +830,10 @@ function _scalarfield(lattice::L, relaxationh, reference::T, advect_deviation::B
     end
     source, last_source = _source_to_device(backend, srch), _source_to_device(backend, srch)
     relaxation = _diffusivity_to_device(backend, relaxationh)
-    return ScalarField{D,Q,T,L,B,typeof(g),typeof(flags),typeof(φ),typeof(boundary),typeof(source),typeof(relaxation)}(
-        lattice, relaxation, reference, advect_deviation, backend, g, gtmp, flags, φ, u, boundary, spec, source,
+    links = _links_to_device(backend, linksh)
+    return ScalarField{D,Q,T,L,B,typeof(g),typeof(flags),typeof(φ),typeof(boundary),typeof(source),typeof(relaxation),
+                       typeof(links)}(
+        lattice, relaxation, reference, advect_deviation, backend, g, gtmp, flags, φ, u, boundary, spec, links, source,
         last_source, false, 0)
 end
 
@@ -706,6 +846,10 @@ end
 _diffusivity_to_device(backend, d::UniformDiffusivity) = d
 _diffusivity_to_device(backend, d::NodeDiffusivity) = NodeDiffusivity(_to_device(backend, d.κ), d.Λ)
 
+_links_to_device(backend, ::Nothing) = nothing
+_links_to_device(backend, l::ScalarWallLinks) =
+    ScalarWallLinks(ntuple(k -> _to_device(backend, getfield(l, k)), Val(fieldcount(ScalarWallLinks)))...)
+
 _source_to_device(backend, ::Nothing) = nothing
 _source_to_device(backend, s::UniformSource) = s
 _source_to_device(backend, s::NodeSource) = NodeSource(_to_device(backend, s.S))
@@ -717,7 +861,8 @@ function Base.show(io::IO, field::ScalarField{D,Q,T}) where {D,Q,T}
     print(io, "ScalarField(", nameof(typeof(field.lattice)), ", ", join(size(field), "×"), ", ", T,
           ", κ ", _diffusivity_label(field.relaxation, field), ", ", _is_bgk(field.relaxation) ? "BGK" : "TRT",
           field.advect_deviation ? " + deviation advected" : "",
-          field.boundary === nothing ? "" : " + boundaries", field.source === nothing ? "" : " + source",
+          field.boundary === nothing ? "" : " + boundaries",
+          field.wall_links === nothing ? "" : " + interpolated walls", field.source === nothing ? "" : " + source",
           ", ", nameof(typeof(field.backend)), ", ", field.nsteps, " steps)")
 end
 
@@ -740,6 +885,20 @@ _diffusivity(d::NodeDiffusivity, field) = Array(d.κ)
 # For code that needs a single number
 _uniform_diffusivity(field::ScalarField, what) = field.relaxation isa UniformDiffusivity ? diffusivity(field) :
     throw(ArgumentError("$what needs a ScalarField with a uniform diffusivity (κ given as a number), not one per node"))
+
+# Whether interpolated walls of a scalar can go with the flow `sim`. Also checked at every step: the walls may have been
+# set in motion after the field was built (`set_wall_velocity!`)
+function _check_wall_flow(sim::Simulation)
+    sim.openings === nothing || throw(ArgumentError(
+        "interpolated walls of a ScalarField (shape) cannot be combined with a Simulation with openings"))
+    sim.moving_walls && throw(ArgumentError(
+        "interpolated walls of a ScalarField (shape) cannot be combined with a Simulation with moving walls"))
+    return nothing
+end
+
+# For code that places the walls halfway between the nodes
+_check_halfway_walls(field::ScalarField, what) = field.wall_links === nothing || throw(ArgumentError(
+    "$what does not support a ScalarField with interpolated walls (shape); build the field without shape (halfway walls)"))
 
 """
     issolid(field::ScalarField)
@@ -1011,6 +1170,7 @@ function step!(field::ScalarField, sim::Simulation, n::Integer = 1)
     ## A field built from a Simulation (sharing its solid flags) goes only with that Simulation
     isempty(field.u) && field.flags !== sim.flags && throw(ArgumentError(
         "this ScalarField was built from another Simulation"))
+    field.wall_links === nothing || _check_wall_flow(sim)
     macroscopic!(sim)
     return step!(field, sim.u, n)
 end
@@ -1020,11 +1180,23 @@ end
 @inline _advection_shift(field::ScalarField{D,Q,T}) where {D,Q,T} =
     field.advect_deviation ? zero(T) : field.reference
 
+# Write what the interpolated walls add to their links in the next step into the solid nodes of `g`, from the
+# current post-collision distributions. Only slots of solid nodes are written and only fluid nodes are read, so
+# calling it again changes nothing (the outputs do, to read the same numbers as the step).
+function _update_wall_links!(field::ScalarField)
+    l = field.wall_links
+    (l === nothing || length(l) == 0) && return nothing
+    scalar_wall_links_kernel!(field.backend)(field.g, field.boundary.kind, field.boundary.value, l, field.lattice;
+                                             ndrange = length(l))
+    return nothing
+end
+
 _scalar_step!(field::ScalarField, u, n::Int) = _scalar_step!(field, field.relaxation, u, n)
 
 function _scalar_step!(field::ScalarField, relaxation::NodeDiffusivity, u, n::Int)
     kernel! = scalar_stream_collide_node_kernel!(field.backend)
     for _ in 1:n
+        _update_wall_links!(field)
         kernel!(field.gtmp, field.g, field.flags, u, field.lattice, relaxation, _advection_shift(field), field.boundary,
                 field.source; ndrange = size(field.flags))
         field.g, field.gtmp = field.gtmp, field.g
@@ -1050,6 +1222,7 @@ function _scalar_step!(field::ScalarField, relaxation::UniformDiffusivity, u, n:
     else
         kernel_bc! = scalar_stream_collide_bc_kernel!(field.backend)
         for _ in 1:n
+            _update_wall_links!(field)
             kernel_bc!(field.gtmp, field.g, field.flags, u, field.lattice, ωs, ωa,
                        shift, field.boundary, field.source;
                        ndrange = nd)
@@ -1360,7 +1533,8 @@ The amount of the scalar entering each node through its boundary links during th
 `Array` on the host of the shape of the lattice (zero away from the boundaries). It is computed from the
 current post-collision distributions: per link, the distribution that enters minus the one that leaves.
 Fixed-value walls and inflow nodes give `2 w_q φ_b - 2 g*_q̄`, flux walls `2 w_q j / c_s²`, outflow nodes
-`g*_q - g*_q̄`, and zero-flux walls nothing. Positive values flow into the fluid.
+`g*_q - g*_q̄`, and zero-flux walls nothing; links through interpolated walls (`shape`) give the amounts of their own
+formulas, read from where the step finds them. Positive values flow into the fluid.
 
 Over the next step the sum of `φ` over the non-solid nodes changes by exactly `sum(boundary_flux(field))`
 plus the source, `(S_last + S_next) / 2` summed over the non-solid nodes (`S_last` the source of the last
@@ -1368,26 +1542,68 @@ step, `S_next` the one for the next step; they differ after [`set_source!`](@ref
 it; a node touching two kinds of boundary (a corner) counts both.
 """
 function boundary_flux(field::ScalarField{D,Q,T}) where {D,Q,T}
-    sz = size(field.flags)
-    flux = zeros(T, sz)
+    flux = zeros(T, size(field.flags))
     field.boundary === nothing && return flux
-    g, kind, value = Array(field.g), Array(field.boundary.kind), Array(field.boundary.value)
-    flags, c, w = Array(field.flags), velocities(field.lattice), weights(field.lattice, T)
-    k = inv_cs2(field.lattice, T)
+    _each_boundary_link((I, J, q, amount, area) -> (flux[I] += amount), field)
+    return flux
+end
+
+# Call `f(I, J, q, amount, area)` for every boundary link of the field, on the host: the direction `q` enters the
+# non-solid node `I` from the solid node `J`, or from outside of the open node `I` (then `J === nothing`). `amount` is what the next
+# step brings in through the link (what enters minus what leaves), `area` the part of the boundary it stands
+# for: `(2 w_q / c_s²) |c_q·n|` on interpolated walls, otherwise 1 on links along an axis and 0 on diagonal ones.
+# The only place with the formulas of the links outside of the step (`scalar_pull`, `bc_wall_terms`); the
+# amounts of interpolated walls are read from where the step finds them.
+function _each_boundary_link(f::F, field::ScalarField{D,Q,T}) where {F,D,Q,T}
+    sz = size(field.flags)
+    links = field.wall_links
+    if links !== nothing
+        _update_wall_links!(field)
+        KA.synchronize(field.backend)
+    end
+    area = _link_areas(field, links)
+    bc = field.boundary
+    g, flags = Array(field.g), Array(field.flags)
+    kind = bc === nothing ? fill(BC_NONE, sz) : Array(bc.kind)
+    value = bc === nothing ? zeros(T, sz) : Array(bc.value)
+    _each_boundary_link(f, g, flags, kind, value, area, field.lattice)
+    return nothing
+end
+
+function _each_boundary_link(f::F, g::Array{T}, flags::Array{UInt8,D}, kind, value, area,
+                             lat::AbstractLattice{D,Q}) where {F,T,D,Q}
+    sz = size(flags)
+    c, w, k = velocities(lat), weights(lat, T), inv_cs2(lat, T)
+    L = LinearIndices(sz)
     for I in CartesianIndices(sz)
         flags[I] == SOLID && continue
         tI = kind[I]
         for q in 2:Q
             J = upstream(I, c[q], sz)
             back = g[I, opposite(q)]
+            halfway_area = Float64(sum(abs, c[q]) == 1)
             if bc_inward(c[q], tI) > 0
-                flux[I] += bc_code(tI) == BC_INFLOW ? 2 * w[q] * value[I] - 2 * back : g[I, q] - back
-            elseif kind[J] == BC_VALUE
-                flux[I] += 2 * w[q] * value[J] - 2 * back
-            elseif kind[J] == BC_WALL
-                flux[I] += 2 * w[q] * k * value[J]
+                f(I, nothing, q, bc_code(tI) == BC_INFLOW ? 2 * w[q] * value[I] - 2 * back : g[I, q] - back, halfway_area)
+            elseif flags[J] == SOLID
+                a = area === nothing ? nothing : get(area, (L[I], q), nothing)
+                tJ = kind[J]
+                amount = if a !== nothing
+                    tJ == BC_VALUE ? g[J, q] - 2 * back : g[J, q]
+                else
+                    tJ == BC_VALUE ? 2 * w[q] * value[J] - 2 * back : tJ == BC_WALL ? 2 * w[q] * k * value[J] : zero(T)
+                end
+                f(I, J, q, amount, something(a, halfway_area))
             end
         end
     end
-    return flux
+    return nothing
+end
+
+# The area of each interpolated link, `(node, direction) => area`
+_link_areas(field::ScalarField, ::Nothing) = nothing
+function _link_areas(field::ScalarField, l::ScalarWallLinks)
+    k = inv_cs2(field.lattice, Float64)
+    w = weights(field.lattice, Float64)
+    return Dict((Int(I), Int(q)) => 2 * w[q] * k * Float64(p)
+                for (I, q, p) in zip(Array(l.node), Array(l.direction), Array(l.projection)))
 end

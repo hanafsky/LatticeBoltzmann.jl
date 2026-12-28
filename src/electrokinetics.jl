@@ -224,6 +224,7 @@ function NernstPlanckPoisson(sim::Union{Nothing,Simulation}, ions, poisson::Abst
             "Simulation (ScalarField(sim; …), PoissonSolver(sim; …))"))
         typeof(f.g) == typeof(first(fields).g) || throw(ArgumentError(
             "the arrays of ion $k are of another type than those of ion 1"))
+        _check_halfway_walls(f, "NernstPlanckPoisson")
         ## the electromigration velocity has a divergence of its own (the charge density), so the ions must
         ## carry their whole concentration
         f.advect_deviation && !iszero(f.reference) && throw(ArgumentError(

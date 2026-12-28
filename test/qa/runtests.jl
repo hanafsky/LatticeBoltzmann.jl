@@ -191,6 +191,12 @@ const NODE_UPDATE_CASES = [
             @test_call LatticeBoltzmann.relaxation_at(κ, lat, I)
             @test min_allocated(LatticeBoltzmann.relaxation_at, κ, lat, I) == 0
         end
+        ## The links of interpolated walls
+        ball = ScalarField(lat, ntuple(_ -> 8, D); κ = 0.1, T, shape = Sphere(ntuple(_ -> 4.1, D), 2.2), wall_value = 1.0)
+        b, links = ball.boundary, ball.wall_links
+        @test_opt LatticeBoltzmann.interpolated_wall_term(ball.g, b.kind, b.value, links, lat, 1)
+        @test_call LatticeBoltzmann.interpolated_wall_term(ball.g, b.kind, b.value, links, lat, 1)
+        @test min_allocated(LatticeBoltzmann.interpolated_wall_term, ball.g, b.kind, b.value, links, lat, 1) == 0
         for src in (UniformSource(T(1e-3)), NodeSource(rand(T, dims)))
             @test_opt scalar_macroscopic!(φ, g, flags, φ₀, src, lat, I)
             @test_call scalar_macroscopic!(φ, g, flags, φ₀, src, lat, I)
@@ -392,6 +398,9 @@ const NODE_UPDATE_CASES = [
                                       outflow = (I...) -> I[1] == 8 && I[end] > 1)
                 @test min_allocated(step!, bcfield, 9) == 0
             end
+            ## With interpolated walls
+            curved = ScalarField(lat, dims; κ = 0.1, Λ, T, shape = Sphere(ntuple(_ -> 4.1, D), 2.2), wall_value = 1.0)
+            @test min_allocated(step!, curved, 9) == 0
         end
     end
 

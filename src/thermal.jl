@@ -2,15 +2,18 @@
 # Boussinesq buoyancy, thermal boundary conditions on named regions and the wall heat flux and Nusselt
 # number as outputs.
 #
-# Nothing in `Simulation` or `ScalarField` is changed. The buoyancy is written by a kernel into the per-node
+# Nothing in `Simulation` is changed. The buoyancy is written by a kernel into the per-node
 # force of the flow (the buffer `set_force!` would fill), so no array goes through the host during a step.
 #
 # The order of one step (`step!(tf)`), the same as the loop written by hand in scripts/30 and scripts/34:
 #
 #  1. `T^n` from the post-collision distributions of the temperature (`macroscopic!(field)`), and the force
 #     `F^n = body_force - β (T^n - T_ref) g` of the flow (only with buoyancy)
-#  2. the flow n → n+1 with `F^n`
-#  3. the temperature n → n+1 in the velocity `u^{n+1}`
+#  2. with a turbulent Prandtl number: the diffusivity `κ + ν_t / Pr_t` from the eddy viscosity `ν_t` that the
+#     collision of the flow is about to use (`eddy_diffusivity!`, turbulence.jl), written on the device into the
+#     diffusivity per node of the temperature field
+#  3. the flow n → n+1 with `F^n`
+#  4. the temperature n → n+1 in the velocity `u^{n+1}`
 #
 # Both couplings are explicit. Relative to the middle of the step (where Guo's forcing acts), the force uses
 # the temperature of half a step earlier, and the temperature is advanced in the velocity of half a step
@@ -112,10 +115,16 @@ _onwalls(::Union{InletTemperature,OutletZeroGradient}) = false
 
 # ---- the coupled system ----
 
+# The parts of the diffusivity `κ + ν_t / Pr_t` of the temperature: the molecular `κ` and `Pr_t`
+struct EddyDiffusivity{T<:AbstractFloat}
+    κ::T
+    Pr_t::T
+end
+
 """
     ThermalFlow(sim; κ, gravity = nothing, β = 1, T_ref = nothing, body_force = nothing,
                 boundaries = (), geometry = nothing, grid = nothing, initial, reference,
-                Λ = nothing, lattice, nonequilibrium = true, source = nothing,
+                Λ = nothing, lattice, nonequilibrium = true, source = nothing, Pr_t = nothing,
                 wall_value = nothing, wall_flux = nothing, inflow = nothing, outflow = nothing)
     ThermalFlow(sim, field; gravity = nothing, β = 1, T_ref = field.reference, body_force = nothing,
                 geometry = nothing, grid = nothing)
@@ -245,6 +254,19 @@ without a condition are insulated. A pair that selects no node of its kind is an
 conditions are those of the `ScalarField`, so [`set_wall_value!`](@ref), [`set_wall_flux!`](@ref) and
 [`set_inflow!`](@ref) change them between steps.
 
+# Turbulent Prandtl number
+With a turbulence model in the flow ([`Smagorinsky`](@ref), [`WALE`](@ref)), `Pr_t` lets the unresolved
+eddies carry heat as well as momentum: the temperature then diffuses with
+
+    κ + ν_t / Pr_t
+
+per node, `∇·((κ + ν_t / Pr_t) ∇T)`, where `ν_t` is the eddy viscosity the collision of the flow uses in the
+same step (without the extra viscosity of a sponge layer). By default (`nothing`) the temperature diffuses with the molecular `κ` alone, also with a
+turbulence model. There is no default value; about 0.85 is common for air in wall-bounded flows. `Pr_t` belongs to the
+first form, with `κ` the molecular diffusivity. `diffusivity(tf.field)` returns the effective diffusivity of
+the last step as an array. Each step costs one more pass over the distributions of the flow (`Smagorinsky`) or
+two over its velocity (`WALE`). A diffusivity per node given by the user is not available in `ThermalFlow`.
+
 # Outputs
 [`temperature`](@ref), [`mean_temperature`](@ref), [`maximum_temperature`](@ref) and
 [`minimum_temperature`](@ref) (with their places), [`heat_flux`](@ref) and [`nusselt`](@ref) (per
@@ -262,8 +284,7 @@ earlier and the temperature a velocity half a step later. Each is an error of or
 
 # Combinations
 `EsotericPull`, 16-bit storage of the flow, turbulence models, `shape` (the temperature sees halfway
-walls), moving walls and GPU backends work. The thermal diffusivity is the molecular `κ` alone: a
-turbulence model raises the viscosity but there is no turbulent Prandtl number yet. 16-bit storage
+walls), moving walls and GPU backends work, also with `Pr_t`. 16-bit storage
 loses accuracy in slow flows driven by a weak body force, which natural convection is; check against
 `Float32` storage. Not available for `DistributedSimulation` (MPI) or the adjoint.
 
@@ -296,6 +317,8 @@ mutable struct ThermalFlow{D,T<:AbstractFloat,S<:Simulation{D,<:Any,T},F<:Scalar
     const buoyancy::Bool
     const geometry::G
     const grid::R
+    ## Molecular κ and Pr_t when the temperature diffuses with `κ + ν_t / Pr_t` (`nothing`: κ alone)
+    const eddy::Union{Nothing,EddyDiffusivity{T}}
     ## The region of each solid node (index into `geometry.regions`, 0 for none), built when first needed
     owner::Union{Nothing,Array{Int,D}}
     nsteps::Int
@@ -310,7 +333,7 @@ function ThermalFlow(sim::Simulation{D,Q,T}; κ, gravity = nothing, β::Real = 1
                      initial = something(T_ref, 0), reference = _thermal_reference(T_ref, initial), Λ = nothing,
                      lattice::AbstractLattice = _default_scalar_lattice(Val(D)), nonequilibrium::Bool = true,
                      source = nothing, wall_value = nothing, wall_flux = nothing, inflow = nothing,
-                     outflow = nothing) where {D,Q,T}
+                     outflow = nothing, Pr_t::Union{Nothing,Real} = nothing) where {D,Q,T}
     pairs = _thermal_pairs(boundaries)
     any(p -> hasproperty(p.second, :value) && _has_units(p.second.value), pairs) && throw(ArgumentError(
         "a boundary condition has a value with units; ThermalFlow(sim; …) takes lattice units, use " *
@@ -320,23 +343,35 @@ function ThermalFlow(sim::Simulation{D,Q,T}; κ, gravity = nothing, β::Real = 1
     isempty(pairs) || isempty(given) || throw(ArgumentError(
         "give the thermal boundary conditions either with boundaries or with " * join(given, ", ") * ", not both"))
     _check_geometry(sim, geometry, grid)
+    κ isa Real || throw(ArgumentError("ThermalFlow needs a uniform molecular diffusivity κ (a number)"))
+    eddy = _eddy_diffusivity(sim, lattice, κ, Λ, Pr_t)
     ## Check the buoyancy before building the field, so that a wrong call fails fast
     _thermal_coefficients(sim, gravity, β, body_force)
     bc, owner = isempty(pairs) ? ((; wall_value, wall_flux, inflow, outflow), nothing) :
                 _thermal_boundary_arrays(sim, pairs, geometry, grid, lattice)
-    field = ScalarField(sim; κ, Λ, lattice, initial, reference, nonequilibrium, source, advect_deviation = true,
+    ## With Pr_t the field starts from the eddy viscosity of the current flow; `step!` updates it
+    κfield = eddy === nothing ? κ : κ .+ eddy_viscosity(sim) ./ eddy.Pr_t
+    field = ScalarField(sim; κ = κfield, Λ, lattice, initial, reference, nonequilibrium, source, advect_deviation = true,
                         bc...)
-    tf = ThermalFlow(sim, field; gravity, β, T_ref = something(T_ref, 0), body_force, geometry, grid)
+    tf = _thermal_flow(sim, field, eddy; gravity, β, T_ref = something(T_ref, 0), body_force, geometry, grid)
     tf.owner = owner        # the regions of the solid nodes, if they were needed (reused by the outputs)
     return tf
 end
 
 function ThermalFlow(sim::Simulation{D,Q,T}, field::ScalarField; gravity = nothing, β::Real = 1,
                      T_ref::Real = field.reference, body_force = nothing, geometry = nothing,
-                     grid = nothing, boundaries = nothing) where {D,Q,T}
+                     grid = nothing, boundaries = nothing, Pr_t = nothing) where {D,Q,T}
     boundaries === nothing || throw(ArgumentError(
         "boundaries can only be given when ThermalFlow builds the field (ThermalFlow(sim; κ, boundaries, …)); " *
         "give the conditions of a ready-made field to ScalarField (wall_value, wall_flux, inflow, outflow)"))
+    Pr_t === nothing || throw(ArgumentError(
+        "Pr_t can only be given when ThermalFlow builds the field (ThermalFlow(sim; κ, Pr_t, …))"))
+    _uniform_diffusivity(field, "ThermalFlow")
+    return _thermal_flow(sim, field, nothing; gravity, β, T_ref, body_force, geometry, grid)
+end
+
+function _thermal_flow(sim::Simulation{D,Q,T}, field::ScalarField, eddy; gravity, β, T_ref, body_force, geometry,
+                       grid) where {D,Q,T}
     field isa ScalarField{D,<:Any,T} || throw(ArgumentError(
         "the ScalarField differs from the Simulation in dimension or precision; build it with ScalarField(sim; …)"))
     (isempty(field.u) && field.flags === sim.flags) || throw(ArgumentError(
@@ -347,8 +382,23 @@ function ThermalFlow(sim::Simulation{D,Q,T}, field::ScalarField; gravity = nothi
     isfinite(Tr) || throw(ArgumentError("T_ref is not finite in precision $T"))
     offset = T(Float64(field.reference) - Float64(T_ref))
     return ThermalFlow{D,T,typeof(sim),typeof(field),typeof(geometry),typeof(grid)}(
-        sim, field, a, b, Tr, offset, buoyant, geometry, grid, nothing, 0)
+        sim, field, a, b, Tr, offset, buoyant, geometry, grid, eddy, nothing, 0)
 end
+
+# The molecular diffusivity and Pr_t in the working precision, checked (`nothing` without Pr_t)
+_eddy_diffusivity(sim::Simulation, lattice, κ, Λ, ::Nothing) = nothing
+function _eddy_diffusivity(sim::Simulation{D,Q,T}, lattice, κ, Λ, Pr_t::Real) where {D,Q,T}
+    turbulence_model(sim.collision) === nothing && throw(ArgumentError(
+        "the turbulent Prandtl number Pr_t needs a turbulence model in the Simulation, for example " *
+        "collision = Smagorinsky(TRT(ν = …)) or WALE(TRT(ν = …))"))
+    isfinite(T(Pr_t)) && T(Pr_t) > 0 && isfinite(1 / T(Pr_t)) || throw(ArgumentError(
+        "the turbulent Prandtl number Pr_t must be positive and finite in precision $T: $Pr_t"))
+    ## The molecular part must do on its own: it is what is left where the eddy viscosity vanishes
+    return EddyDiffusivity{T}(_node_diffusivity(T, lattice, κ, Λ), T(Pr_t))
+end
+
+# The molecular diffusivity of the temperature
+_molecular_diffusivity(tf::ThermalFlow) = tf.eddy === nothing ? diffusivity(tf.field) : tf.eddy.κ
 
 # ---- inputs in physical units ----
 
@@ -584,7 +634,8 @@ Base.size(tf::ThermalFlow) = size(tf.flow)
 Base.eltype(::ThermalFlow{D,T}) where {D,T} = T
 
 function Base.show(io::IO, tf::ThermalFlow{D,T}) where {D,T}
-    print(io, "ThermalFlow(", join(size(tf), "×"), ", ", T, ", κ = ", diffusivity(tf.field),
+    print(io, "ThermalFlow(", join(size(tf), "×"), ", ", T, ", κ = ", _molecular_diffusivity(tf),
+          tf.eddy === nothing ? "" : ", Pr_t = $(tf.eddy.Pr_t)",
           tf.buoyancy ? ", buoyancy -βg = $(Tuple(tf.coefficient))" : ", no buoyancy",
           tf.field.boundary === nothing ? "" : ", thermal boundaries", ", ", tf.nsteps, " steps)")
 end
@@ -593,13 +644,14 @@ end
     step!(tf::ThermalFlow, n = 1)
 
 Advance the flow and the temperature by `n` steps. In each step the buoyancy is computed from the
-current temperature on the device, then the flow and then the temperature (in the new velocity) are
-advanced; see [`ThermalFlow`](@ref).
+current temperature on the device (and with `Pr_t` the effective diffusivity from the eddy viscosity), then
+the flow and then the temperature (in the new velocity) are advanced; see [`ThermalFlow`](@ref).
 """
 function step!(tf::ThermalFlow, n::Integer = 1)
     n >= 0 || throw(ArgumentError("the number of steps must be nonnegative: $n"))
     for _ in 1:n
         tf.buoyancy && _update_buoyancy!(tf)
+        tf.eddy === nothing || eddy_diffusivity!(tf.field.relaxation.κ, tf.flow, tf.eddy.κ, tf.eddy.Pr_t)
         step!(tf.flow)
         step!(tf.field, tf.flow)
         tf.nsteps += 1
@@ -762,7 +814,9 @@ The mean Nusselt number of the boundary chosen by `selector` (as in [`heat_flux`
     Nu = (Q / A) L / (κ ΔT)
 
 with `Q = heat_flux(tf, selector)`, the reference length `L` and temperature difference `ΔT` (both
-required, in lattice units), the area `A` of the boundary and the thermal diffusivity `κ` of the field.
+required, in lattice units), the area `A` of the boundary and the molecular thermal diffusivity `κ`
+(also with a turbulent Prandtl number `Pr_t`: `Q` then includes the heat carried by the eddy diffusivity,
+and the scale it is compared with stays molecular conduction).
 By default `A` is the number of axial links (along a lattice axis) through the boundary, which is the area
 of a flat wall along the lattice axes in lattice units (its length in 2D); give `area` for other walls.
 On a curved wall the count is the area of the halfway staircase, which does not approach the true area as
@@ -786,7 +840,7 @@ function nusselt(tf::ThermalFlow, selector; L::Real, ΔT::Real, area = nothing)
     end
     L > 0 && ΔT != 0 && isfinite(L) && isfinite(ΔT) || throw(ArgumentError(
         "L must be positive and ΔT nonzero and finite: L = $L, ΔT = $ΔT"))
-    return Q * L / (diffusivity(tf.field) * ΔT * A)
+    return Q * L / (_molecular_diffusivity(tf) * ΔT * A)
 end
 
 # The heat through the links into the selected solid nodes and from outside of the selected open nodes

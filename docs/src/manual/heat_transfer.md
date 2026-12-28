@@ -408,17 +408,45 @@ convergence. For `D ≥ 18` the values lie within ±0.6 % of 2.499 and for `D �
   so does the heat flux through the outlet (its sign changed every step in a small test); the steady
   solution is the same.
 
+## Turbulent Prandtl number
+
+With a turbulence model in the flow, the temperature diffuses with the molecular `κ` alone unless
+`Pr_t` is given:
+
+```julia
+sim = Simulation(D3Q19(), dims; collision = Smagorinsky(TRT(ν = ν); C = 0.1), solid, force)
+tf = ThermalFlow(sim; κ = ν / 0.71, Pr_t = 0.85, boundaries)
+```
+
+Then the diffusivity of each node is ``\kappa + \nu_t / Pr_t``, with the eddy viscosity ``\nu_t`` that the
+collision of the flow uses in the same step ([`Smagorinsky`](@ref) or [`WALE`](@ref); the extra viscosity of
+a sponge layer is left out). There is no default value; about 0.85 is common for air in wall-bounded flows. `Pr_t` without a turbulence
+model is an `ArgumentError`.
+
+- `diffusivity(tf.field)` returns the effective diffusivity of the last step as an array.
+- `nusselt` keeps dividing by the molecular `κ`, while the heat flux includes the part the eddy
+  diffusivity carries.
+- The limits of the models carry over: `Smagorinsky` has an eddy viscosity in laminar shear and at walls, so
+  there it raises the heat flux too. In a Couette flow (`scripts/78_node_diffusivity.jl`) the Nusselt number is
+  ``1 + \nu_t / (Pr_t \kappa)`` to 0.02 %. `Pr_t` has not been compared with measured
+  or directly simulated turbulent heat transfer.
+- Each step reads the flow once more (`Smagorinsky`) or twice (`WALE`): on the CPU
+  the coupled step ran at about 0.5 to 0.75 times the speed without `Pr_t`
+  (`scripts/79_node_diffusivity_benchmark.jl`, D2Q9, 256², on a busy machine).
+
+A [`ScalarField`](@ref) of its own also takes a diffusivity per node, `κ` as an array or a function of the
+indices, for example for layers of different materials in a fluid at rest.
+
 ## Combinations
 
 | Combination | Allowed |
 |---|---|
-| `EsotericPull`, turbulence models, moving walls, `shape` (the temperature sees halfway walls), GPU backends | Yes. On Metal the cavity matches the CPU `Float32` run bit for bit; a step launches four kernels, so small grids are limited by the launch time |
+| `EsotericPull`, turbulence models (also with a turbulent Prandtl number `Pr_t`), moving walls, `shape` (the temperature sees halfway walls), GPU backends | Yes. On Metal the cavity matches the CPU `Float32` run bit for bit; a step launches four kernels, so small grids are limited by the launch time |
 | 16-bit storage of the flow | Yes, but natural convection is a slow flow driven by a weak body force: the steady Nusselt number moved by −0.03 % (`Float16`), −0.51 % (`FP16S`) and +0.14 % (`FP16C`) from `Float32` storage at `Ra = 10⁴`, `H = 64` in `scripts/65_thermal_flow_staggering.jl`; check against `Float32` storage |
 | Buoyancy (`gravity`) + open boundaries of the flow (`velocity_bc`, `density_bc`) | No (a per-node force excludes them); forced convection works |
 | `DistributedSimulation` (MPI), the adjoint | No |
 
-The thermal diffusivity is the molecular `κ` alone: a turbulence model raises the viscosity, but there
-is no turbulent Prandtl number yet. Conjugate heat transfer (conduction inside solids) is not covered.
+Conjugate heat transfer (conduction inside solids) is not covered.
 
 ```@autodocs
 Modules = [LatticeBoltzmann]

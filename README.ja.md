@@ -341,8 +341,8 @@ LatticeBoltzmann.install_skills(joinpath(pwd(), ".agents", "skills"))  # Codex a
 - **熱流体(`ThermalFlow`)**: `DistributedSimulation` と随伴には対応していません。浮力(`gravity`)は
   節点ごとの体積力を使うので開境界とは併用できません(`ArgumentError`)。浮力のない強制対流なら開境界と
   併用できます。温度場では、流れに補間 bounce-back を使う場合も、壁を halfway bounce-back による階段状の
-  境界として扱います。曲がった壁の `nusselt` には実際の表面積(`area`)を与えてください。熱拡散率は分子拡散の
-  値だけで(乱流 Prandtl 数はない)、固体内の熱伝導を含む共役熱伝達(conjugate heat transfer)は
+  境界として扱います。曲がった壁の `nusselt` には実際の表面積(`area`)を与えてください。乱流モデルを使っても、
+  乱流 Prandtl 数(`Pr_t`)を与えない限り、熱拡散率は分子拡散の値のままです。固体内の熱伝導を含む共役熱伝達(conjugate heat transfer)は
   実装していません。
 - **気液二相流(`TwoPhase`)は実験的です。**
   - `TwoGrid` の streaming、周期境界、固体節点の halfway bounce-back の壁だけ。壁は中立濡れ(90°)で、

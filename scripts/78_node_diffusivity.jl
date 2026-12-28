@@ -7,7 +7,7 @@
 #    なめらかな `κ(x)` での収束次数。生成項があるときと、`κ` が 2 方向に変わるときの収束次数
 # 2. `Pr_t` を与えた `ThermalFlow`: Smagorinsky の Couette 流れ(ν_t が一様)と Poiseuille 流れ
 # 3. 一様な `κ` のカーネルが変わっていないこと(チェックサム)は `scripts/35_scalar_bc_benchmark.jl` と
-#    `scripts/78_node_diffusivity_benchmark.jl`
+#    `scripts/79_node_diffusivity_benchmark.jl`
 
 using LatticeBoltzmann
 using Printf

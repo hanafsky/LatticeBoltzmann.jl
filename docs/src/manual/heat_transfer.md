@@ -72,16 +72,70 @@ difference `ΔT`:
 Keep the free-fall velocity `√(β |g| ΔT H)` at or below about 0.1. With it fixed, `ν` grows with `H`
 (`ν = U₀ H √(Pr/Ra)`, as above); with `ν` fixed instead (diffusive scaling), the velocity falls as `1/H`.
 
-From physical units, with a [`UnitConverter`](@ref) `uc` of the flow:
+### Inputs in physical units
 
-```julia
-uc = UnitConverter(D2Q9(); L = 0.1, U = 0.05, ν = 1.5e-5, ρ = 1.2, N = 64, u_lattice = 0.05)
-gravity = to_lattice(uc, :acceleration, (0.0, -9.81))   # lattice units
-β = 1 / 300                                              # 1/K (an ideal gas near 300 K)
-κ = scalar_parameters(uc, 2.1e-5).κ                       # thermal diffusivity of air, m²/s
+`ThermalFlow(sim, uc; …)`, with the [`UnitConverter`](@ref) `uc` the flow was set up with, takes the same
+keywords in SI units and converts them. Air between two plates 1 cm apart, heated from above with 50 W/m²:
+
+```@example heatunits
+using LatticeBoltzmann
+
+uc = UnitConverter(D2Q9(); L = 0.01, U = 0.005, ν = 1.5e-5, ρ = 1.2, N = 16, τ = 1.0,
+                   c_p = 1005.0)                          # specific heat, J/(kg K)
+bottom(i, j) = j == 1
+top(i, j) = j == 18
+sim = Simulation(D2Q9(), (4, 18); T = Float64, collision = TRT(ν = viscosity(uc)),
+                 solid = (i, j) -> bottom(i, j) || top(i, j))
+tf = ThermalFlow(sim, uc; κ = 2.1e-5, initial = 20.0,     # m²/s, °C
+                 boundaries = (top => WallHeatFlux(50.0), # W/m²
+                               bottom => WallTemperature(20.0)))
+step!(tf, round(Int, to_lattice(uc, :time, 60.0)))        # 60 s
+hot = maximum_temperature(tf)
+Q = to_physical(uc, :heat_flow, heat_flux(tf, top))       # W per metre of depth
+(; T_max = hot.value, node = Tuple(hot.index), Q)
 ```
 
-The temperatures themselves may be in °C or in kelvin (see the next section); only differences enter.
+The exact temperature at that node, half a spacing below the top wall, is
+``T_w + q (H - \Delta x/2)/(\rho c_p \kappa) = 39.13`` °C, and the plate of 4 nodes (2.5 mm) lets in 0.125 W/m.
+
+| Input | Unit |
+|---|---|
+| `κ` (``k/(\rho c_p)``) | m²/s |
+| `gravity`, `β` | m/s², 1/K (``1/T`` in kelvin for an ideal gas) |
+| `body_force` | N/m³ |
+| `WallHeatFlux(q)`, `wall_flux` | W/m² (needs `c_p`) |
+| `source` | W/m³ (needs `c_p`) |
+| all temperatures | °C or K, the same for all |
+
+Heat needs the heat capacity ``\rho c_p``, so a heat flux or a source without `c_p` in the converter is an
+`ArgumentError`. `gravity` needs `β` and `T_ref`, and without `T_ref` the `initial` temperature is required: the
+defaults of the lattice form (`β = 1`, `T_ref = 0`) would be wrong here.
+
+The result is an ordinary `ThermalFlow`: its temperatures are in the scale of the input and everything
+else is in lattice units. [`to_physical`](@ref) converts the outputs, and [`to_lattice`](@ref) the values for
+the setters. The kinds are
+
+- `:heat_flow` for the result of [`heat_flux`](@ref): W in 3D, W per metre of depth in 2D;
+- `:heat_flux_density` for a flux per area (W/m²), for example `q = to_lattice(uc, :heat_flux_density, 80.0)` and
+  then `set_wall_flux!(tf.field, (i, j) -> top(i, j) ? q : nothing)`;
+- `:heat_source` for a source (W/m³), as in `set_source!`.
+
+With Unitful.jl loaded all the inputs can be quantities (not run here):
+
+```julia
+using Unitful
+tf = ThermalFlow(sim, uc; κ = 21u"mm^2/s", initial = 20u"°C",
+                 boundaries = (top => WallHeatFlux(5u"mW/cm^2"), bottom => WallTemperature(293.15u"K")))
+to_physical(uc, :heat_flow, heat_flux(tf, top), u"mW/m")
+```
+
+Temperatures with units, °C included, are converted to kelvin, so the outputs are then in kelvin. A mix
+of temperatures with units and plain numbers is an `ArgumentError`, because the scale of the plain ones is
+unknown.
+
+In `scripts/77_thermal_physical_units.jl` this conduction problem agrees with the exact temperatures to rounding.
+With a uniform source between walls of fixed temperature the profile is a parabola: exact to rounding with
+`Λ = 3/16`, and with the default (BGK) 0.6 % of the temperature rise off at 16 nodes at this `κ`, falling at second order.
 
 ### Temperature scale
 
@@ -178,6 +232,10 @@ balance.
   a flat wall along the axes; give `area` for others). For the cavity, `L = H` and
   `ΔT = T_hot - T_cold` give the Nusselt number of de Vahl Davis; it is negative on the cold wall.
 - [`mean_temperature`](@ref)`(tf[, selector])` and [`temperature`](@ref)`(tf)`.
+- [`maximum_temperature`](@ref)`(tf[, selector])` and [`minimum_temperature`](@ref): the extreme temperature,
+  its node and, with a CAD `grid`, its coordinates, as `(; value, index, position)`. Solid nodes, which hold the
+  reference value, are left out. The value is that of a node; the surface of a heated wall is half a spacing
+  further and hotter.
 - [`write_vti`](@ref)`(path, tf)`: a ParaView file with the density, velocity, solid mask and
   `temperature` (as is, also at solid nodes, where it holds the reference value of the field). More
   arrays can be added with `fields = ("name" => array, …)`; for a time series, collect the files with
@@ -369,12 +427,12 @@ model is an `ArgumentError`.
 - `nusselt` keeps dividing by the molecular `κ`, while the heat flux includes the part the eddy
   diffusivity carries.
 - The limits of the models carry over: `Smagorinsky` has an eddy viscosity in laminar shear and at walls, so
-  there it raises the heat flux too. In a Couette flow (`scripts/77_node_diffusivity.jl`) the Nusselt number is
+  there it raises the heat flux too. In a Couette flow (`scripts/78_node_diffusivity.jl`) the Nusselt number is
   ``1 + \nu_t / (Pr_t \kappa)`` to 0.02 %. `Pr_t` has not been compared with measured
   or directly simulated turbulent heat transfer.
 - Each step reads the flow once more (`Smagorinsky`) or twice (`WALE`): on the CPU
   the coupled step ran at about 0.5 to 0.75 times the speed without `Pr_t`
-  (`scripts/78_node_diffusivity_benchmark.jl`, D2Q9, 256², on a busy machine).
+  (`scripts/79_node_diffusivity_benchmark.jl`, D2Q9, 256², on a busy machine).
 
 A [`ScalarField`](@ref) of its own also takes a diffusivity per node, `κ` as an array or a function of the
 indices, for example for layers of different materials in a fluid at rest.

@@ -1,5 +1,5 @@
 # Turbulent Prandtl number of ThermalFlow (Pr_t): the temperature diffuses with κ + ν_t / Pr_t (issue #191).
-# The measurements are in scripts/77_node_diffusivity.jl.
+# The measurements are in scripts/78_node_diffusivity.jl.
 using LatticeBoltzmann, Test
 
 @testset "turbulent Prandtl number" begin
@@ -126,6 +126,11 @@ using LatticeBoltzmann, Test
         for tiny in (1e-50, 1e-9)
             @test_throws r"cannot be represented in precision Float32" ThermalFlow(sim32; κ = tiny, Pr_t = 0.85)
         end
+        ## Pr_t also goes through the constructor in physical units
+        uc = UnitConverter(D2Q9(); L = 0.01, U = 0.005, ν = 1.5e-5, ρ = 1.2, N = 8, τ = 1.0)
+        si = ThermalFlow(make().flow, uc; κ = 2.1e-5, initial = 20.0, Pr_t = 0.85)
+        @test si.eddy.κ ≈ scalar_parameters(uc, 2.1e-5; lattice = D2Q5()).κ
+        @test si.eddy.Pr_t == 0.85
         sim = make().flow
         @test_throws r"Pr_t can only be given when ThermalFlow builds the field" ThermalFlow(sim, ScalarField(sim; κ = 0.1); Pr_t = 1)
     end

@@ -16,6 +16,12 @@ Numbers in parentheses are GitHub issues and pull requests.
   Without `Pr_t` nothing changes. (#191)
 - `ScalarField` takes a diffusivity per node: `κ` as an array or a function of the indices. It solves the flux form `∇·(κ ∇φ)`, exact across a
   jump of `κ` halfway between nodes in steady 1D conduction. Not accepted by `NernstPlanckPoisson` and `ButlerVolmerElectrode`. (#191)
+- `ThermalFlow(sim, uc; …)` with a `UnitConverter` takes its inputs in physical units: `κ` in m²/s, `gravity` in m/s², `β` in 1/K, wall heat
+  fluxes in W/m², heat sources in W/m³, and temperatures in °C or K. With Unitful.jl they can be quantities (`WallTemperature(80u"°C")`). (#191)
+- `UnitConverter` takes the specific heat `c_p`, and `to_lattice` / `to_physical` the kinds `:heat_flux_density`, `:heat_source` and
+  `:heat_flow`: `to_physical(uc, :heat_flow, heat_flux(tf, wall))` is the heat in W (W/m in 2D). (#191)
+- `maximum_temperature(tf)` and `minimum_temperature(tf)`: the extreme temperature of a `ThermalFlow`, its node and its CAD
+  coordinates. Solid nodes are left out. (#191)
 
 ### Changed
 

@@ -106,7 +106,8 @@ package and rendered with the scripts in [`demo/`](demo/).
   velocity of the flow, with fixed values, fluxes, inflow and outflow on its boundaries and a source term.
 - `ThermalFlow`: heat transfer. Natural, forced and mixed convection with the Boussinesq buoyancy
   computed on the device, thermal boundary conditions on named CAD regions (wall temperature, heat
-  flux, insulated, inlet, outlet), and wall heat fluxes and Nusselt numbers. Checked against the de Vahl
+  flux, insulated, inlet, outlet), and wall heat fluxes, Nusselt numbers
+  and the hottest node with its position. Inputs in lattice or physical units (W/m², W/m³, °C or K). Checked against the de Vahl
   Davis cavity, the onset of Rayleigh–Bénard convection and a heated cylinder in cross flow.
 - `PoissonSolver` for the electric potential, and `NernstPlanckPoisson`, which couples ion
   concentrations, the potential and the flow (electric double layers, electroosmotic flow), with

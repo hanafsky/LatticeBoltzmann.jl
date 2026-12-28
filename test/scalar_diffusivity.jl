@@ -1,5 +1,5 @@
 # Diffusivity per node of a ScalarField (κ given as an array or a function; issue #191). The measurements are in
-# scripts/77_node_diffusivity.jl.
+# scripts/78_node_diffusivity.jl.
 using LatticeBoltzmann, Test
 
 @testset "ScalarField with a diffusivity per node" begin

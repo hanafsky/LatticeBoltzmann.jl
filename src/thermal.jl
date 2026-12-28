@@ -182,7 +182,8 @@ function _solid_pairs(ps)
         "heat_capacity = 1),)"))
     any(p -> p.first isa AbstractString, ps) && throw(ArgumentError(
         "the name of a CAD region selects only the solid nodes next to its surface, not the inside of the solid; select " *
-        "the nodes of solids with a function of the indices or a Bool array"))
+        "the nodes of solids with a closed body (a shape, a mesh or the CADGeometry of the part), a function of the indices or " *
+        "a Bool array"))
     return Tuple(ps)
 end
 _no_solids(ps) = ps isa Union{Tuple,AbstractVector} && isempty(ps)
@@ -190,21 +191,27 @@ _no_solids(ps) = ps isa Union{Tuple,AbstractVector} && isempty(ps)
 # The keywords of `ScalarField` for the conducting solids: which nodes conduct, the heat capacity and the conductivity
 # per node (over the heat capacity of the fluid) and the source with the heat generated in the solids. `κf` is the
 # diffusivity of the fluid, a number or an array
-function _solid_arrays(sim::Simulation, pairs, κ::Real, κf, source)
+function _solid_arrays(sim::Simulation, pairs, κ::Real, κf, source; geometry = nothing, grid = nothing)
     any(p -> p.second.units, pairs) && throw(ArgumentError(
         "a SolidMaterial has values with units; ThermalFlow(sim; …) takes ratios to the fluid, use " *
         "ThermalFlow(sim, uc; …) with a UnitConverter uc"))
     sz = size(sim)
     conducting, capacity, k, heat = fill(false, sz), ones(sz), κf .* ones(sz), zeros(sz)
-    for (sel, m) in pairs
-        nodes, _ = _thermal_selection(sim, sel, nothing, nothing, nothing)
+    cad = geometry === nothing ? _first_cad(pairs) : geometry      # sets the unit for the others
+    part = zeros(Int, sz)
+    for (n, (sel, m)) in enumerate(pairs)
+        nodes, open = _thermal_selection(sim, sel, cad, grid, nothing)
+        sel isa SolidBody && _check_body(sel, nodes, open, grid)
         any(nodes) || throw(ArgumentError(
             "the selector $(repr(sel)) of solids selects no solid node (only solid nodes of the flow can be conducting solids)"))
         conducting[nodes] .= true
         capacity[nodes] .= m.heat_capacity
         k[nodes] .= κ * m.conductivity
         heat[nodes] .= m.heat_source
+        part[nodes] .= n
     end
+    bodies = [p.first isa SolidBody for p in pairs]
+    any(bodies) && _check_contacts(part, issolid(sim), bodies, [repr(p.first) for p in pairs])
     any(!iszero, heat) || return (; conducting, capacity, κ = k, source)
     unsolved = map((s, c) -> s && !c ? SOLID : FLUID, issolid(sim), conducting)
     base = _host_source(Float64, source, unsolved)
@@ -478,7 +485,7 @@ function ThermalFlow(sim::Simulation{D,Q,T}; κ, gravity = nothing, β::Real = 1
                 _thermal_boundary_arrays(sim, pairs, geometry, grid, lattice)
     ## With Pr_t the field starts from the eddy viscosity of the current flow; `step!` updates it
     κfield = eddy === nothing ? κ : κ .+ eddy_viscosity(sim) ./ eddy.Pr_t
-    media = _no_solids(solids) ? (; κ = κfield, source) : _solid_arrays(sim, _solid_pairs(solids), κ, κfield, source)
+    media = _no_solids(solids) ? (; κ = κfield, source) : _solid_arrays(sim, _solid_pairs(solids), κ, κfield, source; geometry, grid)
     field = ScalarField(sim; media..., Λ, lattice, initial, reference, nonequilibrium, advect_deviation = true,
                         shape, grid = shape === nothing ? nothing : grid, bc...)
     if eddy !== nothing && field.capacity !== nothing
@@ -678,9 +685,14 @@ function _thermal_coefficients(sim::Simulation{D,Q,T}, gravity, β, body_force) 
 end
 
 function _check_geometry(sim::Simulation{D}, geometry, grid) where {D}
-    (geometry === nothing) == (grid === nothing) || throw(ArgumentError(
+    geometry === nothing && grid === nothing && return nothing
+    grid === nothing && throw(ArgumentError(
         "give geometry and grid together (the CAD geometry and the Grid the Simulation was built on)"))
-    geometry === nothing && return nothing
+    if geometry === nothing          # for shapes as selectors and the positions of the extreme temperatures
+        grid isa Grid{D} && size(grid) == size(sim) || throw(ArgumentError(
+            "grid must be a Grid of the size $(size(sim)) of the Simulation"))
+        return nothing
+    end
     geometry isa CADGeometry || throw(ArgumentError("geometry must be a CAD geometry (read_geometry)"))
     D == 3 && grid isa Grid{3} || throw(ArgumentError("a CAD geometry needs a 3D Simulation and a 3D Grid"))
     size(grid) == size(sim) || throw(ArgumentError(
@@ -713,6 +725,8 @@ function _thermal_selection(sim::Simulation{D}, sel, geometry, grid, owner_of; w
         size(sel) == sz && eltype(sel) <: Bool || throw(ArgumentError(
             "a selector array must be a Bool array of the size $sz of the lattice"))
         Array{Bool}(sel)
+    elseif sel isa SolidBody
+        _nodes_inside(sel, geometry, grid, sz)
     elseif sel isa Function
         map(CartesianIndices(sz)) do I
             v = sel(Tuple(I)...)
@@ -722,7 +736,8 @@ function _thermal_selection(sim::Simulation{D}, sel, geometry, grid, owner_of; w
             v
         end
     else
-        throw(ArgumentError("a selector must be a function of the indices, a Bool array or a region name: $sel"))
+        throw(ArgumentError("a selector must be a function of the indices, a Bool array, a region name or a closed body (a shape, a mesh or a " *
+            "CAD geometry): $sel"))
     end
     return m .& solid, m .& .!solid
 end

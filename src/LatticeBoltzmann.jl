@@ -100,6 +100,7 @@ include("distributed.jl")
 include("open_values.jl")
 include("poisson.jl")
 include("electrokinetics.jl")
+include("solid_bodies.jl")   # shapes, meshes and CAD geometries as selectors of ThermalFlow
 include("thermal.jl")      # uses the helpers of electrokinetics.jl and the CAD regions
 include("distributed_fields.jl")   # ScalarField and ThermalFlow on a DistributedSimulation
 include("electrode.jl")

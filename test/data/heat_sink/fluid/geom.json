@@ -1,0 +1,90 @@
+{
+  "format": "lbm-geom",
+  "format_version": 1,
+  "name": "heat_sink_fluid",
+  "unit": "mm",
+  "unit_to_m": 0.001,
+  "interior": "fluid",
+  "bbox": {
+    "min": [0.0, 0.0, 0.0],
+    "max": [50.0, 32.0, 20.0]
+  },
+  "volume": {
+    "cad": 29399.999999999985,
+    "mesh": 29399.99999999999
+  },
+  "area": {
+    "cad": 9079.999999999998,
+    "mesh": 9080.0
+  },
+  "mesh": {
+    "n_vertices": 48,
+    "n_triangles": 92,
+    "watertight": true
+  },
+  "tessellation": {
+    "linear_tolerance": 0.05,
+    "angular_tolerance": 0.1,
+    "relative": false
+  },
+  "regions": [
+    {
+      "name": "inlet",
+      "kind": "inlet",
+      "file": "inlet.stl",
+      "n_faces": 1,
+      "n_triangles": 2,
+      "area": {
+        "cad": 639.9999999999999,
+        "mesh": 640.0
+      },
+      "bbox": {
+        "min": [0.0, 0.0, 0.0],
+        "max": [0.0, 32.0, 20.0]
+      },
+      "plane": {
+        "point": [0.0, 0.0, 0.0],
+        "normal": [-1.0, 0.0, 0.0]
+      }
+    },
+    {
+      "name": "outlet",
+      "kind": "outlet",
+      "file": "outlet.stl",
+      "n_faces": 1,
+      "n_triangles": 2,
+      "area": {
+        "cad": 639.9999999999999,
+        "mesh": 640.0
+      },
+      "bbox": {
+        "min": [50.0, 0.0, 0.0],
+        "max": [50.0, 32.0, 20.0]
+      },
+      "plane": {
+        "point": [50.0, 0.0, 0.0],
+        "normal": [1.0, 0.0, 0.0]
+      }
+    },
+    {
+      "name": "wall",
+      "kind": "wall",
+      "file": "wall.stl",
+      "n_faces": 26,
+      "n_triangles": 88,
+      "area": {
+        "cad": 7799.999999999999,
+        "mesh": 7800.0
+      },
+      "bbox": {
+        "min": [0.0, 0.0, 0.0],
+        "max": [50.0, 32.0, 20.0]
+      }
+    }
+  ],
+  "generator": {
+    "name": "lbm_export.py",
+    "build123d": "0.14.0",
+    "ocp": "8.0.1.1.0"
+  }
+}

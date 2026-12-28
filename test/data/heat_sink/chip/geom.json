@@ -1,0 +1,52 @@
+{
+  "format": "lbm-geom",
+  "format_version": 1,
+  "name": "chip",
+  "unit": "mm",
+  "unit_to_m": 0.001,
+  "interior": "solid",
+  "bbox": {
+    "min": [17.0, 11.0, 0.0],
+    "max": [27.0, 21.0, 2.0]
+  },
+  "volume": {
+    "cad": 199.99999999999994,
+    "mesh": 200.0
+  },
+  "area": {
+    "cad": 280.0,
+    "mesh": 280.0
+  },
+  "mesh": {
+    "n_vertices": 8,
+    "n_triangles": 12,
+    "watertight": true
+  },
+  "tessellation": {
+    "linear_tolerance": 0.05,
+    "angular_tolerance": 0.1,
+    "relative": false
+  },
+  "regions": [
+    {
+      "name": "wall",
+      "kind": "wall",
+      "file": "wall.stl",
+      "n_faces": 6,
+      "n_triangles": 12,
+      "area": {
+        "cad": 280.0,
+        "mesh": 280.0
+      },
+      "bbox": {
+        "min": [17.0, 11.0, 0.0],
+        "max": [27.0, 21.0, 2.0]
+      }
+    }
+  ],
+  "generator": {
+    "name": "lbm_export.py",
+    "build123d": "0.14.0",
+    "ocp": "8.0.1.1.0"
+  }
+}

@@ -10,7 +10,7 @@
 # 5. 断熱の円のまわりの一様な勾配: 壁に沿う勾配がある場合の次数(流束の壁の本当の次数)。
 # 6. 面積: 円は πD、球は πD²。
 #
-# 実行: `julia -t 3 --project=scripts scripts/80_thermal_curved_walls.jl`
+# 実行: `julia -t 3 --project=scripts scripts/81_thermal_curved_walls.jl`
 
 using LatticeBoltzmann
 using LinearAlgebra: eigvals, norm

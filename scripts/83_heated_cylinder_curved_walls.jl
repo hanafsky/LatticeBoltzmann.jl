@@ -5,7 +5,7 @@
 # D = 10、20 だけ。組み立て、立ち上げ、平均の取り方は 67 のものをそのまま使う(67 の 1 節より前の部分を
 # 読み込む)。
 #
-# 実行: `julia --project=scripts scripts/82_heated_cylinder_curved_walls.jl [D …]`(D を省くと全部)
+# 実行: `julia --project=scripts scripts/83_heated_cylinder_curved_walls.jl [D …]`(D を省くと全部)
 
 let source = read(joinpath(@__DIR__, "67_heated_cylinder.jl"), String)
     include_string(Main, first(split(source, "# ## 1. 階段の周の長さ")), "67_heated_cylinder.jl")

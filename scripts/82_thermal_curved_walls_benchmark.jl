@@ -4,7 +4,7 @@
 # コード(別の作業ツリー)で交互に走らせて比べ、チェックサムが一致することも確かめる。`shape` に対応した
 # コードでは、同じ円・球で halfway の壁と補間した壁も比べる。
 #
-# 実行: `julia -t 3 --project=scripts scripts/81_thermal_curved_walls_benchmark.jl`
+# 実行: `julia -t 3 --project=scripts scripts/82_thermal_curved_walls_benchmark.jl`
 
 using LatticeBoltzmann, Printf
 

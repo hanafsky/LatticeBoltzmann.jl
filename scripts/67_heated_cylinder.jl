@@ -45,7 +45,7 @@ const CD_RANGE = Dict(10 => (2.690, 3.170), 20 => (1.949, 2.160), 40 => (1.439, 
 # - 流れ: D2Q9、TRT(`Λ = 3/16`)。円柱は `Sphere`(2 次元では円)を `shape` で渡し、補間 bounce-back
 #   (`interpolated = true`、真の円の位置に壁)。`interpolated = false` なら階段状の壁(halfway)。
 # - 温度: `ThermalFlow` の既定の D2Q5、TRT(`Λ = 3/16`、scripts/64 と同じ。`Λ = nothing` は BGK)。熱の壁は円の内側の固体節点の halfway の階段
-#   (温度の壁を補間しない、既定の扱い。補間した壁の結果は scripts/82_heated_cylinder_curved_walls.jl)。壁の温度 `T_w = 1`、入口の温度 `T_∞ = 0`、`ΔT = 1`。
+#   (温度の壁を補間しない、既定の扱い。補間した壁の結果は scripts/83_heated_cylinder_curved_walls.jl)。壁の温度 `T_w = 1`、入口の温度 `T_∞ = 0`、`ΔT = 1`。
 # - 入口(`i = 1`): 一様な速度 `U` と `InletTemperature(0)`。出口(`i = nx`): 密度一定と
 #   `OutletZeroGradient()`。流れの出口は `AveragedOutflow()`: 既定の `RegularizedOutflow()` では出口の節点の
 #   速度が 1 ステップごとに振れ(D = 8 の小さな領域で 0.021 と 0.099、平均 0.06)、温度もそれに乗って
@@ -76,7 +76,7 @@ function heated_cylinder(D, Re; Pr = 0.7, U = 0.05, up = 10, down = 20, height =
     cyl = issolid(sim)                                     # 固体節点はすべて円柱
     inlet = (i, j) -> i == 1
     outlet = (i, j) -> i == nx
-    ## `thermal_walls = true`: 温度の壁も真の円の位置に置く(scripts/82_heated_cylinder_curved_walls.jl)
+    ## `thermal_walls = true`: 温度の壁も真の円の位置に置く(scripts/83_heated_cylinder_curved_walls.jl)
     tf = ThermalFlow(sim; κ, Λ, shape = thermal_walls ? shape : nothing,
                      boundaries = (cyl => WallTemperature(1.0), inlet => InletTemperature(0.0),
                                    outlet => OutletZeroGradient()))

@@ -182,7 +182,7 @@ to_physical(uc, :heat_flow, heat_flux(tf, bottom))         # W per metre of dept
 - Validation: de Vahl Davis cavity (`scripts/64_thermal_flow_cavity.jl`), Rayleigh–Bénard onset near
   Ra = 1708 (`scripts/66_rayleigh_benard_onset.jl`), heated cylinder in cross flow at Re = 10–40 against
   Bharti et al. 2007 (`scripts/67_heated_cylinder.jl` with a halfway staircase for the temperature,
-  `scripts/82_heated_cylinder_curved_walls.jl` with `shape` for both). Works with `EsotericPull`, GPU backends and 16-bit
+  `scripts/83_heated_cylinder_curved_walls.jl` with `shape` for both). Works with `EsotericPull`, GPU backends and 16-bit
   storage (check the Nusselt number against `Float32` storage). Not with `DistributedSimulation`.
 
 ## Buoyancy by hand and other per-node forces

@@ -267,7 +267,7 @@ The shape can be a signed-distance shape, a triangle mesh or a CAD geometry; wit
 | `WallHeatFlux(q)` | `2 w_q q (c_q·n) / c_s²` enters, `n` the unit normal of the wall into the fluid | the total heat is `q` times the true area; temperatures near the wall first order |
 | `Insulated` | bounce-back | no heat passes; temperatures near the wall first order where the temperature varies along the wall |
 
-Conduction in an annulus (radii `R` and `2R`, average over four positions on the lattice, `scripts/80_thermal_curved_walls.jl`):
+Conduction in an annulus (radii `R` and `2R`, average over four positions on the lattice, `scripts/81_thermal_curved_walls.jl`):
 
 | Relative error of the heat flow | R = 6 | R = 12 | R = 24 |
 |---|---|---|---|
@@ -281,7 +281,7 @@ Conduction in an annulus (radii `R` and `2R`, average over four positions on the
 - The heat balance closes to rounding: [`heat_flux`](@ref) and [`boundary_flux`](@ref) use the amounts of the step itself.
 - The conditions are still given per solid node, so a wall temperature that varies along a curved wall is taken at the solid node and not at the wall.
 - The extra pass over the wall links cost 2 to 9 % of the speed of a `ScalarField` on the CPU
-  (`scripts/81_thermal_curved_walls_benchmark.jl`; a circle in 512² and a sphere in 96³ nodes).
+  (`scripts/82_thermal_curved_walls_benchmark.jl`; a circle in 512² and a sphere in 96³ nodes).
 - `ArgumentError`: a `Simulation` with moving walls or `openings`, a shape that does not fit the solid nodes or the
   wall distances of the `Simulation`. Not every mismatch is noticed, because solid nodes outside of `shape` are taken for walls of
   `solid`, which stay halfway: a shape that is too small when the `Simulation` was built from `solid` alone, and a part left out of the
@@ -446,7 +446,7 @@ convergence. For `D ≥ 18` the values lie within ±0.6 % of 2.499 and for `D �
 2.496 (2.4879 at `D = 48`, 2.4889 at `D = 80`).
 
 **Interpolated walls for the temperature.** The same runs with `ThermalFlow(sim; …, shape, grid)`, again with
-`area = π * D` (`scripts/82_heated_cylinder_curved_walls.jl`), at `Re = 20`:
+`area = π * D` (`scripts/83_heated_cylinder_curved_walls.jl`), at `Re = 20`:
 
 | D | 10 | 12 | 16 | 20 | 24 | 32 | 40 |
 |---|---|---|---|---|---|---|---|

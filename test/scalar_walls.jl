@@ -1,5 +1,5 @@
 # Interpolated walls of a ScalarField (`shape`; issue #191). The measurements are in
-# scripts/80_thermal_curved_walls.jl. The tests with a flow are in thermal_walls.jl.
+# scripts/81_thermal_curved_walls.jl. The tests with a flow are in thermal_walls.jl.
 using LatticeBoltzmann, Test
 
 @testset "ScalarField with interpolated walls" begin

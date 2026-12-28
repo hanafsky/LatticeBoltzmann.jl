@@ -175,7 +175,7 @@ Adapt.adapt_structure(to, d::NodeDiffusivity) = NodeDiffusivity(Adapt.adapt(to, 
     return _symmetric_rate(Λ, x, ωa), ωa
 end
 @inline _symmetric_rate(::Nothing, x, ωa) = ωa
-@inline _symmetric_rate(Λ::T, x::T, ωa::T) where {T} = 2 * x / (2 * Λ + x)
+@inline _symmetric_rate(Λ::T, x::T, ωa::T) where {T<:AbstractFloat} = 2 * x / (2 * Λ + x)
 
 """
     ScalarField(lattice, dims; κ, kwargs...)

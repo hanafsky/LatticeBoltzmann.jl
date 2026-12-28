@@ -137,7 +137,7 @@ nusselt(tf, hot; L = H, ΔT = 1)     # 2.254; de Vahl Davis 2.243
   a function of the indices returning `true`, a `Bool` array, or a region name of `read_geometry`
   (pass `geometry` and `grid`). Later pairs override earlier ones; a pair that selects nothing throws.
 - Turbulence: with `Smagorinsky` or `WALE` in the flow, the temperature diffuses with the molecular `κ` alone unless
-  `Pr_t` is given (`ThermalFlow(sim; κ, Pr_t = 0.85, …)`, first form only; no default value): then `κ + ν_t / Pr_t` per node, updated on the
+  `Pr_t = …` is given (`ThermalFlow(sim; κ, Pr_t = 0.85, …)`, first form only; no default value): then `κ + ν_t / Pr_t` per node, updated on the
   device at every step (about 0.5–0.75 times the speed on the CPU). `diffusivity(tf.field)` is the effective diffusivity; `nusselt` divides by the molecular `κ`.
 - Outputs: `heat_flux(tf, selector)` (link by link, positive into the fluid), `nusselt(tf, selector; L, ΔT)`
   (`Nu = (Q/A) L / (κ ΔT)`, the area A is the number of axial links by default), `mean_temperature(tf)`, `temperature(tf)`.

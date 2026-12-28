@@ -48,7 +48,7 @@ Cylinder with open boundaries (notebooks/11): changing the collision operator di
 
 `Smagorinsky(op; C = 0.1)` and `WALE(op; C = 0.325)`. `op` can be any of the six operators.
 They cannot be nested (`Smagorinsky(WALE(op))` throws an `ArgumentError`). `viscosity(sim.collision)` is the molecular viscosity;
-the per-node eddy viscosity is `eddy_viscosity(sim)`. A `ThermalFlow` uses it for the temperature only with `Pr_t`
+the per-node eddy viscosity is `eddy_viscosity(sim)`. A `ThermalFlow` uses it for the temperature only with `Pr_t = …`
 (references/coupled-fields.md).
 
 | | Smagorinsky | WALE |

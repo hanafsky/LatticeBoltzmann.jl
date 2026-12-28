@@ -156,10 +156,11 @@ _conducting_edges_warning(d::Int) =
 # The initial distributions, as in scalar.jl. The nonequilibrium part carries the heat flux, for which the
 # difference of `φ` between two nodes is taken over the resistance between them: next to a good conductor
 # `κ ∇φ` with a central difference of `φ` would be a flux that is wrong by the ratio of the conductivities, and
-# the large relaxation time of the conductor would keep it for many steps
+# the large relaxation time of the conductor would keep it for many steps. Only the nodes `owned` are filled: on the halo of a
+# distributed run the neighbours are wrong ones, whose difference could even overflow
 function _scalar_distribution(::Type{T}, lattice::AbstractLattice{D,Q}, flags::Array{UInt8,D}, u::Array{T}, initial,
                               reference, relaxation::NodeDiffusivity, nonequilibrium::Bool, src, advect_deviation::Bool,
-                              cap::NodeCapacity) where {T,D,Q}
+                              cap::NodeCapacity, owned::CartesianIndices{D} = CartesianIndices(flags)) where {T,D,Q}
     φ, shift = _initial_deviation(T, flags, initial, reference, advect_deviation)
     sz = size(flags)
     c, w, k = velocities(lattice), weights(lattice, Float64), inv_cs2(lattice, Float64)
@@ -167,7 +168,7 @@ function _scalar_distribution(::Type{T}, lattice::AbstractLattice{D,Q}, flags::A
     κ(I) = Float64(relaxation.κ[I])
     flux(I, J) = (φ[J] - φ[I]) / (1 / 2κ(I) + 1 / 2κ(J))
     g = zeros(T, sz..., Q)
-    for I in CartesianIndices(flags)
+    for I in owned
         flags[I] == SOLID && continue
         C = Float64(cap.C[I])
         v = SVector{D,Float64}(ntuple(d -> flags[I] == CONDUCTING ? 0.0 : Float64(u[I, d]), Val(D)))

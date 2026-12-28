@@ -129,7 +129,7 @@ function ScalarField(dsim::DistributedSimulation{D}; κ, capacity = nothing, con
                          _scalar_wall_links(sim, lattice, shape, wgrid, flags, spec, owned, label)
         src = _host_source(T, _to_window("source", source, dec), flags, label)
         g = _scalar_distribution(T, lattice, flags, velocity(sim), _to_window("initial", initial, dec), reference,
-                                 relaxation, nonequilibrium, src, advect_deviation, cap)
+                                 relaxation, nonequilibrium, src, advect_deviation, (cap === nothing ? () : (cap, owned))...)
         uempty = Array{T}(undef, ntuple(_ -> 0, Val(D + 1)))
         window = _scalarfield(lattice, relaxation, T(reference), advect_deviation, sim.backend, g, flags, uempty,
                               sim.flags, spec, src, links, cap)

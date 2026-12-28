@@ -85,7 +85,7 @@ end
 - Curved walls: pass `shape` (SDF, triangle mesh or CAD geometry) and `grid` to `ScalarField` / `ThermalFlow`. `wall_value` is then second order at the
   true wall, `wall_flux` counts per true area (a circle gets `π D j`, not `4D j`), `nusselt` divides by the true area. Flux and insulated walls are
   first order in the temperature next to the wall. Use `Λ = 1/4`: with BGK and a large `κ` (about 1) the walls are no better than the staircase.
-  `ArgumentError` with moving walls, `openings`, `NernstPlanckPoisson`, `ButlerVolmerElectrode`, `PoissonSolver(field)`. Up to 8 % slower.
+  `ArgumentError` with moving walls, `openings`, `NernstPlanckPoisson`, `ButlerVolmerElectrode`, `PoissonSolver(field)`. Up to 9 % slower.
   ```julia
   body, grid = Sphere((nx / 4, ny / 2), D / 2), Grid((nx, ny))
   sim = Simulation(D2Q9(), (nx, ny); collision = TRT(ν = ν), shape = body, grid)

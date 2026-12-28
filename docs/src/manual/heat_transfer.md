@@ -257,7 +257,7 @@ Conduction in an annulus (radii `R` and `2R`, average over four positions on the
   were no better than the staircase in the annulus.
 - The heat balance closes to rounding: [`heat_flux`](@ref) and [`boundary_flux`](@ref) use the amounts of the step itself.
 - The conditions are still given per solid node, so a wall temperature that varies along a curved wall is taken at the solid node and not at the wall.
-- The extra pass over the wall links cost up to 8 % of the speed of a `ScalarField` on the CPU
+- The extra pass over the wall links cost 2 to 9 % of the speed of a `ScalarField` on the CPU
   (`scripts/81_thermal_curved_walls_benchmark.jl`; a circle in 512² and a sphere in 96³ nodes).
 - `ArgumentError`: a `Simulation` with moving walls or `openings`, a shape that does not fit the solid nodes or the
   wall distances of the `Simulation`.
@@ -420,7 +420,21 @@ at all three Reynolds numbers), but `D = 80` does not continue it, so do not rel
 convergence. For `D ≥ 18` the values lie within ±0.6 % of 2.499 and for `D ≥ 36` within about ±0.3 % of
 2.496 (2.4879 at `D = 48`, 2.4889 at `D = 80`).
 
-@@CYL@@
+**Interpolated walls for the temperature.** The same runs with `ThermalFlow(sim; …, shape, grid)`, again with
+`area = π * D` (`scripts/82_heated_cylinder_curved_walls.jl`), at `Re = 20`:
+
+| D | 10 | 12 | 16 | 20 | 24 | 32 | 40 |
+|---|---|---|---|---|---|---|---|
+| Nu, staircase | 2.5503 | 2.4982 | 2.5499 | 2.5123 | 2.4848 | 2.5087 | 2.5034 |
+| Nu, `shape` | 2.4885 | 2.4901 | 2.4851 | 2.4862 | 2.4871 | 2.4856 | 2.4855 |
+| Nu, `shape`, default area | 2.4647 | 2.4719 | 2.4732 | 2.4777 | 2.4806 | 2.4814 | 2.4825 |
+
+The irregular scatter is gone: all values lie within ±0.1 % of 2.488, already at `D = 10`, where the staircase was 2.5 %
+too high; the staircase reaches this value only at about `D = 80` (2.4889). At `Re` = 10 and 40 the new values are 1.8869 and 3.3070 at `D = 10`,
+1.8862 and 3.3030 at `D = 20`. They are 1.3 %, 0.9 % and 0.6 % above Bharti et al. at `Re` = 10, 20 and 40 (`D = 20`). That remaining
+difference does not shrink with the resolution; the domain size (above) is larger than it. The default area is the sum over the links, 1 % larger than
+`π D` at `D = 10` and 0.2 % at `D = 32`.
+
 **Other errors** (`Re = 20`, `D = 20` unless stated):
 
 - Halving the flow speed (`U = 0.025`, with `ν` halved too): −0.07 %, a small sensitivity to the flow speed

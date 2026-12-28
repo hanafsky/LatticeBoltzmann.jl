@@ -391,7 +391,7 @@ and the normal `n` of the wall they cross, found on the lattice of the scalar. G
   radius 24 the errors were more than 20 times smaller than with halfway walls (`scripts/80_thermal_curved_walls.jl`). The remaining
   error depends on `κ` and grows with it: use TRT (`Λ = 1/4`), above all for `κ` near 1, where BGK was no better than halfway walls.
 - `wall_flux`: each link lets `2 w_q j |c_q·n| / c_s²` in, which adds up to `j` per *true* area of the wall on any lattice
-  (`π D j` for a circle, where halfway walls let in about `4D j`). The total is right (0.5 % at `D = 32`, the rounding of the
+  (`π D j` for a circle, where halfway walls let in about `4D j`). The total is right (within 0.6 % at `D = 32` on `D2Q5`, the rounding of the
   area to links); the wall temperature is first-order accurate, because the wall stays halfway along the link and a flux along the
   wall is not corrected. The same holds for walls without a condition (zero flux), which are the plain bounce-back.
 - The values are given per solid node, as for halfway walls. Links that cross no surface (walls of `solid`, links of

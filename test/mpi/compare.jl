@@ -245,28 +245,34 @@ end
 function conjugate_failures(procs)
     case = thermal_conjugate()
     dsim = DistributedSimulation(case.lattice, case.dims; procs, T = Float64, case.flow...)
-    slab, m = (i, j) -> 4 <= i <= 8, SolidMaterial(conductivity = 2, heat_capacity = 1)
-    last_only(x, y) = (I...) -> I == (8, 9) ? x : y
-    throws(f) = try
+    m = SolidMaterial(conductivity = 2, heat_capacity = 1)
+    ## Arrays, so that the setup is compiled once
+    nodes(f) = [f(i, j) for i in 1:13, j in 1:10]
+    slab = nodes((i, j) -> 4 <= i <= 8)
+    κ = nodes((i, j) -> 4 <= i <= 8 ? 0.4 : 0.02)
+    changed(A, I, x) = (B = copy(A); B[I...] = x; B)
+    ## Every rank throws, and at least one of them with this message (the others say that it failed elsewhere)
+    throws(f, message) = MPI.Allreduce(try
         f(); false
     catch e
-        e isa ArgumentError
-    end
-    make(; kw...) = ScalarField(dsim; κ = (i, j) -> slab(i, j) ? 0.4 : 0.02, conducting = slab, kw...)
-    ok = throws(() -> ThermalFlow(dsim; κ = 0.02, solids = (slab => m, ((i, j) -> i == 10 && j == 5) => m)))
-    ok &= throws(() -> ThermalFlow(dsim; κ = 0.02, solids = (I...) -> last_only(1, slab(I...))(I...) => m))
-    ok &= throws(() -> make(conducting = (i, j) -> false))
-    ok &= throws(() -> make(capacity = last_only(-1.0, 1.0)))
-    ok &= throws(() -> ThermalFlow(dsim, make(κ = (i, j) -> (i, j) == (11, 5) ? 0.03 : 0.02)))
-    field = make(capacity = (i, j) -> (i, j) == (8, 9) ? 0.5 : 1.0, source = 0.0)
+        e isa ArgumentError || rethrow()
+        occursin(message, e.msg)
+    end, |, comm)
+    make(; kw...) = ScalarField(dsim; κ, conducting = slab, kw...)
+    ok = throws(() -> ThermalFlow(dsim; κ = 0.02, solids = (slab => m, changed(falses(13, 10), (10, 5), true) => m)), "selects no solid node")
+    ok &= throws(() -> ThermalFlow(dsim; κ = 0.02, solids = ((i, j) -> (i, j) == (6, 9) ? 1 : slab[i, j]) => m), "got 1 at node (6, 9)")
+    ok &= throws(() -> make(conducting = falses(13, 10)), "conducting selects no solid node")
+    ok &= throws(() -> make(capacity = changed(ones(13, 10), (6, 9), -1.0)), "got -1.0 at node (6, 9)")
+    ok &= throws(() -> ThermalFlow(dsim, make(κ = changed(κ, (11, 5), 0.03))), "uniform diffusivity")
+    field = make(capacity = changed(ones(13, 10), (6, 9), 0.5), source = 0.0)
     ok &= field.window.capacity.reference == 0.5
     tf = ThermalFlow(dsim, field)
     ok &= tf.window.κ == 0.02
     step!(tf, 2)
-    ## A conducting node of one rank gets a wall velocity
-    set_wall_velocity!(dsim, last_only((0.01, 0.0), nothing))
+    ## A conducting node, in the window of one rank of 4 only, gets a wall velocity
+    set_wall_velocity!(dsim, (I...) -> I == (6, 9) ? (0.01, 0.0) : nothing)
     before = local_field(temperature, tf)
-    ok &= throws(() -> step!(tf)) && throws(() -> step!(field, dsim)) && throws(make)
+    ok &= all(f -> throws(f, "must be at rest"), (() -> step!(tf), () -> step!(field, dsim), make))
     ok &= local_field(temperature, tf) == before
     ## A source for the heat of the solids exists on every rank, also where no solid is heated
     tf = thermal_distributed(merge(case, (; thermal = Base.structdiff(case.thermal, (; source = 0)))); procs)

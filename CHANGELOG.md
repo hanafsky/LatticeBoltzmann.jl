@@ -12,6 +12,11 @@ Numbers in parentheses are GitHub issues and pull requests.
 
 ### Added
 
+- Accurate heat transfer at curved walls: `ScalarField` and `ThermalFlow` take `shape` (and `grid`), a signed-distance shape, a triangle mesh or a
+  CAD geometry. Fixed wall temperatures then act at the true position of the wall (second order), given heat fluxes are per true area,
+  and `nusselt` divides by the true area. In an annulus the errors were more than 20 times smaller than with the halfway staircase. Given fluxes and insulated
+  walls stay first-order accurate at the wall. Without `shape` nothing changes. Not accepted with moving walls, `openings`, `NernstPlanckPoisson`,
+  `ButlerVolmerElectrode` and `PoissonSolver(field)`. (#191)
 - Turbulent Prandtl number: `ThermalFlow(sim; κ, Pr_t, …)` with `Smagorinsky` or `WALE` in the flow diffuses the temperature with `κ + ν_t / Pr_t`.
   Without `Pr_t` nothing changes. (#191)
 - `ScalarField` takes a diffusivity per node: `κ` as an array or a function of the indices. It solves the flux form `∇·(κ ∇φ)`, exact across a

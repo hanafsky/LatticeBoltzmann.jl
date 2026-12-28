@@ -44,7 +44,8 @@ _has_units(x) = false
     WallTemperature(T)
 
 A wall held at the temperature `T` (Dirichlet): `wall_value` of the [`ScalarField`](@ref), anti-bounce-back,
-which fixes the temperature on the wall halfway between the solid node and the fluid node (second order).
+which fixes the temperature on the wall halfway between the solid node and the fluid node (second order), or on the
+true surface of the `shape` given to [`ThermalFlow`](@ref).
 
 With Unitful.jl loaded, `T` can be a quantity such as `80u"°C"`, for [`ThermalFlow`](@ref)`(sim, uc; …)`.
 """
@@ -61,7 +62,8 @@ end
 
 A wall that lets the heat flux `q` into the fluid (Neumann; per unit wall area and time step, in lattice
 units of temperature × length / time step; negative values take heat out): `wall_flux` of the
-[`ScalarField`](@ref). Exact on flat walls along the lattice axes. In `ThermalFlow(sim, uc; …)`, `q` is in W/m².
+[`ScalarField`](@ref). Exact on flat walls along the lattice axes; on curved walls give `shape` to
+[`ThermalFlow`](@ref), so that `q` counts per true area. In `ThermalFlow(sim, uc; …)`, `q` is in W/m².
 
 With Unitful.jl loaded, `q` can be a quantity such as `500u"W/m^2"`, for [`ThermalFlow`](@ref)`(sim, uc; …)`.
 """
@@ -125,7 +127,7 @@ end
     ThermalFlow(sim; κ, gravity = nothing, β = 1, T_ref = nothing, body_force = nothing,
                 boundaries = (), geometry = nothing, grid = nothing, initial, reference,
                 Λ = nothing, lattice, nonequilibrium = true, source = nothing, Pr_t = nothing,
-                wall_value = nothing, wall_flux = nothing, inflow = nothing, outflow = nothing)
+                shape = nothing, wall_value = nothing, wall_flux = nothing, inflow = nothing, outflow = nothing)
     ThermalFlow(sim, field; gravity = nothing, β = 1, T_ref = field.reference, body_force = nothing,
                 geometry = nothing, grid = nothing)
     ThermalFlow(sim, uc::UnitConverter; κ, gravity = nothing, β, T_ref, …, warn = true)
@@ -254,6 +256,14 @@ without a condition are insulated. A pair that selects no node of its kind is an
 conditions are those of the `ScalarField`, so [`set_wall_value!`](@ref), [`set_wall_flux!`](@ref) and
 [`set_inflow!`](@ref) change them between steps.
 
+# Curved walls
+By default the temperature sees every wall as a halfway staircase, also where the flow has interpolated walls. With
+`shape` (and `grid`, the ones `sim` was built with) the walls of the temperature are put at their true position:
+[`WallTemperature`](@ref) is second-order accurate on curved walls, [`WallHeatFlux`](@ref) delivers `q` per true area, and
+[`nusselt`](@ref) divides by the true area. See "Interpolated walls" in [`ScalarField`](@ref) for the accuracy (first order
+at the wall for given fluxes and insulated walls) and the limits. The shape may be a CAD geometry, whose region names can then
+be used without giving `geometry` again. A field for the second form takes `shape` in `ScalarField(sim; shape, …)`.
+
 # Turbulent Prandtl number
 With a turbulence model in the flow ([`Smagorinsky`](@ref), [`WALE`](@ref)), `Pr_t` lets the unresolved
 eddies carry heat as well as momentum: the temperature then diffuses with
@@ -283,8 +293,8 @@ earlier and the temperature a velocity half a step later. Each is an error of or
 `scripts/65_thermal_flow_staggering.jl`), and both vanish in steady states.
 
 # Combinations
-`EsotericPull`, 16-bit storage of the flow, turbulence models, `shape` (the temperature sees halfway
-walls), moving walls and GPU backends work, also with `Pr_t`. 16-bit storage
+`EsotericPull`, 16-bit storage of the flow, turbulence models, interpolated walls (`shape` of the flow, and of the
+temperature, see "Curved walls"), moving walls and GPU backends work, also with `Pr_t`. 16-bit storage
 loses accuracy in slow flows driven by a weak body force, which natural convection is; check against
 `Float32` storage. Not available for `DistributedSimulation` (MPI) or the adjoint.
 
@@ -652,6 +662,7 @@ the flow and then the temperature (in the new velocity) are advanced; see [`Ther
 """
 function step!(tf::ThermalFlow, n::Integer = 1)
     n >= 0 || throw(ArgumentError("the number of steps must be nonnegative: $n"))
+    tf.field.wall_links === nothing || _check_wall_flow(tf.flow)      # before the flow moves on
     for _ in 1:n
         tf.buoyancy && _update_buoyancy!(tf)
         tf.eddy === nothing || eddy_diffusivity!(tf.field.relaxation.κ, tf.flow, tf.eddy.κ, tf.eddy.Pr_t)
@@ -795,7 +806,8 @@ link the amount is that of [`boundary_flux`](@ref) (with the distributions store
 `g*_q - w_q T₀` from the reference `T₀` of the field): `2 w_q (T_w - T₀) - 2 g*_q̄` on a wall of fixed
 temperature `T_w` (`q̄` the direction towards the wall), `2 w_q q / c_s²` on a wall of given flux (so a flat
 wall of flux `q` along the axes gives `q` per unit area), the inflow and outflow amounts on open nodes,
-and nothing on insulated walls. Through inlets and outlets the advective part of the heat is counted
+and nothing on insulated walls. On interpolated walls (`shape`) it is what their formulas bring in: `2 w_q q |c_q·n| / c_s²`
+for a given flux, with `n` the normal of the wall, so `q` per unit of true area. Through inlets and outlets the advective part of the heat is counted
 from `T₀`, `(T - T₀) u` per unit area, when the field carries the deviation (`advect_deviation`, as a field
 built by `ThermalFlow` does; see "Temperature scale" in [`ThermalFlow`](@ref)); a field in the
 conservative form counts `T u`. Unlike `boundary_flux`, which sums all the boundary links of each node,
@@ -820,9 +832,11 @@ with `Q = heat_flux(tf, selector)`, the reference length `L` and temperature dif
 required, in lattice units), the area `A` of the boundary and the molecular thermal diffusivity `κ`
 (also with a turbulent Prandtl number `Pr_t`: `Q` then includes the heat carried by the eddy diffusivity,
 and the scale it is compared with stays molecular conduction).
-By default `A` is the number of axial links (along a lattice axis) through the boundary, which is the area
+With interpolated walls (`shape` of [`ThermalFlow`](@ref)) `A` is by default the true area of the wall, the sum of
+`(2 w_q / c_s²) |c_q·n|` over its links (within 0.6 % of `π D` for a circle of `D = 32`, 0.2 % at `D = 64`).
+With halfway walls `A` is by default the number of axial links (along a lattice axis) through the boundary, which is the area
 of a flat wall along the lattice axes in lattice units (its length in 2D); give `area` for other walls.
-On a curved wall the count is the area of the halfway staircase, which does not approach the true area as
+On a curved wall that count is the area of the halfway staircase, which does not approach the true area as
 the lattice is refined. In 2D a body whose solid nodes are contiguous along every row and column (a
 digitized circle, for example) has `2 (n_x + n_y)` axial links, with `n_x` columns and `n_y` rows of solid
 nodes: about `4D` for a circle of diameter `D` (exactly `4D` when its solid nodes span `D` rows and `D`

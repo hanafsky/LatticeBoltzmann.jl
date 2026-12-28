@@ -164,8 +164,8 @@ its own setting; build it with `ScalarField(sim; …, reference = T₀, advect_d
 
 | Condition | Where | Meaning |
 |---|---|---|
-| [`WallTemperature`](@ref)`(T)` | solid nodes | fixed temperature on the wall halfway between solid and fluid nodes (anti-bounce-back, second order) |
-| [`WallHeatFlux`](@ref)`(q)` | solid nodes | heat flux `q` into the fluid per unit wall area (exact on flat walls along the axes) |
+| [`WallTemperature`](@ref)`(T)` | solid nodes | fixed temperature on the wall halfway between solid and fluid nodes (anti-bounce-back, second order), or on the true surface with `shape` |
+| [`WallHeatFlux`](@ref)`(q)` | solid nodes | heat flux `q` into the fluid per unit wall area (exact on flat walls along the axes; per true area of curved walls with `shape`) |
 | [`Insulated`](@ref)`()` | solid nodes | zero flux, the default of every wall |
 | [`InletTemperature`](@ref)`(T)` | open nodes | the temperature carried in (where the flow has `velocity_bc`) |
 | [`OutletZeroGradient`](@ref)`()` | open nodes | zero gradient where the fluid leaves (where the flow has `density_bc`) |
@@ -221,6 +221,47 @@ The tutorial [From build123d to heat transfer: cooling a heated block](@ref) goe
 complete case, from the CAD model to the heat flow in watts, the Nusselt number and the heat
 balance.
 
+## Curved walls
+
+By default the temperature sees every wall as a staircase halfway between the nodes, also where the flow has
+interpolated walls. Give `shape` (and `grid`), the ones the `Simulation` was built with, to put the walls of the
+temperature at their true position too:
+
+```julia
+grid = Grid((nx, ny))
+body = Sphere((10.0D, ny / 2), D / 2)
+sim = Simulation(D2Q9(), (nx, ny); collision = TRT(ν = ν), shape = body, grid)
+tf = ThermalFlow(sim; κ, Λ = 1 / 4, shape = body, grid, boundaries = (issolid(sim) => WallTemperature(1.0),))
+nusselt(tf, issolid(sim); L = D, ΔT = 1)         # divides by the true area
+```
+
+The shape can be a signed-distance shape, a triangle mesh or a CAD geometry; with a CAD geometry
+(`shape = geom, grid`) the region names work in `boundaries` as above. [`ScalarField`](@ref) takes the same keywords.
+
+| Condition | What happens on a link that crosses the wall at the fraction `d` | Accuracy |
+|---|---|---|
+| `WallTemperature` | anti-bounce-back interpolated to the distance `d` | second order; exact for a linear profile at any `d` |
+| `WallHeatFlux(q)` | `2 w_q q (c_q·n) / c_s²` enters, `n` the unit normal of the wall into the fluid | the total heat is `q` times the true area; temperatures near the wall first order |
+| `Insulated` | bounce-back | no heat passes; temperatures near the wall first order where the temperature varies along the wall |
+
+Conduction in an annulus (radii `R` and `2R`, average over four positions on the lattice, `scripts/80_thermal_curved_walls.jl`):
+
+| Relative error of the heat flow | R = 6 | R = 12 | R = 24 |
+|---|---|---|---|
+| fixed temperatures, halfway | 1.4 % | 0.69 % | 0.51 % |
+| fixed temperatures, `shape` | 0.29 % | 0.070 % | 0.017 % |
+| flux on the inner circle, halfway | 26 % | 27 % | 27 % |
+| flux on the inner circle, `shape` | 0.61 % | 0.22 % | 0.077 % |
+
+- Use TRT (`Λ = 1/4`) for the temperature. The error of the interpolated walls depends on `κ`; with BGK and `κ = 1` they
+  were no better than the staircase in the annulus.
+- The heat balance closes to rounding: [`heat_flux`](@ref) and [`boundary_flux`](@ref) use the amounts of the step itself.
+- The conditions are still given per solid node, so a wall temperature that varies along a curved wall is taken at the solid node and not at the wall.
+- The extra pass over the wall links cost up to 8 % of the speed of a `ScalarField` on the CPU
+  (`scripts/81_thermal_curved_walls_benchmark.jl`; a circle in 512² and a sphere in 96³ nodes).
+- `ArgumentError`: a `Simulation` with moving walls or `openings`, a shape that does not fit the solid nodes or the
+  wall distances of the `Simulation`.
+
 ## Outputs: heat flux and Nusselt number
 
 - [`heat_flux`](@ref)`(tf, selector)`: the heat entering the fluid through the selected boundary during
@@ -229,7 +270,7 @@ balance.
 - [`nusselt`](@ref)`(tf, selector; L, ΔT)`: the mean Nusselt number `Nu = (Q/A) L / (κ ΔT)` with the
   reference length `L` and temperature difference `ΔT` (both required), the heat flow `Q` from
   `heat_flux` and the area `A` (by default the number of axial links through the boundary, the area of
-  a flat wall along the axes; give `area` for others). For the cavity, `L = H` and
+  a flat wall along the axes; with `shape` the true area; give `area` for others). For the cavity, `L = H` and
   `ΔT = T_hot - T_cold` give the Nusselt number of de Vahl Davis; it is negative on the cold wall.
 - [`mean_temperature`](@ref)`(tf[, selector])` and [`temperature`](@ref)`(tf)`.
 - [`maximum_temperature`](@ref)`(tf[, selector])` and [`minimum_temperature`](@ref): the extreme temperature,
@@ -322,7 +363,8 @@ nusselt(tf, cyl; L = D, ΔT = 1, area = π * D)
 ```
 
 The flow sees the circle through interpolated bounce-back (`shape`); the temperature sees a staircase
-wall halfway between its solid and fluid nodes (there is no interpolated wall for the scalar). The sides are
+wall halfway between its solid and fluid nodes, because `ThermalFlow` was not given the shape. The results with
+`shape` in both are under "Interpolated walls for the temperature" below. The sides are
 periodic, which for this steady, symmetric flow is the same as free-slip planes `20D` apart (blockage
 5 %).
 
@@ -378,6 +420,7 @@ at all three Reynolds numbers), but `D = 80` does not continue it, so do not rel
 convergence. For `D ≥ 18` the values lie within ±0.6 % of 2.499 and for `D ≥ 36` within about ±0.3 % of
 2.496 (2.4879 at `D = 48`, 2.4889 at `D = 80`).
 
+@@CYL@@
 **Other errors** (`Re = 20`, `D = 20` unless stated):
 
 - Halving the flow speed (`U = 0.025`, with `ν` halved too): −0.07 %, a small sensitivity to the flow speed
@@ -392,10 +435,11 @@ convergence. For `D ≥ 18` the values lie within ±0.6 % of 2.499 and for `D �
 
 **Recommendations for curved heated walls.**
 
-- Pass the true area to [`nusselt`](@ref) (`area = π * D` for a cylinder); the default link count is
-  the staircase area.
+- Give `ThermalFlow` the `shape` and `grid` of the flow. Without them the walls of the temperature are a staircase.
+- Pass the true area to [`nusselt`](@ref) (`area = π * D` for a cylinder). Without `shape` the default link count is
+  the staircase area; with it the default is the true area to 1 % at `D = 10`.
 - Use TRT for the temperature (`Λ = 3/16`).
-- Resolve the body with about 20 nodes or more; in this benchmark (`Re = 20`) the staircase gave a
+- With staircase walls, resolve the body with about 20 nodes or more; in this benchmark (`Re = 20`) the staircase gave a
   scatter of about ±0.6 % between resolutions (at 10–16 nodes, up to 2.5 % above the fine-lattice values); compare a
   few resolutions instead of extrapolating from two.
 - Keep the sides and the open boundaries far away: here the domain size changed the Nusselt number
@@ -441,7 +485,7 @@ indices, for example for layers of different materials in a fluid at rest.
 
 | Combination | Allowed |
 |---|---|
-| `EsotericPull`, turbulence models (also with a turbulent Prandtl number `Pr_t`), moving walls, `shape` (the temperature sees halfway walls), GPU backends | Yes. On Metal the cavity matches the CPU `Float32` run bit for bit; a step launches four kernels, so small grids are limited by the launch time |
+| `EsotericPull`, turbulence models (also with a turbulent Prandtl number `Pr_t`), moving walls (halfway walls of the temperature only), `shape` (also for the temperature, see "Curved walls"), GPU backends | Yes. On Metal the cavity matches the CPU `Float32` run bit for bit; a step launches four kernels, so small grids are limited by the launch time |
 | 16-bit storage of the flow | Yes, but natural convection is a slow flow driven by a weak body force: the steady Nusselt number moved by −0.03 % (`Float16`), −0.51 % (`FP16S`) and +0.14 % (`FP16C`) from `Float32` storage at `Ra = 10⁴`, `H = 64` in `scripts/65_thermal_flow_staggering.jl`; check against `Float32` storage |
 | Buoyancy (`gravity`) + open boundaries of the flow (`velocity_bc`, `density_bc`) | No (a per-node force excludes them); forced convection works |
 | `DistributedSimulation` (MPI), the adjoint | No |

@@ -22,36 +22,40 @@ function _scalar_shape_grid(shape, grid, sz::NTuple{D,Int}) where {D}
     return grid
 end
 
+# How far two distances of the same link may differ (rounding, single precision of the flow or of a mesh)
+const WALL_DISTANCE_TOLERANCE = 1e-3
+# Whether a halfway wall of `solid` lies before the surface of the shape at the distance `d`
+_beyond_halfway(d) = d > 0.5 + WALL_DISTANCE_TOLERANCE
+
 # For a field of the flow `sim`: the shape must fit its solid nodes, and its wall distances if it has any
 function _scalar_wall_links(sim::Simulation{D,<:Any,T}, lattice::AbstractLattice{D}, shape, grid,
                             flags::Array{UInt8,D}, spec) where {D,T}
-    sim.openings === nothing || throw(ArgumentError(
-        "interpolated walls of a ScalarField (shape) cannot be combined with a Simulation with openings"))
-    sim.moving_walls && throw(ArgumentError(
-        "interpolated walls of a ScalarField (shape) cannot be combined with a Simulation with moving walls"))
+    _check_wall_flow(sim)
     I = findfirst(_shape_mask(shape, grid) .& (flags .!= SOLID))
     I === nothing || throw(ArgumentError(
         "the node $(Tuple(I)) lies inside shape but is not solid in the Simulation; give the shape (and grid) that " *
         "the Simulation was built with, or its solid_mask as solid"))
     isempty(sim.qw) && return _scalar_wall_links(T, lattice, shape, grid, flags, spec, (I, J, q, d) -> false)
-    ## The flow has distances of its own. Where it has 1/2 and the shape is farther, the solid node also belongs to
-    ## `solid` of the Simulation, whose halfway wall is the nearer one
-    qw = _host_distances(sim)
+    ## The flow has distances of its own. Where it has 1/2 and the shape is farther (or not met at all), the solid node
+    ## also belongs to `solid` of the Simulation, whose halfway wall is the nearer one
+    qw = Array(sim.qw)
     cf, cs = velocities(sim.lattice), velocities(lattice)
     flowdir = [findfirst(==(c), cf) for c in cs]
     return _scalar_wall_links(T, lattice, shape, grid, flags, spec, function (I, J, q, d)
         qf = flowdir[q]
         qf === nothing && return false
         df = Float64(qw[I, qf])
-        df == 0.5 && d > 0.5 && return true
-        abs(df - d) < 1e-3 || throw(ArgumentError(
-            "the wall distance $d of shape at the node $(Tuple(I)) is not that of the Simulation ($df); give the " *
+        df == 0.5 && _beyond_halfway(d) && return true
+        abs(df - d) < WALL_DISTANCE_TOLERANCE || throw(ArgumentError(
+            "the wall distance of shape at the node $(Tuple(I)) is not that of the Simulation " *
+            "($(d > 1 ? "no crossing" : d) and $df); give the " *
             "shape and grid the Simulation was built with"))
         return false
     end)
 end
 
-# The links on the host. `ishalfway(I, J, q, d)` tells whether a wall of `solid` lies before the shape
+# The links on the host. `ishalfway(I, J, q, d)` tells whether a wall of `solid` lies before the shape (`d = 2` for a
+# link that does not meet the surface; the result is not used then)
 function _scalar_wall_links(::Type{T}, lattice::AbstractLattice{D,Q}, shape, grid::Grid{D}, flags::Array{UInt8,D},
                             spec, ishalfway::F) where {T,D,Q,F}
     c, w = velocities(lattice), weights(lattice, T)
@@ -71,13 +75,14 @@ function _scalar_wall_links(::Type{T}, lattice::AbstractLattice{D,Q}, shape, gri
             J = upstream(I, c[q], sz)
             flags[J] == SOLID && !fromoutside(I, q) || continue
             hit = crossing(I, -c[q], inshape[J])
-            hit === nothing && continue
-            d, p = hit
-            ishalfway(I, J, q, d) && continue
+            d, p = hit === nothing ? (2.0, 1.0) : hit
+            (ishalfway(I, J, q, d) || hit === nothing) && continue
             found[(L[I], q)] = (T(d), T(p))
             push!(order, (I, q))
         end
     end
+    isempty(order) && throw(ArgumentError(
+        "no link from a fluid node crosses the surface of shape (is it outside of the lattice, or inside other solid nodes?)"))
     n = length(order)
     node, solid, far, dir = (Vector{Int32}(undef, n) for _ in 1:4)
     W, d, p, dfar, pfar = (Vector{T}(undef, n) for _ in 1:5)

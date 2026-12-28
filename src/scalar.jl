@@ -337,12 +337,16 @@ velocity is taken from `sim` at every step (`step!(field, sim)`).
 - `source`: source term `S` (amount per node and time step). A number (uniform), an array of the shape of
   the lattice, or a function of the indices returning a number. Change it between steps with
   [`set_source!`](@ref)
+- `shape = nothing`: a shape ([`Sphere`](@ref), …, combined with `∪`, `∩`, `\\`, `!`), a triangle mesh or a CAD
+  geometry whose walls are put at their true position instead of halfway between the nodes. See "Interpolated walls" below
+- `grid = Grid(dims)`: the [`Grid`](@ref) that places `shape` on the nodes (only with `shape`)
 - `lattice` (second form only): `D2Q5()` in two dimensions and `D3Q7()` in three by default
 
 First form only:
 - `T = Float32`: precision
 - `backend = CPU()`: KernelAbstractions backend
-- `solid`: solid nodes. A `Bool` array or a function of the indices returning a `Bool`
+- `solid`: solid nodes. A `Bool` array or a function of the indices returning a `Bool`. The nodes inside `shape` are
+  solid as well
 - `velocity`: velocity field. A tuple of length `D` (uniform), a function of the indices returning a
   tuple of length `D`, or an array of shape `(dims..., D)`. At rest by default
 
@@ -357,7 +361,7 @@ conserved.
   at corners.
 - `wall_flux`: bounce-back plus `2 w_q j / c_s²` on every link through the wall. On a flat wall along the
   lattice axes the flux into the fluid is exactly `j` per unit area, for any lattice; at corners and on
-  staircase walls the links are counted as they come, without a geometric correction.
+  staircase walls the links are counted as they come, without a geometric correction (`shape` corrects them).
 - `inflow` and `outflow` cut the domain open, typically where the flow has its open boundaries
   (`velocity_bc`, `density_bc`). Such nodes must lie on a plane with fluid on one side only: each needs
   exactly one axial neighbour that is a plain fluid node (its direction is the inward normal), and the
@@ -372,9 +376,28 @@ boundary conditions later with [`set_wall_value!`](@ref), [`set_wall_flux!`](@re
 [`set_inflow!`](@ref). [`boundary_flux`](@ref) returns the flux through the boundaries.
 
 Without these keywords, open boundaries of the flow are plain fluid nodes for the scalar and the edges
-stay periodic, as in earlier versions. Interpolated walls of the flow (`shape`) are halfway walls for the
-scalar (the wall position may differ by up to half a spacing). Moving walls are treated as walls at rest;
-a wall moving along itself keeps the zero flux exact.
+stay periodic, as in earlier versions. Interpolated walls of the flow (`shape` of the `Simulation`) are halfway
+walls for the scalar unless `shape` is given here too (the wall position may differ by up to half a spacing). Moving
+walls are treated as walls at rest; a wall moving along itself keeps the zero flux exact.
+
+# Interpolated walls
+With `shape` the links from the fluid into the solid nodes of the shape use the distance `d` (a fraction of the link)
+and the normal `n` of the wall they cross, found on the lattice of the scalar. Give the `shape` and `grid` the
+`Simulation` was built with; the flow itself may have interpolated or halfway walls.
+
+- `wall_value`: interpolated anti-bounce-back (Bouzidi's linear interpolation with the sign changed; formulas and
+  derivation at `ScalarWallLinks` in `src/scalar.jl`). Second order for `φ` and for the heat through a curved wall, exact for a
+  linear profile at any distance, any relaxation time and with a diffusivity per node. In an annulus of inner
+  radius 24 the errors were more than 20 times smaller than with halfway walls (`scripts/80_thermal_curved_walls.jl`). The remaining
+  error depends on `κ` and grows with it: use TRT (`Λ = 1/4`), above all for `κ` near 1, where BGK was no better than halfway walls.
+- `wall_flux`: each link lets `2 w_q j |c_q·n| / c_s²` in, which adds up to `j` per *true* area of the wall on any lattice
+  (`π D j` for a circle, where halfway walls let in about `4D j`). The total is right (0.5 % at `D = 32`, the rounding of the
+  area to links); the wall temperature is first-order accurate, because the wall stays halfway along the link and a flux along the
+  wall is not corrected. The same holds for walls without a condition (zero flux), which are the plain bounce-back.
+- The values are given per solid node, as for halfway walls. Links that cross no surface (walls of `solid`, links of
+  an SDF shape across a periodic edge) stay halfway walls.
+- Each step has one more pass over the list of these links. Not available with a `Simulation` that has moving walls or
+  `openings`, nor for [`NernstPlanckPoisson`](@ref), [`ButlerVolmerElectrode`](@ref) and `PoissonSolver(field)` (`ArgumentError`).
 
 # Diffusivity per node
 With `κ` given as an array or a function the field solves the flux form `∂φ/∂t + ∇·(φ u) = ∇·(κ ∇φ) + S`.
@@ -541,7 +564,7 @@ function ScalarField(lattice::AbstractLattice{D,Q}, dims; κ, Λ = nothing,
     spec = _boundary_spec(lattice, flags, wall_value, wall_flux, inflow, outflow; always = shape !== nothing)
     links = shape === nothing ? nothing :
             _scalar_wall_links(T, lattice, shape, grid, flags, spec,
-                               (I, J, q, d) -> solid !== nothing && Bool(_at(solid, J)) && d > 0.5)
+                               (I, J, q, d) -> solid !== nothing && Bool(_at(solid, J)) && _beyond_halfway(d))
     src = _host_source(T, source, flags)
     g = _scalar_distribution(T, lattice, flags, u, initial, reference, relaxation, nonequilibrium, src,
                              advect_deviation)
@@ -869,6 +892,16 @@ _diffusivity(d::NodeDiffusivity, field) = Array(d.κ)
 _uniform_diffusivity(field::ScalarField, what) = field.relaxation isa UniformDiffusivity ? diffusivity(field) :
     throw(ArgumentError("$what needs a ScalarField with a uniform diffusivity (κ given as a number), not one per node"))
 
+# Whether interpolated walls of a scalar can go with the flow `sim`. Also checked at every step: the walls may have been
+# set in motion after the field was built (`set_wall_velocity!`)
+function _check_wall_flow(sim::Simulation)
+    sim.openings === nothing || throw(ArgumentError(
+        "interpolated walls of a ScalarField (shape) cannot be combined with a Simulation with openings"))
+    sim.moving_walls && throw(ArgumentError(
+        "interpolated walls of a ScalarField (shape) cannot be combined with a Simulation with moving walls"))
+    return nothing
+end
+
 # For code that places the walls halfway between the nodes
 _check_halfway_walls(field::ScalarField, what) = field.wall_links === nothing || throw(ArgumentError(
     "$what does not support a ScalarField with interpolated walls (shape); build the field without shape (halfway walls)"))
@@ -1143,6 +1176,7 @@ function step!(field::ScalarField, sim::Simulation, n::Integer = 1)
     ## A field built from a Simulation (sharing its solid flags) goes only with that Simulation
     isempty(field.u) && field.flags !== sim.flags && throw(ArgumentError(
         "this ScalarField was built from another Simulation"))
+    field.wall_links === nothing || _check_wall_flow(sim)
     macroscopic!(sim)
     return step!(field, sim.u, n)
 end
@@ -1157,7 +1191,7 @@ end
 # calling it again changes nothing (the outputs do, to read the same numbers as the step).
 function _update_wall_links!(field::ScalarField)
     l = field.wall_links
-    (l === nothing || length(l) == 0) && return nothing
+    l === nothing && return nothing
     scalar_wall_links_kernel!(field.backend)(field.g, field.boundary.kind, field.boundary.value, l, field.lattice;
                                              ndrange = length(l))
     return nothing
@@ -1505,7 +1539,8 @@ The amount of the scalar entering each node through its boundary links during th
 `Array` on the host of the shape of the lattice (zero away from the boundaries). It is computed from the
 current post-collision distributions: per link, the distribution that enters minus the one that leaves.
 Fixed-value walls and inflow nodes give `2 w_q φ_b - 2 g*_q̄`, flux walls `2 w_q j / c_s²`, outflow nodes
-`g*_q - g*_q̄`, and zero-flux walls nothing. Positive values flow into the fluid.
+`g*_q - g*_q̄`, and zero-flux walls nothing; links through interpolated walls (`shape`) give the amounts of their own
+formulas, read from where the step finds them. Positive values flow into the fluid.
 
 Over the next step the sum of `φ` over the non-solid nodes changes by exactly `sum(boundary_flux(field))`
 plus the source, `(S_last + S_next) / 2` summed over the non-solid nodes (`S_last` the source of the last

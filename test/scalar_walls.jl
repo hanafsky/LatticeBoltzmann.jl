@@ -147,6 +147,21 @@ using LatticeBoltzmann, Test
         end
     end
 
+    @testset "a plane at 45 degrees, $T, wall_interpolation = $(nameof(typeof(interpolation)))" for T in (Float32, Float64),
+        interpolation in (BouzidiInterpolation(), CentralInterpolation())
+
+        ## Every link crosses it at the middle, where the bisection gives a distance just above 1/2: they must not be
+        ## taken for links of a halfway wall, whose flux counts per link (√2 times too much)
+        n = 12
+        plane = HalfSpace((2.75, 2.75), (1.0, 1.0)) ∪ HalfSpace((n - 1.0, 0.0), (-1.0, 0.0)) ∪ HalfSpace((0.0, n - 1.0), (0.0, -1.0))
+        sim = Simulation(D2Q9(), (n, n); T, collision = TRT(ν = 0.1), shape = plane, wall_interpolation = interpolation)
+        f = ScalarField(sim; κ = 0.1, shape = plane, wall_flux = (i, j) -> i + j < 8 ? 1.0 : nothing)
+        g = ScalarField(D2Q5(), (n, n); T, κ = 0.1, shape = plane, wall_flux = (i, j) -> i + j < 8 ? 1.0 : nothing)
+        @test boundary_flux(f) == boundary_flux(g)
+        ## 10 links into the solid nodes i + j = 6, each standing for 1/√2 of the area
+        @test all(d -> d ≈ 0.5, f.wall_links.distance[1:10]) && sum(boundary_flux(f)) ≈ 10 / sqrt(2)
+    end
+
     @testset "walls on cell faces are the halfway walls" begin
         dims, box = (14, 12), Box((4.0, 3.0), (9.0, 8.0))
         kw = (; κ = 0.07, Λ = 1 / 4, T = Float64, initial = (i, j) -> sin(i) * cos(j), velocity = (0.03, 0.01),
@@ -243,8 +258,20 @@ using LatticeBoltzmann, Test
         sim(; kw...) = Simulation(D2Q9(), dims; collision = TRT(ν = 0.1), kw...)
         @test_throws r"is not solid in the Simulation" ScalarField(sim(); κ = 0.1, shape = ball)
         @test_throws r"is not that of the Simulation" ScalarField(sim(; shape = ball); κ = 0.1, shape = Sphere((5.0, 5.0), 2.52))
+        @test_throws r"no link from a fluid node" make(; shape = Sphere((30.0, 5.0), 2.5))
+        @test_throws r"no link from a fluid node" ScalarField(sim(; solid = solid_mask(Sphere((5.0, 5.0), 4.0), Grid(dims)));
+                                                              κ = 0.1, shape = ball)
+        @test_throws r"is not that of the Simulation \(no crossing" ScalarField(sim(; shape = Sphere((5.0, 5.0), 4.0));
+                                                                               κ = 0.1, shape = ball)
         @test_throws r"moving walls" ScalarField(sim(; solid = solid_mask(ball, Grid(dims)), wall_velocity = (I...) -> (0.01, 0.0));
                                                 κ = 0.1, shape = ball)
+        ## the walls set in motion after the field was built
+        s0 = sim(; solid = solid_mask(ball, Grid(dims)), wall_velocity = (I...) -> (0.0, 0.0))
+        f0 = ScalarField(s0; κ = 0.1, shape = ball)
+        set_wall_velocity!(s0, (I...) -> (0.01, 0.0))
+        @test_throws r"moving walls" step!(f0, s0)
+        @test_throws r"moving walls" step!(ThermalFlow(s0, f0))
+        @test s0.nsteps == 0
         opened = sim(; shape = HalfSpace((1.8, 0.0), (1.0, 0.0)), openings = (x -> x[2] < 5) => VelocityOpening((0.01, 0.0)))
         @test_throws r"with openings" ScalarField(opened; κ = 0.1, shape = HalfSpace((1.8, 0.0), (1.0, 0.0)))
         ## the solvers that place the walls halfway

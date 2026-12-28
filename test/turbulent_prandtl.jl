@@ -121,6 +121,11 @@ using LatticeBoltzmann, Test
             @test_throws r"Pr_t must be positive and finite" make(; Pr_t = bad)
         end
         @test_throws r"κ must be a positive finite" make(; Pr_t = 0.85, κ = -1)
+        ## the molecular κ alone must be representable, also where ν_t makes up for it at the start
+        sim32 = Simulation(D2Q9(), (8, 8); collision = Smagorinsky(TRT(ν = 0.02)), velocity = (i, j) -> (0.05 * sin(2π * j / 8), 0.0))
+        for tiny in (1e-50, 1e-9)
+            @test_throws r"cannot be represented in precision Float32" ThermalFlow(sim32; κ = tiny, Pr_t = 0.85)
+        end
         sim = make().flow
         @test_throws r"Pr_t can only be given when ThermalFlow builds the field" ThermalFlow(sim, ScalarField(sim; κ = 0.1); Pr_t = 1)
     end

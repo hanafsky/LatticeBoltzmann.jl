@@ -272,7 +272,7 @@ function ThermalFlow(sim::Simulation{D,Q,T}; κ, gravity = nothing, β::Real = 1
         "give the thermal boundary conditions either with boundaries or with " * join(given, ", ") * ", not both"))
     _check_geometry(sim, geometry, grid)
     κ isa Real || throw(ArgumentError("ThermalFlow needs a uniform molecular diffusivity κ (a number)"))
-    eddy = _eddy_diffusivity(sim, κ, Pr_t)
+    eddy = _eddy_diffusivity(sim, lattice, κ, Λ, Pr_t)
     ## Check the buoyancy before building the field, so that a wrong call fails fast
     _thermal_coefficients(sim, gravity, β, body_force)
     bc, owner = isempty(pairs) ? ((; wall_value, wall_flux, inflow, outflow), nothing) :
@@ -314,15 +314,15 @@ function _thermal_flow(sim::Simulation{D,Q,T}, field::ScalarField, eddy; gravity
 end
 
 # The molecular diffusivity and Pr_t in the working precision, checked (`nothing` without Pr_t)
-_eddy_diffusivity(sim::Simulation, κ, ::Nothing) = nothing
-function _eddy_diffusivity(sim::Simulation{D,Q,T}, κ, Pr_t::Real) where {D,Q,T}
+_eddy_diffusivity(sim::Simulation, lattice, κ, Λ, ::Nothing) = nothing
+function _eddy_diffusivity(sim::Simulation{D,Q,T}, lattice, κ, Λ, Pr_t::Real) where {D,Q,T}
     turbulence_model(sim.collision) === nothing && throw(ArgumentError(
         "the turbulent Prandtl number Pr_t needs a turbulence model in the Simulation, for example " *
         "collision = Smagorinsky(TRT(ν = …)) or WALE(TRT(ν = …))"))
     isfinite(T(Pr_t)) && T(Pr_t) > 0 && isfinite(1 / T(Pr_t)) || throw(ArgumentError(
         "the turbulent Prandtl number Pr_t must be positive and finite in precision $T: $Pr_t"))
-    isfinite(κ) && κ > 0 || throw(ArgumentError("the diffusivity κ must be a positive finite number: $κ"))
-    return EddyDiffusivity{T}(T(κ), T(Pr_t))
+    ## The molecular part must do on its own: it is what is left where the eddy viscosity vanishes
+    return EddyDiffusivity{T}(_node_diffusivity(T, lattice, κ, Λ), T(Pr_t))
 end
 
 # The molecular diffusivity of the temperature

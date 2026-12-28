@@ -118,9 +118,15 @@ using LatticeBoltzmann, Test
         for bad in (-0.1, NaN, Inf, nothing, "a")
             @test_throws r"positive finite number on every non-solid node" make((i, j) -> i == 3 ? bad : 0.1)
         end
-        @test_throws r"cannot be represented in precision Float32" make(fill(1e-9, 8, 8))
+        ## 8e-9: representable as a uniform rate, but not in the rates the kernel computes per node in Float32
+        @test make(8e-9) isa ScalarField
+        for tiny in (1e-9, 8e-9)
+            @test_throws r"cannot be represented in precision Float32" make(fill(tiny, 8, 8))
+        end
         @test_throws r"magic parameter" make(fill(0.1, 8, 8); Λ = -1)
-        @test_throws r"got nothing" make(nothing)
+        for bad in (nothing, "a", (0.1, 0.2))
+            @test_throws r"must be a positive finite number, an array or a function" make(bad)
+        end
         ## the couplings that need a single number
         species(κ) = make(κ; T = Float64, solid = (i, j) -> j == 1, wall_flux = (i, j) -> nothing, initial = 1.0)
         poisson = PoissonSolver(species(0.1); wall_value = 0.0)

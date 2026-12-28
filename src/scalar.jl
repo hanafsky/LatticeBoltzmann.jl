@@ -168,10 +168,11 @@ Adapt.adapt_structure(to, d::NodeDiffusivity) = NodeDiffusivity(Adapt.adapt(to, 
 # rate of the node stays inside the divergence. In a steady 1D profile without a source the flux between two
 # nodes is `(φ_i - φ_{i+1}) / (1/(2κ_i) + 1/(2κ_{i+1}))` to rounding, for BGK and TRT (test/scalar_diffusivity.jl).
 @inline relaxation_at(d::UniformDiffusivity, lat, I) = (d.ωs, d.ωa)
-@inline function relaxation_at(d::NodeDiffusivity{T}, lat, I) where {T}
-    x = @inbounds(d.κ[I]) * inv_cs2(lat, T)
+@inline relaxation_at(d::NodeDiffusivity, lat, I) = _node_rates(@inbounds(d.κ[I]), d.Λ, lat)
+@inline function _node_rates(κ::T, Λ, lat) where {T}
+    x = κ * inv_cs2(lat, T)
     ωa = 2 / (1 + 2 * x)
-    return _symmetric_rate(d.Λ, x, ωa), ωa
+    return _symmetric_rate(Λ, x, ωa), ωa
 end
 @inline _symmetric_rate(::Nothing, x, ωa) = ωa
 @inline _symmetric_rate(Λ::T, x::T, ωa::T) where {T} = 2 * x / (2 * Λ + x)
@@ -360,7 +361,8 @@ function _host_diffusivity(::Type{T}, lattice::AbstractLattice, κ::Number, Λ, 
     return UniformDiffusivity{T}(_scalar_relaxation(T, lattice, κ, Λ)...)
 end
 function _host_diffusivity(::Type{T}, lattice::AbstractLattice, κ, Λ, flags::Array{UInt8}) where {T}
-    κ === nothing && throw(ArgumentError("the diffusivity κ must be a number, an array or a function: got nothing"))
+    κ isa AbstractArray || applicable(κ, Tuple(first(CartesianIndices(flags)))...) || throw(ArgumentError(
+        "the diffusivity κ must be a positive finite number, an array or a function of the indices: got $(repr(κ))"))
     κ isa AbstractArray && size(κ) != size(flags) && throw(ArgumentError(
         "the diffusivity array κ must have the size $(size(flags)) of the lattice, got $(size(κ))"))
     κh = κ isa AbstractArray ? Array(κ) : κ
@@ -370,10 +372,18 @@ function _host_diffusivity(::Type{T}, lattice::AbstractLattice, κ, Λ, flags::A
         v = _at(κh, I)
         v isa Real && isfinite(v) && v > 0 || throw(ArgumentError(
             "the diffusivity κ must be a positive finite number on every non-solid node: got $v at node $(Tuple(I))"))
-        _scalar_relaxation(T, lattice, v, Λ)
-        a[I] = T(v)
+        a[I] = _node_diffusivity(T, lattice, v, Λ)
     end
     return NodeDiffusivity(a, Λ === nothing ? nothing : T(Λ))
+end
+
+# `κ` of a node in the precision `T`. Checked as the uniform one is, and with the rates as the kernel computes
+# them: it does so in `T`, where a small `κ` rounds `ωa` to 2 (no diffusivity) somewhat earlier
+function _node_diffusivity(::Type{T}, lattice::AbstractLattice, κ, Λ) where {T}
+    _scalar_relaxation(T, lattice, κ, Λ)
+    all(ω -> 0 < ω < 2, _node_rates(T(κ), Λ === nothing ? nothing : T(Λ), lattice)) || throw(ArgumentError(
+        "the relaxation rates of κ = $κ" * (Λ === nothing ? "" : ", Λ = $Λ") * " cannot be represented in precision $T"))
+    return T(κ)
 end
 
 _default_scalar_lattice(::Val{2}) = D2Q5()

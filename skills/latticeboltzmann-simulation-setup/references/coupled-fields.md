@@ -25,7 +25,7 @@ end
 ```
 
 - For your own time-dependent velocity field, use `step!(field, u)` (`u` is an array of the same type, precision and backend as the distributions).
-- Values: `scalar(field)`. Solid nodes hold `reference` in a `ScalarField` and 0 in a `PhaseField`.
+- Values: `scalar(field)`. Solid nodes hold `reference` in a `ScalarField` (conducting ones their own solution) and 0 in a `PhaseField`.
 - ParaView: `write_vti("out.vti", sim; fields = ("concentration" => field,))` writes the scalar next to the
   density and velocity (any array of size `size(sim)` or `(size(sim)..., D)` can be added the same way).
 - The total amount is conserved with periodic domains and walls at solid nodes (to rounding error).
@@ -171,9 +171,9 @@ to_physical(uc, :heat_flow, heat_flux(tf, bottom))         # W per metre of dept
 - Turbulence: with `Smagorinsky` or `WALE` in the flow, the temperature diffuses with the molecular `κ` alone unless
   `Pr_t = …` is given (`ThermalFlow(sim; κ, Pr_t = 0.85, …)`, first form only; no default value): then `κ + ν_t / Pr_t` per node, updated on the
   device at every step (about 0.5–0.75 times the speed on the CPU). `diffusivity(tf.field)` is the effective diffusivity; `nusselt` divides by the molecular `κ`.
-- Conjugate heat transfer: `solids = selector => SolidMaterial(conductivity, heat_capacity, heat_source = 0)` (or a tuple of pairs; selector: function, `Bool` array or closed body with `grid`, no
+- Conjugate heat transfer: `solids = selector => SolidMaterial(; conductivity, heat_capacity, heat_source = 0)` (or a tuple of pairs; selector: function, `Bool` array or closed body with `grid`, no
   region names) solves the temperature in those solid nodes too. Ratios to the fluid (`k_s/k_f`, `(ρc_p)_s/(ρc_p)_f`) in `ThermalFlow(sim; …)`, W/(m K), J/(m³ K), W/m³ in
-  `ThermalFlow(sim, uc; …)` (or `density` and `specific_heat`). No condition at the interface; `boundaries` on conducting nodes throws; other solid nodes stay walls.
+  `ThermalFlow(sim, uc; …)` (or `density` and `specific_heat`). No condition at the interface; `boundaries` on conducting nodes throws (`Insulated()` has no effect); other solid nodes stay walls.
   Default `Λ = 1/4`; keep it. For a steady state set the heat capacity of the solid to about that of the fluid: the solution is the same and the run far shorter.
   `heat_flux(tf, solid)` is the heat into the fluid (at steady state = the heat generated). Surfaces are staircases. `ArgumentError` with `shape` of the temperature
   or a moving conducting solid. Works with MPI (selectors in global indices, functions or `Bool` arrays; closed bodies throw, give `solid_mask(body, grid)`).

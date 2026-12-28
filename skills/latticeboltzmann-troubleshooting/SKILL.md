@@ -96,7 +96,8 @@ compare the maximum vorticity or the total energy with another operator and a fi
 - **The drag of a body in an external flow oscillates too much**: pressure waves run between the inlet and the outlet. Use
   `outflow = AbsorbingOutflow()` (limits: see the simulation-setup skill) and raise the inflow smoothly.
 - **Heat transfer (`ThermalFlow`)**: a Nusselt number about 21 % too small on a circular cylinder, at any
-  resolution, comes from the default area of `nusselt` (the halfway staircase, about `4D`): pass `area = π * D`.
+  resolution, comes from the default area of `nusselt` (the halfway staircase, about `4D`): pass `area = π * D`, or give
+  `ThermalFlow` the `shape`, whose default area is the true one.
   Shifting every temperature (T_ref included; °C or K) shifts the result to rounding, unless a hand-built field lacks `advect_deviation = true`.
 - **Force evaluation**: check that the `body` of `wall_force` does not include nodes near walls or open boundaries.
 - **Turbulence models**: Smagorinsky produces eddy viscosity even in laminar shear flow and moves it away from

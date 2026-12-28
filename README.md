@@ -109,7 +109,7 @@ package and rendered with the scripts in [`demo/`](demo/).
   computed on the device, thermal boundary conditions on named CAD regions (wall temperature, heat
   flux, insulated, inlet, outlet), and wall heat fluxes, Nusselt numbers
   and the hottest node with its position. Curved walls at their true position (`shape`), with heat fluxes per true area. Conduction inside solids coupled with the flow (conjugate heat transfer, `solids`), each part given by its CAD model, a mesh or a shape. Inputs in lattice or physical units (W/m², W/m³, °C or K). Checked against the de Vahl
-  Davis cavity, the onset of Rayleigh–Bénard convection and a heated cylinder in cross flow.
+  Davis cavity, the onset of Rayleigh–Bénard convection, a heated cylinder in cross flow and a cavity with a conducting body.
 - `PoissonSolver` for the electric potential, and `NernstPlanckPoisson`, which couples ion
   concentrations, the potential and the flow (electric double layers, electroosmotic flow), with
   Butler–Volmer reactions on electrode walls (`ButlerVolmerElectrode`).
@@ -406,7 +406,8 @@ documentation. For example:
   (1996) ([Cylinder in a channel](https://hanafsky.com/LatticeBoltzmann.jl/dev/tutorials/cylinder_benchmark/));
 - Nusselt numbers of the differentially heated cavity against de Vahl Davis (1983), the onset of
   Rayleigh–Bénard convection at the critical Rayleigh number 1708, and the Nusselt number of a heated
-  cylinder in cross flow against Bharti et al. (2007) ([Heat transfer](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/heat_transfer/));
+  cylinder in cross flow against Bharti et al. (2007); the Nusselt number of a cavity with a conducting
+  body inside against House et al. (1990) ([Heat transfer](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/heat_transfer/));
 - drag on periodic arrays of spheres against Zick & Homsy (1982)
   ([Three dimensions and GPUs](https://hanafsky.com/LatticeBoltzmann.jl/dev/tutorials/three_d_gpu/));
 - second-order convergence to the Womersley solution of a pulsating channel flow

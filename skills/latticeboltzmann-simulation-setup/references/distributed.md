@@ -109,6 +109,7 @@ set_wall_value!(tf.field, (i, j) -> i == 1 ? 1.1 : i == 130 ? 0.0 : nothing)
   `gather(boundary_flux, field)`, and `step!(dsim); step!(field, dsim)`.
 - Fields and extreme temperatures match a single process bit for bit. `mean_temperature`, `heat_flux`, `nusselt` are sums over the
   ranks and differ by rounding errors (compare with a tolerance).
+- Conducting solids work: `solids = ((i, j) -> …) => SolidMaterial(…)` in global indices, also across blocks (`conducting`, `capacity` of `ScalarField`).
 - `Pr_t = …` works with `Smagorinsky`. `shape` (interpolated walls of the temperature) must be a signed-distance shape.
 
 ## Checking without MPI
@@ -134,7 +135,7 @@ These throw an `ArgumentError`:
 
 - `WALE` (it needs an exchange of the velocities of neighbouring nodes)
 - Mesh and CAD shapes (`TriangleMesh`, `read_geometry`; the voxelization cannot be built window by window)
-- In `ThermalFlow`: names of CAD regions as selectors, `geometry`, mesh and CAD shapes, conducting solids (`solids`; `conducting`, `capacity` of `ScalarField`). `PoissonSolver` and `NernstPlanckPoisson`
+- In `ThermalFlow`: names of CAD regions as selectors, `geometry`, mesh and CAD shapes, and shapes as selectors of `solids` (a function of the global indices or a `Bool` array works). `PoissonSolver` and `NernstPlanckPoisson`
 - 16-bit storage (`storage`), and any other argument not listed above (the message is "does not support the arguments …")
 - `gpu_aware` other than `:auto`, `true` or `false`, and `gpu_aware = true` on Metal (Metal arrays are always staged)
 

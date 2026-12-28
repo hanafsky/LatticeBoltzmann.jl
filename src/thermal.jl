@@ -189,26 +189,36 @@ _no_solids(ps) = ps isa Union{Tuple,AbstractVector} && isempty(ps)
 
 # The keywords of `ScalarField` for the conducting solids: which nodes conduct, the heat capacity and the conductivity
 # per node (over the heat capacity of the fluid) and the source with the heat generated in the solids. `κf` is the
-# diffusivity of the fluid, a number or an array
-function _solid_arrays(sim::Simulation, pairs, κ::Real, κf, source)
+# diffusivity of the fluid, a number or an array. Also returns `hits[k]`, whether pair `k` selects any node (on the local
+# window of a distributed run it may be none; `label(I)` is the global index of node `I` for the messages)
+function _solid_arrays(sim::Simulation, pairs, κ::Real, κf, source, label = Tuple)
     any(p -> p.second.units, pairs) && throw(ArgumentError(
         "a SolidMaterial has values with units; ThermalFlow(sim; …) takes ratios to the fluid, use " *
         "ThermalFlow(sim, uc; …) with a UnitConverter uc"))
     sz = size(sim)
     conducting, capacity, k, heat = fill(false, sz), ones(sz), κf .* ones(sz), zeros(sz)
+    hits = Bool[]
     for (sel, m) in pairs
-        nodes, _ = _thermal_selection(sim, sel, nothing, nothing, nothing)
-        any(nodes) || throw(ArgumentError(
-            "the selector $(repr(sel)) of solids selects no solid node (only solid nodes of the flow can be conducting solids)"))
+        nodes, _ = _thermal_selection(sim, sel, nothing, nothing, nothing; label)
+        push!(hits, any(nodes))
         conducting[nodes] .= true
         capacity[nodes] .= m.heat_capacity
         k[nodes] .= κ * m.conductivity
         heat[nodes] .= m.heat_source
     end
-    any(!iszero, heat) || return (; conducting, capacity, κ = k, source)
+    ## From the materials, not from `heat`, so that every rank of a distributed run gets the same kind of source
+    all(p -> iszero(p.second.heat_source), pairs) && return (; conducting, capacity, κ = k, source), hits
     unsolved = map((s, c) -> s && !c ? SOLID : FLUID, issolid(sim), conducting)
-    base = _host_source(Float64, source, unsolved)
-    return (; conducting, capacity, κ = k, source = [_host_source_at(base, I) + heat[I] for I in CartesianIndices(sz)])
+    base = _host_source(Float64, source, unsolved, label)
+    return (; conducting, capacity, κ = k, source = [_host_source_at(base, I) + heat[I] for I in CartesianIndices(sz)]), hits
+end
+
+function _check_solids_selected(pairs, hits)
+    for ((sel, _), hit) in zip(pairs, hits)
+        hit || throw(ArgumentError(
+            "the selector $(repr(sel)) of solids selects no solid node (only solid nodes of the flow can be conducting solids)"))
+    end
+    return nothing
 end
 
 # ---- the coupled system ----
@@ -418,7 +428,7 @@ temperature, see "Curved walls"), moving walls and GPU backends work, also with 
 the temperature). 16-bit storage
 loses accuracy in slow flows driven by a weak body force, which natural convection is; check against
 `Float32` storage. On a [`DistributedSimulation`](@ref) (MPI) `ThermalFlow(dsim; …)` returns a
-[`DistributedThermalFlow`](@ref) with the same step and outputs. Not available for the adjoint.
+[`DistributedThermalFlow`](@ref) with the same step and outputs, also with conducting solids. Not available for the adjoint.
 
 # Example
 The differentially heated cavity (de Vahl Davis) at `Ra = 10⁴`, `Pr = 0.71`:
@@ -478,15 +488,27 @@ function ThermalFlow(sim::Simulation{D,Q,T}; κ, gravity = nothing, β::Real = 1
                 _thermal_boundary_arrays(sim, pairs, geometry, grid, lattice)
     ## With Pr_t the field starts from the eddy viscosity of the current flow; `step!` updates it
     κfield = eddy === nothing ? κ : κ .+ eddy_viscosity(sim) ./ eddy.Pr_t
-    media = _no_solids(solids) ? (; κ = κfield, source) : _solid_arrays(sim, _solid_pairs(solids), κ, κfield, source)
+    media = if _no_solids(solids)
+        (; κ = κfield, source)
+    else
+        spairs = _solid_pairs(solids)
+        arrays, hits = _solid_arrays(sim, spairs, κ, κfield, source)
+        _check_solids_selected(spairs, hits)
+        arrays
+    end
     field = ScalarField(sim; media..., Λ, lattice, initial, reference, nonequilibrium, advect_deviation = true,
                         shape, grid = shape === nothing ? nothing : grid, bc...)
-    if eddy !== nothing && field.capacity !== nothing
-        field.capacity.conductivity = copyto!(similar(field.φ), field.relaxation.κ)
-    end
+    eddy === nothing || _keep_conductivity!(field, field.capacity)
     tf = _thermal_flow(sim, field, eddy; gravity, β, T_ref = something(T_ref, 0), body_force, geometry, grid)
     tf.owner = owner        # the regions of the solid nodes, if they were needed (reused by the outputs)
     return tf
+end
+
+# Keep the conductivity of the solids for `_update_diffusivity!`
+_keep_conductivity!(field::ScalarField, ::Nothing) = nothing
+function _keep_conductivity!(field::ScalarField, cap::NodeCapacity)
+    cap.conductivity = copyto!(similar(field.φ), field.relaxation.κ)
+    return nothing
 end
 
 # The pairs of `boundaries`, checked together with the conditions given node by node
@@ -504,24 +526,25 @@ end
 function ThermalFlow(sim::Simulation{D,Q,T}, field::ScalarField; gravity = nothing, β::Real = 1,
                      T_ref::Real = field.reference, body_force = nothing, geometry = nothing,
                      grid = nothing, boundaries = nothing, Pr_t = nothing) where {D,Q,T}
-    _check_ready_field(field, boundaries, Pr_t)
+    _check_ready_field(boundaries, Pr_t)
+    _fluid_diffusivity(field)
     _check_geometry(sim, geometry, grid)
     return _thermal_flow(sim, field, nothing; gravity, β, T_ref, body_force, geometry, grid)
 end
 
 # What cannot be given together with a field that is built already
-function _check_ready_field(field::ScalarField, boundaries, Pr_t)
+function _check_ready_field(boundaries, Pr_t)
     boundaries === nothing || throw(ArgumentError(
         "boundaries can only be given when ThermalFlow builds the field (ThermalFlow(sim; κ, boundaries, …)); " *
         "give the conditions of a ready-made field to ScalarField (wall_value, wall_flux, inflow, outflow)"))
     Pr_t === nothing || throw(ArgumentError(
         "Pr_t can only be given when ThermalFlow builds the field (ThermalFlow(sim; κ, Pr_t, …))"))
-    _fluid_diffusivity(field)
     return nothing
 end
 
+# `κ` is the molecular diffusivity of the fluid. A distributed run gives it, since a rank may have no fluid
 function _thermal_flow(sim::Simulation{D,Q,T}, field::ScalarField, eddy; gravity, β, T_ref, body_force, geometry,
-                       grid) where {D,Q,T}
+                       grid, κ = nothing) where {D,Q,T}
     field isa ScalarField{D,<:Any,T} || throw(ArgumentError(
         "the ScalarField differs from the Simulation in dimension or precision; build it with ScalarField(sim; …)"))
     (isempty(field.u) && _flow_flags(field) === sim.flags) || throw(ArgumentError(
@@ -530,21 +553,28 @@ function _thermal_flow(sim::Simulation{D,Q,T}, field::ScalarField, eddy; gravity
     Tr = T(_finite_value(T_ref, "T_ref"))
     isfinite(Tr) || throw(ArgumentError("T_ref is not finite in precision $T"))
     offset = T(Float64(field.reference) - Float64(T_ref))
-    κ = eddy === nothing ? _fluid_diffusivity(field) : eddy.κ
+    κf = κ !== nothing ? κ : eddy === nothing ? _fluid_diffusivity(field) : eddy.κ
     return ThermalFlow{D,T,typeof(sim),typeof(field),typeof(geometry),typeof(grid)}(
-        sim, field, a, b, Tr, offset, buoyant, geometry, grid, eddy, κ, nothing, 0)
+        sim, field, a, b, Tr, offset, buoyant, geometry, grid, eddy, κf, nothing, 0)
 end
 
 # The diffusivity of the fluid as a number. With conducting solids it is per node, but must be the same in all the fluid
 function _fluid_diffusivity(field::ScalarField)
     field.capacity === nothing && return _uniform_diffusivity(field, "ThermalFlow")
+    return _common_diffusivity(_fluid_range(field)...)
+end
+# The smallest and the largest diffusivity of the fluid (`Inf` and `-Inf` without fluid), and whether its heat capacity is 1
+function _fluid_range(field::ScalarField{D,Q,T}) where {D,Q,T}
     fluid = Array(field.flags) .== FLUID
     κ, C = Array(field.relaxation.κ)[fluid], Array(field.capacity.C)[fluid]
-    isempty(κ) && throw(ArgumentError("the ScalarField has no fluid node"))
-    all(==(first(κ)), κ) && all(isone, C) || throw(ArgumentError(
+    return minimum(κ; init = T(Inf)), maximum(κ; init = T(-Inf)), all(isone, C)
+end
+function _common_diffusivity(lowest, highest, unit::Bool)
+    lowest > highest && throw(ArgumentError("the ScalarField has no fluid node"))
+    lowest == highest && unit || throw(ArgumentError(
         "ThermalFlow needs a ScalarField with a uniform diffusivity and the heat capacity 1 in the fluid; only the conducting " *
         "solids may differ"))
-    return first(κ)
+    return lowest
 end
 
 # The molecular diffusivity and Pr_t in the working precision, checked (`nothing` without Pr_t)
@@ -850,13 +880,18 @@ function step!(tf::ThermalFlow, n::Integer = 1)
     tf.field.wall_links === nothing || _check_wall_flow(tf.flow)      # before the flow moves on
     _check_conducting_at_rest(tf.field, tf.flow)
     for _ in 1:n
-        tf.buoyancy && _update_buoyancy!(tf)
-        tf.eddy === nothing || _update_diffusivity!(tf, tf.eddy)
-        step!(tf.flow)
-        _step_in_flow!(tf.field, tf.flow)
-        tf.nsteps += 1
+        _advance!(tf)
     end
     return tf
+end
+# One step without the checks
+function _advance!(tf::ThermalFlow)
+    tf.buoyancy && _update_buoyancy!(tf)
+    tf.eddy === nothing || _update_diffusivity!(tf, tf.eddy)
+    step!(tf.flow)
+    _step_in_flow!(tf.field, tf.flow)
+    tf.nsteps += 1
+    return nothing
 end
 
 function _update_diffusivity!(tf::ThermalFlow, eddy::EddyDiffusivity)
@@ -1104,7 +1139,7 @@ function _heat_flux(tf::ThermalFlow, walls::AbstractArray{Bool}, open::AbstractA
         area[] += a
         return nothing
     end
-    _each_interface_link(tf.field) do I, J, q, amount, a
+    _each_interface_link(tf.field, owned) do I, J, q, amount, a
         walls[J] || return nothing
         total[] += Float64(amount)
         area[] += a

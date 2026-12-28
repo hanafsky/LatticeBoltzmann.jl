@@ -93,7 +93,7 @@ Julia で書いた格子ボルツマン法(LBM)の流体ソルバーです。
   交換する。流れの場は1つの `Simulation` で進めた計算とビット単位で一致する。
 - 対応: 2通りの streaming、静止壁と動く壁、体積力、開境界、スポンジ層、多孔度(`brinkman`)、
   `Smagorinsky`、符号付き距離関数の形状での補間 bounce-back。
-- スカラーと熱流体(`ScalarField`、`ThermalFlow`)も分割して計算できる。
+- スカラーと熱流体(`ScalarField`、`ThermalFlow`)も、熱を伝える固体を含めて分割して計算できる。
 - GPU でも動く: `select_device!` で各ランクに GPU を割り当て、halo は GPU-aware MPI に直接渡すか、
   ホストのバッファを経由して送る(`gpu_aware`)。
 
@@ -346,7 +346,7 @@ LatticeBoltzmann.install_skills(joinpath(pwd(), ".agents", "skills"))  # Codex a
   温度場の壁は階段状(halfway)で、曲がった壁の `nusselt` には実際の表面積(`area`)が必要です。`shape` を渡しても、
   熱流束を与えた壁と断熱壁の近くの温度は 1 次精度です。乱流モデルを使っても、
   乱流 Prandtl 数(`Pr_t`)を与えない限り、熱拡散率は分子拡散の値のままです。熱を伝える固体(`solids`)の表面は
-  階段状(halfway)で、固体は静止している必要があり、温度場の `shape` や MPI とは併用できません。
+  階段状(halfway)で、固体は静止している必要があり、温度場の `shape` とは併用できません。
 - **気液二相流(`TwoPhase`)は実験的です。**
   - `TwoGrid` の streaming、周期境界、固体節点の halfway bounce-back の壁だけ。壁は中立濡れ(90°)で、
     `contact_angle` を与えると接触角を持ちます。接触角は格子の軸に沿う平らな壁のためのもので(30°〜150° で

@@ -56,6 +56,14 @@ _check_no_capacity(field::ScalarField, what) = field.capacity === nothing || thr
 # The heat capacity on the host and the flags of the field: `(nothing, flags)` without `capacity` and `conducting`
 function _host_capacity(::Type{T}, capacity, conducting, flags::Array{UInt8}, shape = nothing) where {T}
     capacity === nothing && conducting === nothing && return nothing, flags
+    C, own = _capacity_nodes(T, capacity, conducting, flags, shape)
+    found, smallest, fluid = _capacity_summary(C, own)
+    return _node_capacity(C, conducting !== nothing, found, smallest, fluid), own
+end
+
+# The part that looks at each node on its own: the heat capacity and the flags of the field. `label(I)` is the index of
+# node `I` for the messages (the global one on the local window of a distributed run)
+function _capacity_nodes(::Type{T}, capacity, conducting, flags::Array{UInt8}, shape, label = Tuple) where {T}
     shape === nothing || throw(ArgumentError(
         "interpolated walls of a ScalarField (shape) cannot be combined with conducting solids or a heat capacity per " *
         "node (conducting, capacity); without shape its walls and the surface of the solids lie halfway between the nodes"))
@@ -71,11 +79,9 @@ function _host_capacity(::Type{T}, capacity, conducting, flags::Array{UInt8}, sh
         for I in findall(==(SOLID), flags)
             v = _at(sel, I)
             v === nothing || v isa Bool || throw(ArgumentError(
-                "conducting must give true, false or nothing: got $v at node $(Tuple(I))"))
+                "conducting must give true, false or nothing: got $v at node $(label(I))"))
             v === true && (own[I] = CONDUCTING)
         end
-        any(==(CONDUCTING), own) || throw(ArgumentError(
-            "conducting selects no solid node (it applies to the solid nodes of the flow)"))
     end
     C = ones(T, sz)
     if capacity !== nothing
@@ -85,23 +91,32 @@ function _host_capacity(::Type{T}, capacity, conducting, flags::Array{UInt8}, sh
             v = _at(c, I)
             v isa Real && isfinite(T(v)) && T(v) > 0 && isfinite(1 / T(v)) || throw(ArgumentError(
                 "the heat capacity must be a positive number, finite in precision $T, on every node where the scalar is " *
-                "solved: got $v at node $(Tuple(I))"))
+                "solved: got $v at node $(label(I))"))
             C[I] = T(v)
         end
     end
-    solved = own .!= SOLID
-    any(solved) || throw(ArgumentError("the lattice has no node where the scalar is solved"))
-    _warn_small_capacity(C, own)
-    none = zeros(T, map(zero, sz))
-    return NodeCapacity(C, minimum(C[solved]), nothing, conducting !== nothing, none, none), own
+    return C, own
+end
+
+# What the whole lattice decides (a distributed run reduces it over the ranks): whether any node conducts, the smallest
+# heat capacity where the scalar is solved (`Inf` if it is solved nowhere) and the largest one of the fluid (0 without fluid)
+_capacity_summary(C::Array{T}, own::Array{UInt8}) where {T} =
+    any(==(CONDUCTING), own), minimum(C[own.!=SOLID]; init = T(Inf)), maximum(C[own.==FLUID]; init = zero(T))
+
+function _node_capacity(C::Array{T}, conducting::Bool, found::Bool, smallest::T, fluid::T; warn::Bool = true) where {T}
+    conducting && !found && throw(ArgumentError(
+        "conducting selects no solid node (it applies to the solid nodes of the flow)"))
+    isfinite(smallest) || throw(ArgumentError("the lattice has no node where the scalar is solved"))
+    warn && _warn_small_capacity(smallest, fluid)
+    none = zeros(T, map(zero, size(C)))
+    return NodeCapacity(C, smallest, nothing, conducting, none, none)
 end
 
 # In a fluid of capacity `C` the relative error of the diffusivity along the flow is `C u² / (C₀ c_s²)`: 30 % at `u = 0.1` where
 # `C₀ = C / 10`
-function _warn_small_capacity(C::Array, own::Array{UInt8})
-    fluid = own .== FLUID
-    any(fluid) || return nothing
-    ratio = minimum(C[own.!=SOLID]) / maximum(C[fluid])
+function _warn_small_capacity(smallest, fluid)
+    iszero(fluid) && return nothing
+    ratio = smallest / fluid
     ratio < 0.1 && @warn "the smallest heat capacity is $(round(Float64(ratio); sigdigits = 2)) times that of the fluid: the " *
         "error of the diffusivity along the flow grows by its inverse, and the scalar is unstable where the velocity exceeds " *
         "c_s √$(round(Float64(ratio); sigdigits = 2)). For a steady state give the solid a heat capacity of about that of the fluid"
@@ -123,22 +138,29 @@ function _warn_conducting_edges(flags::Array{UInt8,D}, spec::ScalarBoundarySpec{
     any(==(CONDUCTING), flags) || return nothing
     for d in 1:D
         n = size(flags, d)
-        any(I -> spec.normal[I] != 0 && c[spec.normal[I]][d] != 0 && I[d] in (1, n), CartesianIndices(flags)) || continue
-        any((selectdim(flags, d, 1) .== CONDUCTING) .& (selectdim(flags, d, n) .== CONDUCTING)) || continue
-        @warn "conducting solid nodes on both end planes of axis $d, where the fluid is cut open (inflow, outflow): the edges " *
-              "are periodic, so heat is conducted from one end to the other. Leave the solid nodes of the end planes out " *
-              "of the conducting solids (they are insulated walls then)"
+        _open_end(spec, c, d, n, CartesianIndices(flags)) && _conducting_ends(flags, d, 1, n) && _conducting_edges_warning(d)
     end
     return nothing
 end
+# Whether the fluid is cut open on an end plane of axis `d` (`n` nodes) by one of the nodes `nodes`
+_open_end(spec::ScalarBoundarySpec, c, d::Int, n::Int, nodes, label = Tuple) =
+    any(I -> spec.normal[I] != 0 && c[spec.normal[I]][d] != 0 && label(I)[d] in (1, n), nodes)
+# Whether a conducting node of the plane `a` lies across the periodic edge from one of the plane `b`
+_conducting_ends(flags, d::Int, a::Int, b::Int) =
+    any((selectdim(flags, d, a) .== CONDUCTING) .& (selectdim(flags, d, b) .== CONDUCTING))
+_conducting_edges_warning(d::Int) =
+    @warn "conducting solid nodes on both end planes of axis $d, where the fluid is cut open (inflow, outflow): the edges " *
+          "are periodic, so heat is conducted from one end to the other. Leave the solid nodes of the end planes out " *
+          "of the conducting solids (they are insulated walls then)"
 
 # The initial distributions, as in scalar.jl. The nonequilibrium part carries the heat flux, for which the
 # difference of `φ` between two nodes is taken over the resistance between them: next to a good conductor
 # `κ ∇φ` with a central difference of `φ` would be a flux that is wrong by the ratio of the conductivities, and
-# the large relaxation time of the conductor would keep it for many steps
+# the large relaxation time of the conductor would keep it for many steps. Only the nodes `owned` are filled: on the halo of a
+# distributed run the neighbours are wrong ones, whose difference could even overflow
 function _scalar_distribution(::Type{T}, lattice::AbstractLattice{D,Q}, flags::Array{UInt8,D}, u::Array{T}, initial,
                               reference, relaxation::NodeDiffusivity, nonequilibrium::Bool, src, advect_deviation::Bool,
-                              cap::NodeCapacity) where {T,D,Q}
+                              cap::NodeCapacity, owned::CartesianIndices{D} = CartesianIndices(flags)) where {T,D,Q}
     φ, shift = _initial_deviation(T, flags, initial, reference, advect_deviation)
     sz = size(flags)
     c, w, k = velocities(lattice), weights(lattice, Float64), inv_cs2(lattice, Float64)
@@ -146,7 +168,7 @@ function _scalar_distribution(::Type{T}, lattice::AbstractLattice{D,Q}, flags::A
     κ(I) = Float64(relaxation.κ[I])
     flux(I, J) = (φ[J] - φ[I]) / (1 / 2κ(I) + 1 / 2κ(J))
     g = zeros(T, sz..., Q)
-    for I in CartesianIndices(flags)
+    for I in owned
         flags[I] == SOLID && continue
         C = Float64(cap.C[I])
         v = SVector{D,Float64}(ntuple(d -> flags[I] == CONDUCTING ? 0.0 : Float64(u[I, d]), Val(D)))
@@ -324,13 +346,14 @@ end
 # Call `f(I, J, q, amount, area)` for every link from a conducting solid node `J` into a fluid node `I`, on the host.
 # `amount` is the heat that crosses it into the fluid in the next step: what node `I` receives from `J` minus what
 # it sends there. The step moves exactly these amounts, so the balances of the solid and of the fluid close to rounding.
-function _each_interface_link(f::F, field::ScalarField{D,Q}) where {F,D,Q}
+# Only the nodes `I` in `owned` are visited (all by default; the nodes of the rank in a distributed run).
+function _each_interface_link(f::F, field::ScalarField{D,Q}, owned = CartesianIndices(field.flags)) where {F,D,Q}
     cap = field.capacity
     cap !== nothing && cap.conducting || return nothing
     g, flags = Array(field.g), Array(field.flags)
     kind = field.boundary === nothing ? nothing : Array(field.boundary.kind)
     c = velocities(field.lattice)
-    for I in CartesianIndices(flags)
+    for I in owned
         flags[I] == FLUID || continue
         for q in 2:Q
             J = upstream(I, c[q], size(flags))

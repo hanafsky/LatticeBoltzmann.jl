@@ -119,7 +119,7 @@ let failed = 0, total = 0
             end
         end
     end
-    for case in (thermal_cases()..., thermal_periodic()), gpu_aware in (DIRECT ? (false, true) : (:auto,))
+    for case in (thermal_cases()..., thermal_periodic(), conjugate_cases()...), gpu_aware in (DIRECT ? (false, true) : (:auto,))
         ok = check_thermal(case, gpu_aware)
         total += 1
         failed += !ok

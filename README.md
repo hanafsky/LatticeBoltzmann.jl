@@ -97,7 +97,7 @@ package and rendered with the scripts in [`demo/`](demo/).
   distributions that cross a block face. The flow fields match a single `Simulation` bit for bit.
 - Supports both streaming schemes, static and moving walls, body forces, open boundaries, sponge
   layers, porosity (`brinkman`), `Smagorinsky`, and interpolated bounce-back on signed-distance shapes.
-- Scalars and heat transfer (`ScalarField`, `ThermalFlow`) run distributed as well.
+- Scalars and heat transfer (`ScalarField`, `ThermalFlow`) run distributed as well, also with conducting solids.
 - Runs on GPUs too: `select_device!` gives each rank its GPU, and the halos go to a GPU-aware MPI
   directly or through host buffers (`gpu_aware`).
 
@@ -369,7 +369,7 @@ The skill texts are in English.
   curved walls as a halfway staircase unless `ThermalFlow` is given the `shape`, also where the flow uses interpolated
   bounce-back; `nusselt` then needs the true `area`. With `shape`, given heat fluxes and insulated walls are still first-order accurate at the wall. With a turbulence model, the thermal diffusivity
   stays molecular unless a turbulent Prandtl number (`Pr_t`) is given. Conducting solids (`solids`) have
-  halfway (staircase) surfaces, must be at rest, and do not work with `shape` of the temperature or with MPI.
+  halfway (staircase) surfaces, must be at rest, and do not work with `shape` of the temperature.
 - **Two-phase flow (`TwoPhase`) is experimental.**
   - Only `TwoGrid` streaming, periodic edges, and halfway bounce-back walls of solid nodes. The walls
     have neutral wetting (90°) unless `contact_angle` is given; the angle is meant for flat walls

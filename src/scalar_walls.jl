@@ -24,8 +24,9 @@ end
 
 # How far two distances of the same link may differ (rounding, single precision of the flow or of a mesh)
 const WALL_DISTANCE_TOLERANCE = 1e-3
-# Whether a halfway wall of `solid` lies before the surface of the shape at the distance `d`
-_beyond_halfway(d) = d > 0.5 + WALL_DISTANCE_TOLERANCE
+# Whether a halfway wall of `solid` lies before the surface of the shape at the distance `d`. The margin is only for
+# rounding: a surface at the middle of a link may come out just above 1/2
+_beyond_halfway(d) = d > 0.5 + 1e-6
 
 # For a field of the flow `sim`: the shape must fit its solid nodes, and its wall distances if it has any
 function _scalar_wall_links(sim::Simulation{D,<:Any,T}, lattice::AbstractLattice{D}, shape, grid,
@@ -41,9 +42,23 @@ function _scalar_wall_links(sim::Simulation{D,<:Any,T}, lattice::AbstractLattice
     qw = Array(sim.qw)
     cf, cs = velocities(sim.lattice), velocities(lattice)
     flowdir = [findfirst(==(c), cf) for c in cs]
+    ## For links in directions the flow does not have (D3Q27 with a flow on D3Q19): a solid node belongs to `solid` if
+    ## a link of the flow into it stops halfway, before the surface
+    covered = falses(size(flags))
+    if any(isnothing, flowdir)
+        crossing = _wall_crossing(shape, grid, flags .== SOLID)
+        inshape = _shape_mask(shape, grid)
+        for I in CartesianIndices(flags), q in 2:length(cf)
+            flags[I] == SOLID && continue
+            J = upstream(I, cf[q], size(flags))
+            flags[J] == SOLID && qw[I, q] == 0.5 && !covered[J] || continue
+            hit = crossing(I, -cf[q], inshape[J])
+            covered[J] = hit !== nothing && _beyond_halfway(first(hit))
+        end
+    end
     return _scalar_wall_links(T, lattice, shape, grid, flags, spec, function (I, J, q, d)
         qf = flowdir[q]
-        qf === nothing && return false
+        qf === nothing && return covered[J] && _beyond_halfway(d)
         df = Float64(qw[I, qf])
         df == 0.5 && _beyond_halfway(d) && return true
         abs(df - d) < WALL_DISTANCE_TOLERANCE || throw(ArgumentError(
@@ -67,6 +82,7 @@ function _scalar_wall_links(::Type{T}, lattice::AbstractLattice{D,Q}, shape, gri
     ## (distance, |c·n|) of every link into a solid node of the shape
     found = Dict{Tuple{Int,Int},Tuple{T,T}}()
     order = Tuple{CartesianIndex{D},Int}[]
+    crossed = false
     ## A link from outside of an open node follows the condition of that node, not that of the wall
     fromoutside(I, q) = spec.normal[I] != 0 && sum(c[q] .* c[spec.normal[I]]) > 0
     for I in CartesianIndices(flags)
@@ -75,13 +91,15 @@ function _scalar_wall_links(::Type{T}, lattice::AbstractLattice{D,Q}, shape, gri
             J = upstream(I, c[q], sz)
             flags[J] == SOLID && !fromoutside(I, q) || continue
             hit = crossing(I, -c[q], inshape[J])
+            crossed |= hit !== nothing
             d, p = hit === nothing ? (2.0, 1.0) : hit
             (ishalfway(I, J, q, d) || hit === nothing) && continue
             found[(L[I], q)] = (T(d), T(p))
             push!(order, (I, q))
         end
     end
-    isempty(order) && throw(ArgumentError(
+    ## (without links but with crossings, the halfway walls of `solid` lie before the whole surface)
+    crossed || throw(ArgumentError(
         "no link from a fluid node crosses the surface of shape (is it outside of the lattice, or inside other solid nodes?)"))
     n = length(order)
     node, solid, far, dir = (Vector{Int32}(undef, n) for _ in 1:4)

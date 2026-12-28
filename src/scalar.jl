@@ -1191,7 +1191,7 @@ end
 # calling it again changes nothing (the outputs do, to read the same numbers as the step).
 function _update_wall_links!(field::ScalarField)
     l = field.wall_links
-    l === nothing && return nothing
+    (l === nothing || length(l) == 0) && return nothing
     scalar_wall_links_kernel!(field.backend)(field.g, field.boundary.kind, field.boundary.value, l, field.lattice;
                                              ndrange = length(l))
     return nothing

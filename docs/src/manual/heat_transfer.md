@@ -260,7 +260,8 @@ Conduction in an annulus (radii `R` and `2R`, average over four positions on the
 - The extra pass over the wall links cost 2 to 9 % of the speed of a `ScalarField` on the CPU
   (`scripts/81_thermal_curved_walls_benchmark.jl`; a circle in 512² and a sphere in 96³ nodes).
 - `ArgumentError`: a `Simulation` with moving walls or `openings`, a shape that does not fit the solid nodes or the
-  wall distances of the `Simulation`.
+  wall distances of the `Simulation`. One mismatch is not noticed: if you leave out a part of the shape whose wall crosses
+  every link exactly at the middle, that part is taken for a wall of `solid` and stays halfway.
 
 ## Outputs: heat flux and Nusselt number
 

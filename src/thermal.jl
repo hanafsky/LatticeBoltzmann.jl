@@ -303,7 +303,8 @@ earlier and the temperature a velocity half a step later. Each is an error of or
 `EsotericPull`, 16-bit storage of the flow, turbulence models, interpolated walls (`shape` of the flow, and of the
 temperature, see "Curved walls"), moving walls and GPU backends work, also with `Pr_t`. 16-bit storage
 loses accuracy in slow flows driven by a weak body force, which natural convection is; check against
-`Float32` storage. Not available for `DistributedSimulation` (MPI) or the adjoint.
+`Float32` storage. On a [`DistributedSimulation`](@ref) (MPI) `ThermalFlow(dsim; …)` returns a
+[`DistributedThermalFlow`](@ref) with the same step and outputs. Not available for the adjoint.
 
 # Example
 The differentially heated cavity (de Vahl Davis) at `Ra = 10⁴`, `Pr = 0.71`:
@@ -432,8 +433,8 @@ _molecular_diffusivity(tf::ThermalFlow) = tf.eddy === nothing ? diffusivity(tf.f
 
 # ---- inputs in physical units ----
 
-function ThermalFlow(sim::Union{Simulation{D},DistributedSimulation{D}}, uc::UnitConverter{DU}; κ, gravity = nothing, β = nothing, T_ref = nothing,
-                     body_force = nothing, boundaries = (), initial = nothing, reference = nothing,
+function ThermalFlow(sim::Union{Simulation{D},DistributedSimulation{D}}, uc::UnitConverter{DU}; κ,
+                     gravity = nothing, β = nothing, T_ref = nothing, body_force = nothing, boundaries = (), initial = nothing, reference = nothing,
                      lattice::AbstractLattice = _default_scalar_lattice(Val(D)), source = nothing,
                      wall_value = nothing, wall_flux = nothing, inflow = nothing, warn::Bool = true,
                      kwargs...) where {D,DU}

@@ -93,6 +93,7 @@ Julia で書いた格子ボルツマン法(LBM)の流体ソルバーです。
   交換する。流れの場は1つの `Simulation` で進めた計算とビット単位で一致する。
 - 対応: 2通りの streaming、静止壁と動く壁、体積力、開境界、スポンジ層、多孔度(`brinkman`)、
   `Smagorinsky`、符号付き距離関数の形状での補間 bounce-back。
+- スカラーと熱流体(`ScalarField`、`ThermalFlow`)も分割して計算できる。
 - GPU でも動く: `select_device!` で各ランクに GPU を割り当て、halo は GPU-aware MPI に直接渡すか、
   ホストのバッファを経由して送る(`gpu_aware`)。
 
@@ -330,7 +331,8 @@ LatticeBoltzmann.install_skills(joinpath(pwd(), ".agents", "skills"))  # Codex a
   `density_bc` の両方は指定できません。
 - **MPI**: `WALE` と、三角形メッシュと CAD の形状(`TriangleMesh`、`read_geometry`)には
   まだ対応していません。物体にかかる力(`wall_force`)はランクごとの和を足し合わせるので、1つの
-  `Simulation` の計算とは丸め誤差の範囲で違います。
+  `Simulation` の計算とは丸め誤差の範囲で違います。平均温度・熱流束・ヌセルト数も同じです。熱流体では CAD の
+  領域名を使えません。`TwoPhase`、`PoissonSolver`、`NernstPlanckPoisson` は分割できません。
 - **随伴**: CPU の `Array`、`TwoGrid()`、静止壁、周期境界、開境界、`brinkman`、補間 bounce-back。
   動く壁、`EsotericPull()`、スポンジ層、`WALE`、`openings`、GPU には対応していません。与えた境界の速度と密度に
   ついての勾配は求めません。`steady_adjoint` は、速度を与える境界にしかつながらない流体の領域を扱えず、
@@ -338,7 +340,7 @@ LatticeBoltzmann.install_skills(joinpath(pwd(), ".agents", "skills"))  # Codex a
   つきの計算の目的関数は `KineticEnergy`、`FlowRate`、`BrinkmanDissipation`、`BrinkmanForce`、
   `LinearObjective`、`VelocityMisfit` だけです。複数の時刻で観測した `VelocityMisfit` は
   `steady_adjoint`、`objective_value`、`time = :mean` には使えません。
-- **熱流体(`ThermalFlow`)**: `DistributedSimulation` と随伴には対応していません。浮力(`gravity`)は
+- **熱流体(`ThermalFlow`)**: 随伴には対応していません。浮力(`gravity`)は
   開境界と併用できますが、密度一定の出口は、重力方向に成層した流出とは矛盾します(`T_ref` の選び方は
   マニュアルの熱流体のページを参照)。流れに補間 bounce-back を使う場合も、`ThermalFlow` に `shape` を渡さない限り、
   温度場の壁は階段状(halfway)で、曲がった壁の `nusselt` には実際の表面積(`area`)が必要です。`shape` を渡しても、

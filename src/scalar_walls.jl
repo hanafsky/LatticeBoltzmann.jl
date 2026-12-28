@@ -22,6 +22,8 @@ function _scalar_shape_grid(shape, grid, sz::NTuple{D,Int}) where {D}
     return grid
 end
 
+_spacing(grid::Grid) = grid.spacing
+
 # How far two distances of the same link may differ (rounding, single precision of the flow or of a mesh)
 const WALL_DISTANCE_TOLERANCE = 1e-3
 # Whether a halfway wall of `solid` lies before the surface of the shape at the distance `d`. The margin is only for
@@ -80,8 +82,8 @@ function _scalar_wall_links(sim::Simulation{D,<:Any,T}, lattice::AbstractLattice
     end, owned)
 end
 
-# The links on the host, as `(links, crossed)`. `ishalfway(I, J, q, d)` tells whether a wall of `solid` lies before the shape (`d = 2` for a
-# link that does not meet the surface; the result is not used then)
+# The links on the host, as `(links, crossed)`. `ishalfway(I, J, q, d)` tells whether a wall of `solid` lies before the
+# shape (`d = 2` for a link that does not meet the surface; the result is not used then)
 function _scalar_wall_links(::Type{T}, lattice::AbstractLattice{D,Q}, shape, grid, flags::Array{UInt8,D},
                             spec, ishalfway::F, owned::CartesianIndices{D} = CartesianIndices(flags)) where {T,D,Q,F}
     c, w = velocities(lattice), weights(lattice, T)
@@ -125,8 +127,8 @@ end
 
 # A function `(I, c, inshape) -> (d, |c·n|)` or `nothing`: the fraction `d` of the link from the fluid node `I` in
 # direction `c` at which it meets the wall, and the projection on the unit normal `n` of the wall there. `inshape`
-# tells whether the solid node at the end of the link belongs to the shape.
-_spacing(grid::Grid) = grid.spacing
+# tells whether the solid node at the end of the link belongs to the shape. `grid` can also be the `WindowGrid` of a
+# distributed run.
 function _wall_crossing(shape::AbstractShape{D}, grid, solid) where {D}
     spacing = _spacing(grid)
     h = Float64(spacing)

@@ -491,6 +491,9 @@ neighbouring nodes, which would need a halo exchange of the velocity), mesh and 
 (`TriangleMesh`, `read_geometry`; `shape` must be a signed-distance shape), and arguments not listed
 above.
 
+Scalars and heat transfer: `ScalarField(dsim; …)` and `ThermalFlow(dsim; …)` build a [`DistributedScalarField`](@ref) and a
+[`DistributedThermalFlow`](@ref).
+
 On GPUs, pick the device of each rank with [`select_device!`](@ref) before building the simulation.
 
 With both `TwoGrid` and `EsotericPull` the result matches, bit for bit, a single `Simulation` of the

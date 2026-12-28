@@ -515,10 +515,19 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                 @test_throws r"does not support a Simulation with open boundaries" NernstPlanckPoisson(
                     sim, (ion => 1,), PoissonSolver(sim; wall_value = (i, j) -> 0.0))
             end,
-            "`ThermalFlow` + `DistributedSimulation`" => function ()
-                dsim = DistributedSimulation(D2Q9(), (16, 8); comm = LocalExchange(), halo = :all,
-                                             collision = TRT(ν = 0.1))
-                @test_throws r"not available for DistributedSimulation" ThermalFlow(dsim; κ = 0.05)
+            "in `ThermalFlow` + `DistributedSimulation`" => function ()
+                dist(; kw...) = DistributedSimulation(D2Q9(), (16, 8); comm = LocalExchange(), halo = :all,
+                                                      collision = TRT(ν = 0.1), solid = wall, kw...)
+                @test_throws r"region names .* are not available" ThermalFlow(dist(); κ = 0.05,
+                                                                              boundaries = "wall" => WallTemperature(1.0))
+                @test_throws r"does not support a CAD geometry" ThermalFlow(dist(); κ = 0.05, geometry = :a_geometry)
+                @test_throws r"must be an SDF shape" ThermalFlow(dist(); κ = 0.05, shape = TriangleMesh([tri]))
+                ## the "Yes" row
+                force = zeros(16, 8, 2)
+                kw = (; κ = 0.05, gravity = (0, -1e-5), boundaries = ((i, j) -> j == 1) => WallTemperature(1.0))
+                a, b = ThermalFlow(flow(; solid = wall, force); kw...), ThermalFlow(dist(; force); kw...)
+                step!(a, 3); step!(b, 3)
+                @test isequal(gather(temperature, b), temperature(a))
             end,
             "`ThermalFlow` with buoyancy" => function ()
                 @test_throws r"needs a Simulation built with a per-node force" ThermalFlow(flow(; open...);

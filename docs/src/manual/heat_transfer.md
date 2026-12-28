@@ -527,7 +527,8 @@ indices, for example for layers of different materials in a fluid at rest.
 | `EsotericPull`, turbulence models (also with a turbulent Prandtl number `Pr_t`), moving walls (halfway walls of the temperature only), `shape` (also for the temperature, see "Curved walls"), GPU backends | Yes. On Metal the cavity matches the CPU `Float32` run bit for bit; a step launches four kernels, so small grids are limited by the launch time |
 | 16-bit storage of the flow | Yes, but natural convection is a slow flow driven by a weak body force: the steady Nusselt number moved by −0.03 % (`Float16`), −0.51 % (`FP16S`) and +0.14 % (`FP16C`) from `Float32` storage at `Ra = 10⁴`, `H = 64` in `scripts/65_thermal_flow_staggering.jl`; check against `Float32` storage |
 | Buoyancy (`gravity`) + open boundaries of the flow (`velocity_bc`, `density_bc`) | Yes. A constant outlet density contradicts a stratified outflow along gravity; choose `T_ref` near the outflow temperature ([Buoyancy with an inlet and an outlet](@ref)) |
-| `DistributedSimulation` (MPI), the adjoint | No |
+| `DistributedSimulation` (MPI) | Yes, see [Heat transfer and scalars](@ref). Not with names of CAD regions, mesh or CAD shapes, or `WALE` |
+| The adjoint | No |
 
 Conjugate heat transfer (conduction inside solids) is not covered.
 

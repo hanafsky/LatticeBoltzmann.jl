@@ -340,6 +340,9 @@ velocity is taken from `sim` at every step (`step!(field, sim)`).
 - `grid = Grid(dims)`: the [`Grid`](@ref) that places `shape` on the nodes (only with `shape`)
 - `lattice` (second form only): `D2Q5()` in two dimensions and `D3Q7()` in three by default
 
+`sim` can also be a [`DistributedSimulation`](@ref) (MPI): `ScalarField(dsim; …)` takes the keywords of the second form with
+global indices and returns a [`DistributedScalarField`](@ref).
+
 First form only:
 - `T = Float32`: precision
 - `backend = CPU()`: KernelAbstractions backend

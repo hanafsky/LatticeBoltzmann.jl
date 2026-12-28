@@ -46,9 +46,9 @@ makedocs(;
             "Electrokinetics (Nernst–Planck–Poisson)" => "manual/electrokinetics.md",
             "Troubleshooting" => "manual/troubleshooting.md",
         ],
+        # Three pages: together they are over the HTML size threshold of Documenter (200 KiB per page).
         "API reference" => "api.md",
-        # Kept on its own page: together with the API reference it went over the
-        # HTML size warning threshold of Documenter.
+        "API reference: Poisson equation and electrokinetics" => "api_electrokinetics.md",
         "Internals" => "internals.md",
     ],
     # Report docstrings of exported names that are not included on any page, but do

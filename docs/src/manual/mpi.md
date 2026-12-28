@@ -60,8 +60,10 @@ u = gather(velocity, tf.flow)
 
 - Buoyancy, forced and mixed convection, all thermal boundary conditions, sources, `Pr_t` with [`Smagorinsky`](@ref),
   interpolated walls of signed-distance shapes (`shape`), and inputs in physical units (`ThermalFlow(sim, uc; …)`) work.
-  Conducting solids (`solids`, `conducting`, `capacity`) do not yet (`ArgumentError`).
-  Not supported: names of CAD regions and mesh or CAD shapes.
+  So do conducting solids ([Conduction in solids](@ref)): `solids` of `ThermalFlow`, selected by functions of the global
+  indices or `Bool` arrays of the global size, and `conducting` and `capacity` of `ScalarField`. A solid may lie across several blocks.
+  Not supported (`ArgumentError`): names of CAD regions, mesh or CAD shapes, and closed bodies (shapes, meshes,
+  CAD geometries) as selectors of `solids`, `boundaries` and the outputs; give `solid_mask(body, grid)` with the global `grid` instead.
 - The flow, the temperature, and the value and node of [`maximum_temperature`](@ref) and [`minimum_temperature`](@ref)
   match a single process bit for bit. [`mean_temperature`](@ref), [`heat_flux`](@ref) and [`nusselt`](@ref) are sums over
   the ranks: the order of the additions changes, so they agree to rounding errors in double precision.

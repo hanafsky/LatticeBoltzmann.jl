@@ -613,7 +613,8 @@ bodies are checked:
 
 A gap of two or more nodes between a body and the fluid is not looked for (it may be meant), unless no other way leads from the body to the fluid. Give `geometry` as well: without it the unit of a CAD body
 in `heat_flux` or `maximum_temperature` cannot be compared with anything. Nodes exactly on a face shared by two
-signed-distance shapes belong to neither; shift the grid or use meshes. To skip the checks give `solid_mask(body, grid)`, a `Bool` array.
+signed-distance shapes belong to neither; shift the grid or use meshes. To skip the checks give `solid_mask(body, grid)`, a `Bool` array. The same array is the way with MPI:
+bodies as selectors are an `ArgumentError` on a [`DistributedSimulation`](@ref).
 The heat source is per volume: divide the power by the volume of the part ([`volume`](@ref) of its mesh times `unit_to_m^3`), and check the number of nodes
 against that volume, since the heat is generated in the nodes.
 
@@ -678,8 +679,8 @@ A [`ScalarField`](@ref) of its own takes `conducting` (which solid nodes), `capa
 | `EsotericPull`, turbulence models (also with a turbulent Prandtl number `Pr_t`), moving walls (halfway walls of the temperature only), `shape` (also for the temperature, see "Curved walls"), GPU backends | Yes. On Metal the cavity matches the CPU `Float32` run bit for bit; a step launches four kernels, so small grids are limited by the launch time |
 | 16-bit storage of the flow | Yes, but natural convection is a slow flow driven by a weak body force: the steady Nusselt number moved by −0.03 % (`Float16`), −0.51 % (`FP16S`) and +0.14 % (`FP16C`) from `Float32` storage at `Ra = 10⁴`, `H = 64` in `scripts/65_thermal_flow_staggering.jl`; check against `Float32` storage |
 | Buoyancy (`gravity`) + open boundaries of the flow (`velocity_bc`, `density_bc`) | Yes. A constant outlet density contradicts a stratified outflow along gravity; choose `T_ref` near the outflow temperature ([Buoyancy with an inlet and an outlet](@ref)) |
-| `DistributedSimulation` (MPI) | Yes, see [Heat transfer and scalars](@ref). Not with names of CAD regions, mesh or CAD shapes, `WALE`, shapes and meshes as selectors, or conducting solids |
-| Conducting solids (`solids`) | With everything above except `DistributedSimulation` and `shape` of the temperature (`ArgumentError`); the flow may have interpolated walls. The solids must be at rest |
+| `DistributedSimulation` (MPI) | Yes, see [Heat transfer and scalars](@ref). Not with names of CAD regions, mesh or CAD shapes, closed bodies as selectors, or `WALE` |
+| Conducting solids (`solids`) | With everything above except `shape` of the temperature (`ArgumentError`); the flow may have interpolated walls. The solids must be at rest |
 | The adjoint | No |
 
 ```@autodocs

@@ -12,7 +12,7 @@ const SolidBody = Union{AbstractShape,TriangleMesh,CADGeometry}
 function _nodes_inside(body::SolidBody, geometry, grid, sz::NTuple{D,Int}) where {D}
     grid === nothing && throw(ArgumentError(
         "a shape, a mesh or a CAD geometry as a selector needs the grid the Simulation was built on: give grid to " *
-        "ThermalFlow (not available on a DistributedSimulation)"))
+        "ThermalFlow"))
     body isa AbstractShape && !(body isa AbstractShape{D}) && throw(ArgumentError(
         "the dimension of the shape $(repr(body)) does not match the lattice dimension $D"))
     body isa AbstractShape || D == 3 || throw(ArgumentError(

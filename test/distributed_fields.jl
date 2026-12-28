@@ -1,11 +1,11 @@
-# `ScalarField` and `ThermalFlow` on a `DistributedSimulation` (issue #191), in one process: the periodic wrap of every
+# `ScalarField` and `ThermalFlow` on a `DistributedSimulation` (issues #191 and #192), in one process: the periodic wrap of every
 # axis is replaced by the halo exchange of the rank with itself (`LocalExchange()`, `halo = :all`). Several ranks are
 # compared in test/mpi/compare.jl. Included by mpi.jl, after mpi/cases.jl.
 
 const SELF = (; comm = LocalExchange(), halo = :all)
 
 @testset "heat transfer with halo exchange (one process)" begin
-    @testset "$(case.name) $(nameof(typeof(streaming))) $T gpu_aware = $gpu_aware" for case in (thermal_cases()..., thermal_periodic()),
+    @testset "$(case.name) $(nameof(typeof(streaming))) $T gpu_aware = $gpu_aware" for case in (thermal_cases()..., thermal_periodic(), conjugate_cases()...),
         (streaming, T, gpu_aware) in ((TwoGrid(), Float64, :auto), (EsotericPull(), Float32, false))
 
         ## The second combination in 2D only, to save compilation
@@ -142,6 +142,89 @@ const SELF = (; comm = LocalExchange(), halo = :all)
         step!(a, 5); step!(b, 5)
         @test bit_equal(temperature(a), gather(temperature, b))
         @test occursin("DistributedThermalFlow(11×8", sprint(show, b))
+    end
+
+    @testset "conducting solids" begin
+        plate, block = (i, j) -> 2 <= j <= 3, (i, j) -> i in (1, 2, 11) && 5 <= j <= 6      # the block lies on the seam
+        inner = (i, j) -> wall(i, j) || plate(i, j) || block(i, j)
+        sims(; kw...) = (Simulation(D2Q9(), dims; flow..., solid = inner, kw...),
+                         DistributedSimulation(D2Q9(), dims; SELF..., flow..., solid = inner, kw...))
+        same(a, b) = bit_equal(scalar(a), gather(scalar, b)) && bit_equal(boundary_flux(a), gather(boundary_flux, b)) &&
+                     bit_equal(diffusivity(a), gather(diffusivity, b)) && issolid(a) == gather(issolid, b)
+
+        ## A field with a capacity and a conductivity per node, diagonal links, and every setter
+        sim, dsim = sims()
+        kw = (; κ = (i, j) -> inner(i, j) ? 0.4 + 0.1i : 0.05, conducting = (i, j) -> plate(i, j) || block(i, j),
+              capacity = [plate(i, j) ? 4.0 : block(i, j) ? 0.6 : 1.0 for i in 1:11, j in 1:8], lattice = D2Q9(),
+              initial = (i, j) -> sin(i * j), reference = 0.3, source = (i, j) -> 1e-3 * i,
+              wall_value = (i, j) -> j == 1 ? 1 + 0.1i : nothing, advect_deviation = true)
+        a, b = ScalarField(sim; kw...), ScalarField(dsim; kw...)
+        @test same(a, b)
+        for (f, s) in ((a, sim), (b, dsim))
+            step!(s); step!(f, s, 2)
+            set_source!(f, (i, j) -> 1e-3 * j); set_scalar!(f, (i, j) -> cos(i + j)); set_wall_value!(f, (i, j) -> j == 1 ? 0.1i : nothing)
+            step!(f, s, 2)
+            set_wall_flux!(f, (i, j) -> j == 8 ? 1e-3 * i : nothing)
+            step!(f, s)
+        end
+        @test same(a, b)
+        @test_throws r"node \(3, 2\), a conducting solid node" set_wall_value!(b, (i, j) -> (i, j) == (3, 2) ? 1.0 : nothing)
+        @test same(a, b)
+        ## the coupled system from these fields
+        ta, tb = ThermalFlow(sim, a), ThermalFlow(dsim, b)
+        step!(ta, 3); step!(tb, 3)
+        @test bit_equal(temperature(ta), gather(temperature, tb))
+        for sel in (plate, block, wall, inner)
+            @test heat_flux(ta, sel) ≈ heat_flux(tb, sel) rtol = 1e-12
+            @test nusselt(ta, sel; L = 5, ΔT = 1) ≈ nusselt(tb, sel; L = 5, ΔT = 1) rtol = 1e-12
+        end
+        @test_throws r"uniform diffusivity and the heat capacity 1 in the fluid" ThermalFlow(dsim,
+            ScalarField(dsim; κ = (i, j) -> 0.01i, conducting = plate))
+
+        ## Physical units
+        uc = UnitConverter(D2Q9(); L = 0.01, U = 0.005, ν = 1.5e-5, ρ = 1.2, N = 6, τ = 1.0, c_p = 1005.0)
+        phys = (; κ = 2.1e-5, initial = 20.0, warn = false, boundaries = ((i, j) -> j == 8) => WallTemperature(20.0),
+                solids = plate => SolidMaterial(conductivity = 0.2, density = 3.0, specific_heat = 900.0, heat_source = 1e4))
+        a, b = map(s -> step!(ThermalFlow(s, uc; phys...), 5), sims())
+        @test bit_equal(temperature(a), gather(temperature, b))
+        @test occursin("conducting solids", sprint(show, b))
+
+        ## A wall set in motion afterwards must not be a conducting one
+        T = gather(temperature, b)
+        set_wall_velocity!(b.flow, (i, j) -> block(i, j) ? (0.0, 0.01) : nothing)
+        @test step!(b) === b                                 # the block does not conduct here
+        set_wall_velocity!(b.flow, (i, j) -> plate(i, j) ? (0.01, 0.0) : nothing)
+        T = gather(temperature, b)
+        @test_throws r"must be at rest" step!(b)
+        @test_throws r"must be at rest" step!(b.field, b.flow)
+        @test bit_equal(gather(temperature, b), T)
+        @test_throws r"must be at rest" ThermalFlow(b.flow; κ = 0.05, solids = plate => SolidMaterial(conductivity = 2, heat_capacity = 1))
+
+        ## The checks and warnings that look at the whole lattice
+        m = SolidMaterial(conductivity = 2, heat_capacity = 1)
+        tf(solids; kw...) = ThermalFlow(dsim; κ = 0.05, solids, kw...)
+        @test ScalarField(dsim; κ = 0.05, conducting = plate).window.relaxation.Λ == 1 / 4
+        @test_throws r"conducting selects no solid node" ScalarField(dsim; κ = 0.05, conducting = (i, j) -> j == 4 && i == 4)
+        @test_throws r"conducting must give true, false or nothing: got 1 at node \(5, 3\)" ScalarField(dsim; κ = 0.05,
+            conducting = (i, j) -> (i, j) == (5, 3) ? 1 : true)
+        @test_throws r"positive number.*got -1 at node \(5, 3\)"s ScalarField(dsim; κ = 0.05, conducting = plate,
+            capacity = (i, j) -> (i, j) == (5, 3) ? -1 : 1)
+        @test_throws r"array capacity must have the size \(11, 8\) of the global lattice" ScalarField(dsim; κ = 0.05, capacity = ones(13, 10))
+        @test_throws r"solids selects no solid node" tf((plate => m, ((i, j) -> j == 4 && i == 4) => m))
+        @test_throws r"node \(5, 3\)" tf(((i, j) -> (i, j) == (5, 3) ? 1 : false) => m)
+        @test_throws r"Bool array of the size \(11, 8\) of the global lattice" tf(trues(13, 10) => m)
+        @test_throws r"name of a CAD region" tf("fin" => m)
+        @test_throws r"function of the global indices or a Bool array" tf(Sphere((5.0, 3.0), 2.0) => m)
+        @test_throws r"solids must be pairs" tf(plate => 2.0)
+        @test_throws r"cannot be combined with conducting solids" tf(plate => m; shape = Sphere((5.0, 3.0), 2.0))
+        @test_logs (:warn, r"the smallest heat capacity is 0.05 times that of the fluid") tf(
+            plate => SolidMaterial(conductivity = 1, heat_capacity = 0.05))
+        ends = (; κ = 0.05, inflow = (i, j) -> i == 1 ? 1.0 : nothing, outflow = (i, j) -> i == 11)
+        for halo in (:split, :all)       # the last plane is in the window, or in its halo
+            channel = DistributedSimulation(D2Q9(), dims; comm = LocalExchange(), halo, flow..., solid = (i, j) -> wall(i, j) || plate(i, j))
+            @test_logs (:warn, r"both end planes of axis 1") ScalarField(channel; ends..., conducting = plate)
+            @test_logs ScalarField(channel; ends..., conducting = (i, j) -> plate(i, j) && i < 11)
+        end
     end
 
     @testset "what is refused" begin

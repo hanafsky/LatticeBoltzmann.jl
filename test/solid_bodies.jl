@@ -156,8 +156,26 @@ end
         @test_throws r"have different units \(mm and m\)" tf3((sink => m, inmetres => m))
         @test_throws r"have different units \(mm and m\)" tf3(inmetres => m; geometry = fluid)
         @test_throws r"have different units \(mm and m\)" heat_flux(tf3(chip => m; geometry = fluid), inmetres)
-        dsim = DistributedSimulation(D2Q9(), size(s); collision = TRT(ν = 0.1), solid = s, comm = LocalExchange(), halo = :all)
-        @test_throws r"not available on a DistributedSimulation" ThermalFlow(dsim; κ = 0.1, boundaries = block => WallTemperature(1))
+    end
+
+    ## Bodies would be read in the indices of the window, and the checks take the whole lattice. The mask is the way
+    @testset "a DistributedSimulation refuses bodies" begin
+        s = channel2(block)
+        kw = (; T = Float64, collision = TRT(ν = 0.05), comm = LocalExchange(), halo = :all)
+        dsim, dsim3 = DistributedSimulation(D2Q9(), size(s); solid = s, kw...), DistributedSimulation(D3Q19(), size(solid); solid, kw...)
+        refused = r"shapes, meshes and CAD geometries are not available as selectors on a DistributedSimulation: got .*global indices or a Bool array"
+        for (d, g, body) in ((dsim, g2, block), (dsim3, grid, chip.mesh), (dsim3, grid, chip)), given in ((;), (; grid = g))
+            @test_throws refused ThermalFlow(d; κ = 0.05, given..., solids = body => m)
+            @test_throws refused ThermalFlow(d; κ = 0.05, given..., boundaries = body => WallTemperature(1))
+        end
+        tf = ThermalFlow(dsim; κ = 0.05, solids = solid_mask(block, g2) => m)
+        for f in (heat_flux, mean_temperature, maximum_temperature, minimum_temperature, (t, sel) -> nusselt(t, sel; L = 1, ΔT = 1))
+            @test_throws refused f(tf, block)
+        end
+        single = tf2(s, block => m)
+        step!(tf, 20); step!(single, 20)
+        @test gather(temperature, tf) == temperature(single)
+        @test maximum_temperature(tf, solid_mask(block, g2)).value == maximum_temperature(single, block).value
     end
 
     @testset "physical units" begin

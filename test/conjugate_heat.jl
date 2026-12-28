@@ -432,12 +432,6 @@ end
         @test_throws "the name of a CAD region selects only the solid nodes next to its surface" tf("fin" => m)
         @test_throws "a conducting solid node, where the scalar is solved" tf(block => m; boundaries = solid => WallTemperature(1))
         @test tf(block => m; boundaries = solid => Insulated()) isa ThermalFlow
-        dsim = DistributedSimulation(D2Q9(), (8, 8); collision = TRT(ν = 0.1), solid, comm = LocalExchange(), halo = :all)
-        @test_throws "conduction in solids (solids) is not supported on a DistributedSimulation" ThermalFlow(dsim; κ = 0.1, solids = block => m)
-        @test_throws "conduction in solids (capacity, conducting) is not supported" ScalarField(dsim; κ = 0.1, conducting = block)
-        @test ThermalFlow(dsim; κ = 0.1) isa DistributedThermalFlow
-        uc = UnitConverter(D2Q9(); L = 0.01, U = 0.005, ν = 1.5e-5, ρ = 1.2, N = 6, τ = 1.0, c_p = 1005.0)
-        @test_throws "conduction in solids (solids) is not supported on a DistributedSimulation" ThermalFlow(dsim, uc; κ = 2e-5, initial = 20.0, solids = block => m)
         @test_throws "shape) cannot be combined with conducting solids" tf(block => m; shape = Sphere((4.0, 4.0), 2.0))
     end
 end

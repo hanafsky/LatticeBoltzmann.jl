@@ -348,6 +348,8 @@ function ThermalFlow(dsim::DistributedSimulation{D}; κ, gravity = nothing, β::
         _refuse_regions(geometry)
         _check_distributed_shape(shape)
         pairs = _checked_pairs(boundaries; wall_value, wall_flux, inflow, outflow)
+        foreach(p -> _refuse_body(p.first), pairs)
+        _no_solids(solids) || foreach(p -> _refuse_body(p.first), _solid_pairs(solids))
         _scalar_shape_grid(shape, grid, dec.dims)
         eddy = _eddy_diffusivity(sim, lattice, κ, Λ, Pr_t)
         _thermal_coefficients(sim, gravity, β, body_force)
@@ -431,6 +433,7 @@ _refuse_regions(geometry) = geometry === nothing || throw(ArgumentError(
 
 # A selector for the window. What is neither a string, an array nor a function is left to `_thermal_selection`
 _window_selector(sel, dec::Decomposition) = sel
+_window_selector(body::SolidBody, dec::Decomposition) = _refuse_body(body)
 _window_selector(f::Function, dec::Decomposition) = (I...) -> f(global_index(dec, I)...)
 _window_selector(name::AbstractString, dec::Decomposition) = throw(ArgumentError(
     "region names (\"$name\") are not available as selectors on a DistributedSimulation; select the nodes with a " *
@@ -440,6 +443,12 @@ function _window_selector(A::AbstractArray, dec::Decomposition)
         "a selector array must be a Bool array of the size $(dec.dims) of the global lattice"))
     return _window(Array(A), dec)
 end
+
+# The checks of a body against the solid nodes of the flow take the whole lattice, and `grid` is not that of a window
+_refuse_body(sel) = nothing
+_refuse_body(body::SolidBody) = throw(ArgumentError(
+    "shapes, meshes and CAD geometries are not available as selectors on a DistributedSimulation: got $(repr(body)). Select the " *
+    "nodes with a function of the global indices or a Bool array of the size of the global lattice, for example solid_mask(body, grid)"))
 
 # Only what is known to be given in global indices: any other kind of selector would be read in those of the window
 _solid_window_selector(sel::Union{Function,AbstractArray}, dec::Decomposition) = _window_selector(sel, dec)

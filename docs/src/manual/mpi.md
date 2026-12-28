@@ -62,7 +62,8 @@ u = gather(velocity, tf.flow)
   interpolated walls of signed-distance shapes (`shape`), and inputs in physical units (`ThermalFlow(sim, uc; …)`) work.
   So do conducting solids ([Conduction in solids](@ref)): `solids` of `ThermalFlow`, selected by functions of the global
   indices or `Bool` arrays of the global size, and `conducting` and `capacity` of `ScalarField`. A solid may lie across several blocks.
-  Not supported (`ArgumentError`): names of CAD regions, mesh or CAD shapes, and shapes as selectors of `solids`.
+  Not supported (`ArgumentError`): names of CAD regions, mesh or CAD shapes, and closed bodies (shapes, meshes,
+  CAD geometries) as selectors of `solids`, `boundaries` and the outputs; give `solid_mask(body, grid)` with the global `grid` instead.
 - The flow, the temperature, and the value and node of [`maximum_temperature`](@ref) and [`minimum_temperature`](@ref)
   match a single process bit for bit. [`mean_temperature`](@ref), [`heat_flux`](@ref) and [`nusselt`](@ref) are sums over
   the ranks: the order of the additions changes, so they agree to rounding errors in double precision.

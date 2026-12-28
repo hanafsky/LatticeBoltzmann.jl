@@ -100,7 +100,6 @@ using LatticeBoltzmann, Test
 
     @testset "argument errors" begin
         sim = Simulation(D2Q9(), (n, n); collision = TRT(ν = 0.1), shape = ring)
-        @test_throws r"give geometry and grid together" ThermalFlow(sim; κ = 0.1, grid)
         @test_throws r"grid must be a Grid of the size" ThermalFlow(sim; κ = 0.1, shape = ring, grid = Grid((n, n + 1)))
         @test_throws r"is not solid in the Simulation" ThermalFlow(sim; κ = 0.1, shape = Sphere(c, R + 1.0))
         @test_throws r"needs the CAD geometry" ThermalFlow(sim; κ = 0.1, shape = ring, boundaries = ("x" => Insulated(),))

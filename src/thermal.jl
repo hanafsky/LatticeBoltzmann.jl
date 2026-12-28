@@ -182,7 +182,8 @@ function _solid_pairs(ps)
         "heat_capacity = 1),)"))
     any(p -> p.first isa AbstractString, ps) && throw(ArgumentError(
         "the name of a CAD region selects only the solid nodes next to its surface, not the inside of the solid; select " *
-        "the nodes of solids with a function of the indices or a Bool array"))
+        "the nodes of solids with a closed body (a shape, a mesh or the CADGeometry of the part), a function of the indices or " *
+        "a Bool array"))
     return Tuple(ps)
 end
 _no_solids(ps) = ps isa Union{Tuple,AbstractVector} && isempty(ps)
@@ -190,22 +191,29 @@ _no_solids(ps) = ps isa Union{Tuple,AbstractVector} && isempty(ps)
 # The keywords of `ScalarField` for the conducting solids: which nodes conduct, the heat capacity and the conductivity
 # per node (over the heat capacity of the fluid) and the source with the heat generated in the solids. `κf` is the
 # diffusivity of the fluid, a number or an array. Also returns `hits[k]`, whether pair `k` selects any node (on the local
-# window of a distributed run it may be none; `label(I)` is the global index of node `I` for the messages)
-function _solid_arrays(sim::Simulation, pairs, κ::Real, κf, source, label = Tuple)
+# window of a distributed run it may be none; `label(I)` is the global index of node `I` for the messages). Closed bodies need
+# `grid` and are checked against the solid nodes of the flow, which takes the whole lattice: a distributed run refuses them before
+function _solid_arrays(sim::Simulation, pairs, κ::Real, κf, source, label = Tuple; geometry = nothing, grid = nothing)
     any(p -> p.second.units, pairs) && throw(ArgumentError(
         "a SolidMaterial has values with units; ThermalFlow(sim; …) takes ratios to the fluid, use " *
         "ThermalFlow(sim, uc; …) with a UnitConverter uc"))
     sz = size(sim)
     conducting, capacity, k, heat = fill(false, sz), ones(sz), κf .* ones(sz), zeros(sz)
+    cad = geometry === nothing ? _first_cad(pairs) : geometry      # sets the unit for the others
+    bodies = [p.first isa SolidBody for p in pairs]
+    part = any(bodies) ? zeros(Int, sz) : nothing      # the pair of each node, for the checks of the bodies
     hits = Bool[]
-    for (sel, m) in pairs
-        nodes, _ = _thermal_selection(sim, sel, nothing, nothing, nothing; label)
+    for (n, (sel, m)) in enumerate(pairs)
+        nodes, open = _thermal_selection(sim, sel, cad, grid, nothing; label)
+        sel isa SolidBody && _check_body(sel, nodes, open, grid)
         push!(hits, any(nodes))
         conducting[nodes] .= true
         capacity[nodes] .= m.heat_capacity
         k[nodes] .= κ * m.conductivity
         heat[nodes] .= m.heat_source
+        part === nothing || (part[nodes] .= n)
     end
+    part === nothing || _check_contacts(part, issolid(sim), bodies, pairs)
     ## From the materials, not from `heat`, so that every rank of a distributed run gets the same kind of source
     all(p -> iszero(p.second.heat_source), pairs) && return (; conducting, capacity, κ = k, source), hits
     unsolved = map((s, c) -> s && !c ? SOLID : FLUID, issolid(sim), conducting)
@@ -355,6 +363,9 @@ set_wall_flux!(tf.field, (i, j) -> j == 1 ? q : nothing)
 - a function of the indices `(i, j[, k])` returning `true` on the nodes it selects (`false` or
   `nothing` elsewhere), or a `Bool` array of the shape of the lattice: the wall conditions apply to the
   selected solid nodes, the open ones to the selected non-solid nodes
+- a closed body: a shape (`Box`, `Sphere`, …), a [`TriangleMesh`](@ref) or a [`CADGeometry`](@ref) whose inside is solid
+  (exported with `interior="solid"`). It selects the nodes inside it, as [`solid_mask`](@ref) does, and needs the `grid` the simulation was
+  built on (`geometry` may be left out)
 - the name of a region of a CAD geometry ([`read_geometry`](@ref); give `geometry` and the `grid` the
   simulation was built on). Wall conditions apply to the solid nodes behind the region: each wall link
   is labelled with the region of the triangle it crosses first, as in [`wall_links`](@ref), and a solid
@@ -386,13 +397,30 @@ chip(i, j) = 20 <= i <= 30 && 2 <= j <= 8
 tf = ThermalFlow(sim; κ, solids = chip => SolidMaterial(conductivity = 100, heat_capacity = 2, heat_source = 1e-5), …)
 ```
 
-`solids` is a pair or several pairs `selector => SolidMaterial(…)`; a selector is a function of the indices or a `Bool` array (not the name
-of a CAD region, which stands for a surface), and a later pair overrides an earlier one. The materials are ratios to the
+`solids` is a pair or several pairs `selector => SolidMaterial(…)`; a selector is a function of the indices, a `Bool` array or, with `grid`, a closed
+body (a shape, a mesh or the CAD geometry of a part), but not the name of a CAD region, which stands for a surface. A later pair overrides an earlier one. The materials are ratios to the
 fluid, or in SI units with a `UnitConverter`. The temperature and the heat flux are continuous at the surface, halfway between the nodes; no condition is
 given there, and `boundaries` on a conducting node is an `ArgumentError` (`Insulated()` has no effect). The remaining solid nodes stay
 thermal walls. The buoyancy acts in the fluid only, `source` acts in the solids too, and the solids must be at rest. The heat sources of the solids
 are part of the source of `tf.field`, so [`set_source!`](@ref) replaces them as well. `Λ` is 1/4 by default
-with solids. The scheme and its limits: "Conduction in solids" in [`ScalarField`](@ref). Not available together with `shape`.
+with solids.
+
+```julia
+air, sink = read_geometry("air"), read_geometry("sink")      # the fluid region, and a part exported with interior="solid"
+grid = Grid(air; spacing = 0.5)
+sim = Simulation(D3Q19(), size(grid); solid = solid_mask(air, grid), …)
+tf = ThermalFlow(sim, uc; κ, geometry = air, grid, solids = sink => SolidMaterial(conductivity = 200.0, heat_capacity = 1.2e3), …)
+maximum_temperature(tf, sink)
+```
+
+A body takes the solid nodes of the flow inside it. The flow and the bodies must therefore fit together, which is checked: nodes of the
+body that are fluid in the flow give a warning if they form a layer one node thick and an `ArgumentError` otherwise; a warning tells of
+solid nodes of no body that separate a body from the fluid or from another solid by one node (they would insulate it), of a body
+that touches the fluid neither itself nor through other solids, and of a mesh or CAD body that extends beyond the lattice. The CAD geometries of `solids` must have the unit
+of `geometry`, or without `geometry` one common unit. Functions and `Bool` arrays
+are taken as they are.
+
+The scheme and its limits: "Conduction in solids" in [`ScalarField`](@ref). Not available together with `shape`.
 
 # Turbulent Prandtl number
 With a turbulence model in the flow ([`Smagorinsky`](@ref), [`WALE`](@ref)), `Pr_t` lets the unresolved
@@ -428,7 +456,8 @@ temperature, see "Curved walls"), moving walls and GPU backends work, also with 
 the temperature). 16-bit storage
 loses accuracy in slow flows driven by a weak body force, which natural convection is; check against
 `Float32` storage. On a [`DistributedSimulation`](@ref) (MPI) `ThermalFlow(dsim; …)` returns a
-[`DistributedThermalFlow`](@ref) with the same step and outputs, also with conducting solids. Not available for the adjoint.
+[`DistributedThermalFlow`](@ref) with the same step and outputs, also with conducting solids; closed bodies
+and names of CAD regions are not available as selectors there. Not available for the adjoint.
 
 # Example
 The differentially heated cavity (de Vahl Davis) at `Ra = 10⁴`, `Pr = 0.71`:
@@ -492,7 +521,7 @@ function ThermalFlow(sim::Simulation{D,Q,T}; κ, gravity = nothing, β::Real = 1
         (; κ = κfield, source)
     else
         spairs = _solid_pairs(solids)
-        arrays, hits = _solid_arrays(sim, spairs, κ, κfield, source)
+        arrays, hits = _solid_arrays(sim, spairs, κ, κfield, source; geometry, grid)
         _check_solids_selected(spairs, hits)
         arrays
     end
@@ -708,9 +737,14 @@ function _thermal_coefficients(sim::Simulation{D,Q,T}, gravity, β, body_force) 
 end
 
 function _check_geometry(sim::Simulation{D}, geometry, grid) where {D}
-    (geometry === nothing) == (grid === nothing) || throw(ArgumentError(
+    geometry === nothing && grid === nothing && return nothing
+    grid === nothing && throw(ArgumentError(
         "give geometry and grid together (the CAD geometry and the Grid the Simulation was built on)"))
-    geometry === nothing && return nothing
+    if geometry === nothing          # for shapes as selectors and the positions of the extreme temperatures
+        grid isa Grid{D} && size(grid) == size(sim) || throw(ArgumentError(
+            "grid must be a Grid of the size $(size(sim)) of the Simulation"))
+        return nothing
+    end
     geometry isa CADGeometry || throw(ArgumentError("geometry must be a CAD geometry (read_geometry)"))
     D == 3 && grid isa Grid{3} || throw(ArgumentError("a CAD geometry needs a 3D Simulation and a 3D Grid"))
     size(grid) == size(sim) || throw(ArgumentError(
@@ -743,6 +777,8 @@ function _thermal_selection(sim::Simulation{D}, sel, geometry, grid, owner_of; w
         size(sel) == sz && eltype(sel) <: Bool || throw(ArgumentError(
             "a selector array must be a Bool array of the size $sz of the lattice"))
         Array{Bool}(sel)
+    elseif sel isa SolidBody
+        _nodes_inside(sel, geometry, grid, sz)
     elseif sel isa Function
         map(CartesianIndices(sz)) do I
             v = sel(Tuple(I)...)
@@ -752,7 +788,8 @@ function _thermal_selection(sim::Simulation{D}, sel, geometry, grid, owner_of; w
             v
         end
     else
-        throw(ArgumentError("a selector must be a function of the indices, a Bool array or a region name: $sel"))
+        throw(ArgumentError("a selector must be a function of the indices, a Bool array, a region name or a closed body (a shape, a mesh or a " *
+            "CAD geometry): $sel"))
     end
     return m .& solid, m .& .!solid
 end
@@ -993,7 +1030,7 @@ temperature(tf::ThermalFlow) = scalar(tf.field)
 The mean temperature over the nodes where it is solved, that is the fluid and the conducting solids (each node counts once,
 without regard to the heat capacity), or over those of them chosen by `selector`: a function of the indices or a `Bool` array, as in `boundaries` of
 [`ThermalFlow`](@ref), or the name of a planar inlet or outlet region of the CAD geometry, which selects
-its nodes of [`region_nodes`](@ref).
+its nodes of [`region_nodes`](@ref), or a closed body such as the CAD geometry of a part (all solved nodes inside it).
 """
 function mean_temperature(tf::ThermalFlow, selector = nothing)
     φ = temperature(tf)
@@ -1011,12 +1048,12 @@ The highest (lowest) temperature and where it is, as a named tuple `(; value, in
 - `value`: the temperature, in the scale of the inputs
 - `index`: the node, a `CartesianIndex` (`temperature(tf)[index] == value`); the first one in memory order
   if several nodes share the value
-- `position`: the coordinates of the node in the units of the CAD geometry (`position(tf.grid, index)`)
+- `position`: the coordinates of the node in the units of the grid, those of the CAD geometry (`position(tf.grid, index)`)
   when `tf` was built with `grid`, otherwise `nothing`
 
 Only nodes where the temperature is solved take part (the fluid and the conducting solids); other solid nodes hold the reference value of the field,
 which may lie outside the range of the fluid. `selector` restricts the search as in
-[`mean_temperature`](@ref). A wall lies half a spacing away from the nodes next to it: next to a heated wall
+[`mean_temperature`](@ref): `maximum_temperature(tf, chip)` is the hottest node of a component given by its shape or CAD geometry. A wall lies half a spacing away from the nodes next to it: next to a heated wall
 its surface is hotter than `value`, on a flat wall of flux `q` by about `q / (2κ)` in lattice units.
 
 ```julia
@@ -1057,7 +1094,7 @@ units: temperature × volume per time step; in 2D per unit depth). Positive valu
 In watts (W/m in 2D) it is `to_physical(uc, :heat_flow, heat_flux(tf, selector))`, with a
 [`UnitConverter`](@ref) `uc` built with the specific heat `c_p`.
 
-`selector` is a function of the indices, a `Bool` array or a region name, as in `boundaries` of
+`selector` is a function of the indices, a `Bool` array, a closed body or a region name, as in `boundaries` of
 [`ThermalFlow`](@ref): the links from fluid nodes into the selected solid nodes, and the links from
 outside of the selected open boundary nodes (inlets and outlets of the temperature), are summed. Per
 link the amount is that of [`boundary_flux`](@ref) (with the distributions stored as deviations

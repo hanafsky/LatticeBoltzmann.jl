@@ -603,7 +603,9 @@ end
         @test_throws r"not built from this Simulation" ThermalFlow(simF, field)
         @test_throws r"not built from this Simulation" ThermalFlow(sim, ScalarField(D2Q5(), (8, 8); κ = 0.05))
         @test_throws r"boundaries can only be given" ThermalFlow(sim, field; boundaries = (wall => Insulated(),))
-        @test_throws r"give geometry and grid together" ThermalFlow(sim; κ = 0.05, grid = Grid((8, 8)))
+        ## a grid alone gives the positions; it must be that of the lattice
+        @test maximum_temperature(ThermalFlow(sim; κ = 0.05, grid = Grid((8, 8)))).position isa AbstractVector
+        @test_throws r"grid must be a Grid of the size \(8, 8\)" ThermalFlow(sim; κ = 0.05, grid = Grid((8, 9)))
         tf = ThermalFlow(sim; κ = 0.05)
         @test_throws ArgumentError step!(tf, -1)
         @test_throws r"give its area" nusselt(tf, (i, j) -> false; L = 1, ΔT = 1)

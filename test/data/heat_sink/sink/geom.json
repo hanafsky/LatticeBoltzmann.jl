@@ -1,0 +1,52 @@
+{
+  "format": "lbm-geom",
+  "format_version": 1,
+  "name": "heat_sink",
+  "unit": "mm",
+  "unit_to_m": 0.001,
+  "interior": "solid",
+  "bbox": {
+    "min": [12.0, 6.0, 2.0],
+    "max": [32.0, 26.0, 14.0]
+  },
+  "volume": {
+    "cad": 2400.0,
+    "mesh": 2400.0
+  },
+  "area": {
+    "cad": 2719.9999999999995,
+    "mesh": 2720.0
+  },
+  "mesh": {
+    "n_vertices": 32,
+    "n_triangles": 60,
+    "watertight": true
+  },
+  "tessellation": {
+    "linear_tolerance": 0.05,
+    "angular_tolerance": 0.1,
+    "relative": false
+  },
+  "regions": [
+    {
+      "name": "wall",
+      "kind": "wall",
+      "file": "wall.stl",
+      "n_faces": 18,
+      "n_triangles": 60,
+      "area": {
+        "cad": 2719.9999999999995,
+        "mesh": 2720.0
+      },
+      "bbox": {
+        "min": [12.0, 6.0, 2.0],
+        "max": [32.0, 26.0, 14.0]
+      }
+    }
+  ],
+  "generator": {
+    "name": "lbm_export.py",
+    "build123d": "0.14.0",
+    "ocp": "8.0.1.1.0"
+  }
+}

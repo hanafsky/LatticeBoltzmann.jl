@@ -135,7 +135,7 @@ These throw an `ArgumentError`:
 
 - `WALE` (it needs an exchange of the velocities of neighbouring nodes)
 - Mesh and CAD shapes (`TriangleMesh`, `read_geometry`; the voxelization cannot be built window by window)
-- In `ThermalFlow`: names of CAD regions as selectors, `geometry`, mesh and CAD shapes, and shapes as selectors of `solids` (a function of the global indices or a `Bool` array works). `PoissonSolver` and `NernstPlanckPoisson`
+- In `ThermalFlow`: names of CAD regions as selectors, `geometry`, mesh and CAD shapes, and closed bodies (shape, mesh, `CADGeometry`) as selectors of `solids`, `boundaries` and the outputs (a function of the global indices or a global `Bool` array such as `solid_mask(body, grid)` works). `PoissonSolver` and `NernstPlanckPoisson`
 - 16-bit storage (`storage`), and any other argument not listed above (the message is "does not support the arguments …")
 - `gpu_aware` other than `:auto`, `true` or `false`, and `gpu_aware = true` on Metal (Metal arrays are always staged)
 

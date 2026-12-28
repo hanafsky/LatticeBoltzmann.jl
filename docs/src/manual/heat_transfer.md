@@ -194,9 +194,9 @@ its own setting; build it with `ScalarField(sim; …, reference = T₀, advect_d
 | [`InletTemperature`](@ref)`(T)` | open nodes | the temperature carried in (where the flow has `velocity_bc`) |
 | [`OutletZeroGradient`](@ref)`()` | open nodes | zero gradient where the fluid leaves (where the flow has `density_bc`) |
 
-A selector is a function of the indices returning `true` on the selected nodes, a `Bool` array, or the
-name of a region of a CAD geometry ([`read_geometry`](@ref); pass `geometry` and the `grid` the
-simulation was built on). Wall conditions apply to the selected solid nodes and the open ones to the
+A selector is a function of the indices returning `true` on the selected nodes, a `Bool` array, a closed body (the
+nodes inside a shape, a triangle mesh or the CAD geometry of a part; pass the `grid` the simulation was built on), or the
+name of a region of a CAD geometry ([`read_geometry`](@ref); pass `geometry` and `grid`). Wall conditions apply to the selected solid nodes and the open ones to the
 selected non-solid nodes. Later pairs override earlier ones. They become the `wall_value`, `wall_flux`,
 `inflow` and `outflow` of the [`ScalarField`](@ref), so [`set_wall_value!`](@ref) and the other setters
 change them between steps.
@@ -299,8 +299,9 @@ Conduction in an annulus (radii `R` and `2R`, average over four positions on the
   a flat wall along the axes; with `shape` the true area; give `area` for others). For the cavity, `L = H` and
   `ΔT = T_hot - T_cold` give the Nusselt number of de Vahl Davis; it is negative on the cold wall.
 - [`mean_temperature`](@ref)`(tf[, selector])` and [`temperature`](@ref)`(tf)`.
+  The selector is a function, a `Bool` array, a closed body or the name of a planar inlet or outlet region, so `maximum_temperature(tf, chip)` with the CAD geometry of a chip is its hottest node.
 - [`maximum_temperature`](@ref)`(tf[, selector])` and [`minimum_temperature`](@ref): the extreme temperature,
-  its node and, with a CAD `grid`, its coordinates, as `(; value, index, position)`. The nodes of conducting solids take part;
+  its node and, if `grid` was given, its coordinates, as `(; value, index, position)`. The nodes of conducting solids take part;
   other solid nodes, which hold the reference value, are left out. The value is that of a node; the surface of a heated wall is half a spacing
   further and hotter.
 - [`write_vti`](@ref)`(path, tf)`: a ParaView file with the density, velocity, solid mask and
@@ -567,7 +568,7 @@ maximum_temperature(tf).value                                # °C, inside the c
 to_physical(uc, :heat_flow, heat_flux(tf, chip))             # W per metre of depth: → 5 (what the chip generates)
 ```
 
-- `solids` takes pairs `selector => SolidMaterial(…)`. A selector is a function of the indices or a `Bool` array and applies to the solid
+- `solids` takes pairs `selector => SolidMaterial(…)`. A selector is a function of the indices, a `Bool` array or a closed body ([below](@ref conjugate_bodies)) and applies to the solid
   nodes of the flow; a later pair overrides an earlier one. The name of a CAD region is refused, because a region is a surface.
 - [`SolidMaterial`](@ref) has a conductivity, a heat capacity per volume (or `density` and `specific_heat`) and, if wanted, a heat source. In
   `ThermalFlow(sim; …)` these are the ratios `k_s / k_f` and `(ρ c_p)_s / (ρ c_p)_f`, and the heat source is in lattice units.
@@ -580,6 +581,44 @@ to_physical(uc, :heat_flow, heat_flux(tf, chip))             # W per metre of de
 - The heat sources of the solids belong to the source of `tf.field`: [`set_source!`](@ref) replaces them too.
 - `Λ = 1/4` (TRT) is the default as soon as `solids` is given. Around a cylinder of 1000 times the conductivity of the fluid BGK had 2.5 to 5 times the error,
   with gradients inside the cylinder that are not there.
+
+### [CAD bodies and shapes](@id conjugate_bodies)
+
+Each solid part can be given by its own closed body: a shape (`Box`, `Sphere`, their combinations), a [`TriangleMesh`](@ref) or a
+[`CADGeometry`](@ref). From CAD, export one directory for the fluid region and one for each part, all in the same coordinates and unit, the parts with
+`interior="solid"`:
+
+```julia
+dir = joinpath(pkgdir(LatticeBoltzmann), "test", "data", "heat_sink")
+air, sink, chip = (read_geometry(joinpath(dir, part)) for part in ("fluid", "sink", "chip"))
+grid = Grid(air; spacing = 1.0)                                          # mm
+sim = Simulation(D3Q19(), size(grid); collision = TRT(ν = 0.05), solid = solid_mask(air, grid))
+tf = ThermalFlow(sim; κ = 0.07, grid, solids = (sink => SolidMaterial(conductivity = 7800, heat_capacity = 1),
+                                                chip => SolidMaterial(conductivity = 80, heat_capacity = 1, heat_source = 1e-4)))
+heat_flux(tf, sink), maximum_temperature(tf, chip)
+```
+
+A body takes the nodes inside it that are solid in the flow. The solid nodes of the flow come from the fluid region, those of a part from the
+part itself, so the two must fit together. Meshes that share a face divide the nodes between them without gap or overlap. The pairs of `solids` given by
+bodies are checked:
+
+| Finding | Response |
+|---|---|
+| Nodes inside the body are fluid in the flow, each of them next to (also diagonally) a solid node of the body | warning with their number; they stay fluid |
+| The same, but some lie farther away: a thicker layer, or a fin more than one node tall that is missing in the flow | `ArgumentError` |
+| Solid nodes of no body between a body and the fluid, or between two of the solids, one node thick | warning with their number: they insulate |
+| The body touches the fluid neither itself nor through other solids | warning |
+| A mesh or CAD body extends beyond the lattice | warning: the part outside, and its heat, is cut off. `Grid(geometry; spacing, padding)` with more `padding` makes room |
+| No solid node inside the body; a CAD geometry whose inside is fluid; a unit that differs from that of `geometry` or of another body in `solids`; no `grid` | `ArgumentError` |
+
+A gap of two or more nodes between a body and the fluid is not looked for (it may be meant), unless no other way leads from the body to the fluid. Give `geometry` as well: without it the unit of a CAD body
+in `heat_flux` or `maximum_temperature` cannot be compared with anything. Nodes exactly on a face shared by two
+signed-distance shapes belong to neither; shift the grid or use meshes. To skip the checks give `solid_mask(body, grid)`, a `Bool` array. The same array is the way with MPI:
+bodies as selectors are an `ArgumentError` on a [`DistributedSimulation`](@ref).
+The heat source is per volume: divide the power by the volume of the part ([`volume`](@ref) of its mesh times `unit_to_m^3`), and check the number of nodes
+against that volume, since the heat is generated in the nodes.
+
+The tutorial [A heat sink on a chip: conduction and air cooling](@ref) goes through a complete case.
 
 ### Scheme
 
@@ -640,7 +679,7 @@ A [`ScalarField`](@ref) of its own takes `conducting` (which solid nodes), `capa
 | `EsotericPull`, turbulence models (also with a turbulent Prandtl number `Pr_t`), moving walls (halfway walls of the temperature only), `shape` (also for the temperature, see "Curved walls"), GPU backends | Yes. On Metal the cavity matches the CPU `Float32` run bit for bit; a step launches four kernels, so small grids are limited by the launch time |
 | 16-bit storage of the flow | Yes, but natural convection is a slow flow driven by a weak body force: the steady Nusselt number moved by −0.03 % (`Float16`), −0.51 % (`FP16S`) and +0.14 % (`FP16C`) from `Float32` storage at `Ra = 10⁴`, `H = 64` in `scripts/65_thermal_flow_staggering.jl`; check against `Float32` storage |
 | Buoyancy (`gravity`) + open boundaries of the flow (`velocity_bc`, `density_bc`) | Yes. A constant outlet density contradicts a stratified outflow along gravity; choose `T_ref` near the outflow temperature ([Buoyancy with an inlet and an outlet](@ref)) |
-| `DistributedSimulation` (MPI) | Yes, see [Heat transfer and scalars](@ref). Not with names of CAD regions, mesh or CAD shapes, or `WALE` |
+| `DistributedSimulation` (MPI) | Yes, see [Heat transfer and scalars](@ref). Not with names of CAD regions, mesh or CAD shapes, closed bodies as selectors, or `WALE` |
 | Conducting solids (`solids`) | With everything above except `shape` of the temperature (`ArgumentError`); the flow may have interpolated walls. The solids must be at rest |
 | The adjoint | No |
 

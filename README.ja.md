@@ -103,7 +103,7 @@ Julia で書いた格子ボルツマン法(LBM)の流体ソルバーです。
   流入・流出と、生成項。
 - `ThermalFlow`: 熱流体。自然対流・強制対流・混合対流。Boussinesq 近似の浮力はデバイスの上で計算する。
   CAD の名前付き領域に熱の境界条件(壁温、熱流束、断熱、流入、流出)を与え、壁の熱流束、Nusselt 数、
-  最高温度とその位置を出力する。曲がった壁を真の位置に置き、熱流束を真の面積あたりで与えられる(`shape`)。固体の中の熱伝導と流れの連成(共役熱伝達、`solids`)。入力は格子単位のほか、物理単位(W/m²、W/m³、°C か K)でも渡せる。de Vahl Davis の差温キャビティ、Rayleigh–Bénard 対流の始まり、一様流中の加熱円柱で検証済み。
+  最高温度とその位置を出力する。曲がった壁を真の位置に置き、熱流束を真の面積あたりで与えられる(`shape`)。固体の中の熱伝導と流れの連成(共役熱伝達、`solids`)。固体の部品は CAD、メッシュ、形状の式で指定できる。入力は格子単位のほか、物理単位(W/m²、W/m³、°C か K)でも渡せる。de Vahl Davis の差温キャビティ、Rayleigh–Bénard 対流の始まり、一様流中の加熱円柱で検証済み。
 - 電位の `PoissonSolver` と、イオンの濃度・電位・流れを連成する `NernstPlanckPoisson`(電気二重層、
   電気浸透流)。電極の壁での Butler–Volmer の反応(`ButlerVolmerElectrode`)。
 - `PhaseField`: conservative Allen–Cahn 方程式による界面の輸送(既定の格子は D2Q9 / D3Q19)。
@@ -305,7 +305,9 @@ LatticeBoltzmann.install_skills(joinpath(pwd(), ".agents", "skills"))  # Codex a
   [A branching pipe](https://hanafsky.com/LatticeBoltzmann.jl/dev/tutorials/branching_pipe/)
   (build123d の領域、斜めの入口、脈動する流入、流量と力)、熱流体はチュートリアル
   [From build123d to heat transfer](https://hanafsky.com/LatticeBoltzmann.jl/dev/tutorials/cad_to_heat/)
-  (空気の流路に置いた発熱ブロック)とマニュアルの
+  (空気の流路に置いた発熱ブロック)と
+  [A heat sink on a chip](https://hanafsky.com/LatticeBoltzmann.jl/dev/tutorials/heat_sink/)
+  (部品の中の熱伝導も解き、チップの最高温度を求める)、マニュアルの
   [Heat transfer](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/heat_transfer/)、充填層や CT 画像の透過率は
   チュートリアル [Permeability of a porous medium](https://hanafsky.com/LatticeBoltzmann.jl/dev/tutorials/permeability/)、計算が発散したときは
   [Troubleshooting](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/troubleshooting/) を見てください。
@@ -332,7 +334,7 @@ LatticeBoltzmann.install_skills(joinpath(pwd(), ".agents", "skills"))  # Codex a
 - **MPI**: `WALE` と、三角形メッシュと CAD の形状(`TriangleMesh`、`read_geometry`)には
   まだ対応していません。物体にかかる力(`wall_force`)はランクごとの和を足し合わせるので、1つの
   `Simulation` の計算とは丸め誤差の範囲で違います。平均温度・熱流束・ヌセルト数も同じです。熱流体では CAD の
-  領域名を使えません。`TwoPhase`、`PoissonSolver`、`NernstPlanckPoisson` は分割できません。
+  領域名と、形状・メッシュ・CAD の部品による節点の指定を使えません(関数か `Bool` 配列で指定します)。`TwoPhase`、`PoissonSolver`、`NernstPlanckPoisson` は分割できません。
 - **随伴**: CPU の `Array`、`TwoGrid()`、静止壁、周期境界、開境界、`brinkman`、補間 bounce-back。
   動く壁、`EsotericPull()`、スポンジ層、`WALE`、`openings`、GPU には対応していません。与えた境界の速度と密度に
   ついての勾配は求めません。`steady_adjoint` は、速度を与える境界にしかつながらない流体の領域を扱えず、

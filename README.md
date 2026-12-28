@@ -108,7 +108,7 @@ package and rendered with the scripts in [`demo/`](demo/).
 - `ThermalFlow`: heat transfer. Natural, forced and mixed convection with the Boussinesq buoyancy
   computed on the device, thermal boundary conditions on named CAD regions (wall temperature, heat
   flux, insulated, inlet, outlet), and wall heat fluxes, Nusselt numbers
-  and the hottest node with its position. Curved walls at their true position (`shape`), with heat fluxes per true area. Conduction inside solids coupled with the flow (conjugate heat transfer, `solids`). Inputs in lattice or physical units (W/m², W/m³, °C or K). Checked against the de Vahl
+  and the hottest node with its position. Curved walls at their true position (`shape`), with heat fluxes per true area. Conduction inside solids coupled with the flow (conjugate heat transfer, `solids`), each part given by its CAD model, a mesh or a shape. Inputs in lattice or physical units (W/m², W/m³, °C or K). Checked against the de Vahl
   Davis cavity, the onset of Rayleigh–Bénard convection and a heated cylinder in cross flow.
 - `PoissonSolver` for the electric potential, and `NernstPlanckPoisson`, which couples ion
   concentrations, the potential and the flow (electric double layers, electroosmotic flow), with
@@ -323,7 +323,9 @@ The skill texts are in English.
   tutorial [A branching pipe](https://hanafsky.com/LatticeBoltzmann.jl/dev/tutorials/branching_pipe/)
   (build123d regions, an inclined inlet, a pulsating inflow, flow rates and forces); for heat transfer,
   the tutorial [From build123d to heat transfer](https://hanafsky.com/LatticeBoltzmann.jl/dev/tutorials/cad_to_heat/)
-  (a heated block in an air duct) and the manual page
+  (a heated block in an air duct) and
+  [A heat sink on a chip](https://hanafsky.com/LatticeBoltzmann.jl/dev/tutorials/heat_sink/) (conduction in the parts, the hottest
+  temperature of the chip), and the manual page
   [Heat transfer](https://hanafsky.com/LatticeBoltzmann.jl/dev/manual/heat_transfer/); for the permeability of a
   pack or a CT image, the tutorial
   [Permeability of a porous medium](https://hanafsky.com/LatticeBoltzmann.jl/dev/tutorials/permeability/); when a run
@@ -353,7 +355,7 @@ The skill texts are in English.
 - **MPI**: not supported yet are the `WALE` model and triangle-mesh and CAD shapes
   (`TriangleMesh`, `read_geometry`). The force on a body (`wall_force`) is summed over the ranks and
   matches a single `Simulation` only to rounding, as do the mean temperature, the heat flux and the Nusselt number.
-  Heat transfer does not take the names of CAD regions there. `TwoPhase`, `PoissonSolver` and `NernstPlanckPoisson`
+  Heat transfer does not take the names of CAD regions or shapes, meshes and CAD parts as selectors there (functions and `Bool` arrays work). `TwoPhase`, `PoissonSolver` and `NernstPlanckPoisson`
   are not distributed.
 - **Adjoint**: CPU `Array`s, `TwoGrid()`, static walls, periodic edges, open boundaries, `brinkman` and
   interpolated bounce-back. Not supported: a body force together with open boundaries, moving walls, `EsotericPull()`, sponge layers, the `WALE`

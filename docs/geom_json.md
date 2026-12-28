@@ -351,7 +351,7 @@ remaining walls are the default region `wall`. The numbers are given in m.
   "generator": {
     "name": "lbm_export.py",
     "build123d": "0.14.0",
-    "ocp": "8.0.1.1.0"
+    "ocp": "8.0.1.2.0"
   }
 }
 ```

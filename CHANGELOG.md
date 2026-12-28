@@ -55,6 +55,11 @@ Numbers in parentheses are GitHub issues and pull requests.
   the permeability can be tens of percent off and depends on the magic parameter `Λ` of `TRT`; splitting each voxel
   into 3 nodes per edge with `Λ = 0.01` came close to the limit of fine grids in the cases tried. (#229)
 
+### Fixed
+
+- The Python scripts that write CAD geometry (`python/lbm_export.py` and `python/examples/`) run again on a new machine: the pinned `cadquery-ocp-novtk` 8.0.1.1.0
+  was withdrawn from PyPI, so `uv run` could not install it. They now pin 8.0.1.2.0. The STL files of the examples come out byte for byte the same.
+
 ## [0.6.2] - 2026-12-26
 
 ### Added

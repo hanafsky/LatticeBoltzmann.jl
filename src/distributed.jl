@@ -160,6 +160,9 @@ _isgrid(::WindowGrid{D}, ::Val{D}) where {D} = true
 
 # SDF shapes only (the voxelization of a mesh counts crossings along whole columns, so it cannot be
 # built window by window)
+# Meshes and CAD shapes are refused before a window is made of the grid
+_shape_mask(shape, ::WindowGrid) =
+    throw(ArgumentError("shape must be an SDF shape for a DistributedSimulation (got $(typeof(shape)))"))
 function _shape_mask(shape::AbstractShape{D}, w::WindowGrid{D}) where {D}
     mask = Array{Bool,D}(undef, size(w))
     for I in CartesianIndices(mask)

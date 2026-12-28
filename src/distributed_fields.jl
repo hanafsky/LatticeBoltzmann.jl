@@ -331,11 +331,11 @@ function ThermalFlow(dsim::DistributedSimulation, field::DistributedScalarField;
     return _distributed_thermal(dsim, field, nothing, nothing; gravity, β, T_ref, body_force)
 end
 
-function _distributed_thermal(dsim, field, eddy, grid; kwargs...)
+function _distributed_thermal(dsim, field, eddy, grid; gravity, β, T_ref, body_force)
     window = collectively(dsim.comm) do
-        _thermal_flow(dsim.sim, field.window, eddy; kwargs..., geometry = nothing, grid = nothing)
+        _thermal_flow(dsim.sim, field.window, eddy; gravity, β, T_ref, body_force, geometry = nothing, grid = nothing)
     end
-    return DistributedThermalFlow(dsim, field, window, grid)
+    return DistributedThermalFlow(dsim, field, window::ThermalFlow, grid)
 end
 
 _refuse_regions(geometry) = geometry === nothing || throw(ArgumentError(
@@ -452,5 +452,5 @@ function _heat_flux(tf::DistributedThermalFlow, selector)
     part = collectively(tf.flow.comm) do
         SVector(_heat_flux(tf.window, _window_selection(tf, selector)..., interior(tf.flow.decomposition)))
     end
-    return Tuple(global_sum(tf.flow.comm, part))
+    return Tuple(global_sum(tf.flow.comm, part::SVector))
 end

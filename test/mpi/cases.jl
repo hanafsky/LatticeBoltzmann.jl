@@ -194,6 +194,36 @@ function thermal_periodic()
             walls = (i, j) -> true)
 end
 
+# Conducting solids (issue #192). In 2D a slab from wall to wall, which a rank of 4 along the first axis has all to itself
+# (no fluid, halo included), and a heated block of the smallest heat capacity on the periodic seam; a moving lid, buoyancy, `Pr_t` and
+# the default `Λ`. In 3D a heated chip on the floor of a channel, in the block of one rank only
+conjugate_cases() = (thermal_conjugate(), thermal_chip())
+
+function thermal_conjugate()
+    dims, slab, block = (13, 10), (i, j) -> 4 <= i <= 8, (i, j) -> i in (1, 13) && 4 <= j <= 6
+    lid = (i, j) -> j == 10 && !slab(i, j)
+    return (; name = "conducting solids", lattice = D2Q9(), dims,
+            flow = (; collision = Smagorinsky(TRT(ν = 0.01)), solid = (i, j) -> j in (1, 10) || slab(i, j) || block(i, j),
+                    force = (i, j) -> nothing, velocity = (i, j) -> (0.02 * sin(j), 0.02 * cos(i)),
+                    wall_velocity = (i, j) -> lid(i, j) ? (0.03, 0.0) : nothing),
+            thermal = (; κ = 0.02, Pr_t = 0.85, gravity = (1e-4, -1e-3), T_ref = 0.2, initial = (i, j) -> 0.1 * cos(i * j),
+                       source = (i, j) -> 1e-5 * i * j,
+                       solids = (slab => SolidMaterial(conductivity = 20, heat_capacity = 3),
+                                 [block(i, j) for i in 1:13, j in 1:10] =>
+                                     SolidMaterial(conductivity = 0.3, heat_capacity = 0.5, heat_source = 1e-3)),
+                       boundaries = (lid => WallTemperature(1.0), ((i, j) -> j == 1 && !slab(i, j)) => WallHeatFlux(1e-3))),
+            walls = (i, j) -> slab(i, j) || block(i, j))
+end
+
+function thermal_chip()
+    channel, chip = thermal_channel(), (i, j, k) -> i in (5, 6) && j in (4, 5) && k == 2
+    solid = channel.flow.solid
+    return (; name = "heated chip", channel.lattice, channel.dims,
+            flow = (; channel.flow..., solid = (I...) -> solid(I...) || chip(I...)),
+            thermal = (; channel.thermal..., solids = chip => SolidMaterial(conductivity = 50, heat_capacity = 2, heat_source = 1e-3)),
+            walls = chip)
+end
+
 # The simulation and the `ThermalFlow` of a case: of the whole lattice, or distributed with the keywords `kw`
 function thermal_single(case; T = Float64, flow...)
     return ThermalFlow(Simulation(case.lattice, case.dims; T, case.flow..., flow...); case.thermal...)

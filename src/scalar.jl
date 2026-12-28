@@ -464,7 +464,7 @@ in a solid. `source` is the heat per volume over the heat capacity of the fluid.
   which also made gradients inside the cylinder that are not there (scripts/87_conjugate_heat.jl).
 - In single precision one more array keeps what the rounding of the large populations of a solid loses.
 - `conducting` nodes must be at rest: a wall velocity on them is an `ArgumentError` when the field is built or stepped.
-- Not available with `shape`, on a [`DistributedSimulation`](@ref), nor for [`NernstPlanckPoisson`](@ref),
+- Not available with `shape`, nor for [`NernstPlanckPoisson`](@ref),
   [`ButlerVolmerElectrode`](@ref) and `PoissonSolver(field)` (`ArgumentError`).
 
 ```julia

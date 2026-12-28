@@ -195,7 +195,7 @@ function device_selection()
     return ok
 end
 
-# Heat transfer (issue #191): the flow, the temperature and the extreme temperatures bit for bit, the sums over the
+# Heat transfer (issues #191 and #192): the flow, the temperature and the extreme temperatures bit for bit, the sums over the
 # ranks to a tolerance, and every rank receives the same numbers
 const MAX_SUM_DIFF = Ref(0.0)
 function compare_thermal(case, procs; kw...)
@@ -240,6 +240,40 @@ function thermal_failures(procs)
     return MPI.Allreduce(ok, &, comm)
 end
 
+# Conducting solids: what one rank finds, or no rank, makes every rank throw, and what the whole lattice decides is the same
+# on every rank: `C₀`, the diffusivity of the fluid (one of 4 ranks has no fluid) and the kind of source
+function conjugate_failures(procs)
+    case = thermal_conjugate()
+    dsim = DistributedSimulation(case.lattice, case.dims; procs, T = Float64, case.flow...)
+    slab, m = (i, j) -> 4 <= i <= 8, SolidMaterial(conductivity = 2, heat_capacity = 1)
+    last_only(x, y) = (I...) -> I == (8, 9) ? x : y
+    throws(f) = try
+        f(); false
+    catch e
+        e isa ArgumentError
+    end
+    make(; kw...) = ScalarField(dsim; κ = (i, j) -> slab(i, j) ? 0.4 : 0.02, conducting = slab, kw...)
+    ok = throws(() -> ThermalFlow(dsim; κ = 0.02, solids = (slab => m, ((i, j) -> i == 10 && j == 5) => m)))
+    ok &= throws(() -> ThermalFlow(dsim; κ = 0.02, solids = (I...) -> last_only(1, slab(I...))(I...) => m))
+    ok &= throws(() -> make(conducting = (i, j) -> false))
+    ok &= throws(() -> make(capacity = last_only(-1.0, 1.0)))
+    ok &= throws(() -> ThermalFlow(dsim, make(κ = (i, j) -> (i, j) == (11, 5) ? 0.03 : 0.02)))
+    field = make(capacity = (i, j) -> (i, j) == (8, 9) ? 0.5 : 1.0, source = 0.0)
+    ok &= field.window.capacity.reference == 0.5
+    tf = ThermalFlow(dsim, field)
+    ok &= tf.window.κ == 0.02
+    step!(tf, 2)
+    ## A conducting node of one rank gets a wall velocity
+    set_wall_velocity!(dsim, last_only((0.01, 0.0), nothing))
+    before = local_field(temperature, tf)
+    ok &= throws(() -> step!(tf)) && throws(() -> step!(field, dsim)) && throws(make)
+    ok &= local_field(temperature, tf) == before
+    ## A source for the heat of the solids exists on every rank, also where no solid is heated
+    tf = thermal_distributed(merge(case, (; thermal = Base.structdiff(case.thermal, (; source = 0)))); procs)
+    set_source!(tf.field, (i, j) -> 1e-3)
+    return MPI.Allreduce(ok, &, comm)
+end
+
 let total = 0, failed = 0
     t0 = time()
     ok = collective_failures()
@@ -276,11 +310,15 @@ let total = 0, failed = 0
     end
     ## Heat transfer, after the flows, whose compiled code it shares. The first case with staged halos. Nearly all of the
     ## time is compilation, which is slowest when 4 ranks share the few cores of a CI machine: there the CI set has
-    ## the first case only, and 2 ranks have all of them. More arrangements of the blocks cost almost nothing
+    ## the first case and one with conducting solids only, and 2 ranks have the others. More arrangements of the blocks cost almost nothing
     tthermal = time()
-    for (k, case) in enumerate(FULL ? (thermal_cases()..., thermal_periodic()) : thermal_cases())
+    cases = FULL ? (thermal_cases()..., thermal_periodic(), conjugate_cases()...) : (thermal_cases()..., conjugate_cases()...)
+    for (k, case) in enumerate(cases)
         D = length(case.dims)
-        FULL || k == 1 || nranks <= 2 || continue
+        ## conducting solids: in 2D on 4 ranks (one has no fluid), in 3D on 2
+        FULL || k == 1 || nranks <= 2 && !(haskey(case.thermal, :solids) && D == 2) ||
+            nranks > 2 && haskey(case.thermal, :solids) && D == 2 || continue
+        tcase = time()
         choices = [Tuple(MPI.Dims_create(nranks, zeros(Int, D))); [ntuple(e -> e == d ? nranks : 1, D) for d in 1:D]]
         choices = unique(filter(p -> all(p .<= case.dims), choices))
         for procs in choices
@@ -288,10 +326,20 @@ let total = 0, failed = 0
             total += 1
             failed += !ok
         end
-        FULL && !haskey(case.flow, :shape) || continue
-        ok = compare_thermal(case, first(choices); streaming = EsotericPull())
+        if FULL && !haskey(case.flow, :shape)
+            ok = compare_thermal(case, first(choices); streaming = EsotericPull())
+            total += 1
+            failed += !ok
+        end
+        rank == 0 && println("ranks ", nranks, ": ", case.name, " ", round(time() - tcase; digits = 1), " s")
+    end
+    if FULL || nranks > 2
+        tcase = time()
+        ok = conjugate_failures((nranks, 1))
         total += 1
         failed += !ok
+        rank == 0 && !ok && println("mismatch: conducting solids, a wrong input on one rank only or a value of the whole lattice")
+        rank == 0 && println("ranks ", nranks, ": checks of conducting solids ", round(time() - tcase; digits = 1), " s")
     end
     ok = thermal_failures(Tuple(MPI.Dims_create(nranks, zeros(Int, 2))))
     total += 1

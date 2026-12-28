@@ -175,8 +175,8 @@ to_physical(uc, :heat_flow, heat_flux(tf, bottom))         # W per metre of dept
   region names) solves the temperature in those solid nodes too. Ratios to the fluid (`k_s/k_f`, `(ρc_p)_s/(ρc_p)_f`) in `ThermalFlow(sim; …)`, W/(m K), J/(m³ K), W/m³ in
   `ThermalFlow(sim, uc; …)` (or `density` and `specific_heat`). No condition at the interface; `boundaries` on conducting nodes throws; other solid nodes stay walls.
   Default `Λ = 1/4`; keep it. For a steady state set the heat capacity of the solid to about that of the fluid: the solution is the same and the run far shorter.
-  `heat_flux(tf, solid)` is the heat into the fluid (at steady state = the heat generated). Surfaces are staircases. `ArgumentError` with `shape` of the temperature, MPI,
-  a moving conducting solid.
+  `heat_flux(tf, solid)` is the heat into the fluid (at steady state = the heat generated). Surfaces are staircases. `ArgumentError` with `shape` of the temperature
+  or a moving conducting solid. Works with MPI (selectors in global indices).
 
 ```julia
 chip(i, j) = 20 <= i <= 30 && 2 <= j <= 8           # solid nodes of `sim`

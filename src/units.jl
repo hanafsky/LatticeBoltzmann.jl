@@ -8,6 +8,10 @@
 #     acceleration  Δx/Δt²         pressure                 ρ Δx²/Δt²
 #     force density ρ Δx/Δt²       force (D dimensions)     ρ Δx^(D+1)/Δt²
 #
+# Temperatures keep their unit (1 K stays 1), so heat needs the heat capacity ρ c_p on top:
+#
+#     heat flux density ρ c_p Δx/Δt     heat source ρ c_p/Δt     heat flow ρ c_p Δx^D/Δt
+#
 # Δx comes from the resolution (cells per characteristic length). Δt is chosen either by
 # fixing the lattice velocity (acoustic scaling) or the relaxation time (diffusive scaling).
 
@@ -19,7 +23,7 @@ const MIN_TAU_MARGIN = 0.01
 # (`0.1f0`, `0.51f0`) count as being at the limit.
 
 """
-    UnitConverter(lattice; L, U, ν, ρ, N, u_lattice | Ma | τ, warn = true)
+    UnitConverter(lattice; L, U, ν, ρ, N, u_lattice | Ma | τ, c_p = nothing, warn = true)
 
 Scales that map a flow given in physical units onto the lattice, and back.
 
@@ -31,8 +35,10 @@ units when Unitful.jl is loaded (see below):
 - `ν`: kinematic viscosity [m²/s]
 - `ρ`: density [kg/m³]
 - `N`: number of lattice cells per `L`, so that the grid spacing is `Δx = L / N`
+- `c_p`: specific heat capacity [J/(kg K)], only needed to convert heat fluxes, heat sources and
+  heat flows (see [`to_physical`](@ref) and [`ThermalFlow`](@ref))
 
-With Unitful.jl loaded, `L`, `U`, `ν` and `ρ` can also be quantities with units, such as
+With Unitful.jl loaded, `L`, `U`, `ν`, `ρ` and `c_p` can also be quantities with units, such as
 `L = 1u"cm"` or `ν = 1u"mm^2/s"`. They are converted to SI units, and a quantity of the
 wrong dimension (for example a dynamic viscosity in Pa s for `ν`) throws an
 `ArgumentError`. `N`, `u_lattice`, `Ma` and `τ` are plain numbers.
@@ -57,7 +63,7 @@ The result has the fields
 | `τ` | relaxation time `3 ν_lattice + 1/2` |
 | `u_lattice` | lattice velocity that represents `U` |
 | `Re`, `Ma` | Reynolds number `U L / ν` and Mach number `u_lattice / c_s` |
-| `L`, `U`, `ν`, `ρ`, `N` | the inputs |
+| `L`, `U`, `ν`, `ρ`, `N`, `c_p` | the inputs (`c_p` is `nothing` when not given) |
 
 `viscosity(uc)` returns `ν_lattice`. Quantities are converted with [`to_lattice`](@ref) and
 [`to_physical`](@ref); [`scalar_parameters`](@ref) does the same for the diffusivity of a
@@ -104,6 +110,7 @@ struct UnitConverter{D,T<:AbstractFloat}
     Re::T
     Ma::T
     scaling::Symbol
+    c_p::Union{Nothing,T}
 end
 
 # Physical inputs pass through `_si` so that a package extension can accept quantities with
@@ -124,7 +131,7 @@ _positive(x, name) = (isfinite(x) && x > 0) ? x :
 const _FLOW_LATTICES = Union{D2Q9,D3Q19,D3Q27}
 
 function UnitConverter(lattice::AbstractLattice{D}; L, U, ν, ρ, N, u_lattice = nothing,
-                       Ma = nothing, τ = nothing, warn::Bool = true) where {D}
+                       Ma = nothing, τ = nothing, c_p = nothing, warn::Bool = true) where {D}
     lattice isa _FLOW_LATTICES || throw(ArgumentError(
         "UnitConverter needs a flow lattice (D2Q9, D3Q19 or D3Q27), got $(nameof(typeof(lattice)))"))
     L = _positive(_si(L, :length), "L")
@@ -132,6 +139,7 @@ function UnitConverter(lattice::AbstractLattice{D}; L, U, ν, ρ, N, u_lattice =
     ν = _positive(_si(ν, :viscosity), "ν")
     ρ = _positive(_si(ρ, :density), "ρ")
     N = _positive(_real(N, "N"), "N")
+    c_p === nothing || (c_p = _positive(_si(c_p, :specific_heat), "c_p"))
     cs2 = 1 / inv_cs2(lattice, Float64)
     Δx = L / N
     count(!isnothing, (u_lattice, Ma, τ)) == 1 || throw(ArgumentError(
@@ -150,7 +158,7 @@ function UnitConverter(lattice::AbstractLattice{D}; L, U, ν, ρ, N, u_lattice =
     νl = ν * Δt / Δx^2
     ul = U * Δt / Δx
     uc = UnitConverter{D,Float64}(L, U, ν, ρ, N, Δx, Δt, νl, νl / cs2 + 0.5, ul, U * L / ν,
-                                  ul / sqrt(cs2), scaling)
+                                  ul / sqrt(cs2), scaling, c_p)
     all(x -> isfinite(x) && x > 0, (Δx, Δt, νl, ul)) || throw(ArgumentError(
         "the scales are not representable in Float64: Δx = $Δx, Δt = $Δt"))
     warn && _warn_stability(uc)
@@ -195,12 +203,25 @@ function _scale(uc::UnitConverter{D}, kind::Symbol) where {D}
     kind === :pressure && return ρ * (Δx / Δt)^2
     kind === :force_density && return ρ * Δx / Δt^2
     kind === :force && return ρ * Δx^(D + 1) / Δt^2
-    throw(ArgumentError("unknown kind of quantity :$kind; use one of " *
-                        join(map(k -> ":$k", QUANTITY_KINDS), ", ")))
+    if kind in HEAT_KINDS
+        c_p = uc.c_p
+        c_p === nothing && throw(ArgumentError(
+            "converting a $kind needs the heat capacity ρ c_p: give the specific heat c_p [J/(kg K)] " *
+            "to UnitConverter (c_p = …)"))
+        kind === :heat_flux_density && return ρ * c_p * Δx / Δt
+        kind === :heat_source && return ρ * c_p / Δt
+        return ρ * c_p * Δx^D / Δt      # :heat_flow
+    end
+    throw(ArgumentError(_unknown_kind(kind)))
 end
+
+_unknown_kind(kind) = "unknown kind of quantity :$kind; use one of " *
+                      join(map(k -> ":$k", (QUANTITY_KINDS..., HEAT_KINDS...)), ", ")
 
 const QUANTITY_KINDS = (:length, :time, :frequency, :velocity, :acceleration, :viscosity,
                         :diffusivity, :density, :pressure, :force_density, :force)
+# Kinds that need the specific heat `c_p` of the converter
+const HEAT_KINDS = (:heat_flux_density, :heat_source, :heat_flow)
 
 """
     to_physical(uc::UnitConverter, kind::Symbol, x)
@@ -220,6 +241,9 @@ elementwise). `kind` is one of
 | `:pressure` | lattice pressure `c_s² (ρ - 1)` | Pa | `ρ Δx²/Δt²` |
 | `:force_density` | the `force` keyword of `Simulation` | N/m³ | `ρ Δx/Δt²` |
 | `:force` | `wall_force(sim, body)` | N (3D), N/m (2D) | `ρ Δx^(D+1)/Δt²` |
+| `:heat_flux_density` | `WallHeatFlux(q)`, `wall_flux` | W/m² | `ρ c_p Δx/Δt` |
+| `:heat_source` | `source` of a temperature | W/m³ | `ρ c_p/Δt` |
+| `:heat_flow` | `heat_flux(tf, selector)` | W (3D), W/m (2D) | `ρ c_p Δx^D/Δt` |
 
 Here `Δx`, `Δt` are the scales of `uc` and `ρ` its physical density. The pressure is a
 gauge pressure, relative to the reference density 1 of the lattice. For the flow lattices
@@ -234,6 +258,10 @@ while `pressure(tp)` of a `TwoPhase` is already a lattice pressure. The body for
 a gravity-like body force on a fluid of density about 1 it equals the acceleration.
 In two dimensions the lattice describes a slab of unit depth, so `:force` gives a force per
 metre of depth.
+
+The last three kinds are for heat, with the lattice temperature in kelvin (or °C, for differences
+the same), and need a converter built with the specific heat `c_p`. [`heat_flux`](@ref) returns the
+heat through a whole boundary, so its kind is `:heat_flow`, not `:heat_flux_density`.
 
     to_physical(uc::UnitConverter, kind::Symbol, x, unit)
 
@@ -319,7 +347,8 @@ function Base.show(io::IO, ::MIME"text/plain", uc::UnitConverter{D}) where {D}
     r(x) = round(x; sigdigits = 4)
     println(io, "UnitConverter (", D, "D, ", uc.scaling, " scaling)")
     println(io, "  physical: L = ", r(uc.L), " m, U = ", r(uc.U), " m/s, ν = ", r(uc.ν),
-            " m²/s, ρ = ", r(uc.ρ), " kg/m³")
+            " m²/s, ρ = ", r(uc.ρ), " kg/m³",
+            uc.c_p === nothing ? "" : ", c_p = $(r(uc.c_p)) J/(kg K)")
     println(io, "  scales:   Δx = ", r(uc.Δx), " m (N = ", r(uc.N), "), Δt = ", r(uc.Δt), " s")
     println(io, "  lattice:  u = ", r(uc.u_lattice), ", ν = ", r(uc.ν_lattice), ", τ = ", r(uc.τ))
     print(io, "  numbers:  Re = ", r(uc.Re), ", Ma = ", r(uc.Ma))

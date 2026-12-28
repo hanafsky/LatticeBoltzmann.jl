@@ -1,6 +1,6 @@
 # Conversion between physical and lattice units (UnitConverter).
 using LatticeBoltzmann, Test
-using LatticeBoltzmann: QUANTITY_KINDS
+using LatticeBoltzmann: QUANTITY_KINDS, HEAT_KINDS
 
 @testset "UnitConverter" begin
     # Water past a cylinder of diameter 1 cm at 1 cm/s: Re = 100.
@@ -62,6 +62,20 @@ using LatticeBoltzmann: QUANTITY_KINDS
         @test to_physical(uc, :viscosity, uc.ν_lattice) ≈ uc.ν
         @test to_physical(uc, :density, 1) ≈ 1000
         @test_throws ArgumentError to_physical(uc, :temperature, 1.0)
+    end
+
+    @testset "heat, $(nameof(typeof(lat)))" for lat in (D2Q9(), D3Q19())
+        uc = UnitConverter(lat; water..., u_lattice = 0.05, c_p = 4180)
+        ρc, Δx, Δt = 1000 * 4180, uc.Δx, uc.Δt
+        ## 1 K per step in one cell, the heat through one face, and the flow into one cell
+        @test to_physical(uc, :heat_source, 1) ≈ ρc / Δt
+        @test to_physical(uc, :heat_flux_density, 1) ≈ ρc * Δx / Δt
+        @test to_physical(uc, :heat_flow, 1) ≈ ρc * Δx^spacedim(lat) / Δt
+        for kind in HEAT_KINDS
+            @test to_lattice(uc, kind, to_physical(uc, kind, 0.37)) ≈ 0.37
+            @test_throws "give the specific heat c_p" to_lattice(
+                UnitConverter(lat; water..., u_lattice = 0.05), kind, 1.0)
+        end
     end
 
     @testset "pressure and force scales $(nameof(typeof(lat)))" for lat in (D2Q9(), D3Q19())

@@ -20,7 +20,7 @@ using LatticeBoltzmann: QUANTITY_KINDS
             @test uq isa typeof(uc)
             @test uq.scaling === uc.scaling
             for f in fieldnames(UnitConverter)
-                f === :scaling && continue
+                f in (:scaling, :c_p) && continue      # c_p is not given here
                 @test getfield(uq, f) ≈ getfield(uc, f) rtol = 1e-14
             end
         end
@@ -122,6 +122,81 @@ using LatticeBoltzmann: QUANTITY_KINDS
         # 1 N on the lattice and back
         Fu = D == 3 ? u"N" : u"N/m"
         @test to_physical(u, :force, to_lattice(u, :force, 1Fu), Fu) ≈ 1Fu
+    end
+
+    @testset "heat" begin
+        uh = UnitConverter(D2Q9(); wateru..., u_lattice = 0.05, c_p = 4.18u"kJ/(kg*K)")
+        u3 = UnitConverter(D3Q19(); wateru..., u_lattice = 0.05, c_p = 1u"cal/(g*K)")
+        @test uh.c_p ≈ 4180 && u3.c_p ≈ 4184
+        @test to_lattice(uh, :heat_flux_density, 0.05u"W/cm^2") ≈ to_lattice(uh, :heat_flux_density, 500.0)
+        @test to_lattice(uh, :heat_source, 1u"mW/mm^3") ≈ to_lattice(uh, :heat_source, 1.0e6)
+        ## round trips of the heat: W in 3D, W/m in 2D
+        @test to_physical(u3, :heat_flow, to_lattice(u3, :heat_flow, 2.5u"W"), u"mW") ≈ 2500u"mW"
+        @test to_physical(uh, :heat_flow, to_lattice(uh, :heat_flow, 2.5u"W/m"), u"W/cm") ≈ 0.025u"W/cm"
+        @test_throws "heat flow per metre of depth" to_physical(uh, :heat_flow, 1.0, u"W")
+        @test_throws "expected a heat_flux_density" to_lattice(uh, :heat_flux_density, 1u"W")
+        @test_throws "expected a specific_heat" UnitConverter(D2Q9(); wateru..., τ = 0.6, c_p = 1u"J/K")
+        @test_throws "thermal conductivity: divide it" scalar_parameters(uh, 0.6u"W/(m*K)")
+        @test (@inferred to_lattice(uh, :heat_flow, 1u"W/m")) isa Float64
+    end
+
+    @testset "ThermalFlow with units" begin
+        N = 8
+        ua = UnitConverter(D2Q9(); L = 1u"cm", U = 1u"mm/s", ν = 15u"mm^2/s", ρ = 1.2u"kg/m^3", N, τ = 1.0,
+                           c_p = 1.005u"J/(g*K)")
+        bottom, top = (i, j) -> j == 1, (i, j) -> j == N + 2
+        newsim() = Simulation(D2Q9(), (2, N + 2); T = Float64, collision = TRT(ν = viscosity(ua)),
+                              solid = (i, j) -> bottom(i, j) || top(i, j), force = zeros(2, N + 2, 2))
+        ## in °C as plain numbers; every combination of units below gives the same, in kelvin
+        plain = ThermalFlow(newsim(), ua; κ = 2.1e-5, gravity = (0.0, -9.81e-3), β = 1 / 300, T_ref = 20.0, source = 2e4,
+                            initial = 30.0,
+                            boundaries = (bottom => WallHeatFlux(50.0), top => WallTemperature(40.0)))
+        step!(plain, 300)
+        @test maximum(abs, density(plain.flow) .- 1) > 1e-6       # the buoyancy acts (hydrostatic: no motion)
+        celsius = (; T_ref = 20u"°C", initial = 30u"°C", hot = 40u"°C", q = 50u"W/m^2")
+        kelvin = (; T_ref = 293.15u"K", initial = (i, j) -> 303.15u"K", hot = 313.15u"K", q = 5u"mW/cm^2")
+        mixed = (; T_ref = 68u"°F", initial = fill(303.15u"K", 2, N + 2), hot = 40.0u"°C", q = 0.05u"kW/m^2")
+        for v in (celsius, kelvin, mixed)
+            tf = ThermalFlow(newsim(), ua; κ = 0.21u"cm^2/s", gravity = (0u"m/s^2", -0.981u"cm/s^2"),
+                             β = (1 / 300)u"K^-1", T_ref = v.T_ref, initial = v.initial, source = 20u"kW/m^3",
+                             boundaries = (bottom => WallHeatFlux(v.q), top => WallTemperature(v.hot)))
+            step!(tf, 300)
+            fluid = .!issolid(tf.flow)
+            @test temperature(tf)[fluid] ≈ temperature(plain)[fluid] .+ 273.15 rtol = 1e-12
+            @test maximum(abs, density(tf.flow) .- density(plain.flow)) < 1e-12
+            @test to_physical(ua, :heat_flow, heat_flux(tf, bottom), u"W/m") ≈ 50u"W/m^2" * 2 * 1u"cm" / N
+        end
+        ## node by node, with `nothing` and NaN for nodes without a condition
+        kw = (; κ = 21u"mm^2/s", initial = 30u"°C")
+        a = ThermalFlow(newsim(), ua; kw..., boundaries = (bottom => WallHeatFlux(50), top => WallTemperature(313.15u"K")))
+        b = ThermalFlow(newsim(), ua; kw..., wall_flux = (i, j) -> bottom(i, j) ? 50u"W/m^2" : nothing,
+                        wall_value = Any[top(i, j) ? 40u"°C" : NaN for i in 1:2, j in 1:N+2])
+        foreach(tf -> step!(tf, 50), (a, b))
+        @test temperature(a) == temperature(b)
+
+        ## conditions keep their units until they are converted
+        @test WallTemperature(80u"°C").value ≈ 353.15u"K"
+        @test InletTemperature(300u"K").value === 300.0u"K"
+        @test WallHeatFlux(0.05u"W/cm^2").value ≈ 500u"W/m^2"
+        @test sprint(show, WallTemperature(300u"K")) == "WallTemperature(300.0 K)"
+        @test sprint(show, WallTemperature(1)) == "WallTemperature(1.0)"
+        ## ... and are refused where lattice units are expected
+        for c in (WallHeatFlux(1u"W/m^2"), WallTemperature(300u"K"))
+            @test_throws "takes lattice units" ThermalFlow(newsim(); κ = 0.1, boundaries = (bottom => c,))
+        end
+        ## °C next to a plain number: its scale is unknown
+        for bad in ((; T_ref = 20.0), (; reference = 293.15), (; wall_value = (i, j) -> bottom(i, j) ? 1.0 : nothing),
+                    (; boundaries = bottom => WallTemperature(20.0)))
+            @test_throws "some temperatures have units" ThermalFlow(newsim(), ua; kw..., bad...)
+        end
+        @test_throws "expected a temperature" WallTemperature(1u"W")
+        @test_throws "expected a heat_flux_density" WallHeatFlux(1u"W")
+        @test_throws "must be finite" WallTemperature(Inf * u"K")
+        @test_throws "expected a thermal_expansion" ThermalFlow(newsim(), ua; kw..., gravity = (0, -9.81), T_ref = 20u"°C",
+                                                                β = 1u"K")
+        @test_throws "expected a heat_source" ThermalFlow(newsim(), ua; kw..., source = 1u"W/m^2")
+        @test (@inferred LatticeBoltzmann._si(20u"°C", :temperature)) ≈ 293.15
+        @test LatticeBoltzmann._si(20.0f0u"°C", :temperature) ≈ 293.15 rtol = 1e-15
     end
 
     @testset "type stability" begin

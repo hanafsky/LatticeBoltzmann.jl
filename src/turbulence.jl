@@ -378,7 +378,7 @@ function _eddy_viscosity(::Smagorinsky, sim::Simulation{D,Q,T}, flags::Array{UIn
     op = Adapt.adapt(Array, sim.collision)
     ## The eddy viscosity of the next step: the force of the next step (`sim.force`), on the host
     return _smagorinsky_field(op, incoming, flags, Array(sim.ρ), u, sim.lattice, _host_copy(sim.force);
-                              outflow = sim.outflow, f)
+                              outflow = _host_outflow(_step_outflow(sim)), f)
 end
 
 # `outflow` and `f` (the post-collision distributions on the host) give the treatment of the density
@@ -392,7 +392,7 @@ function _smagorinsky_field(op, incoming::F, flags::Array{UInt8,D}, ρ::Array{T,
         t = flags[I]
         t == SOLID && continue
         FI = node_force(force, I)
-        fl, δρ, v = node_state(outflow, incoming(I), t, ρ, u, lat, FI, I, f, incoming, op)
+        fl, δρ, v = node_state(outflow, incoming(I), t, ρ, u, lat, force, I, f, incoming, op)
         νt[I] = eddy_viscosity(local_collision(op, I), fl, δρ, v, lat, FI)
     end
     return νt

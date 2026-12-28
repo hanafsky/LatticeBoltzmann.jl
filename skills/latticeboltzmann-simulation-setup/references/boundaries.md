@@ -106,7 +106,7 @@ Placement rules (breaking them throws an `ArgumentError`):
 
 - Put the boundary nodes on a flat face. Along the axes, exactly one neighbour is an ordinary fluid node (that direction is inward).
 - The outside of the face must not be fluid. With an inflow and an outflow at the two ends, the periodicity across those ends is cut.
-- Open boundaries cannot be combined with a body force `force` (a per-node force is rejected even if it is zero). Walls that touch the boundary must be stationary.
+- A body force must be per node (`force` as an array or a function); a nonzero tuple is rejected. A density boundary fixes the pressure: if the force has a component along its face, give the hydrostatic profile (`∂ρ/∂x = 3 F_x` along the face) instead of a constant, or a spurious flow appears near it. Walls that touch the boundary must be stationary.
 - Do not give both on one node. Exclude the wall nodes (`solid`) from the boundary: `i == 1 && !wall(i, j)`.
 
 ### Changing the values in time: `set_velocity_bc!`, `set_density_bc!`, `set_openings!`

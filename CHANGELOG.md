@@ -10,6 +10,15 @@ Numbers in parentheses are GitHub issues and pull requests.
 
 ## [Unreleased]
 
+### Added
+
+- A per-node body force (`force` as an array or a function) works with the open boundaries `velocity_bc` and `density_bc`, with every `outflow` treatment,
+  `EsotericPull`, 16-bit storage and `DistributedSimulation`; so buoyancy in `ThermalFlow` works with inlets and outlets. The
+  reconstruction of the boundary nodes includes the force of the step. A fluid column at rest stays at rest to rounding, and mixed convection in a
+  vertical channel converges to the exact profile at second order. Results without a per-node force are unchanged bit for bit. Still refused
+  with open boundaries: a nonzero uniform force (give it per node), the adjoint with a force, and `NernstPlanckPoisson`. (#191)
+- Manual: how to choose `T_ref` and the outlet density when the outflow is stratified along gravity (`scripts/77_buoyancy_open_boundaries.jl`).
+
 ### Changed
 
 - Tutorial "Permeability of a porous medium": two segmented images of real rocks compared with published values, and new advice for CT images. With one node per voxel

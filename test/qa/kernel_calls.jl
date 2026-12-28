@@ -148,7 +148,16 @@ function kernel_call_cases(backend)
                       () -> run!(open_channel(lat, op; outflow, openings))))
         push!(cases, ("$(name(lat)) $(name(op)) $(name(outflow)) open", sc,
                       () -> run!(open_channel(lat, op; outflow, shape = nothing))))
+        push!(cases, ("$(name(lat)) $(name(op)) $(name(outflow)) open + per-node force", sc,
+                      () -> run!(open_channel(lat, op; outflow, shape = nothing, force = (I...) -> ntuple(_ -> 1e-5, D)))))
     end
+    for lat in (D3Q19(), D3Q27())
+        push!(cases, ("$(name(lat)) TRT open + interpolated + per-node force", interp,
+                      () -> run!(open_channel(lat, TRT(ν = 0.05); force = (I...) -> (1e-5, 0.0, 0.0)))))
+    end
+    push!(cases, ("D2Q9 TRT EsotericPull open + per-node force", eso,
+                  () -> run!(open_channel(D2Q9(), TRT(ν = 0.05); shape = nothing, streaming = EsotericPull(),
+                                          force = (I...) -> (1e-5, 0.0)))))
     push!(cases, ("D3Q19 Regularized ExtrapolatedOutflow open + interpolated", interp,
                   () -> run!(open_channel(D3Q19(), Regularized(ν = 0.05); outflow = ExtrapolatedOutflow()))))
     ## Open boundaries changed between steps (set_velocity_bc!, set_density_bc!): the kernels that write the

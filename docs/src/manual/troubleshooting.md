@@ -192,6 +192,6 @@ documentation of Metal.jl or CUDA.jl.
   core with `julia -t 8` made them 1.1–1.5 times faster in most cases (`benchmark/README.md`,
   issue #119).
 - **An `ArgumentError` about a combination of features:** some features cannot be combined
-  (for example interpolated bounce-back and moving walls, or open boundaries and a body
-  force); the message says which. For the collision operators, see
+  (for example interpolated bounce-back and moving walls, or open boundaries and a uniform
+  body force); the message says which. For the collision operators, see
   [Choosing a collision operator](@ref).

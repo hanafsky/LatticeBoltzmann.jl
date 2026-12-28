@@ -299,6 +299,12 @@ const NODE_UPDATE_CASES = [
                 @test min_allocated(esoteric_step!, f, flags, ρ, u, lat, opT, F, walls, I, par) == 0
             end
         end
+        ## the open-boundary reconstruction with a force
+        for t in (open_flag(VELOCITY_BC, 2), open_flag(DENSITY_BC, 3))
+            flags[I] = t
+            @test_opt stream_collide!(fnew, f, flags, ρ, u, lat, opT, F, OpenBoundaries(), I)
+            @test min_allocated(stream_collide!, fnew, f, flags, ρ, u, lat, opT, F, OpenBoundaries(), I) == 0
+        end
         @test_opt LatticeBoltzmann.macroscopic!(ρ, u, f, flags, lat, F, I)
         @test min_allocated(LatticeBoltzmann.macroscopic!, ρ, u, f, flags, lat, F, I) == 0
     end

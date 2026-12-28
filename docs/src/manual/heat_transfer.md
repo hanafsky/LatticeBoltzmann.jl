@@ -56,9 +56,32 @@ nusselt(tf, hot; L = H, ΔT = 1)      # 2.254 (de Vahl Davis: 2.243)
 Buoyancy needs a `Simulation` built with a per-node force (`force = zeros(dims..., D)` or
 `force = (I...) -> nothing`), which `step!` overwrites at every step with
 ``-\beta (T - T_\mathrm{ref})\,\mathbf{g}`` (plus `body_force`). The force is computed by a
-kernel on the backend of the simulation, so nothing goes through the host during a step. A per-node
-force cannot be combined with the open boundaries of the flow (`velocity_bc`, `density_bc`), so
-buoyancy is not available with them; forced convection is.
+kernel on the backend of the simulation, so nothing goes through the host during a step.
+
+### Buoyancy with an inlet and an outlet
+
+Buoyancy works with the open boundaries of the flow (`velocity_bc`, `density_bc`), with every `outflow` treatment
+and both streaming schemes. In a vertical channel with walls at two temperatures and Gr/Re = 60 the
+velocity at mid height converged to the exact cubic profile at second order: the largest error was
+2.9, 0.76 and 0.20 % of the mean velocity with 8, 16 and 32 nodes across
+(`scripts/77_buoyancy_open_boundaries.jl`).
+
+A `density_bc` outlet with a constant density is an outlet with a constant pressure. That is right when the
+outlet face is normal to gravity and the temperature is the same all over the face, or in a fully developed
+vertical flow, where the pressure does not depend on the horizontal position. It is **inconsistent with a
+stratified outflow**: when gravity has a component along the face (a horizontal channel with a vertical outlet)
+and ``T \ne T_\mathrm{ref}`` there, the pressure has to vary along the face as
+``\partial p/\partial y = -\beta (T - T_\mathrm{ref})\, g_y``, and a constant value makes a spurious flow near the
+outlet. In a horizontal channel 20 nodes high (`scripts/77_buoyancy_open_boundaries.jl`) it was 2 % of the mean velocity
+at the outlet and 0.1 % one channel height upstream. To reduce it:
+
+- Choose `T_ref` close to the temperature of the outflow. If the flow leaves at about the inlet temperature, set `T_ref`
+  to the inlet temperature: no force is left there. If the walls change the temperature on the way, the mean temperature expected at the
+  outlet is the better choice (with the lower wall heated, the error at the outlet was 0.7 % with the mean temperature
+  and 1.9 % with the inlet temperature). The velocity inlet does not fix the pressure, so it sets no condition on `T_ref`.
+- Or give `density_bc` the hydrostatic profile, ``\rho = 1 + 3p``. With a uniform temperature this removed the spurious flow
+  down to 0.03 %.
+- Keep the outlet at least one or two channel heights away from the region you measure.
 
 ### Choosing the parameters
 
@@ -356,7 +379,7 @@ convergence. For `D ≥ 18` the values lie within ±0.6 % of 2.499 and for `D �
 |---|---|
 | `EsotericPull`, turbulence models, moving walls, `shape` (the temperature sees halfway walls), GPU backends | Yes. On Metal the cavity matches the CPU `Float32` run bit for bit; a step launches four kernels, so small grids are limited by the launch time |
 | 16-bit storage of the flow | Yes, but natural convection is a slow flow driven by a weak body force: the steady Nusselt number moved by −0.03 % (`Float16`), −0.51 % (`FP16S`) and +0.14 % (`FP16C`) from `Float32` storage at `Ra = 10⁴`, `H = 64` in `scripts/65_thermal_flow_staggering.jl`; check against `Float32` storage |
-| Buoyancy (`gravity`) + open boundaries of the flow (`velocity_bc`, `density_bc`) | No (a per-node force excludes them); forced convection works |
+| Buoyancy (`gravity`) + open boundaries of the flow (`velocity_bc`, `density_bc`) | Yes. A constant outlet density contradicts a stratified outflow along gravity; choose `T_ref` near the outflow temperature ([Buoyancy with an inlet and an outlet](@ref)) |
 | `DistributedSimulation` (MPI), the adjoint | No |
 
 The thermal diffusivity is the molecular `κ` alone: a turbulence model raises the viscosity, but there

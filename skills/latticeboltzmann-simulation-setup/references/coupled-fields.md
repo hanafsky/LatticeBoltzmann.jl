@@ -127,7 +127,10 @@ nusselt(tf, hot; L = H, ΔT = 1)     # 2.254; de Vahl Davis 2.243
   inlets and outlets counts the heat carried by the flow from `T₀`. A field built by hand (second form
   `ThermalFlow(sim, field)` or the loop below) needs `advect_deviation = true` for the same behaviour.
 - `gravity = nothing`: forced convection (no per-node force needed, works with `velocity_bc` /
-  `density_bc`). Buoyancy + open boundaries is an `ArgumentError` (a per-node force excludes them).
+  `density_bc`). Buoyancy works with them too. A constant outlet density is inconsistent with a
+  stratified outflow along gravity (horizontal channel, vertical outlet): a spurious flow over about one channel height. Set T_ref near the
+  temperature of the outflow (= the inlet temperature if it leaves at about that; the mean outlet temperature if the walls heat it), or give
+  `density_bc` the hydrostatic profile, `∂ρ/∂y = -3β (T - T_ref) g_y` (`scripts/77_buoyancy_open_boundaries.jl`).
   `body_force` adds a uniform force to the buoyancy (mixed convection in a periodic channel).
 - `boundaries`: pairs `selector => condition`. Conditions: `WallTemperature(T)`, `WallHeatFlux(q)`,
   `Insulated()` (solid nodes), `InletTemperature(T)`, `OutletZeroGradient()` (open nodes). Selectors:
@@ -179,8 +182,8 @@ end
   `scripts/30_boussinesq_cavity.jl` reproduces Nu = 2.245 (Ra = 1e4) and 4.525 (Ra = 1e5) at H = 128
   for the de Vahl Davis cavity by editing the distributions by hand; `wall_value` gives bitwise the
   same fields (`scripts/34_boussinesq_wall_value.jl`).
-- Not with open boundaries. The adjoint accepts a per-node force held fixed over the rollout (not
-  `topology_optimize!`), but does not differentiate through the coupling to a `ScalarField` (buoyancy). A linear friction `-γ ρ u` is `brinkman = γ` (`0 ≤ γ < 2`).
+- Works with open boundaries (references/boundaries.md). The adjoint accepts a per-node force held fixed over the rollout (not
+  with open boundaries, not `topology_optimize!`), but does not differentiate through the coupling to a `ScalarField` (buoyancy). A linear friction `-γ ρ u` is `brinkman = γ` (`0 ≤ γ < 2`).
 - Validation (Kolmogorov flow, second order; bitwise checks): `scripts/29_force_field_validation.jl`.
 
 ## Poisson equation (electric potential)
@@ -288,7 +291,7 @@ u, c = velocity(sim), scalar(cation)
   `-(εE₀/μ)(ζ - ψ)` at λ_D = 4; Helmholtz–Smoluchowski `u_HS = -εζE₀/μ` in the thin-layer limit.
 - Cost: the Poisson solve dominates (15-20× the uncoupled flow + ions step in Float32 on a CPU at
   128 × 66); `poisson_interval = 10` cut it to 2.5-3.5×.
-- Not with `DistributedSimulation`, or with open boundaries (the flow needs a per-node force). The
+- Not with `DistributedSimulation`, or with open boundaries of the flow (`ArgumentError`). The
   adjoint does not cover the coupled system (the ions and the Poisson equation); it differentiates
   only a `Simulation` with its force held fixed.
 - Manual page "Electrokinetics (Nernst–Planck–Poisson)" also shows the same loop written from the parts.

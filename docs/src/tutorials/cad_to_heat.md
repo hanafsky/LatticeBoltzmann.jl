@@ -16,9 +16,8 @@ This tutorial follows a part drawn in CAD to a heat-transfer result. It takes th
 5. Compute the heat leaving the part (in watts), its Nusselt number and the outlet
    temperature, and check the heat balance.
 
-The flow is laminar forced convection. Buoyancy is not included (`gravity = nothing`), because
-buoyancy cannot yet be combined with the open boundaries of the flow (see
-[Heat transfer](../manual/heat_transfer.md)). The tutorial [From build123d to a flow simulation](@ref) explains the
+The flow is laminar forced convection. Buoyancy is not included (`gravity = nothing`) to keep the
+example simple; it can be added (see [Heat transfer](../manual/heat_transfer.md)). The tutorial [From build123d to a flow simulation](@ref) explains the
 export and the grid in more detail; this page assumes them.
 
 The case is a block of 10 × 10 × 5 mm on the floor of a rectangular duct of 60 × 20 × 20 mm,
@@ -389,8 +388,8 @@ What this does and does not show:
 - **Resolution.** Choose the spacing from the thinnest thermal boundary layer that matters,
   then check the result on a grid twice as fine. Keep ``\tau`` and ``\tau_T`` above about
   0.51 and the lattice inflow speed at or below 0.1.
-- **Natural convection.** Buoyancy needs a per-node force, which the open boundaries of the
-  flow do not accept yet. A closed box (no inlet or outlet) with heated parts works; see
-  [Heat transfer](../manual/heat_transfer.md).
+- **Buoyancy.** Build the `Simulation` with a per-node force and give `gravity`, `β` and `T_ref` to
+  `ThermalFlow`. It works in a closed box and with an inlet and an outlet; read
+  [Buoyancy with an inlet and an outlet](@ref) before choosing `T_ref` and the outlet.
 - **Conduction inside the part** (conjugate heat transfer) is not covered. The block is
   either at a fixed temperature or lets a fixed heat flux into the air.

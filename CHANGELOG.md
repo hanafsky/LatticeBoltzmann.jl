@@ -32,6 +32,8 @@ Numbers in parentheses are GitHub issues and pull requests.
   reconstruction of the boundary nodes includes the force of the step. A fluid column at rest stays at rest to rounding, and mixed convection in a
   vertical channel converges to the exact profile at second order. Results without a per-node force are unchanged bit for bit. Still refused
   with open boundaries: a nonzero uniform force (give it per node), the adjoint with a force, and `NernstPlanckPoisson`. (#191)
+- Manual: time-averaged Nusselt number of a heated cylinder that sheds vortices (`Re = 100`): 5.132 at 20 nodes per diameter and 2.5 % blockage,
+  against 5.13 in the literature (`scripts/84_heated_cylinder_re100.jl`). (#191)
 - Manual: how to choose `T_ref` and the outlet density when the outflow is stratified along gravity (`scripts/80_buoyancy_open_boundaries.jl`).
 
 ### Changed

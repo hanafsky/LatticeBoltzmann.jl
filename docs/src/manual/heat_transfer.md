@@ -460,6 +460,27 @@ scatter between 2.4848 and 2.5503 over the same resolutions (2.4889 at `D = 80`)
 difference does not shrink with the resolution; the domain size (above) is larger than it. The default area is the sum over the links, 1 % larger than
 `π D` at `D = 10` and 0.2 % at `D = 32`.
 
+**Vortex shedding, `Re = 100`.** Above `Re ≈ 47` the wake sheds vortices and the heat flow oscillates. The same setup with
+`shape` for the flow and the temperature (`scripts/84_heated_cylinder_re100.jl`), averaged over a whole number of periods of the
+lift (12–26) from `160 D/U` after the start (`320 D/U` in the larger domain) on, gives the time-averaged Nusselt number, the mean drag coefficient and the Strouhal number.
+The means of the first and the second half of the periods differ by less than 0.03 %:
+
+| blockage | D | U | Nu | C_D | St |
+|---|---|---|---|---|---|
+| 5 % | 10 | 0.05 | 5.017 | 1.434 | 0.168 |
+| 5 % | 16 | 0.05 | 5.145 | 1.399 | 0.169 |
+| 5 % | 20 | 0.05 | 5.171 | 1.407 | 0.169 |
+| 5 % | 20 | 0.025 | 5.166 | 1.403 | 0.169 |
+| 5 % | 40 | 0.05 | 5.173 | 1.393 | 0.170 |
+| 2.5 % | 10 | 0.05 | 4.987 | 1.394 | 0.165 |
+| 2.5 % | 20 | 0.05 | 5.132 | 1.366 | 0.166 |
+
+Published simulations with `Pr = 0.7` give 5.13 (Baranyi 2003: 5.132; arXiv:2501.00143: 5.13) with a spread of 5.02–5.21, and the
+correlation of Churchill & Bernstein 5.16. `D = 10` is too coarse here (3 % below `D = 40`), while `D = 20` is within 0.1 % of `D = 40` (both at 5 % blockage;
+`D = 40` was not run in the larger domain).
+Doubling the domain lowers the Nusselt number by 0.6–0.7 %, the drag by 3 % and the Strouhal number by 2 %; the drag at 2.5 % blockage
+is still above the 1.32–1.35 of the simulations we read. We found no published value of the effect of the blockage on the heat transfer at 2–5 %.
+
 **Other errors** (`Re = 20`, `D = 20` unless stated):
 
 - Halving the flow speed (`U = 0.025`, with `ν` halved too): −0.07 %, a small sensitivity to the flow speed

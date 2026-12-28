@@ -408,6 +408,11 @@ end
         @test !isempty(hot) &&
               all(I -> (c = centre(I); 15 < c[1] < 25 && 5 < c[2] < 15 && c[3] < 5), hot)
         step!(tf, 50)
+        ## the hottest node, with its CAD coordinates: next to the block
+        top = maximum_temperature(tf, (i, j, k) -> i > 1)
+        @test top.position ≈ centre(top.index)
+        @test temperature(tf)[top.index] == top.value && 14 < top.position[1] < 26
+        @test maximum_temperature(tf, "outlet").position[1] ≈ 59.5
         ## the axial links into the block are its exact wetted area, 300 mm² (top and four sides)
         @test nusselt(tf, "block"; L = 10, ΔT = 1) ≈ nusselt(tf, "block"; L = 10, ΔT = 1, area = 300)
         @test heat_flux(tf, "block") > 0
@@ -419,6 +424,158 @@ end
         S0 = sum(temperature(tf)[fluid])
         step!(tf)
         @test sum(temperature(tf)[fluid]) - S0 ≈ Q rtol = 1e-10
+    end
+
+    @testset "hottest and coldest node" begin
+        ## a heated floor, the ceiling at 0, and a solid block in the middle; every solid node holds the
+        ## reference 5, above any temperature of the fluid
+        nx, N = 12, 10
+        block(i, j) = 5 <= i <= 7 && 5 <= j <= 6
+        wall(i, j) = j == 1 || j == N
+        sim = Simulation(D2Q9(), (nx, N); T = Float64, collision = TRT(ν = 0.1),
+                         solid = (i, j) -> wall(i, j) || block(i, j))
+        spot(i, j) = j == 1 && i == 3
+        tf = ThermalFlow(sim; κ = 0.1, initial = 0.0, reference = 5.0,
+                         boundaries = (((i, j) -> j == 1) => WallTemperature(0.5), spot => WallTemperature(1.0),
+                                       ((i, j) -> j == N) => WallTemperature(-1.0)))
+        step!(tf, 500)
+        T = temperature(tf)
+        solid = issolid(sim)
+        @test maximum(T) == 5 && all(==(5), T[solid])
+        hot, cold = maximum_temperature(tf), minimum_temperature(tf)
+        @test hot.value == maximum(T[.!solid]) && hot.value < 1
+        @test hot.index == CartesianIndex(3, 2) && T[hot.index] == hot.value
+        @test cold.value == minimum(T[.!solid]) == T[cold.index] && cold.index[2] == N - 1
+        @test hot.position === nothing
+        ## a selection: a function or a Bool array; solid nodes in it do not count
+        right = maximum_temperature(tf, (i, j) -> i >= 6)
+        @test right.value == maximum(T[i, j] for i in 6:nx, j in 1:N if !solid[i, j])
+        @test right.index[1] >= 6 && !solid[right.index]
+        @test maximum_temperature(tf, trues(nx, N)) == hot
+        @test_throws r"no node where the temperature is solved" maximum_temperature(tf, block)
+        @test_throws r"no node where the temperature is solved" minimum_temperature(tf, (i, j) -> false)
+        ## `mean_temperature` averages the same nodes
+        @test mean_temperature(tf) ≈ sum(T[.!solid]) / count(!, solid) rtol = 1e-14
+        @test_throws r"no non-solid node" mean_temperature(tf, block)
+    end
+
+    ## Air between plates 1 cm apart, in SI units. The exact temperatures use the SI values only.
+    air = (; ν = 1.5e-5, ρ = 1.2, c_p = 1005.0)
+    κ_air = 2.1e-5
+    k_air = κ_air * air.ρ * air.c_p            # thermal conductivity, W/(m K)
+    plates(N; lattice = D2Q9(), kw...) = begin
+        uc = UnitConverter(lattice; L = 0.01, U = 0.001, air..., N, τ = 1.0, kw...)
+        D = spacedim(lattice)
+        dims = (ntuple(d -> d + 1, D - 1)..., N + 2)
+        sim = Simulation(lattice, dims; T = Float64, collision = TRT(ν = viscosity(uc)),
+                         solid = (I...) -> I[D] == 1 || I[D] == N + 2)
+        uc, sim, (I...) -> I[D] == 1, (I...) -> I[D] == N + 2
+    end
+
+    @testset "physical units: conduction against exact temperatures in K" begin
+        N, H, Tw = 8, 0.01, 293.15
+        uc, sim, bottom, top = plates(N)
+        y = ((2:N+1) .- 1.5) .* (H / N)
+        n = round(Int, to_lattice(uc, :time, 80.0))      # 80 s: about 17 times H²/κ
+        ## a flux of 50 W/m² through the bottom, the top at T_w: linear, 19.7 K across
+        q = 50.0
+        tf = ThermalFlow(sim, uc; κ = κ_air, Λ = 3 / 16, initial = Tw,
+                         boundaries = (bottom => WallHeatFlux(q), top => WallTemperature(Tw)))
+        @test diffusivity(tf.field) ≈ scalar_parameters(uc, κ_air).κ
+        step!(tf, n)
+        @test temperature(tf)[1, 2:N+1] ≈ Tw .+ q .* (H .- y) ./ k_air atol = 1e-9 rtol = 0
+        @test maximum_temperature(tf).value ≈ Tw + q * (H - y[1]) / k_air atol = 1e-9
+        ## heat in W per metre of depth: the plate is 2 nodes wide
+        A = 2 * H / N
+        @test to_physical(uc, :heat_flow, heat_flux(tf, bottom)) ≈ q * A rtol = 1e-10
+        @test to_physical(uc, :heat_flow, heat_flux(tf, top)) ≈ -q * A rtol = 1e-9
+        ## the example of the manual: change the flux of the bottom, and only that
+        q2 = to_lattice(uc, :heat_flux_density, 80.0)
+        set_wall_flux!(tf.field, (i, j) -> bottom(i, j) ? q2 : nothing)
+        step!(tf, n)
+        @test temperature(tf)[1, 2:N+1] ≈ Tw .+ 80 .* (H .- y) ./ k_air atol = 1e-9 rtol = 0
+        ## a source of 2e4 W/m³, both walls at T_w: a parabola, exact at the nodes for Λ = 3/16
+        s = 2.0e4
+        for source in (s, (i, j) -> s, fill(s, size(sim)))
+            ts = ThermalFlow(sim, uc; κ = κ_air, Λ = 3 / 16, initial = Tw, source,
+                             boundaries = ((i, j) -> bottom(i, j) || top(i, j)) => WallTemperature(Tw))
+            step!(ts, n)
+            @test temperature(ts)[1, 2:N+1] ≈ Tw .+ s .* y .* (H .- y) ./ 2k_air atol = 1e-9 rtol = 0
+            @test to_physical(uc, :heat_flow, heat_flux(ts, (i, j) -> true)) ≈ -s * A * H rtol = 1e-9
+        end
+    end
+
+    @testset "physical units: heating rate and heat in W, $(nameof(typeof(lattice)))" for lattice in
+                                                                                          (D2Q9(), D3Q19())
+        ## insulated top, a source and a flux at the bottom: the mean temperature rises by
+        ## (s H + q) t / (ρ c_p H), which checks the time scale as well
+        N, H, q, s = 8, 0.01, 50.0, 2.0e4
+        uc, sim, bottom, _ = plates(N; lattice)
+        tf = ThermalFlow(sim, uc; κ = κ_air, initial = 20.0, source = s, boundaries = bottom => WallHeatFlux(q))
+        step!(tf, 100)
+        t = 100 * uc.Δt
+        @test mean_temperature(tf) ≈ 20 + (s * H + q) * t / (air.ρ * air.c_p * H) rtol = 1e-12
+        ## W in 3D (an area of 2 × 3 cells), W per metre of depth in 2D
+        A = spacedim(lattice) == 3 ? 6 * (H / N)^2 : 2 * H / N
+        @test to_physical(uc, :heat_flow, heat_flux(tf, bottom)) ≈ q * A rtol = 1e-12
+    end
+
+    @testset "physical units: the same as converting by hand" begin
+        H = 8
+        uc = UnitConverter(D2Q9(); L = 0.01, U = 0.02, air..., N = H, u_lattice = 0.05)
+        wall = (i, j) -> i == 1 || i == H + 2 || j == 1 || j == H + 2
+        left, right, floor = (i, j) -> i == 1, (i, j) -> i == H + 2, (i, j) -> j == 1
+        cavity() = Simulation(D2Q9(), (H + 2, H + 2); T = Float64, collision = TRT(ν = viscosity(uc)), solid = wall,
+                              force = zeros(H + 2, H + 2, 2))
+        T0(i, j) = 20 + 0.1i
+        a = ThermalFlow(cavity(), uc; κ = κ_air, Λ = 1 / 4, gravity = (0.0, -9.81), β = 1 / 300, T_ref = 20.0,
+                        initial = T0, body_force = (1e-3, 0.0), source = 100.0,
+                        boundaries = (floor => WallHeatFlux(3.0), left => WallTemperature(25.0),
+                                      right => WallTemperature(15.0)))
+        heat = air.ρ * air.c_p
+        b = ThermalFlow(cavity(); κ = κ_air * uc.Δt / uc.Δx^2, Λ = 1 / 4, gravity = (0.0, -9.81 * uc.Δt^2 / uc.Δx),
+                        β = 1 / 300, T_ref = 20.0, initial = T0,
+                        body_force = (1e-3 * uc.Δt^2 / (air.ρ * uc.Δx), 0.0), source = 100.0 * uc.Δt / heat,
+                        boundaries = (floor => WallHeatFlux(3.0 * uc.Δt / (heat * uc.Δx)),
+                                      left => WallTemperature(25.0), right => WallTemperature(15.0)))
+        ## the conditions node by node: `nothing` in functions, NaN and `nothing` in arrays
+        fluxes = Any[floor(i, j) && !left(i, j) && !right(i, j) ? 3.0 : nothing for i in 1:H+2, j in 1:H+2]
+        c = ThermalFlow(cavity(), uc; κ = κ_air, Λ = 1 / 4, gravity = [0.0, -9.81], β = 1 / 300, T_ref = 20.0,
+                        initial = [T0(i, j) for i in 1:H+2, j in 1:H+2], body_force = (1e-3, 0.0), source = 100.0,
+                        wall_value = [left(i, j) ? 25.0 : right(i, j) ? 15.0 : NaN for i in 1:H+2, j in 1:H+2],
+                        wall_flux = fluxes)
+        foreach(tf -> step!(tf, 200), (a, b, c))
+        @test maximum(abs, velocity(b.flow)) > 1e-4
+        for tf in (a, c)
+            @test temperature(tf) ≈ temperature(b) rtol = 1e-12
+            @test velocity(tf.flow) ≈ velocity(b.flow) rtol = 1e-9
+        end
+    end
+
+    @testset "physical units: errors" begin
+        uc, sim, bottom, top = plates(8)
+        bare = UnitConverter(D2Q9(); L = 0.01, U = 0.001, ν = 1.5e-5, ρ = 1.2, N = 8, τ = 1.0)
+        @test bare.c_p === nothing && uc.c_p == 1005
+        kw = (; κ = κ_air, initial = 20.0)
+        ## heat fluxes and sources need c_p, the rest does not
+        @test_throws r"needs the heat capacity ρ c_p" ThermalFlow(sim, bare; kw..., boundaries = bottom => WallHeatFlux(1.0))
+        @test_throws r"needs the heat capacity ρ c_p" ThermalFlow(sim, bare; kw..., wall_flux = (i, j) -> 1.0)
+        @test_throws r"needs the heat capacity ρ c_p" ThermalFlow(sim, bare; kw..., source = 1.0)
+        @test_throws r"needs the heat capacity ρ c_p" to_physical(bare, :heat_flow, 1.0)
+        @test ThermalFlow(sim, bare; kw..., boundaries = (bottom => WallTemperature(1.0), top => Insulated())) isa ThermalFlow
+        @test_throws r"c_p must be a positive" UnitConverter(D2Q9(); L = 1, U = 1, ν = 1, ρ = 1, N = 8, τ = 1.0, c_p = 0)
+        ## no defaults that would be wrong in physical units
+        @test_throws r"gravity needs the thermal expansion" ThermalFlow(sim, uc; kw..., gravity = (0, -9.81), T_ref = 20)
+        @test_throws r"gravity needs the thermal expansion" ThermalFlow(sim, uc; kw..., gravity = (0, -9.81), β = 1 / 300)
+        @test_throws r"give the initial temperature" ThermalFlow(sim, uc; κ = κ_air)
+        @test_throws r"give reference" ThermalFlow(sim, uc; κ = κ_air, initial = (i, j) -> 20.0)
+        @test_throws r"is for 3 dimensions" ThermalFlow(sim, first(plates(8; lattice = D3Q19())); kw...)
+        @test_throws r"must be pairs" ThermalFlow(sim, uc; kw..., boundaries = (bottom => 1.0,))
+        @test_throws r"κ must be a positive" ThermalFlow(sim, uc; kw..., κ = -1.0)
+        ## the name of the function `heat_flux` is not a kind: it could mean W or W/m²
+        @test_throws r":heat_flow" to_physical(uc, :heat_flux, 1.0)
+        @test occursin("c_p = 1005", sprint(show, MIME"text/plain"(), uc))
+        @test !occursin("c_p", sprint(show, MIME"text/plain"(), bare))
     end
 
     @testset "argument errors" begin

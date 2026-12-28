@@ -8,6 +8,8 @@
 #   dimension of `x` is checked against `kind`, the result is a plain lattice value. In a
 #   tuple, plain numbers can be mixed with quantities and are taken as SI, as everywhere else.
 # - `to_physical(uc, kind, x, unit)`: a lattice value as a quantity in `unit`.
+# - Temperatures (`WallTemperature(80u"°C")`, the temperatures of `ThermalFlow(sim, uc; …)`) become kelvin.
+#   °C is an affine unit, so they never go through the conversion factors used for the other kinds.
 #
 # The SI unit of a kind depends on a runtime `Symbol`, so the unit itself is not inferable.
 # Only conversion factors (`Float64`) leave the helpers below, and the unit asked for by the
@@ -15,14 +17,14 @@
 module LatticeBoltzmannUnitfulExt
 
 using LatticeBoltzmann
-using LatticeBoltzmann: UnitConverter, QUANTITY_KINDS, _scale
-import LatticeBoltzmann: _si, to_lattice, to_physical
+using LatticeBoltzmann: UnitConverter, _scale, _unknown_kind
+import LatticeBoltzmann: _si, to_lattice, to_physical, _condition_value, _has_units
 using Unitful
 using Unitful: AbstractQuantity, Units, NoDims, dimension, unit, ustrip, @u_str
 
-# SI unit of each kind of quantity, in `D` dimensions (`D` only matters for `:force`, which
-# is a force per metre of depth in two dimensions). `D = 0`: the number of dimensions is not
-# known (the physical inputs of `UnitConverter`, none of which is a force).
+# SI unit of each kind of quantity, in `D` dimensions (`D` only matters for `:force` and
+# `:heat_flow`, which are per metre of depth in two dimensions). `D = 0`: the number of dimensions
+# is not known (inputs that pass through `_si`, none of which is a force or a heat flow).
 function _si_unit(kind::Symbol, D::Int)
     kind === :length && return u"m"
     kind === :time && return u"s"
@@ -38,8 +40,18 @@ function _si_unit(kind::Symbol, D::Int)
         D == 2 && return u"N/m"
         throw(ArgumentError("the unit of a force depends on the number of dimensions"))
     end
-    throw(ArgumentError("unknown kind of quantity :$kind; use one of " *
-                        join(map(k -> ":$k", QUANTITY_KINDS), ", ")))
+    kind === :heat_flux_density && return u"W/m^2"
+    kind === :heat_source && return u"W/m^3"
+    if kind === :heat_flow
+        D == 3 && return u"W"
+        D == 2 && return u"W/m"
+        throw(ArgumentError("the unit of a heat flow depends on the number of dimensions"))
+    end
+    ## inputs only (not kinds of `to_lattice`)
+    kind === :specific_heat && return u"J/(kg*K)"
+    kind === :thermal_expansion && return u"K^-1"
+    kind === :temperature && return u"K"
+    throw(ArgumentError(_unknown_kind(kind)))
 end
 
 # Number of SI units (of `kind`) in one `u`, after checking that `u` has the right dimension.
@@ -58,6 +70,11 @@ function _dimension_message(u, kind, si)
     elseif kind === :force && dimension(u) == dimension(u"N") && si == u"N/m"
         msg *= ". In two dimensions the lattice is a slab of unit depth, so a force is a " *
                "force per metre of depth"
+    elseif kind === :heat_flow && dimension(u) == dimension(u"W") && si == u"W/m"
+        msg *= ". In two dimensions the lattice is a slab of unit depth, so a heat flow is a " *
+               "heat flow per metre of depth"
+    elseif kind === :diffusivity && dimension(u) == dimension(u"W/(m*K)")
+        msg *= ". This is a thermal conductivity: divide it by ρ c_p to get the thermal diffusivity"
     elseif dimension(u) == NoDims
         msg *= ". A plain number in an array of quantities is promoted to a dimensionless " *
                "quantity: give every element with units, or use a tuple"
@@ -70,8 +87,23 @@ _si_value(x::AbstractQuantity, kind::Symbol, D::Int) =
     Float64(ustrip(x)) * _factor(unit(x), kind, D)
 _si_value(x::Real, ::Symbol, ::Int) = Float64(x)
 
-# Physical inputs of `UnitConverter` and `scalar_parameters`.
-_si(x::AbstractQuantity, kind::Symbol) = _si_value(x, kind, 0)
+# Physical inputs of `UnitConverter`, `scalar_parameters` and `ThermalFlow`.
+_si(x::AbstractQuantity, kind::Symbol) = kind === :temperature ? _kelvin(x) : _si_value(x, kind, 0)
+
+# A temperature in kelvin. The whole quantity is converted: a factor would be wrong for °C and °F.
+function _kelvin(x::AbstractQuantity)::Float64
+    dimension(x) == dimension(u"K") || throw(ArgumentError(_dimension_message(unit(x), :temperature, u"K")))
+    return ustrip(u"K", Float64(ustrip(x)) * unit(x))      # in Float64 before the offset is added
+end
+
+# Values of thermal boundary conditions stay quantities (in SI units), so that `ThermalFlow` can tell them
+# from lattice values.
+_has_units(::AbstractQuantity) = true
+function _condition_value(x::AbstractQuantity, kind::Symbol, name)
+    v = _si(x, kind)
+    isfinite(v) || throw(ArgumentError("$name must be finite: $x"))
+    return v * _si_unit(kind, 0)
+end
 
 # ---- to_lattice: quantity → lattice value ----
 

@@ -378,8 +378,8 @@ What this does and does not show:
   links of several regions goes to the region with the most links. Near the edge between two
   regions, a few links therefore carry the condition of the neighbouring region.
 - **Known power instead of known temperature.** `"block" => WallHeatFlux(q)` lets a fixed
-  heat flux `q` into the fluid per unit area. `q` is in lattice units: a heat flux
-  ``q''`` in W/m² becomes ``q'' \Delta t / (\rho c_p \Delta x)``, in kelvin times lattice units. The surface
+  heat flux `q` into the fluid per unit area. `q` is in lattice units; with `c_p` in the `UnitConverter`,
+  `ThermalFlow(sim, uc; …)` takes it in W/m² (see [Inputs in physical units](@ref)). The surface
   temperature is then a result. [`temperature`](@ref) gives it on the fluid nodes, half a
   spacing from the wall; on a flat wall, the surface is warmer by about
   ``q_\text{lattice} / (2\kappa_\text{lattice})``. On a curved surface the heat let in follows

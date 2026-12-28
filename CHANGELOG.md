@@ -12,12 +12,18 @@ Numbers in parentheses are GitHub issues and pull requests.
 
 ### Added
 
+- `ThermalFlow(sim, uc; …)` with a `UnitConverter` takes its inputs in physical units: `κ` in m²/s, `gravity` in m/s², `β` in 1/K, wall heat
+  fluxes in W/m², heat sources in W/m³, and temperatures in °C or K. With Unitful.jl they can be quantities (`WallTemperature(80u"°C")`). (#191)
+- `UnitConverter` takes the specific heat `c_p`, and `to_lattice` / `to_physical` the kinds `:heat_flux_density`, `:heat_source` and
+  `:heat_flow`: `to_physical(uc, :heat_flow, heat_flux(tf, wall))` is the heat in W (W/m in 2D). (#191)
+- `maximum_temperature(tf)` and `minimum_temperature(tf)`: the extreme temperature of a `ThermalFlow`, its node and its CAD
+  coordinates. Solid nodes are left out. (#191)
 - A per-node body force (`force` as an array or a function) works with the open boundaries `velocity_bc` and `density_bc`, with every `outflow` treatment,
   `EsotericPull`, 16-bit storage and `DistributedSimulation`; so buoyancy in `ThermalFlow` works with inlets and outlets. The
   reconstruction of the boundary nodes includes the force of the step. A fluid column at rest stays at rest to rounding, and mixed convection in a
   vertical channel converges to the exact profile at second order. Results without a per-node force are unchanged bit for bit. Still refused
   with open boundaries: a nonzero uniform force (give it per node), the adjoint with a force, and `NernstPlanckPoisson`. (#191)
-- Manual: how to choose `T_ref` and the outlet density when the outflow is stratified along gravity (`scripts/77_buoyancy_open_boundaries.jl`).
+- Manual: how to choose `T_ref` and the outlet density when the outflow is stratified along gravity (`scripts/78_buoyancy_open_boundaries.jl`).
 
 ### Changed
 

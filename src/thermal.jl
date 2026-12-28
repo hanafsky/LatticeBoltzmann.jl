@@ -32,15 +32,25 @@ abstract type AbstractThermalCondition end
 _finite_value(x, name) = x isa Real && isfinite(x) ? Float64(x) :
     throw(ArgumentError("$name must be a finite real number: $x"))
 
+# The value of a condition: a plain number (`Float64`), or with Unitful.jl loaded a quantity in SI units
+# (K, W/m²), which only `ThermalFlow(sim, uc; …)` accepts (ext/LatticeBoltzmannUnitfulExt.jl)
+_condition_value(x, ::Symbol, name) = _finite_value(x, name)
+_has_units(x) = false
+
 """
     WallTemperature(T)
 
 A wall held at the temperature `T` (Dirichlet): `wall_value` of the [`ScalarField`](@ref), anti-bounce-back,
 which fixes the temperature on the wall halfway between the solid node and the fluid node (second order).
+
+With Unitful.jl loaded, `T` can be a quantity such as `80u"°C"`, for [`ThermalFlow`](@ref)`(sim, uc; …)`.
 """
-struct WallTemperature <: AbstractThermalCondition
-    value::Float64
-    WallTemperature(T) = new(_finite_value(T, "the wall temperature"))
+struct WallTemperature{V} <: AbstractThermalCondition
+    value::V
+    function WallTemperature(T)
+        v = _condition_value(T, :temperature, "the wall temperature")
+        return new{typeof(v)}(v)
+    end
 end
 
 """
@@ -48,11 +58,16 @@ end
 
 A wall that lets the heat flux `q` into the fluid (Neumann; per unit wall area and time step, in lattice
 units of temperature × length / time step; negative values take heat out): `wall_flux` of the
-[`ScalarField`](@ref). Exact on flat walls along the lattice axes.
+[`ScalarField`](@ref). Exact on flat walls along the lattice axes. In `ThermalFlow(sim, uc; …)`, `q` is in W/m².
+
+With Unitful.jl loaded, `q` can be a quantity such as `500u"W/m^2"`, for [`ThermalFlow`](@ref)`(sim, uc; …)`.
 """
-struct WallHeatFlux <: AbstractThermalCondition
-    value::Float64
-    WallHeatFlux(q) = new(_finite_value(q, "the wall heat flux"))
+struct WallHeatFlux{V} <: AbstractThermalCondition
+    value::V
+    function WallHeatFlux(q)
+        v = _condition_value(q, :heat_flux_density, "the wall heat flux")
+        return new{typeof(v)}(v)
+    end
 end
 
 """
@@ -70,10 +85,15 @@ The temperature `T` carried in through open boundary nodes (`inflow` of the [`Sc
 distributions entering from outside follow anti-bounce-back with `T`, which fixes the temperature on the
 plane half a spacing outside the nodes. The nodes must lie on a flat face with fluid on one side only,
 like the open boundaries of the flow (`velocity_bc`).
+
+With Unitful.jl loaded, `T` can be a quantity such as `80u"°C"`, for [`ThermalFlow`](@ref)`(sim, uc; …)`.
 """
-struct InletTemperature <: AbstractThermalCondition
-    value::Float64
-    InletTemperature(T) = new(_finite_value(T, "the inlet temperature"))
+struct InletTemperature{V} <: AbstractThermalCondition
+    value::V
+    function InletTemperature(T)
+        v = _condition_value(T, :temperature, "the inlet temperature")
+        return new{typeof(v)}(v)
+    end
 end
 
 """
@@ -83,6 +103,9 @@ Zero gradient of the temperature at open boundary nodes where the fluid leaves (
 [`ScalarField`](@ref)): the distributions entering from outside are copied from the node itself.
 """
 struct OutletZeroGradient <: AbstractThermalCondition end
+
+Base.show(io::IO, c::Union{WallTemperature,WallHeatFlux,InletTemperature}) =
+    print(io, nameof(typeof(c)), "(", c.value, ")")
 
 _onwalls(::Union{WallTemperature,WallHeatFlux,Insulated}) = true
 _onwalls(::Union{InletTemperature,OutletZeroGradient}) = false
@@ -96,6 +119,7 @@ _onwalls(::Union{InletTemperature,OutletZeroGradient}) = false
                 wall_value = nothing, wall_flux = nothing, inflow = nothing, outflow = nothing)
     ThermalFlow(sim, field; gravity = nothing, β = 1, T_ref = field.reference, body_force = nothing,
                 geometry = nothing, grid = nothing)
+    ThermalFlow(sim, uc::UnitConverter; κ, gravity = nothing, β, T_ref, …, warn = true)
 
 A flow `sim` ([`Simulation`](@ref)) coupled with its temperature, a [`ScalarField`](@ref): natural
 convection (Boussinesq buoyancy), forced convection (`gravity = nothing`: the flow carries the
@@ -107,6 +131,7 @@ diffusivity in lattice units, and the keywords `Λ`, `lattice` (`D2Q5()` / `D3Q7
 those of [`ScalarField`](@ref). `initial` defaults to `T_ref` (0 when `T_ref` is not given), `reference` as
 described under "Temperature scale". The last four give the
 boundary conditions node by node; `boundaries` (below) gives them by region. The second form takes a field built with `ScalarField(sim; …)`.
+The third form is the first one with its keywords in physical units, see "Physical units".
 
 # Temperature scale
 Any temperature scale works: °C, kelvin, or a dimensionless temperature, with the same result up to
@@ -152,14 +177,57 @@ Choose `T_ref` close to the temperature of the outflow: the inlet temperature if
 that temperature, otherwise the mean temperature expected at the outlet. Or give `density_bc` the
 hydrostatic profile (`p = (ρ - 1)/3`), and keep the outlet away from the region you measure. With an outlet face
 normal to gravity and the same temperature all over the face there is no contradiction. (Measured in
-scripts/77_buoyancy_open_boundaries.jl.)
+scripts/78_buoyancy_open_boundaries.jl.)
 
 From dimensionless numbers: with the height `H` (in lattice spacings) and the temperature difference
 `ΔT`, `Ra = β |g| ΔT H³ / (ν κ)` and `Pr = ν / κ`, so choose `ν` and set `κ = ν / Pr`,
-`β |g| = Ra ν κ / (ΔT H³)`. Keep the velocity scale `√(β |g| ΔT H)` at or below about 0.1. From physical
-units, `gravity = to_lattice(uc, :acceleration, (0.0, -9.81))` with a [`UnitConverter`](@ref) `uc`,
-`β` in 1/K (for an ideal gas `1/T_ref` with `T_ref` in kelvin), and `κ = scalar_parameters(uc, κ_physical).κ`;
-the temperatures themselves may be in °C or in kelvin (see "Temperature scale").
+`β |g| = Ra ν κ / (ΔT H³)`. Keep the velocity scale `√(β |g| ΔT H)` at or below about 0.1.
+
+# Physical units
+`ThermalFlow(sim, uc; …)`, with the [`UnitConverter`](@ref) `uc` that `sim` was set up with, takes the
+keywords of the first form in SI units and converts them:
+
+| keyword | unit |
+|:--|:--|
+| `κ` (thermal diffusivity `k / (ρ c_p)`) | m²/s |
+| `gravity`, `β` | m/s², 1/K (for an ideal gas `1/T` with `T` in kelvin) |
+| `body_force` | N/m³ |
+| `source` | W/m³ |
+| `WallHeatFlux(q)` in `boundaries`, `wall_flux` | W/m² |
+| `T_ref`, `initial`, `reference`, `WallTemperature(T)`, `InletTemperature(T)`, `wall_value`, `inflow` | all in °C or all in K |
+
+Heat fluxes and sources need `ρ c_p`: build `uc` with the specific heat `c_p` (an `ArgumentError`
+otherwise). There are no defaults that would be wrong in physical units: `gravity` needs `β` and `T_ref`;
+without `T_ref`, `initial` is required, and if it is not a number, `reference` too. The other keywords
+(`Λ`, `lattice`, `geometry`, `grid`, …) are unchanged; `warn = false` silences the warning of
+[`scalar_parameters`](@ref) about a relaxation time close to 1/2.
+
+With Unitful.jl loaded every one of these can be a quantity (`WallHeatFlux(0.05u"W/cm^2")`,
+`T_ref = 20u"°C"`). Temperatures with units are converted to kelvin, so `temperature(tf)` is then in
+kelvin; giving some temperatures with units and others as plain numbers is an error, because the scale of
+the plain ones is unknown.
+
+The result is the same `ThermalFlow` as from the first form: temperatures are in the scale of the
+input, everything else is in lattice units. Convert with `uc`:
+
+```julia
+uc = UnitConverter(D2Q9(); L = 0.01, U = 0.005, ν = 1.5e-5, ρ = 1.2, N = 16, τ = 1.0, c_p = 1005.0)  # air
+wall(i, j) = j == 1 || j == 18
+sim = Simulation(D2Q9(), (4, 18); T = Float64, collision = TRT(ν = viscosity(uc)), solid = wall)
+tf = ThermalFlow(sim, uc; κ = 2.1e-5, initial = 20.0,
+                 boundaries = (((i, j) -> j == 1) => WallHeatFlux(50.0),          # W/m²
+                               ((i, j) -> j == 18) => WallTemperature(20.0)))     # °C
+step!(tf, round(Int, to_lattice(uc, :time, 20.0)))                                # 20 s
+maximum_temperature(tf).value                                       # °C, at the nodes next to the hot wall
+to_physical(uc, :heat_flow, heat_flux(tf, (i, j) -> j == 1))        # W per metre of depth (W in 3D)
+```
+
+The setters that change conditions later take lattice units, for the example above:
+
+```julia
+q = to_lattice(uc, :heat_flux_density, 80.0)
+set_wall_flux!(tf.field, (i, j) -> j == 1 ? q : nothing)
+```
 
 # Thermal boundary conditions
 `boundaries` gives conditions as pairs `selector => condition`; the conditions are
@@ -186,7 +254,8 @@ conditions are those of the `ScalarField`, so [`set_wall_value!`](@ref), [`set_w
 [`set_inflow!`](@ref) change them between steps.
 
 # Outputs
-[`temperature`](@ref), [`mean_temperature`](@ref), [`heat_flux`](@ref) and [`nusselt`](@ref) (per
+[`temperature`](@ref), [`mean_temperature`](@ref), [`maximum_temperature`](@ref) and
+[`minimum_temperature`](@ref) (with their places), [`heat_flux`](@ref) and [`nusselt`](@ref) (per
 wall or region). `tf.flow` and `tf.field` are the `Simulation` and the `ScalarField`.
 
 # Time stepping
@@ -251,6 +320,9 @@ function ThermalFlow(sim::Simulation{D,Q,T}; κ, gravity = nothing, β::Real = 1
                      source = nothing, wall_value = nothing, wall_flux = nothing, inflow = nothing,
                      outflow = nothing) where {D,Q,T}
     pairs = _thermal_pairs(boundaries)
+    any(p -> hasproperty(p.second, :value) && _has_units(p.second.value), pairs) && throw(ArgumentError(
+        "a boundary condition has a value with units; ThermalFlow(sim; …) takes lattice units, use " *
+        "ThermalFlow(sim, uc; …) with a UnitConverter uc"))
     given = [k for (k, v) in ((:wall_value, wall_value), (:wall_flux, wall_flux), (:inflow, inflow),
                               (:outflow, outflow)) if v !== nothing]
     isempty(pairs) || isempty(given) || throw(ArgumentError(
@@ -285,6 +357,78 @@ function ThermalFlow(sim::Simulation{D,Q,T}, field::ScalarField; gravity = nothi
     return ThermalFlow{D,T,typeof(sim),typeof(field),typeof(geometry),typeof(grid)}(
         sim, field, a, b, Tr, offset, buoyant, geometry, grid, nothing, 0)
 end
+
+# ---- inputs in physical units ----
+
+function ThermalFlow(sim::Simulation{D}, uc::UnitConverter{DU}; κ, gravity = nothing, β = nothing, T_ref = nothing,
+                     body_force = nothing, boundaries = (), initial = nothing, reference = nothing,
+                     lattice::AbstractLattice = _default_scalar_lattice(Val(D)), source = nothing,
+                     wall_value = nothing, wall_flux = nothing, inflow = nothing, warn::Bool = true,
+                     kwargs...) where {D,DU}
+    D == DU || throw(ArgumentError("the UnitConverter is for $DU dimensions, the Simulation has $D"))
+    if gravity !== nothing && (β === nothing || T_ref === nothing)
+        throw(ArgumentError("in physical units gravity needs the thermal expansion coefficient β [1/K] and the " *
+                            "reference temperature T_ref"))
+    end
+    T_ref === nothing && initial === nothing && throw(ArgumentError(
+        "in physical units give the initial temperature (initial) or T_ref"))
+    T_ref === nothing && reference === nothing && !(initial isa Number) && throw(ArgumentError(
+        "give reference (any temperature of the problem) when initial is not a number and T_ref is not given"))
+    temp = _TemperatureInput()
+    flux = _HeatInput(uc, :heat_flux_density)
+    pairs = map(p -> p.first => _physical_condition(p.second, temp, flux), _thermal_pairs(boundaries))
+    lattice_kwargs = (; κ = scalar_parameters(uc, κ; lattice, warn).κ, lattice,
+                      gravity = gravity === nothing ? nothing : to_lattice(uc, :acceleration, gravity),
+                      β = β === nothing ? 1 : _si(β, :thermal_expansion),
+                      body_force = body_force === nothing ? nothing : to_lattice(uc, :force_density, body_force),
+                      T_ref = _nodewise(temp, T_ref), boundaries = pairs,
+                      source = source === nothing ? nothing : _nodewise(_HeatInput(uc, :heat_source), source),
+                      wall_value = _nodewise(temp, wall_value),
+                      wall_flux = wall_flux === nothing ? nothing : _nodewise(flux, wall_flux),
+                      inflow = _nodewise(temp, inflow))
+    ## `initial` and `reference` have defaults that depend on the others, so they are passed only when given
+    start = initial === nothing ? (;) : (; initial = _nodewise(temp, initial))
+    ref = reference === nothing ? (;) : (; reference = _nodewise(temp, reference))
+    return ThermalFlow(sim; lattice_kwargs..., start..., ref..., kwargs...)
+end
+
+# Converts temperatures: quantities to kelvin, plain numbers as they are. Refuses a mix of the two, since the
+# scale of the plain numbers (°C or K) is then ambiguous.
+mutable struct _TemperatureInput
+    units::Union{Nothing,Bool}      # whether the temperatures seen so far had units
+end
+_TemperatureInput() = _TemperatureInput(nothing)
+function (t::_TemperatureInput)(x::Number)
+    units = _has_units(x)
+    !units && isnan(x) && return x      # "no condition" in an array of boundary values
+    t.units === nothing && (t.units = units)
+    t.units == units || throw(ArgumentError(
+        "some temperatures have units and others are plain numbers; give all of them with units (converted to " *
+        "kelvin), or all as plain numbers in one scale (°C or K)"))
+    return units ? _si(x, :temperature) : x
+end
+
+# Converts heat fluxes or sources; the scale is only looked up (and `c_p` required) when there is one
+struct _HeatInput{U<:UnitConverter}
+    uc::U
+    kind::Symbol
+end
+(h::_HeatInput)(x::Number) = to_lattice(h.uc, h.kind, x)
+
+# Apply `f` to a value, or node by node to an array or a function of the indices. What is not a number
+# (`nothing` for nodes without a condition, or a mistake) is left to the checks of `ScalarField`.
+_nodewise(f, x::Number) = f(x)
+_nodewise(f, ::Nothing) = nothing
+_nodewise(f, x::AbstractArray) = map(v -> v isa Number ? f(v) : v, Array(x))
+_nodewise(f, x) = function (I...)
+    v = x(I...)
+    return v isa Number ? f(v) : v
+end
+
+_physical_condition(c::WallTemperature, temp, flux) = WallTemperature(temp(c.value))
+_physical_condition(c::InletTemperature, temp, flux) = InletTemperature(temp(c.value))
+_physical_condition(c::WallHeatFlux, temp, flux) = WallHeatFlux(flux(c.value))
+_physical_condition(c::AbstractThermalCondition, temp, flux) = c
 
 # The default reference of the field (the origin of the advected deviation): `T_ref` when given, otherwise a
 # uniform initial temperature, otherwise 0
@@ -535,9 +679,53 @@ its nodes of [`region_nodes`](@ref).
 """
 function mean_temperature(tf::ThermalFlow, selector = nothing)
     φ = temperature(tf)
-    nodes = selector === nothing ? .!issolid(tf.flow) : _selection(tf, selector; walls = false)[2]
+    nodes = _solved_nodes(tf, selector)
     any(nodes) || throw(ArgumentError("the selection contains no non-solid node"))
     return sum(Float64, φ[nodes]) / count(nodes)
+end
+
+"""
+    maximum_temperature(tf::ThermalFlow[, selector])
+    minimum_temperature(tf::ThermalFlow[, selector])
+
+The highest (lowest) temperature and where it is, as a named tuple `(; value, index, position)`:
+
+- `value`: the temperature, in the scale of the inputs
+- `index`: the node, a `CartesianIndex` (`temperature(tf)[index] == value`); the first one in memory order
+  if several nodes share the value
+- `position`: the coordinates of the node in the units of the CAD geometry (`position(tf.grid, index)`)
+  when `tf` was built with `grid`, otherwise `nothing`
+
+Only nodes where the temperature is solved take part; solid nodes hold the reference value of the field,
+which may lie outside the range of the fluid. `selector` restricts the search as in
+[`mean_temperature`](@ref). A wall lies half a spacing away from the nodes next to it: next to a heated wall
+its surface is hotter than `value`, on a flat wall of flux `q` by about `q / (2κ)` in lattice units.
+
+```julia
+hot = maximum_temperature(tf)
+hot.value, Tuple(hot.index)
+```
+"""
+maximum_temperature(tf::ThermalFlow, selector = nothing) = _extreme_temperature(findmax, tf, selector)
+
+@doc (@doc maximum_temperature)
+minimum_temperature(tf::ThermalFlow, selector = nothing) = _extreme_temperature(findmin, tf, selector)
+
+function _extreme_temperature(find, tf::ThermalFlow, selector)
+    nodes = findall(_solved_nodes(tf, selector))
+    isempty(nodes) && throw(ArgumentError("the selection contains no node where the temperature is solved"))
+    value, n = find(temperature(tf)[nodes])
+    index = nodes[n]
+    return (; value, index, position = tf.grid === nothing ? nothing : position(tf.grid, index))
+end
+
+# The nodes where the temperature is solved (elsewhere `temperature` holds the reference value), all of them
+# or those chosen by `selector`. The only place that says which nodes these are: the non-solid ones.
+_solved_nodes(tf::ThermalFlow) = .!issolid(tf.flow)
+_solved_nodes(tf::ThermalFlow, ::Nothing) = _solved_nodes(tf)
+function _solved_nodes(tf::ThermalFlow, selector)
+    solid, open = _selection(tf, selector; walls = false)
+    return (solid .| open) .& _solved_nodes(tf)
 end
 
 _selection(tf::ThermalFlow, sel; walls::Bool = true) =
@@ -548,6 +736,8 @@ _selection(tf::ThermalFlow, sel; walls::Bool = true) =
 
 The heat entering the fluid through the boundaries chosen by `selector` during the next step (lattice
 units: temperature × volume per time step; in 2D per unit depth). Positive values flow into the fluid.
+In watts (W/m in 2D) it is `to_physical(uc, :heat_flow, heat_flux(tf, selector))`, with a
+[`UnitConverter`](@ref) `uc` built with the specific heat `c_p`.
 
 `selector` is a function of the indices, a `Bool` array or a region name, as in `boundaries` of
 [`ThermalFlow`](@ref): the links from fluid nodes into the selected solid nodes, and the links from

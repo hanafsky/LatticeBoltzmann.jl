@@ -166,17 +166,21 @@ to_physical(uc, :heat_flow, heat_flux(tf, bottom))         # W per metre of dept
   `body_force` adds a uniform force to the buoyancy (mixed convection in a periodic channel).
 - `boundaries`: pairs `selector => condition`. Conditions: `WallTemperature(T)`, `WallHeatFlux(q)`,
   `Insulated()` (solid nodes), `InletTemperature(T)`, `OutletZeroGradient()` (open nodes). Selectors:
-  a function of the indices returning `true`, a `Bool` array, or a region name of `read_geometry`
-  (pass `geometry` and `grid`). Later pairs override earlier ones; a pair that selects nothing throws.
+  a function of the indices returning `true`, a `Bool` array, a closed body (shape, `TriangleMesh`, or `CADGeometry` exported with
+  `interior="solid"`: the nodes inside it; pass `grid`), or a region name of `read_geometry` (pass `geometry` and `grid`). Later pairs override earlier ones; a pair that selects nothing throws.
 - Turbulence: with `Smagorinsky` or `WALE` in the flow, the temperature diffuses with the molecular `κ` alone unless
   `Pr_t = …` is given (`ThermalFlow(sim; κ, Pr_t = 0.85, …)`, first form only; no default value): then `κ + ν_t / Pr_t` per node, updated on the
   device at every step (about 0.5–0.75 times the speed on the CPU). `diffusivity(tf.field)` is the effective diffusivity; `nusselt` divides by the molecular `κ`.
-- Conjugate heat transfer: `solids = selector => SolidMaterial(conductivity, heat_capacity, heat_source = 0)` (or a tuple of pairs; selector: function or `Bool` array, no
+- Conjugate heat transfer: `solids = selector => SolidMaterial(conductivity, heat_capacity, heat_source = 0)` (or a tuple of pairs; selector: function, `Bool` array or closed body with `grid`, no
   region names) solves the temperature in those solid nodes too. Ratios to the fluid (`k_s/k_f`, `(ρc_p)_s/(ρc_p)_f`) in `ThermalFlow(sim; …)`, W/(m K), J/(m³ K), W/m³ in
   `ThermalFlow(sim, uc; …)` (or `density` and `specific_heat`). No condition at the interface; `boundaries` on conducting nodes throws; other solid nodes stay walls.
   Default `Λ = 1/4`; keep it. For a steady state set the heat capacity of the solid to about that of the fluid: the solution is the same and the run far shorter.
   `heat_flux(tf, solid)` is the heat into the fluid (at steady state = the heat generated). Surfaces are staircases. `ArgumentError` with `shape` of the temperature, MPI,
   a moving conducting solid.
+  CAD parts: export the fluid region and each part (`export_geometry(…, interior="solid")`) to their own directories, same coordinates and unit;
+  `solid = solid_mask(air, grid)` for the flow, `solids = (sink => m1, chip => m2)` with `grid`, then `maximum_temperature(tf, chip)`. Do not ignore the warnings:
+  "separate a body from the fluid" means an insulating layer of solid nodes, "extends beyond the lattice" that heat is cut off (more `padding` in `Grid`).
+  Power in W: `heat_source = P / (volume(chip.mesh) * chip.unit_to_m^3)`. Example: `docs/src/tutorials/heat_sink.md`.
 
 ```julia
 chip(i, j) = 20 <= i <= 30 && 2 <= j <= 8           # solid nodes of `sim`
@@ -187,7 +191,7 @@ tf = ThermalFlow(sim; κ, solids = chip => SolidMaterial(conductivity = 100, hea
 - Outputs: `heat_flux(tf, selector)` (link by link, positive into the fluid), `nusselt(tf, selector; L, ΔT)`
   (`Nu = (Q/A) L / (κ ΔT)`, the area A is the number of axial links by default), `mean_temperature(tf)`, `temperature(tf)`,
   `maximum_temperature(tf[, selector])` and `minimum_temperature` (`(; value, index, position)`, solid nodes left out unless they conduct;
-  `position` is `nothing` without a CAD `grid`).
+  `position` is `nothing` without `grid`).
   On a curved wall give `ThermalFlow` the `shape`: A is then the true area. Without it the default A is the area of the halfway staircase, and refining does not fix it: about `4D`
   instead of `π D` for a circle of diameter D (Nu about 21 % too low, a factor `π/4`), about `1.5 π D²` instead of
   `π D²` for a sphere. Pass the true area, for a circle (2D) `nusselt(tf, body; L = D, ΔT, area = π * D)`.

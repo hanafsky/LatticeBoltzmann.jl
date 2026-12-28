@@ -392,4 +392,5 @@ What this does and does not show:
   `ThermalFlow`. It works in a closed box and with an inlet and an outlet; read
   [Buoyancy with an inlet and an outlet](@ref) before choosing `T_ref` and the outlet.
 - **Conduction inside the part** (conjugate heat transfer) is left out here: the block is
-  either at a fixed temperature or lets a fixed heat flux into the air. See [Conduction in solids](@ref) for `solids`.
+  either at a fixed temperature or lets a fixed heat flux into the air. The tutorial
+  [A heat sink on a chip: conduction and air cooling](@ref) solves the temperature inside the parts as well.

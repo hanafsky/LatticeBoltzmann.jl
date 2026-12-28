@@ -16,6 +16,10 @@ Numbers in parentheses are GitHub issues and pull requests.
   heat_source), …)` in ratios to the fluid or, with a `UnitConverter`, in W/(m K), J/(m³ K) and W/m³; `ScalarField` takes `conducting` and `capacity`. The interface needs no
   condition and is second order when it lies along the axes; `heat_flux` and `nusselt` of a conducting solid give the heat into the fluid. TRT (`Λ = 1/4`) is the default with conducting solids.
   Without the new keywords nothing changes. Not accepted with `shape` of the temperature, `DistributedSimulation`, `NernstPlanckPoisson`, `ButlerVolmerElectrode` and `PoissonSolver(field)`. (#192)
+- Closed bodies as selectors of `ThermalFlow`: a shape, a `TriangleMesh` or a `CADGeometry` of a solid part in `solids`, `boundaries`, `heat_flux`, `nusselt`, `mean_temperature`
+  and the extreme temperatures (`maximum_temperature(tf, chip)`), with the `grid` of the simulation. `grid` can now be given without `geometry`. Bodies in `solids` are checked against
+  the solid nodes of the flow: an error or a warning if they do not fit, in particular if solid nodes between a body and the fluid would insulate it. New tutorial: a heat sink on a chip, from
+  build123d (`python/examples/heat_sink.py`) to the hottest temperature. (#192)
 - Heat transfer and scalars with MPI: `ScalarField(dsim; …)` and `ThermalFlow(dsim; …)` on a `DistributedSimulation`, with the keywords of a single process
   in global indices (buoyancy, all boundary conditions, sources, `Pr_t` with `Smagorinsky`, signed-distance `shape`, physical units). The flow, the temperature
   and the extreme temperatures match a single process bit for bit; `mean_temperature`, `heat_flux` and `nusselt` are summed over the ranks and match to rounding. They return the new

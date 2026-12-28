@@ -352,6 +352,9 @@ set_wall_flux!(tf.field, (i, j) -> j == 1 ? q : nothing)
 - a function of the indices `(i, j[, k])` returning `true` on the nodes it selects (`false` or
   `nothing` elsewhere), or a `Bool` array of the shape of the lattice: the wall conditions apply to the
   selected solid nodes, the open ones to the selected non-solid nodes
+- a closed body: a shape (`Box`, `Sphere`, …), a [`TriangleMesh`](@ref) or a [`CADGeometry`](@ref) whose inside is solid
+  (exported with `interior="solid"`). It selects the nodes inside it, as [`solid_mask`](@ref) does, and needs the `grid` the simulation was
+  built on (`geometry` may be left out)
 - the name of a region of a CAD geometry ([`read_geometry`](@ref); give `geometry` and the `grid` the
   simulation was built on). Wall conditions apply to the solid nodes behind the region: each wall link
   is labelled with the region of the triangle it crosses first, as in [`wall_links`](@ref), and a solid
@@ -383,13 +386,29 @@ chip(i, j) = 20 <= i <= 30 && 2 <= j <= 8
 tf = ThermalFlow(sim; κ, solids = chip => SolidMaterial(conductivity = 100, heat_capacity = 2, heat_source = 1e-5), …)
 ```
 
-`solids` is a pair or several pairs `selector => SolidMaterial(…)`; a selector is a function of the indices or a `Bool` array (not the name
-of a CAD region, which stands for a surface), and a later pair overrides an earlier one. The materials are ratios to the
+`solids` is a pair or several pairs `selector => SolidMaterial(…)`; a selector is a function of the indices, a `Bool` array or, with `grid`, a closed
+body (a shape, a mesh or the CAD geometry of a part), but not the name of a CAD region, which stands for a surface. A later pair overrides an earlier one. The materials are ratios to the
 fluid, or in SI units with a `UnitConverter`. The temperature and the heat flux are continuous at the surface, halfway between the nodes; no condition is
 given there, and `boundaries` on a conducting node is an `ArgumentError` (`Insulated()` has no effect). The remaining solid nodes stay
 thermal walls. The buoyancy acts in the fluid only, `source` acts in the solids too, and the solids must be at rest. The heat sources of the solids
 are part of the source of `tf.field`, so [`set_source!`](@ref) replaces them as well. `Λ` is 1/4 by default
-with solids. The scheme and its limits: "Conduction in solids" in [`ScalarField`](@ref). Not available together with `shape`.
+with solids.
+
+```julia
+air, sink = read_geometry("air"), read_geometry("sink")      # the fluid region, and a part exported with interior="solid"
+grid = Grid(air; spacing = 0.5)
+sim = Simulation(D3Q19(), size(grid); solid = solid_mask(air, grid), …)
+tf = ThermalFlow(sim, uc; κ, geometry = air, grid, solids = sink => SolidMaterial(conductivity = 200.0, heat_capacity = 1.2e3), …)
+maximum_temperature(tf, sink)
+```
+
+A body takes the solid nodes of the flow inside it. The flow and the bodies must therefore fit together, which is checked: nodes of the
+body that are fluid in the flow give a warning if they form a layer one node thick and an `ArgumentError` otherwise; a warning tells of
+solid nodes of no body that separate a body from the fluid or from another solid by one node (they would insulate it), of a body
+that touches neither, and of a mesh or CAD body that extends beyond the lattice. CAD geometries must have the same unit. Functions and `Bool` arrays
+are taken as they are.
+
+The scheme and its limits: "Conduction in solids" in [`ScalarField`](@ref). Not available together with `shape`.
 
 # Turbulent Prandtl number
 With a turbulence model in the flow ([`Smagorinsky`](@ref), [`WALE`](@ref)), `Pr_t` lets the unresolved
@@ -973,7 +992,7 @@ temperature(tf::ThermalFlow) = scalar(tf.field)
 The mean temperature over the nodes where it is solved, that is the fluid and the conducting solids (each node counts once,
 without regard to the heat capacity), or over those of them chosen by `selector`: a function of the indices or a `Bool` array, as in `boundaries` of
 [`ThermalFlow`](@ref), or the name of a planar inlet or outlet region of the CAD geometry, which selects
-its nodes of [`region_nodes`](@ref).
+its nodes of [`region_nodes`](@ref), or a closed body such as the CAD geometry of a part (all solved nodes inside it).
 """
 function mean_temperature(tf::ThermalFlow, selector = nothing)
     φ = temperature(tf)
@@ -991,12 +1010,12 @@ The highest (lowest) temperature and where it is, as a named tuple `(; value, in
 - `value`: the temperature, in the scale of the inputs
 - `index`: the node, a `CartesianIndex` (`temperature(tf)[index] == value`); the first one in memory order
   if several nodes share the value
-- `position`: the coordinates of the node in the units of the CAD geometry (`position(tf.grid, index)`)
+- `position`: the coordinates of the node in the units of the grid, those of the CAD geometry (`position(tf.grid, index)`)
   when `tf` was built with `grid`, otherwise `nothing`
 
 Only nodes where the temperature is solved take part (the fluid and the conducting solids); other solid nodes hold the reference value of the field,
 which may lie outside the range of the fluid. `selector` restricts the search as in
-[`mean_temperature`](@ref). A wall lies half a spacing away from the nodes next to it: next to a heated wall
+[`mean_temperature`](@ref): `maximum_temperature(tf, chip)` is the hottest node of a component given by its shape or CAD geometry. A wall lies half a spacing away from the nodes next to it: next to a heated wall
 its surface is hotter than `value`, on a flat wall of flux `q` by about `q / (2κ)` in lattice units.
 
 ```julia
@@ -1037,7 +1056,7 @@ units: temperature × volume per time step; in 2D per unit depth). Positive valu
 In watts (W/m in 2D) it is `to_physical(uc, :heat_flow, heat_flux(tf, selector))`, with a
 [`UnitConverter`](@ref) `uc` built with the specific heat `c_p`.
 
-`selector` is a function of the indices, a `Bool` array or a region name, as in `boundaries` of
+`selector` is a function of the indices, a `Bool` array, a closed body or a region name, as in `boundaries` of
 [`ThermalFlow`](@ref): the links from fluid nodes into the selected solid nodes, and the links from
 outside of the selected open boundary nodes (inlets and outlets of the temperature), are summed. Per
 link the amount is that of [`boundary_flux`](@ref) (with the distributions stored as deviations

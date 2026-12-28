@@ -9,7 +9,22 @@
 # - チップ: 10 × 10 × 2 mm、実効熱伝導率 2 W/(m K)、発熱 0.5 W(体積で割って W/m³ にする)。
 # - 固体の熱容量は空気と同じにする(定常の温度は熱容量によらない)。
 #
-@@CONCLUSION@@
+# ## 結論(Apple M2、CPU 4 スレッド、他の計算と同時、Float32、通り抜け 10 回)
+#
+# | h (mm) | 格子 | フィン / 隙間 / チップの節点数 | τ | ステップ | 最高温度 (°C) | R (K/W) | ヒートシンクの平均 (°C) | チップの中の温度差 (K)(1 次元の見積もり) | 時間 (s) |
+# |---|---|---|---|---|---|---|---|---|---|
+# | 1 | 52 × 34 × 22 | 2 / 4 / 2 | 0.522 | 10000 | 40.38 | 40.75 | 37.80 | 2.41(2.34) | 10 |
+# | 1/2 | 102 × 66 × 42 | 4 / 8 / 4 | 0.545 | 20000 | 40.60 | 41.19 | 37.96 | 2.47(2.46) | 199 |
+# | 1/3 | 152 × 98 × 62 | 6 / 12 / 6 | 0.568 | 30000 | 40.61 | 41.22 | 37.97 | 2.48(2.48) | 886 |
+#
+# - 空気に入る熱はどの格子でも 0.5 W(差は 0.001 % 未満)。
+# - h = 1 mm で u_lattice = 0.1, 0.05, 0.025 のとき最高温度は 39.58, 40.38, 40.56 °C。弱圧縮性の誤差は速度の 2 乗で減り、
+#   0.05 では約 0.25 K 残る(格子を細かくしても減らない)。
+# - 固体の熱容量を 10 倍にしても結果は同じ。
+# - 一様な温度の壁での熱抵抗 35.563 K/W、伝導率を非常に大きくした共役の計算 35.557 K/W。
+# - 浮力を入れると最高温度は 40.16 °C(-0.21 K)。Richardson 数は約 1。
+# - 比べられる文献値はない。
+
 
 using LatticeBoltzmann
 using Printf
@@ -21,6 +36,7 @@ const ν_air, κ_air, ρ_air, cp_air = 1.5e-5, 1.5e-5 / 0.71, 1.2, 1005.0
 const U, T_in, P = 0.1, 20.0, 0.5             # m/s, °C, W
 const H = 0.020                               # ダクトの高さ, m
 const V_chip = LatticeBoltzmann.volume(chip.mesh) * chip.unit_to_m^3
+const T_out = T_in + P / (ρ_air * cp_air * U * 640e-6)       # 熱収支から決まる出口の平均温度, °C
 const OPEN = ("inlet" => InletTemperature(T_in), "outlet" => OutletZeroGradient())
 
 # ## 流れと温度
@@ -56,7 +72,7 @@ function conjugate(h; k_sink = 200.0, k_chip = 2.0, C = 1.0, buoyancy = false, t
     c = ρ_air * cp_air
     solids = (sink => SolidMaterial(conductivity = k_sink, heat_capacity = C * c),
               chip => SolidMaterial(conductivity = k_chip, heat_capacity = C * c, heat_source = P / V_chip))
-    g = buoyancy ? (; gravity = (0, 0, -9.81), β = 1 / 293, T_ref = T_in) : (;)
+    g = buoyancy ? (; gravity = (0, 0, -9.81), β = 1 / 293, T_ref = T_out, reference = T_in) : (;)
     tf = ThermalFlow(sim, uc; κ = κ_air, initial = T_in, geometry = fluid, grid, boundaries = OPEN, solids, g...)
     r = run!(tf, uc; t)
     watts(sel) = to_physical(uc, :heat_flow, heat_flux(tf, sel))
@@ -105,7 +121,8 @@ good = report("h = 1, 100 times the conductivities", conjugate(1.0; k_sink = 2e4
 @printf("thermal resistance: walls at one temperature %.3f K/W; very good conductors %.3f K/W (hottest), aluminium sink %.3f K/W (its mean)\n",
         R_wall, (good.hot - T_in) / P, (base.sink - T_in) / P)
 
-# 4. 浮力(無視したもの)の影響
+# 4. 浮力(無視したもの)の影響。`T_ref` は出口の平均温度にする。入口の温度にすると、密度一定の出口が
+#    暖かい空気の浮力と矛盾して出口で逆流が強くなり、この格子では発散した
 
 report("h = 1, with buoyancy", conjugate(1.0; buoyancy = true, t = 20))
 

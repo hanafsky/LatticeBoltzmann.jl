@@ -2,14 +2,14 @@
 # requires-python = "==3.13.*"
 # dependencies = [
 #     "build123d==0.14.0",
-#     "cadquery-ocp-novtk==8.0.1.1.0",
+#     "cadquery-ocp-novtk==8.0.1.2.0",
 #     "numpy==2.5.5",
 #     "scipy==1.18.1",
 #     "pytest==9.1.1",
 # ]
 #
 # [tool.uv]
-# exclude-newer = "2026-12-12T00:00:00Z"
+# exclude-newer = "2026-12-27T00:00:00Z"
 # ///
 """Tests for lbm_export.py.
 

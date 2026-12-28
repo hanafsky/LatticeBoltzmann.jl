@@ -83,6 +83,16 @@ fine = UnitConverter(D2Q9(); L = 0.01, U = 0.01, ν = 1.0e-6, ρ = 1000.0, N = 4
 (; u = fine.u_lattice, τ = fine.τ, scalar = scalar_parameters(fine, 1.4e-7))
 ```
 
+Heat fluxes (W/m²), heat sources (W/m³) and heat flows (W) also need the specific heat: give `c_p` to the
+converter. [`ThermalFlow`](@ref)`(sim, uc; …)` then takes its inputs in physical units, see
+[Inputs in physical units](@ref):
+
+```@example units
+warm = UnitConverter(D2Q9(); L = 0.01, U = 0.01, ν = 1.0e-6, ρ = 1000.0, N = 40, τ = 0.58, c_p = 4180.0)
+(; q = to_lattice(warm, :heat_flux_density, 500.0),      # for WallHeatFlux or set_wall_flux!
+   Q = to_physical(warm, :heat_flow, 0.01))              # from heat_flux(tf, wall), W per metre of depth
+```
+
 Large Schmidt numbers, such as salt in water (``\mathrm{Sc}`` in the hundreds), are out of
 reach of a plain grid: the lattice diffusivity becomes tiny and the relaxation time of the
 scalar is pinned at 1/2.
@@ -107,7 +117,7 @@ uc = UnitConverter(D2Q9(); L = 1u"cm", U = 1u"cm/s", ν = 1u"mm^2/s", ρ = 1u"g/
                    N = 20, u_lattice = 0.05)   # the same scales as the water cylinder above
 ```
 
-`L`, `U`, `ν` and `ρ` (and the diffusivity of [`scalar_parameters`](@ref)) are converted to
+`L`, `U`, `ν`, `ρ` and `c_p` (and the diffusivity of [`scalar_parameters`](@ref)) are converted to
 SI units; plain numbers can still be mixed in and are taken as SI. `N`, `u_lattice`, `Ma`
 and `τ` are dimensionless and stay plain numbers.
 

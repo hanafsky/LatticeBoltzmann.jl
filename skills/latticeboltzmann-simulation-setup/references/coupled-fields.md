@@ -118,8 +118,24 @@ nusselt(tf, hot; L = H, ΔT = 1)     # 2.254; de Vahl Davis 2.243
 
 - `gravity` points down (`(0, -g)`), so hot fluid rises; any direction, 2D and 3D. From the
   dimensionless numbers: `κ = ν / Pr`, `β |g| = Ra ν κ / (ΔT H³)`; keep `√(β |g| ΔT H) ≲ 0.1`.
-  From SI units: `gravity = to_lattice(uc, :acceleration, (0.0, -9.81))`, `β` in 1/K,
-  `κ = scalar_parameters(uc, κ_SI).κ`.
+- Physical units: `ThermalFlow(sim, uc; …)` with a `UnitConverter` takes the same keywords in SI units: `κ` m²/s,
+  `gravity` m/s², `β` 1/K, `WallHeatFlux(q)` W/m², `source` W/m³, temperatures all in °C or all in K. Fluxes and
+  sources need `c_p` in the converter; `gravity` needs `β` and T_ref; without T_ref give `initial`. Outputs other than
+  temperatures stay in lattice units: `to_physical(uc, :heat_flow, heat_flux(tf, wall))` is W (W/m in 2D; the kind is not
+  `:heat_flux_density`, which is W/m²). With Unitful the inputs can be quantities; temperatures with units become kelvin.
+
+```julia
+uc = UnitConverter(D2Q9(); L = 0.01, U = 0.005, ν = 1.5e-5, ρ = 1.2, N = 16, τ = 1.0, c_p = 1005.0)   # air
+bottom(i, j) = j == 1
+top(i, j) = j == 18
+sim = Simulation(D2Q9(), (4, 18); collision = TRT(ν = viscosity(uc)), solid = (i, j) -> bottom(i, j) || top(i, j))
+tf = ThermalFlow(sim, uc; κ = 2.1e-5, initial = 20.0,
+                 boundaries = (bottom => WallHeatFlux(50.0), top => WallTemperature(20.0)))
+step!(tf, round(Int, to_lattice(uc, :time, 60.0)))
+maximum_temperature(tf).value                              # °C
+to_physical(uc, :heat_flow, heat_flux(tf, bottom))         # W per metre of depth
+```
+
 - Temperature scale: °C, K or a dimensionless temperature give the same result (to rounding). The field
   carries `T - T₀` (`advect_deviation = true`) with `T₀ = reference`, which defaults to the reference
   temperature T_ref, else to a uniform `initial` (forced convection: start at the inlet temperature),
@@ -134,7 +150,9 @@ nusselt(tf, hot; L = H, ΔT = 1)     # 2.254; de Vahl Davis 2.243
   a function of the indices returning `true`, a `Bool` array, or a region name of `read_geometry`
   (pass `geometry` and `grid`). Later pairs override earlier ones; a pair that selects nothing throws.
 - Outputs: `heat_flux(tf, selector)` (link by link, positive into the fluid), `nusselt(tf, selector; L, ΔT)`
-  (`Nu = (Q/A) L / (κ ΔT)`, the area A is the number of axial links by default), `mean_temperature(tf)`, `temperature(tf)`.
+  (`Nu = (Q/A) L / (κ ΔT)`, the area A is the number of axial links by default), `mean_temperature(tf)`, `temperature(tf)`,
+  `maximum_temperature(tf[, selector])` and `minimum_temperature` (`(; value, index, position)`, solid nodes left out;
+  `position` is `nothing` without a CAD `grid`).
   On a curved wall the default A is the area of the halfway staircase, and refining does not fix it: about `4D`
   instead of `π D` for a circle of diameter D (Nu about 21 % too low, a factor `π/4`), about `1.5 π D²` instead of
   `π D²` for a sphere. Pass the true area, for a circle (2D) `nusselt(tf, body; L = D, ΔT, area = π * D)`.

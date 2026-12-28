@@ -218,6 +218,7 @@ function ButlerVolmerElectrode(; nodes, oxidized, reduced, exchange_current, ove
             "the species must be built with boundary conditions: pass at least one of wall_value, wall_flux, " *
             "inflow, outflow to ScalarField (e.g. wall_flux = (i, j) -> nothing)"))
         _uniform_diffusivity(f, "ButlerVolmerElectrode")
+        _check_halfway_walls(f, "ButlerVolmerElectrode")
     end
     for s in species
         s isa Real && _electrode_parameter("a fixed concentration", s, T; positive = false)

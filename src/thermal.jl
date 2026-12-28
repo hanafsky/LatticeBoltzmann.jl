@@ -333,7 +333,9 @@ function ThermalFlow(sim::Simulation{D,Q,T}; κ, gravity = nothing, β::Real = 1
                      initial = something(T_ref, 0), reference = _thermal_reference(T_ref, initial), Λ = nothing,
                      lattice::AbstractLattice = _default_scalar_lattice(Val(D)), nonequilibrium::Bool = true,
                      source = nothing, wall_value = nothing, wall_flux = nothing, inflow = nothing,
-                     outflow = nothing, Pr_t::Union{Nothing,Real} = nothing) where {D,Q,T}
+                     outflow = nothing, Pr_t::Union{Nothing,Real} = nothing, shape = nothing) where {D,Q,T}
+    ## The regions of a CAD geometry given as the shape can be named without giving it twice
+    geometry === nothing && shape isa CADGeometry && (geometry = shape)
     pairs = _thermal_pairs(boundaries)
     any(p -> hasproperty(p.second, :value) && _has_units(p.second.value), pairs) && throw(ArgumentError(
         "a boundary condition has a value with units; ThermalFlow(sim; …) takes lattice units, use " *
@@ -342,7 +344,8 @@ function ThermalFlow(sim::Simulation{D,Q,T}; κ, gravity = nothing, β::Real = 1
                               (:outflow, outflow)) if v !== nothing]
     isempty(pairs) || isempty(given) || throw(ArgumentError(
         "give the thermal boundary conditions either with boundaries or with " * join(given, ", ") * ", not both"))
-    _check_geometry(sim, geometry, grid)
+    ## `grid` belongs to the geometry or the shape (checked again with the shape by ScalarField)
+    geometry === nothing && shape !== nothing || _check_geometry(sim, geometry, grid)
     κ isa Real || throw(ArgumentError("ThermalFlow needs a uniform molecular diffusivity κ (a number)"))
     eddy = _eddy_diffusivity(sim, lattice, κ, Λ, Pr_t)
     ## Check the buoyancy before building the field, so that a wrong call fails fast
@@ -352,7 +355,7 @@ function ThermalFlow(sim::Simulation{D,Q,T}; κ, gravity = nothing, β::Real = 1
     ## With Pr_t the field starts from the eddy viscosity of the current flow; `step!` updates it
     κfield = eddy === nothing ? κ : κ .+ eddy_viscosity(sim) ./ eddy.Pr_t
     field = ScalarField(sim; κ = κfield, Λ, lattice, initial, reference, nonequilibrium, source, advect_deviation = true,
-                        bc...)
+                        shape, grid = shape === nothing ? nothing : grid, bc...)
     tf = _thermal_flow(sim, field, eddy; gravity, β, T_ref = something(T_ref, 0), body_force, geometry, grid)
     tf.owner = owner        # the regions of the solid nodes, if they were needed (reused by the outputs)
     return tf
@@ -367,6 +370,7 @@ function ThermalFlow(sim::Simulation{D,Q,T}, field::ScalarField; gravity = nothi
     Pr_t === nothing || throw(ArgumentError(
         "Pr_t can only be given when ThermalFlow builds the field (ThermalFlow(sim; κ, Pr_t, …))"))
     _uniform_diffusivity(field, "ThermalFlow")
+    _check_geometry(sim, geometry, grid)
     return _thermal_flow(sim, field, nothing; gravity, β, T_ref, body_force, geometry, grid)
 end
 
@@ -376,7 +380,6 @@ function _thermal_flow(sim::Simulation{D,Q,T}, field::ScalarField, eddy; gravity
         "the ScalarField differs from the Simulation in dimension or precision; build it with ScalarField(sim; …)"))
     (isempty(field.u) && field.flags === sim.flags) || throw(ArgumentError(
         "the ScalarField was not built from this Simulation; build it with ScalarField(sim; …)"))
-    _check_geometry(sim, geometry, grid)
     a, b, buoyant = _thermal_coefficients(sim, gravity, β, body_force)
     Tr = T(_finite_value(T_ref, "T_ref"))
     isfinite(Tr) || throw(ArgumentError("T_ref is not finite in precision $T"))
@@ -830,10 +833,10 @@ For the differentially heated cavity, `L = H` and `ΔT = T_hot - T_cold` give th
 Vahl Davis (1983); it is positive on the hot wall and negative on the cold one (heat leaves there).
 """
 function nusselt(tf::ThermalFlow, selector; L::Real, ΔT::Real, area = nothing)
-    Q, links = _heat_flux(tf, _selection(tf, selector)...)
+    Q, counted = _heat_flux(tf, _selection(tf, selector)...)
     if area === nothing
-        links > 0 || throw(ArgumentError("the boundary has no axial links; give its area"))
-        A = links
+        counted > 0 || throw(ArgumentError("the boundary has no axial links; give its area"))
+        A = counted
     else
         A = _finite_value(area, "area")
         A > 0 || throw(ArgumentError("area must be positive: $area"))
@@ -843,40 +846,16 @@ function nusselt(tf::ThermalFlow, selector; L::Real, ΔT::Real, area = nothing)
     return Q * L / (_molecular_diffusivity(tf) * ΔT * A)
 end
 
-# The heat through the links into the selected solid nodes and from outside of the selected open nodes
-# (formulas of `boundary_flux`, link by link), and the number of those links that lie along an axis
+# The heat through the links into the selected solid nodes and from outside of the selected open nodes, and the
+# area of the boundary they stand for: the number of axial links, or the true area on interpolated walls
+# (`_each_boundary_link` in scalar.jl)
 function _heat_flux(tf::ThermalFlow, walls::AbstractArray{Bool}, open::AbstractArray{Bool})
-    field = tf.field
-    lat = field.lattice
-    T = eltype(field)
-    c, w = velocities(lat), weights(lat, T)
-    k = inv_cs2(lat, T)
-    Q = length(c)
-    sz = size(field)
-    flags = Array(field.flags)
-    g = Array(field.g)
-    bc = field.boundary
-    kind = bc === nothing ? fill(BC_NONE, sz) : Array(bc.kind)
-    value = bc === nothing ? zeros(T, sz) : Array(bc.value)
-    total, links = 0.0, 0
-    for I in CartesianIndices(sz)
-        flags[I] == SOLID && continue
-        tI = kind[I]
-        for q in 2:Q
-            J = upstream(I, c[q], sz)
-            back = g[I, opposite(q)]
-            axial = sum(abs, c[q]) == 1
-            if bc_inward(c[q], tI) > 0
-                open[I] || continue
-                total += Float64(bc_code(tI) == BC_INFLOW ? 2 * w[q] * value[I] - 2 * back : g[I, q] - back)
-                links += axial
-            elseif flags[J] == SOLID && walls[J]
-                tJ = kind[J]
-                total += Float64(tJ == BC_VALUE ? 2 * w[q] * value[J] - 2 * back :
-                                 tJ == BC_WALL ? 2 * w[q] * k * value[J] : zero(T))
-                links += axial
-            end
-        end
+    total, area = Ref(0.0), Ref(0.0)
+    _each_boundary_link(tf.field) do I, J, q, amount, a
+        (J === nothing ? open[I] : walls[J]) || return nothing
+        total[] += Float64(amount)
+        area[] += a
+        return nothing
     end
-    return total, links
+    return total[], area[]
 end

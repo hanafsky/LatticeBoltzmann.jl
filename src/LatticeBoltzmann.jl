@@ -89,6 +89,7 @@ include("geometry/isosurface.jl")
 include("geometry/cad.jl")
 include("geometry/links.jl")
 include("geometry/wall_links.jl")
+include("scalar_walls.jl")   # interpolated walls of ScalarField, from the shapes and meshes above
 include("geometry/openings.jl")
 include("shape.jl")
 # Uses the types of the geometry (geometry/) and porosity (porosity.jl), so it is loaded after them

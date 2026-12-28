@@ -304,8 +304,10 @@ function PoissonSolver(sim::Simulation{D,Q,T}; ε::Real = 1, wall_value = nothin
     return _poisson_solver(T, sim.backend, ε, flags, sim.flags, wall_value, wall_flux, dist)
 end
 
-PoissonSolver(field::ScalarField{D,Q,T}; ε::Real = 1, wall_value = nothing, wall_flux = nothing) where {D,Q,T} =
-    _poisson_solver(T, field.backend, ε, Array(field.flags), field.flags, wall_value, wall_flux, nothing)
+function PoissonSolver(field::ScalarField{D,Q,T}; ε::Real = 1, wall_value = nothing, wall_flux = nothing) where {D,Q,T}
+    _check_halfway_walls(field, "PoissonSolver(field)")
+    return _poisson_solver(T, field.backend, ε, Array(field.flags), field.flags, wall_value, wall_flux, nothing)
+end
 
 # The distances along the axial directions `k` (`poisson_axis`) from wall distances `qw[I, q]` stored per
 # lattice direction `q` (the distance from `I` to the wall when the node `I - c_q` is solid).

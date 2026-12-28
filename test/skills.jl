@@ -283,12 +283,13 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
         ## key and fails, so add a check here too. The messages are matched as well, so that a different
         ## ArgumentError from a mistake in the setup does not pass
         prohibited = Pair{String,Function}[
-            "+ `force`" => function ()
+            "+ uniform (tuple) nonzero `force`" => function ()
                 @test_throws r"cannot be combined with a body force" flow(; open..., force = (1e-5, 0))
-            end,
-            "per-node `force` (array or function) + open" => function ()
-                @test_throws r"per-node force" flow(; open..., force = zeros(16, 8, 2))
-                @test_throws r"per-node force" flow(; open..., force = (i, j) -> nothing)
+                ## a per-node force works, with every outflow treatment (a "Yes" row)
+                for o in (RegularizedOutflow(), AveragedOutflow(), ExtrapolatedOutflow(), AbsorbingOutflow())
+                    sim = flow(; open..., force = (i, j) -> (1e-5, 0.0), outflow = o)
+                    @test all(isfinite, velocity(step!(sim, 3)))
+                end
             end,
             "`set_force!` with an array or function" => function ()
                 @test_throws r"uniform force" set_force!(flow(; solid = wall), zeros(16, 8, 2))
@@ -434,6 +435,8 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
             "Adjoint + open boundaries + body force" => function ()
                 sim = adjoint_sim(; open...)
                 @test_throws r"cannot be combined with a body force" adjoint_gradient(sim, KineticEnergy(), 1; force = (1e-5, 0.0))
+                @test_throws r"together with a per-node force" adjoint_gradient(
+                    adjoint_sim(; open..., force = zeros(16, 8, 2)), KineticEnergy(), 1)
                 ## without a body force the adjoint with open boundaries works (a "Yes" row of the table)
                 @test isfinite(adjoint_gradient(sim, KineticEnergy(), 2).value)
             end,
@@ -506,18 +509,25 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
                                              collision = TRT(ν = 0.1))
                 @test_throws r"not available for DistributedSimulation" NernstPlanckPoisson(dsim, (), nothing)
             end,
+            "`NernstPlanckPoisson` + open boundaries" => function ()
+                sim = flow(; open..., force = zeros(16, 8, 2))
+                ion = ScalarField(sim; κ = 0.05, initial = 1.0)
+                @test_throws r"does not support a Simulation with open boundaries" NernstPlanckPoisson(
+                    sim, (ion => 1,), PoissonSolver(sim; wall_value = (i, j) -> 0.0))
+            end,
             "`ThermalFlow` + `DistributedSimulation`" => function ()
                 dsim = DistributedSimulation(D2Q9(), (16, 8); comm = LocalExchange(), halo = :all,
                                              collision = TRT(ν = 0.1))
                 @test_throws r"not available for DistributedSimulation" ThermalFlow(dsim; κ = 0.05)
             end,
             "`ThermalFlow` with buoyancy" => function ()
-                @test_throws r"per-node force cannot be combined with open boundaries" ThermalFlow(flow(; open...);
+                @test_throws r"needs a Simulation built with a per-node force" ThermalFlow(flow(; open...);
                     κ = 0.05, gravity = (0, -1e-5))
                 @test_throws r"needs a Simulation built with a per-node force" ThermalFlow(flow(; solid = wall);
                     κ = 0.05, gravity = (0, -1e-5))
-                ## forced convection works with open boundaries, and buoyancy with a per-node force (the "Yes" rows)
+                ## the "Yes" rows: forced convection and buoyancy with open boundaries, and the combinations below
                 @test step!(ThermalFlow(flow(; open...); κ = 0.05)) isa ThermalFlow
+                @test step!(ThermalFlow(flow(; open..., force = zeros(16, 8, 2)); κ = 0.05, gravity = (0, -1e-5))) isa ThermalFlow
                 for kw in ((; streaming = EsotericPull()), (; storage = FP16C), (; collision = Smagorinsky(TRT(ν = 0.1))),
                            (; wall_velocity = moving_wall), (; shape = circle))
                     tf = ThermalFlow(flow(; solid = wall, force = zeros(16, 8, 2), kw...); κ = 0.05,

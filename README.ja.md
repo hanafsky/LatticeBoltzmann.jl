@@ -321,7 +321,7 @@ LatticeBoltzmann.install_skills(joinpath(pwd(), ".agents", "skills"))  # Codex a
   CUDA-aware な Open MPI を入れた借りた RTX 4090 2 台(ホスト経由と、GPU-aware MPI に直接渡す経路の両方)で
   確かめました。
 - **`Simulation` が受け付けない組み合わせ**(`ArgumentError`): 補間 bounce-back(`shape`)と動く壁または
-  `EsotericPull()`、開境界と体積力、開境界に接する動く壁、`brinkman` と `WALE`(Smagorinsky とは併用できる)、D3Q19 での
+  `EsotericPull()`、開境界と一様な体積力(節点ごとの力として与えれば使える)、開境界に接する動く壁、`brinkman` と `WALE`(Smagorinsky とは併用できる)、D3Q19 での
   `CentralMoment` と `Cumulant`、`EsotericPull()` か動く壁での `wall_force`、
   `CentralInterpolation()` と `openings`・随伴・`DistributedSimulation`。逆透過率 `brinkman` は
   `0 ≤ α < 2` で、開境界の節点では 0 にする。
@@ -339,10 +339,10 @@ LatticeBoltzmann.install_skills(joinpath(pwd(), ".agents", "skills"))  # Codex a
   `LinearObjective`、`VelocityMisfit` だけです。複数の時刻で観測した `VelocityMisfit` は
   `steady_adjoint`、`objective_value`、`time = :mean` には使えません。
 - **熱流体(`ThermalFlow`)**: `DistributedSimulation` と随伴には対応していません。浮力(`gravity`)は
-  節点ごとの体積力を使うので開境界とは併用できません(`ArgumentError`)。浮力のない強制対流なら開境界と
-  併用できます。流れに補間 bounce-back を使う場合も、`ThermalFlow` に `shape` を渡さない限り、温度場の壁は
-  階段状(halfway)で、曲がった壁の `nusselt` には実際の表面積(`area`)が必要です。`shape` を渡しても、熱流束を与えた壁と
-  断熱壁の近くの温度は 1 次精度です。乱流モデルを使っても、
+  開境界と併用できますが、密度一定の出口は、重力方向に成層した流出とは矛盾します(`T_ref` の選び方は
+  マニュアルの熱流体のページを参照)。流れに補間 bounce-back を使う場合も、`ThermalFlow` に `shape` を渡さない限り、
+  温度場の壁は階段状(halfway)で、曲がった壁の `nusselt` には実際の表面積(`area`)が必要です。`shape` を渡しても、
+  熱流束を与えた壁と断熱壁の近くの温度は 1 次精度です。乱流モデルを使っても、
   乱流 Prandtl 数(`Pr_t`)を与えない限り、熱拡散率は分子拡散の値のままです。固体内の熱伝導を含む共役熱伝達(conjugate heat transfer)は
   実装していません。
 - **気液二相流(`TwoPhase`)は実験的です。**

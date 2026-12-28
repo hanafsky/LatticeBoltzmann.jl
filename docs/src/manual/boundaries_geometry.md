@@ -319,11 +319,28 @@ going through the host. A per-node force keeps two arrays of `D` numbers per nod
 `velocity(sim)` still refers to the force of the last step until the next `step!`.
 
 A per-node force works with every collision operator, the turbulence models, both streaming
-schemes, moving and interpolated walls, sponge layers, porosity and `DistributedSimulation`
-(where the array or function uses global indices). Two combinations throw an
-`ArgumentError`: open boundaries, at construction (the open-boundary reconstruction does not
-include a force), and the adjoint (`adjoint_gradient` and related functions), when it is
-called.
+schemes, moving and interpolated walls, open boundaries, sponge layers, porosity and
+`DistributedSimulation` (where the array or function uses global indices). `topology_optimize!`, and the
+adjoint of a simulation with open boundaries, refuse it with an `ArgumentError`.
+
+### Body forces and open boundaries
+
+With `velocity_bc` or `density_bc` the force must be per node; a nonzero tuple is refused. A force that is the
+same everywhere is then `force = (i, j) -> (1e-5, 0.0)`. The boundary nodes are rebuilt with the force that acts on
+them in that step. With ``\mathbf{n}`` the inward normal, the mass relation of the
+regularized boundary condition becomes
+
+```math
+\rho\,(1 - \mathbf{u}\cdot\mathbf{n}) = \sum_{\mathbf{c}_q\cdot\mathbf{n} = 0} f_q
+  + 2 \sum_{\mathbf{c}_q\cdot\mathbf{n} < 0} f_q - \tfrac{1}{2}\,\mathbf{F}\cdot\mathbf{n},
+```
+
+because the distributions entering a node carry the momentum ``\rho\mathbf{u} - \mathbf{F}/2``. A
+column of fluid at rest between a closed `velocity_bc` and a `density_bc` stays at rest to rounding.
+
+A density boundary imposes the pressure ``p = (\rho - 1)/3``. If the force has a component along its face, give the
+density the hydrostatic profile, ``\partial\rho/\partial x = 3 F_x`` along the face; where the flow is close to parallel to
+the normal, a constant density contradicts it and drives a spurious flow near the boundary (see [Buoyancy with an inlet and an outlet](@ref)).
 
 A linear friction `-γ ρ u`, uniform or per node, is the Brinkman drag described under
 [Porous media (Brinkman)](@ref) (`brinkman = γ`, with `0 ≤ γ < 2`) and can be combined with a per-node force.

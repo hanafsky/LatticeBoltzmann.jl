@@ -77,6 +77,9 @@ function open_cases(lat)
          kw = (; solid = wall, shape = seam, grid, force, interpolated = false)),
         (name = "open boundary and sponge layer",
          kw = (; open..., solid = obstacle, sponge = sponge_layer(nx, 3, 4)), body = cylinder),
+        (name = "open boundary and per-node force",
+         kw = (; open..., solid = obstacle,
+               force = (I...) -> ntuple(d -> 1e-5 * sin(I[1] + 2d * I[2]), D)), body = cylinder),
         (name = "porosity", kw = (; open..., brinkman = (I...) -> obstacle(I...) && !wall(I...) ? 0.3 : 0.0)),
     ]
 end

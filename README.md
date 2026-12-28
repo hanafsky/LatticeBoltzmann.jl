@@ -341,7 +341,7 @@ The skill texts are in English.
   Metal (halos staged through the host) and on two rented RTX 4090s with a CUDA-aware Open MPI, both
   through the host and directly to the GPU-aware MPI.
 - **Combinations rejected by `Simulation`** (with an `ArgumentError`): interpolated bounce-back
-  (`shape`) with moving walls or `EsotericPull()`; open boundaries with a body force or with moving
+  (`shape`) with moving walls or `EsotericPull()`; open boundaries with a uniform body force (give it per node instead) or with moving
   walls touching them; `brinkman` with `WALE` (Smagorinsky is allowed); `CentralMoment` and `Cumulant` on D3Q19;
   `wall_force` with `EsotericPull()` or moving walls; `CentralInterpolation()` with `openings`, the adjoint or
   `DistributedSimulation`. The inverse permeability `brinkman` must lie in
@@ -353,7 +353,7 @@ The skill texts are in English.
   (`TriangleMesh`, `read_geometry`). The force on a body (`wall_force`) is summed over the ranks and
   matches a single `Simulation` only to rounding.
 - **Adjoint**: CPU `Array`s, `TwoGrid()`, static walls, periodic edges, open boundaries, `brinkman` and
-  interpolated bounce-back. Not supported: moving walls, `EsotericPull()`, sponge layers, the `WALE`
+  interpolated bounce-back. Not supported: a body force together with open boundaries, moving walls, `EsotericPull()`, sponge layers, the `WALE`
   model, `openings` and GPU backends. Gradients with respect to the prescribed boundary velocity and density are
   not computed. `steady_adjoint` rejects fluid regions that touch only velocity boundaries, and with
   interpolated bounce-back every fluid region must connect to a density boundary. With `brinkman`, the
@@ -361,8 +361,8 @@ The skill texts are in English.
   `LinearObjective` or `VelocityMisfit`. A `VelocityMisfit` observed at several times cannot be used with `steady_adjoint`,
   `objective_value` or `time = :mean`.
 - **Heat transfer (`ThermalFlow`)**: not supported with `DistributedSimulation` or the adjoint.
-  Buoyancy (`gravity`) needs a per-node force and therefore cannot be combined with open boundaries
-  (`ArgumentError`); forced convection without buoyancy works with them. The temperature sees
+  Buoyancy (`gravity`) works with open boundaries, but an outlet with a constant density is inconsistent with a
+  stratified outflow along gravity (see the manual on heat transfer for the choice of `T_ref`). The temperature sees
   curved walls as a halfway staircase unless `ThermalFlow` is given the `shape`, also where the flow uses interpolated
   bounce-back; `nusselt` then needs the true `area`. With `shape`, given heat fluxes and insulated walls are still first-order accurate at the wall. With a turbulence model, the thermal diffusivity
   stays molecular unless a turbulent Prandtl number (`Pr_t`) is given. Conjugate heat transfer (conduction inside solids) is not implemented.

@@ -378,7 +378,7 @@ function _eddy_viscosity(::Smagorinsky, sim::Simulation{D,Q,T}, flags::Array{UIn
     op = Adapt.adapt(Array, sim.collision)
     ## The eddy viscosity of the next step: the force of the next step (`sim.force`), on the host
     return _smagorinsky_field(op, incoming, flags, Array(sim.ρ), u, sim.lattice, _host_copy(sim.force);
-                              outflow = sim.outflow, f)
+                              outflow = _host_outflow(_step_outflow(sim)), f)
 end
 
 # `outflow` and `f` (the post-collision distributions on the host) give the treatment of the density
@@ -392,7 +392,7 @@ function _smagorinsky_field(op, incoming::F, flags::Array{UInt8,D}, ρ::Array{T,
         t = flags[I]
         t == SOLID && continue
         FI = node_force(force, I)
-        fl, δρ, v = node_state(outflow, incoming(I), t, ρ, u, lat, FI, I, f, incoming, op)
+        fl, δρ, v = node_state(outflow, incoming(I), t, ρ, u, lat, force, I, f, incoming, op)
         νt[I] = eddy_viscosity(local_collision(op, I), fl, δρ, v, lat, FI)
     end
     return νt
@@ -470,7 +470,7 @@ end
 
 function _launch_smagorinsky!(κ, sim::Simulation, walls, qw, openings, κ₀, r, par)
     smagorinsky_diffusivity_kernel!(sim.backend)(κ, sim.f, sim.flags, sim.ρ, sim.u, qw, openings, sim.lattice,
-                                                 sim.collision, sim.force, walls, sim.outflow, κ₀, r, par;
+                                                 sim.collision, sim.force, walls, _step_outflow(sim), κ₀, r, par;
                                                  ndrange = size(sim.flags))
     return nothing
 end
@@ -503,7 +503,7 @@ end
     else
         FI = node_force(F, I)
         incoming = @inline(J -> _gather(walls, f, flags, u, qw, openings, lat, F, J, par))
-        fl, δρ, v = node_state(outflow, incoming(I), t, ρ, u, lat, FI, I, f, incoming, op)
+        fl, δρ, v = node_state(outflow, incoming(I), t, ρ, u, lat, F, I, f, incoming, op)
         @inbounds κ[I] = κ₀ + r * eddy_viscosity(local_collision(op, I), fl, δρ, v, lat, FI)
     end
     return nothing

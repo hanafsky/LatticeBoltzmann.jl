@@ -49,8 +49,9 @@ types and converted internally to concrete types of precision `T`.
   of length `D` (or `nothing` for zero), gives a per-node force (e.g. buoyancy or an electric
   force). The force enters through Guo's forcing term as the uniform force does, and `velocity(sim)`
   includes the half-step shift with the force of the node. Change it between steps with
-  [`set_force!`](@ref). A per-node force cannot be combined with open boundaries or with
-  `topology_optimize!`, and it doubles the memory for the force (`2 D` numbers per node, to keep
+  [`set_force!`](@ref). With open boundaries (`velocity_bc`, `density_bc`) the force must be per node; a
+  nonzero uniform one is refused. A per-node force cannot be combined with
+  `topology_optimize!`, nor with open boundaries in the adjoint, and it doubles the memory for the force (`2 D` numbers per node, to keep
   `velocity(sim)` consistent across [`set_force!`](@ref))
 - `solid`: solid nodes. A `Bool` array, or a function that takes the indices `(i, j[, k])` and returns a `Bool`
 - `wall_velocity`: wall velocity of the solid nodes. A function that takes the indices and returns a tuple of
@@ -115,7 +116,10 @@ distributions are rebuilt to match the given values (regularized boundary condit
 open-boundary nodes on a flat face with fluid on one side only: each node needs exactly one plain fluid
 node among its axial neighbours, and that direction is the inward normal. With the inflow and outflow at
 opposite ends of the domain, the periodic connection across those ends is cut by the open boundaries.
-Open boundaries cannot be combined with a body force `force`, and walls touching an open boundary must be
+A body force must be given per node (`force` as an array or a function, also when it is the same everywhere): the
+reconstruction then includes the force of each boundary node. A density boundary imposes the
+pressure (`AbsorbingOutflow` its mean in time). If the force has a component along its face, give the density the hydrostatic
+profile, `∂ρ/∂x = 3 F_x` along the face; a constant density then makes a spurious flow near the boundary. Walls touching an open boundary must be
 stationary. Open-boundary nodes do not get the non-equilibrium part of the initial fields.
 
 Open boundaries have a stability limit. When the ratio `U/ν` (lattice Reynolds number) of the flow speed
@@ -287,7 +291,7 @@ function build_simulation(lattice::AbstractLattice{D,Q}, dims, owned; collision:
     owned = owned === nothing ? CartesianIndices(sz) : owned
     open_boundaries = _set_normals!(flags, lattice, owned)
     if open_boundaries
-        ## The open-boundary reconstruction does not include a force
+        ## A uniform force is refused (a per-node force is supported)
         _check_open_force(Fh)
         _check_open_neighbors(flags, u, lattice, owned)
     end
@@ -380,14 +384,12 @@ function _host_force(::Type{T}, force, sz::NTuple{D,Int}) where {T,D}
     return NodeForce{D,T}(F)
 end
 
-# Open boundaries are rebuilt without a force (`open_boundary` in kernels.jl), so a force must not act there.
-# A per-node force is rejected as a whole: checking that it vanishes on the boundary nodes would need a
-# pass over the array at every `set_force!`, which the device-array path is meant to avoid.
+# The reconstruction of the open boundaries includes a per-node force (`open_boundary` in kernels.jl). The path of a
+# uniform force has none, so that simulations without a force compute nothing for it, and a uniform force must be zero.
 _check_open_force(F::SVector) = iszero(F) || throw(ArgumentError(
-    "open boundaries (velocity_bc, density_bc) cannot be combined with a body force (force)"))
-_check_open_force(::NodeForce) = throw(ArgumentError(
-    "open boundaries (velocity_bc, density_bc) cannot be combined with a per-node force " *
-    "(force given as an array or a function); the open-boundary reconstruction does not include a force"))
+    "open boundaries (velocity_bc, density_bc) cannot be combined with a body force (force) given as a tuple; " *
+    "give it per node when building the Simulation, as an array of shape (dims..., D) or a function of the indices"))
+_check_open_force(::NodeForce) = nothing
 
 # Types accepted for `grid` (the grid of a window of the distributed run is added in distributed.jl), and the
 # solid nodes of a shape
@@ -618,12 +620,20 @@ end
 #   In terms of stress, the projection of `(1 - ω) Π¹` with `Π¹ = -(τ ρ / 3) (∇u + ∇uᵀ)`.
 # - If the collision operator has third- or higher-order components (`RecursiveRegularized`), add them as
 #   well (`initial_higher`), so that a uniform flow gives a distribution that collision does not change.
+# - Open-boundary nodes get only the first-order term of a per-node force.
 function _to_postcollision!(f::Array{T}, u::Array{T}, flags::Array{UInt8,D},
                             lattice::AbstractLattice{D,Q}, op, F::Union{SVector{D,T},NodeForce{D,T}},
                             nonequilibrium::Bool) where {T,D,Q}
     c, w = velocities(lattice), weights(lattice, T)
     for I in CartesianIndices(flags)
-        flags[I] == FLUID || continue
+        if flags[I] != FLUID
+            flags[I] != SOLID && F isa NodeForce || continue
+            FI = node_force(F, I)
+            for q in 1:Q
+                f[I, q] += w[q] * (3 * sdot(c[q], FI) / 2)
+            end
+            continue
+        end
         ## In a sponge layer the relaxation rate differs from node to node
         opI = local_collision(op, I)
         ω = shear_relaxation(opI)
@@ -699,6 +709,13 @@ end
 
 # The force of the last completed step (what `macroscopic!` must subtract half of)
 @inline _macroscopic_force(sim::Simulation) = sim.force_pending ? sim.last_force : sim.force
+
+# The outflow treatment for the next step. Some treatments read the velocity of the last step, so they need the force of that
+# step besides the one of the next (`ForcedOutflow`, outflow.jl). Call it before `_before_kernel!`, which makes the
+# pending force the applied one.
+@inline _step_outflow(sim::Simulation) = _with_last_force(sim.outflow, _macroscopic_force(sim))
+@inline _step_walls(walls, outflow) = walls
+@inline _step_walls(::OpenBoundaries, outflow) = OpenBoundaries(outflow)
 
 # Called before each kernel launch of `step!`: the hook of the collision operator (WALE recomputes the
 # velocity with the force of the last step), then the pending force (if any) becomes the applied one.
@@ -891,6 +908,8 @@ _filled_force(F::SVector{D,T}, sz::NTuple{D,Int}) where {D,T} =
 # The force on the host (for computations done on the host, e.g. `eddy_viscosity`)
 _host_copy(F::SVector) = F
 _host_copy(F::NodeForce{D,T}) where {D,T} = NodeForce{D,T}(Array(F.F))
+_host_outflow(outflow::AbstractOutflow) = outflow
+_host_outflow(o::ForcedOutflow) = ForcedOutflow(o.outflow, _host_copy(o.last_force))
 
 # Return the velocity array (on the host) with the wall velocities filled in, and whether there are moving
 # walls. Writes nothing. The open-boundary layout is checked only at the nodes in `owned` (the distributed
@@ -1048,10 +1067,11 @@ function _step_two_passes!(sim::Simulation, n::Int)
     nodes = view(sim.boundary_nodes, 1:_second_pass_length(sim))
     first! = stream_collide_kernel!(sim.backend)
     for _ in 1:n
+        outflow = _step_outflow(sim)
         _before_kernel!(sim, sim.nsteps)
         first!(sim.ftmp, sim.f, sim.flags, sim.ρ, sim.u, sim.lattice, sim.collision, sim.force, StaticWalls();
                ndrange = size(sim.flags))
-        _second_pass!(sim, nodes)
+        _second_pass!(sim, nodes, outflow)
         sim.f, sim.ftmp = sim.ftmp, sim.f
         sim.nsteps += 1
     end
@@ -1059,20 +1079,20 @@ function _step_two_passes!(sim::Simulation, n::Int)
     return nothing
 end
 
-function _second_pass!(sim::Simulation, nodes)
+function _second_pass!(sim::Simulation, nodes, outflow)
     nd = length(nodes)
     if sim.openings !== nothing
         stream_collide_openings_nodes_kernel!(sim.backend)(
             sim.ftmp, sim.f, sim.flags, sim.ρ, sim.u, sim.qw, sim.openings, sim.lattice, sim.collision, sim.force,
-            sim.outflow, nodes; ndrange = nd)
+            outflow, nodes; ndrange = nd)
     elseif !isempty(sim.qw)
         stream_collide_interpolated_nodes_kernel!(sim.backend)(
             sim.ftmp, sim.f, sim.flags, sim.ρ, sim.u, _distances(sim.wall_interpolation, sim.qw), sim.lattice,
-            sim.collision, sim.force, sim.outflow, nodes; ndrange = nd)
+            sim.collision, sim.force, outflow, nodes; ndrange = nd)
     elseif sim.open_boundaries
         stream_collide_nodes_kernel!(sim.backend)(
             sim.ftmp, sim.f, sim.flags, sim.ρ, sim.u, sim.lattice, sim.collision, sim.force,
-            OpenBoundaries(sim.outflow), nodes; ndrange = nd)
+            OpenBoundaries(outflow), nodes; ndrange = nd)
     else
         stream_collide_nodes_kernel!(sim.backend)(
             sim.ftmp, sim.f, sim.flags, sim.ρ, sim.u, sim.lattice, sim.collision, sim.force, MovingWalls(),
@@ -1086,9 +1106,10 @@ function _step!(sim::Simulation{D,Q,T,L,C,TwoGrid}, ::InterpolatedWalls, n::Int)
     qw = _distances(sim.wall_interpolation, sim.qw)
     nd = size(sim.flags)
     for _ in 1:n
+        outflow = _step_outflow(sim)
         _before_kernel!(sim, sim.nsteps)
         kernel!(sim.ftmp, sim.f, sim.flags, sim.ρ, sim.u, qw, sim.lattice, sim.collision,
-                sim.force, sim.outflow;
+                sim.force, outflow;
                 ndrange = nd)
         sim.f, sim.ftmp = sim.ftmp, sim.f
     end
@@ -1101,9 +1122,10 @@ function _step!(sim::Simulation{D,Q,T,L,C,TwoGrid}, ::InterpolatedOpenings, n::I
     kernel! = stream_collide_openings_kernel!(sim.backend)
     nd = size(sim.flags)
     for _ in 1:n
+        outflow = _step_outflow(sim)
         _before_kernel!(sim, sim.nsteps)
         kernel!(sim.ftmp, sim.f, sim.flags, sim.ρ, sim.u, sim.qw, sim.openings, sim.lattice, sim.collision,
-                sim.force, sim.outflow;
+                sim.force, outflow;
                 ndrange = nd)
         sim.f, sim.ftmp = sim.ftmp, sim.f
     end
@@ -1116,9 +1138,10 @@ function _step!(sim::Simulation{D,Q,T,L,C,TwoGrid}, walls, n::Int) where {D,Q,T,
     kernel! = stream_collide_kernel!(sim.backend)
     nd = size(sim.flags)
     for _ in 1:n
+        outflow = _step_outflow(sim)
         _before_kernel!(sim, sim.nsteps)
         kernel!(sim.ftmp, sim.f, sim.flags, sim.ρ, sim.u, sim.lattice, sim.collision, sim.force,
-                walls;
+                _step_walls(walls, outflow);
                 ndrange = nd)
         sim.f, sim.ftmp = sim.ftmp, sim.f
     end

@@ -162,17 +162,17 @@ The message gives the reason. Common ones:
 
 - A collision operator with `τ ≤ 1/2` (`ν ≤ 0`), a `ν` so small that `τ` rounds to 1/2, or a non-finite value;
   `TRT` with a magic parameter `Λ ≤ 0`. Raise `ν` (more nodes across at the same Re); give `TRT` a positive `Λ`.
-- Open boundaries combined with `force` (per-node force included), `set_force!` with an array on a `Simulation` built with a uniform force, an open-boundary normal that cannot be determined (not exactly one fluid neighbour along the axes).
+- Open boundaries combined with a nonzero uniform (tuple) `force` (give it per node), `set_force!` with an array on a `Simulation` built with a uniform force, an open-boundary normal that cannot be determined (not exactly one fluid neighbour along the axes).
 - Interpolated bounce-back (the default for `shape`) combined with moving walls or `EsotericPull`; `CentralMoment` / `Cumulant` with `D3Q19()`.
 - Outside the scope of the adjoint (moving walls, `sponge`, `WALE`, GPU, `EsotericPull`). Open boundaries,
-  interpolated bounce-back and `Smagorinsky` are supported. Not allowed: open boundaries with a body force,
+  interpolated bounce-back and `Smagorinsky` are supported. Not allowed: open boundaries with a body force (uniform or per node),
   and `steady_adjoint` for a fluid region connected only to velocity boundaries.
 - The range of `brinkman` (`0 ≤ α < 2`, 0 at open-boundary nodes); `brinkman` combined with `WALE` (it can be combined with `Smagorinsky`).
 - Open boundaries, `shape`, moving walls, `EsotericPull`, `sponge` or 16-bit `storage` passed to `TwoPhase` (none are supported).
 - 16-bit `storage` with `T = Float64`, the adjoint (also topology and shape optimization) or `steady_state!`;
   initial distributions out of the ±2 range of `FP16S` / `FP16C` (an initial density far above 1; keep it well below 2–3).
-- `ThermalFlow` with buoyancy (`gravity`) on a `Simulation` with open boundaries or built with a uniform `force`
-  (buoyancy needs a per-node `force` array; forced convection, `gravity = nothing`, works with open boundaries),
+- `ThermalFlow` with buoyancy (`gravity`) on a `Simulation` built with a uniform `force`
+  (buoyancy needs a per-node `force` array), `NernstPlanckPoisson` on a flow with open boundaries,
   `ThermalFlow` on a `DistributedSimulation`, and a `boundaries` pair that selects no node it applies to
   (wall conditions apply to solid nodes, `InletTemperature` and `OutletZeroGradient` to non-solid nodes).
 - Outside the scope of `DistributedSimulation` (`WALE`, mesh and CAD shapes, 16-bit `storage`). A mistake in

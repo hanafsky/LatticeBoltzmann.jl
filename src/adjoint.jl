@@ -411,7 +411,7 @@ end
 The vector-Jacobian product of the open-boundary node update [`open_node_collide`](@ref). Returns the
 adjoint of the incoming distributions and the sensitivity with respect to the relaxation rates. The
 sensitivities with respect to the prescribed velocity `ub` and density `δρb` are not computed.
-In simulations with open boundaries the body force `F` is zero (checked by `Simulation`).
+In simulations with open boundaries the body force `F` is zero (checked by `_check_adjoint` and `_parameters`).
 """
 function open_collision_vjp end
 
@@ -1279,6 +1279,9 @@ function _check_adjoint(sim::Simulation)
     sim.wall_interpolation isa BouzidiInterpolation || throw(ArgumentError(
         "the adjoint does not support wall_interpolation = $(nameof(typeof(sim.wall_interpolation)))(); only the default BouzidiInterpolation()"))
     _check_adjoint_outflow(sim)
+    sim.open_boundaries && sim.force isa NodeForce && throw(ArgumentError(
+        "the adjoint does not support open boundaries (velocity_bc, density_bc) together with a per-node force " *
+        "(force given as an array or a function)"))
     has_sponge(sim.collision) && throw(ArgumentError("the adjoint does not support sponge layers (sponge)"))
     _check_adjoint_collision(base_collision(sim.collision))
     _check_plain_storage(sim, "the adjoint")
@@ -1681,8 +1684,8 @@ construction of a `Simulation` changes `f^0` according to the body force and the
 that part is not included).
 
 Simulations with open boundaries (`velocity_bc`, `density_bc`) are handled too. The gradients with
-respect to the prescribed velocity and density are not computed. A simulation with open boundaries
-cannot have a body force, so `force` and `force_field` are hypothetical sensitivities ("if a force were
+respect to the prescribed velocity and density are not computed. The adjoint does not
+support a body force together with open boundaries, so there `force` and `force_field` are hypothetical sensitivities ("if a force were
 added at the fluid nodes that are not open-boundary nodes"); what can be checked by finite differences
 is `relaxation` and `brinkman_field` of a simulation without a body force.
 

@@ -347,6 +347,28 @@ end
         @test dρ < RTOL
     end
 
+    @testset "open boundaries with a per-node force $(nameof(typeof(outflow))) $(nameof(typeof(streaming))) shape = $curved" for
+        (outflow, streaming, curved) in ((RegularizedOutflow(), TwoGrid(), false), (RegularizedOutflow(), EsotericPull(), false),
+                                         (AveragedOutflow(), TwoGrid(), false), (ExtrapolatedOutflow(), TwoGrid(), true),
+                                         (AbsorbingOutflow(), TwoGrid(), false), (AbsorbingOutflow(), TwoGrid(), true))
+
+        nx, n = 24, 12
+        wall(i, j) = j == 1 || j == n
+        y(j) = (j - 1.5f0) / (n - 2)
+        F(i, j) = (1.0f-5 * sin(0.7f0 * i + j), 2.0f-5 * cos(0.4f0 * i))
+        kw = curved ? (; shape = Sphere((9.3, 6.4), 2.2)) : (;)
+        cpu, gpu = both(D2Q9(), (nx, n); nsteps = 101, collision = TRT(τ = 0.8), streaming, outflow, solid = wall, force = F,
+                        velocity_bc = (i, j) -> i == 1 && !wall(i, j) ? (0.08f0 * y(j) * (1 - y(j)), 0.0f0) : nothing,
+                        density_bc = (i, j) -> i == nx && !wall(i, j) ? 1.0f0 : nothing, kw...)
+        ## a force that changes between the steps (the outflow treatments read the force of the last step)
+        for k in 1:10, sim in (cpu, gpu)
+            step!(set_force!(sim, (i, j) -> F(i + k, j)), 3)
+        end
+        du, dρ = compare(cpu, gpu)
+        @test du < RTOL
+        @test dρ < RTOL
+    end
+
     @testset "sponge layer $(nameof(typeof(lat))) $(nameof(typeof(op))) $(nameof(typeof(streaming)))" for
         lat in (D2Q9(), D3Q19()), op in (BGK(ν = 0.004), TRT(ν = 0.004, Λ = 1 / 100), Regularized(ν = 0.004)),
         streaming in (TwoGrid(), EsotericPull())

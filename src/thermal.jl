@@ -176,11 +176,19 @@ lattice reference density `ρ₀ = 1`, the force density on the flow is
   `Simulation` itself
 
 With buoyancy, `sim` must be built with a per-node force, for example `force = zeros(dims..., D)` or
-`force = (I...) -> nothing`; `step!` overwrites it at every step. A per-node force cannot be combined
-with the open boundaries of the flow (`velocity_bc`, `density_bc`), so buoyancy is not available with
-them; forced convection is. The force the `Simulation` was built with acts until the first `step!`;
-building it with the buoyancy of the initial temperature makes the very first step consistent (only the
-start-up transient differs otherwise).
+`force = (I...) -> nothing`; `step!` overwrites it at every step. The force the `Simulation` was built
+with acts until the first `step!`; building it with the buoyancy of the initial temperature makes the very
+first step consistent (only the start-up transient differs otherwise).
+
+Buoyancy works with the open boundaries of the flow (`velocity_bc`, `density_bc`). A constant outlet density
+is a constant pressure, which contradicts buoyancy when gravity has a component along the outlet face (a
+horizontal channel with a vertical outlet) and `T ≠ T_ref` there: the pressure then varies along the face as
+`∂p/∂y = -β (T - T_ref) g_y`, and imposing a constant makes a spurious flow near the outlet, over about one channel width.
+Choose `T_ref` close to the temperature of the outflow: the inlet temperature if the flow leaves at about
+that temperature, otherwise the mean temperature expected at the outlet. Or give `density_bc` the
+hydrostatic profile (`p = (ρ - 1)/3`), and keep the outlet away from the region you measure. With an outlet face
+normal to gravity and the same temperature all over the face there is no contradiction. (Measured in
+scripts/80_buoyancy_open_boundaries.jl.)
 
 From dimensionless numbers: with the height `H` (in lattice spacings) and the temperature difference
 `ΔT`, `Ra = β |g| ΔT H³ / (ν κ)` and `Pr = ν / κ`, so choose `ν` and set `κ = ν / Pr`,
@@ -504,9 +512,7 @@ function _thermal_coefficients(sim::Simulation{D,Q,T}, gravity, β, body_force) 
     elseif !(sim.force isa NodeForce)
         throw(ArgumentError(
             "the buoyancy needs a Simulation built with a per-node force, for example force = zeros(dims..., $D) " *
-            "or force = (I...) -> nothing" *
-            (sim.open_boundaries ? "; a per-node force cannot be combined with open boundaries " *
-             "(velocity_bc, density_bc), so with them only forced convection (gravity = nothing) is available" : "")))
+            "or force = (I...) -> nothing"))
     end
     return a, _uniform_vector(T, Val(D), body_force, "body_force"), buoyant
 end

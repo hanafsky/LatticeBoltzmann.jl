@@ -243,8 +243,8 @@ end
         ## open boundaries
         open = (; velocity_bc = (i, j) -> i == 1 ? (0.01, 0.0) : nothing,
                 density_bc = (i, j) -> i == 6 ? 1.0 : nothing)
-        @test_throws r"per-node force" ff_channel(D2Q9(), zeros(dims..., 2); collision = TRT(ν = 0.05), open...)
-        @test_throws r"per-node force" ff_channel(D2Q9(), (i, j) -> nothing; collision = TRT(ν = 0.05), open...)
+        ## (a per-node force works: test/open_force.jl)
+        @test ff_channel(D2Q9(), zeros(dims..., 2); collision = TRT(ν = 0.05), open...) isa Simulation
         osim = ff_channel(D2Q9(), (0.0, 0.0); collision = TRT(ν = 0.05), open...)
         @test_throws r"cannot be combined with a body force" set_force!(osim, (1e-5, 0.0))
         set_force!(osim, (0.0, 0.0))

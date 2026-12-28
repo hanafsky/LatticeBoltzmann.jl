@@ -106,6 +106,34 @@ using LatticeBoltzmann, Test
         @test maximum(νt) > 1e-4
     end
 
+    ## At the open nodes ν_t comes from the reconstruction with the buoyancy of the step (and, for some outflow treatments, the
+    ## buoyancy of the last step)
+    @testset "with buoyancy and open boundaries: $(nameof(typeof(outflow))) $(nameof(typeof(streaming)))" for
+        (outflow, streaming) in ((RegularizedOutflow(), TwoGrid()), (RegularizedOutflow(), EsotericPull()),
+                                 (AveragedOutflow(), TwoGrid()), (ExtrapolatedOutflow(), TwoGrid()),
+                                 (AbsorbingOutflow(), TwoGrid()))
+
+        nx, ny = 20, 12
+        wall(i, j) = j == 1 || j == ny
+        inlet(i, j) = i == 1 && !wall(i, j)
+        outlet(i, j) = i == nx && !wall(i, j)
+        sim = Simulation(D2Q9(), (nx, ny); T = Float64, collision = Smagorinsky(TRT(ν = 0.01); C = 0.5), streaming, outflow,
+                         solid = wall, force = zeros(nx, ny, 2), velocity_bc = (i, j) -> inlet(i, j) ? (0.03, 0.0) : nothing,
+                         density_bc = (i, j) -> outlet(i, j) ? 1.0 : nothing)
+        tf = ThermalFlow(sim; κ = 0.01, Pr_t = 0.85, gravity = (-5e-4, -1e-3), T_ref = 0.0,
+                         boundaries = (((i, j) -> j == 1) => WallTemperature(1.0), inlet => InletTemperature(0.0),
+                                       outlet => OutletZeroGradient()))
+        fluid = .!issolid(sim)
+        for n in (40, 1, 1)                               # both parities of the step
+            step!(tf, n)
+            LatticeBoltzmann._update_buoyancy!(tf)        # the force of the next step, as `step!(tf)` writes it
+            νt = eddy_viscosity(sim)
+            step!(tf)
+            @test diffusivity(tf.field)[fluid] ≈ (0.01 .+ νt ./ 0.85)[fluid] rtol = 1e-13
+            @test maximum(νt[nx, 2:ny-1]) > 1e-4
+        end
+    end
+
     @testset "opt-in, display and argument checks" begin
         make(collision = Smagorinsky(TRT(ν = 0.02)); kw...) =
             ThermalFlow(Simulation(D2Q9(), (8, 8); T = Float64, collision, velocity = (i, j) -> (0.05 * sin(2π * j / 8), 0.0));

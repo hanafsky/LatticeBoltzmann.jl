@@ -342,8 +342,8 @@ the full accuracy of every solve.
   Poisson page). Another solver can lift both ([Another Poisson solver](@ref)).
 - Explicit coupling: no implicit treatment of the charge relaxation, so the Debye time must be
   resolved (see above).
-- Not with `DistributedSimulation` (MPI) or the adjoint. Not with open boundaries of the flow,
-  which cannot take a per-node force.
+- Not with `DistributedSimulation` (MPI) or the adjoint. Not with open boundaries of the flow
+  (`ArgumentError`): the potential treats the edges of the domain as periodic.
 - The applied field is uniform. A field from electrodes is given through the `wall_value` of the
   potential.
 - The flow's walls with interpolated bounce-back (`shape`) are halfway walls for the ions (as for

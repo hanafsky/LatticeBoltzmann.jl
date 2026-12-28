@@ -36,6 +36,7 @@ See [API reference: Poisson equation and electrokinetics](@ref).
 ([`temperature`](@ref), [`mean_temperature`](@ref), [`maximum_temperature`](@ref),
 [`minimum_temperature`](@ref), [`heat_flux`](@ref), [`nusselt`](@ref)) are
 documented on the manual page [Heat transfer](manual/heat_transfer.md), like the electrode reactions.
+For runs with MPI, [`DistributedThermalFlow`](@ref) and [`DistributedScalarField`](@ref) are on the page [MPI](@ref).
 
 ## Output
 

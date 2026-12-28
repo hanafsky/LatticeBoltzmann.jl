@@ -20,8 +20,8 @@ pairs, or a `NamedTuple`). A value is one of
 - an array of the size of the simulation: a scalar per node;
 - an array of size `(size(sim)..., D)`: a vector per node, written with 3 components like `velocity`.
 
-These are written as given, also at solid nodes (a `ScalarField` holds its reference value there; use
-the `solid` array to mask them). Arrays on a GPU are copied to the host. The names must be unique, must
+These are written as given, also at solid nodes (a `ScalarField` holds its reference value there, except in
+conducting solids; use the `solid` array to mask them). Arrays on a GPU are copied to the host. The names must be unique, must
 not be `density`, `velocity` or `solid`, and must not contain the characters `<>&"'`.
 
 The method for a [`ThermalFlow`](@ref) writes the arrays of its `Simulation` and the temperature

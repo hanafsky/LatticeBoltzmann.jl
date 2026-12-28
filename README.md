@@ -108,7 +108,7 @@ package and rendered with the scripts in [`demo/`](demo/).
 - `ThermalFlow`: heat transfer. Natural, forced and mixed convection with the Boussinesq buoyancy
   computed on the device, thermal boundary conditions on named CAD regions (wall temperature, heat
   flux, insulated, inlet, outlet), and wall heat fluxes, Nusselt numbers
-  and the hottest node with its position. Curved walls at their true position (`shape`), with heat fluxes per true area. Inputs in lattice or physical units (W/m², W/m³, °C or K). Checked against the de Vahl
+  and the hottest node with its position. Curved walls at their true position (`shape`), with heat fluxes per true area. Conduction inside solids coupled with the flow (conjugate heat transfer, `solids`). Inputs in lattice or physical units (W/m², W/m³, °C or K). Checked against the de Vahl
   Davis cavity, the onset of Rayleigh–Bénard convection and a heated cylinder in cross flow.
 - `PoissonSolver` for the electric potential, and `NernstPlanckPoisson`, which couples ion
   concentrations, the potential and the flow (electric double layers, electroosmotic flow), with
@@ -368,7 +368,8 @@ The skill texts are in English.
   stratified outflow along gravity (see the manual on heat transfer for the choice of `T_ref`). The temperature sees
   curved walls as a halfway staircase unless `ThermalFlow` is given the `shape`, also where the flow uses interpolated
   bounce-back; `nusselt` then needs the true `area`. With `shape`, given heat fluxes and insulated walls are still first-order accurate at the wall. With a turbulence model, the thermal diffusivity
-  stays molecular unless a turbulent Prandtl number (`Pr_t`) is given. Conjugate heat transfer (conduction inside solids) is not implemented.
+  stays molecular unless a turbulent Prandtl number (`Pr_t`) is given. Conducting solids (`solids`) have
+  halfway (staircase) surfaces, must be at rest, and do not work with `shape` of the temperature or with MPI.
 - **Two-phase flow (`TwoPhase`) is experimental.**
   - Only `TwoGrid` streaming, periodic edges, and halfway bounce-back walls of solid nodes. The walls
     have neutral wetting (90°) unless `contact_angle` is given; the angle is meant for flat walls

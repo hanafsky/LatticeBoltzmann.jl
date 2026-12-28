@@ -28,6 +28,10 @@
 # shares with it. The source term (`UniformSource`, `NodeSource`) enters the collision in the second-order
 # form derived below `scalar_source_term`. Without boundary conditions and source the field is advanced by
 # the same kernel as before they existed.
+#
+# With `conducting` or `capacity` the field solves `∂(C φ)/∂t + ∇·(C φ u) = ∇·(κ ∇φ) + S` with a heat capacity `C` per
+# node, and the solid nodes marked `CONDUCTING` in its own flags take part. The scheme and its kernels are in
+# scalar_capacity.jl; the kernels here are not involved.
 
 # ---- boundary conditions (issue #102) ----
 
@@ -107,6 +111,31 @@ struct ScalarBoundarySpec{D}
     outflow::Array{Bool,D}         # open (non-solid) nodes
     normal::Array{Int,D}           # inward normal (index of a lattice velocity) of the open nodes, 0 elsewhere
 end
+
+# ---- heat capacity per node (issue #192) ----
+
+# The flag of a solid node of the flow in which the scalar is solved too. It occurs only in the flags a field with
+# `conducting` holds of its own, never in those of a `Simulation`. Everything that tests `== SOLID` takes such a node for
+# one where the scalar is solved. The value differs from every flag of the flow (`node_kind` of an open node is 2 or 3)
+const CONDUCTING = 0x05
+
+# The heat capacity `C` per node relative to the fluid (1 on nodes where the scalar is not solved), the reference
+# capacity `C₀ = min(C)`, the solid flags of the `Simulation` the field was built from (`nothing` without one), and
+# whether any node is `CONDUCTING`. `low` is the part of the rest population below its last digit (scalar_capacity.jl; empty in
+# double precision), `conductivity` the conductivity of the solids for a `ThermalFlow` that updates `κ` at every step (empty
+# otherwise). All arrays have the type of `φ`, and the flags are only compared by identity: `ScalarField` needs no more type
+# parameters this way (each one costs JET a multiple of its time)
+mutable struct NodeCapacity{T<:AbstractFloat,A<:AbstractArray{T}}
+    const C::A
+    const reference::T
+    const flow_flags::Any
+    const conducting::Bool
+    const low::A
+    conductivity::A
+end
+# What the kernels take for `low`
+_low_array(::NodeCapacity{Float64}) = nothing
+_low_array(c::NodeCapacity) = c.low
 
 # ---- source term (issue #103) ----
 
@@ -302,8 +331,8 @@ velocity is taken from `sim` at every step (`step!(field, sim)`).
 - `κ`: diffusivity in lattice units (required). A number, or a diffusivity per node: an array of the shape
   of the lattice or a function of the indices returning a number (evaluated on non-solid nodes, positive).
   See "Diffusivity per node" below
-- `Λ = nothing`: collision. `nothing` is a single relaxation time (BGK). A number selects two relaxation
-  times (TRT) with that magic parameter. The diffusivity is set by the relaxation time of the
+- `Λ`: collision. `nothing` (the default without `conducting` and `capacity`) is a single relaxation time (BGK). A number
+  selects two relaxation times (TRT) with that magic parameter; with `conducting` or `capacity` the default is `1/4`. The diffusivity is set by the relaxation time of the
   antisymmetric part, `τ = κ / c_s² + 1/2`; with TRT the symmetric one follows from
   `Λ = (τ_s - 1/2)(τ - 1/2)`. Both are second order. For pure diffusion and flows with walls (Taylor
   dispersion) TRT (`Λ = 1/6` to `1/4`) had smaller errors; for advection-diffusion in a uniform flow
@@ -338,6 +367,10 @@ velocity is taken from `sim` at every step (`step!(field, sim)`).
 - `shape = nothing`: a shape ([`Sphere`](@ref), …, combined with `∪`, `∩`, `\\`, `!`), a triangle mesh or a CAD
   geometry whose walls are put at their true position instead of halfway between the nodes. See "Interpolated walls" below
 - `grid = Grid(dims)`: the [`Grid`](@ref) that places `shape` on the nodes (only with `shape`)
+- `conducting = nothing`: the solid nodes where `φ` is solved too (heat conduction in a solid). A `Bool` array or a function of
+  the indices of solid nodes that returns `true` there (`false` or `nothing` elsewhere). See "Conduction in solids" below
+- `capacity = nothing`: heat capacity per node relative to that of the fluid, positive, 1 in the fluid. An array of the shape
+  of the lattice or a function of the indices (evaluated where `φ` is solved)
 - `lattice` (second form only): `D2Q5()` in two dimensions and `D3Q7()` in three by default
 
 `sim` can also be a [`DistributedSimulation`](@ref) (MPI): `ScalarField(dsim; …)` takes the keywords of the second form with
@@ -406,6 +439,42 @@ values are fixed when the field is built, except in a [`ThermalFlow`](@ref) with
 (`Pr_t`), which updates them at every step. Such a field takes boundary conditions and sources as usual; it is up to about
 20 % slower than one with a number on the CPU, and [`NernstPlanckPoisson`](@ref) and [`ButlerVolmerElectrode`](@ref) do not accept it.
 
+# Conduction in solids
+With `conducting` or `capacity` the field solves
+
+    ∂(C φ)/∂t + ∇·(C φ u) = ∇·(κ ∇φ) + S
+
+on the fluid and on the conducting solid nodes, where `u = 0` whatever the flow holds there. `C` is the `capacity`, and `κ`
+(a number, or per node) is the conductivity over the heat capacity of the fluid: the diffusivity in the fluid, `k_s / (ρ c_p)_f`
+in a solid. `source` is the heat per volume over the heat capacity of the fluid.
+
+- `φ` and the flux are continuous across the surface of the solid, which lies halfway between the nodes, without any condition
+  there. Between two materials a steady one-dimensional profile is exact to rounding, and transients are second order on
+  surfaces along the lattice axes. A curved surface is a staircase (about first order).
+- The other solid nodes stay walls with `wall_value`, `wall_flux` or no flux, also towards conducting solid nodes. A condition
+  given by a function or an array must be `nothing` on conducting nodes (`ArgumentError`).
+- The relaxation time is `τ = κ / (C₀ c_s²) + 1/2` with `C₀` the smallest `C`. A solid with a smaller heat capacity than the
+  fluid therefore raises `τ` in the fluid too, and the speed of the flow must stay well below `c_s √C₀` (a warning is
+  given for `C₀ < 0.1`).
+- A steady state does not depend on `C` in solids, so for a steady problem `C = 1` there gets to it in fewer steps than the
+  heat capacity of a metal in air. (Below 1 that holds with TRT only, and nothing is gained.)
+- The edges of the lattice are periodic for the solids too, also where the fluid has an inlet and an outlet. Leave the nodes of the
+  end planes out of `conducting` (they are insulated walls then); a warning reminds of it.
+- Keep `Λ = 1/4`: around a cylinder of 1000 times the conductivity of the fluid the error of `φ` was 2.5 to 5 times larger with BGK,
+  which also made gradients inside the cylinder that are not there (scripts/87_conjugate_heat.jl).
+- In single precision one more array keeps what the rounding of the large populations of a solid loses.
+- `conducting` nodes must be at rest: a wall velocity on them is an `ArgumentError` when the field is built or stepped.
+- Not available with `shape`, on a [`DistributedSimulation`](@ref), nor for [`NernstPlanckPoisson`](@ref),
+  [`ButlerVolmerElectrode`](@ref) and `PoissonSolver(field)` (`ArgumentError`).
+
+```julia
+plate(i, j) = j <= 9                                   # node 1 is the wall, nodes 2 to 9 conduct
+field = ScalarField(D2Q5(), (64, 34); T = Float64, κ = (i, j) -> plate(i, j) ? 5.0 : 0.05,
+                    capacity = (i, j) -> plate(i, j) ? 2.0 : 1.0,
+                    solid = (i, j) -> plate(i, j) || j == 34, conducting = (i, j) -> 2 <= j <= 9,
+                    wall_value = (i, j) -> j == 1 ? 1.0 : j == 34 ? 0.0 : nothing)
+```
+
 # Source term
 With `source = S` the collision adds `w_q S [(1 - ω_s/2) + (1 - ω_a/2) c_q·u / c_s²]` and uses
 `φ = Σ g + S/2` in the equilibrium, the analogue of Guo's forcing for the flow; second order (see
@@ -417,7 +486,8 @@ fields can also be split from the transport with [`set_scalar!`](@ref).
 Lattices: `D2Q5()`, `D3Q7()`, and the lattices of the flow such as `D2Q9()`.
 
 With the equilibrium linear in the velocity, the diffusivity along the flow is `κ (1 - u²/c_s²)`
-(about 3% smaller at `u = 0.1`). Keep the lattice velocity small.
+(about 3% smaller at `u = 0.1`). Keep the lattice velocity small. With a smallest heat capacity `C₀` ("Conduction in solids") it is
+`κ (1 - u²/(C₀ c_s²))` in the fluid.
 
 # Example
 ```julia
@@ -464,6 +534,8 @@ mutable struct ScalarField{D,Q,T<:AbstractFloat,L<:AbstractLattice{D,Q},B,
     const boundary_spec::Union{Nothing,ScalarBoundarySpec{D}}
     ## The links through interpolated walls (`shape`), `nothing` when every wall is halfway
     const wall_links::WL
+    ## The heat capacity per node (`capacity`, `conducting`), `nothing` when it is the same everywhere
+    const capacity::Union{Nothing,NodeCapacity{T,AR}}
     ## Source of the next step (`nothing`: none). `last_source` is the source of the last completed step
     ## while `set_source!` has set one no step has used yet (`source_pending`); `macroscopic!` needs it to
     ## subtract the half-step shift of that step. For a `NodeSource` the two buffers are swapped.
@@ -491,10 +563,14 @@ end
 
 # The diffusivity on the host: uniform rates for a number, otherwise an array in the precision `T` with zeros
 # on solid nodes. Every value is checked as the number is.
-function _host_diffusivity(::Type{T}, lattice::AbstractLattice, κ::Number, Λ, flags::Array{UInt8}, label = Tuple) where {T}
+function _host_diffusivity(::Type{T}, lattice::AbstractLattice, κ::Number, Λ, flags::Array{UInt8}, label = Tuple,
+                           capacity::Nothing = nothing) where {T}
     return UniformDiffusivity{T}(_scalar_relaxation(T, lattice, κ, Λ)...)
 end
-function _host_diffusivity(::Type{T}, lattice::AbstractLattice, κ, Λ, flags::Array{UInt8}, label = Tuple) where {T}
+# With a heat capacity per node the kernel reads the diffusivity per node too
+_host_diffusivity(::Type{T}, lattice::AbstractLattice, κ::Number, Λ, flags::Array{UInt8}, label, capacity::NodeCapacity) where {T} =
+    _host_diffusivity(T, lattice, fill(κ, size(flags)), Λ, flags, label, capacity)
+function _host_diffusivity(::Type{T}, lattice::AbstractLattice, κ, Λ, flags::Array{UInt8}, label = Tuple, capacity = nothing) where {T}
     κ isa AbstractArray || applicable(κ, Tuple(first(CartesianIndices(flags)))...) || throw(ArgumentError(
         "the diffusivity κ must be a positive finite number, an array or a function of the indices: got $(repr(κ))"))
     κ isa AbstractArray && size(κ) != size(flags) && throw(ArgumentError(
@@ -506,7 +582,15 @@ function _host_diffusivity(::Type{T}, lattice::AbstractLattice, κ, Λ, flags::A
         v = _at(κh, I)
         v isa Real && isfinite(v) && v > 0 || throw(ArgumentError(
             "the diffusivity κ must be a positive finite number on every non-solid node: got $v at node $(label(I))"))
-        a[I] = _node_diffusivity(T, lattice, v, Λ)
+        ## With a heat capacity the rates follow from `κ / C₀`
+        a[I] = if capacity === nothing
+            _node_diffusivity(T, lattice, v, Λ)
+        else
+            κT = T(v)
+            isfinite(κT) || throw(ArgumentError("κ = $v at node $(label(I)) is not finite in precision $T"))
+            _node_diffusivity(T, lattice, κT / capacity.reference, Λ)
+            κT
+        end
     end
     return NodeDiffusivity(a, Λ === nothing ? nothing : T(Λ))
 end
@@ -529,7 +613,8 @@ _scalar_velocity(v::Union{Tuple,SVector}, I::CartesianIndex) = v
 _scalar_velocity(v::AbstractArray, I::CartesianIndex{D}) where {D} = ntuple(d -> v[I, d], Val(D))
 _scalar_velocity(v, I::CartesianIndex) = v(Tuple(I)...)
 
-function ScalarField(lattice::AbstractLattice{D,Q}, dims; κ, Λ = nothing,
+function ScalarField(lattice::AbstractLattice{D,Q}, dims; κ, capacity = nothing, conducting = nothing,
+                     Λ = _default_magic(capacity, conducting),
                      T::Type{<:AbstractFloat} = Float32, backend = CPU(), solid = nothing,
                      velocity = nothing, initial = 0, reference = 0, nonequilibrium::Bool = true,
                      wall_value = nothing, wall_flux = nothing, inflow = nothing, outflow = nothing,
@@ -557,35 +642,38 @@ function ScalarField(lattice::AbstractLattice{D,Q}, dims; κ, Λ = nothing,
             u[I, :] .= v
         end
     end
-    relaxation = _host_diffusivity(T, lattice, κ, Λ, flags)
+    cap, flags = _host_capacity(T, capacity, conducting, flags, shape)
+    relaxation = _host_diffusivity(T, lattice, κ, Λ, flags, Tuple, cap)
     spec = _boundary_spec(lattice, flags, wall_value, wall_flux, inflow, outflow; always = shape !== nothing)
     links = shape === nothing ? nothing :
             _crossing_links(_scalar_wall_links(T, lattice, shape, grid, flags, spec,
                                                (I, J, q, d) -> solid !== nothing && Bool(_at(solid, J)) && _beyond_halfway(d))...)
     src = _host_source(T, source, flags)
     g = _scalar_distribution(T, lattice, flags, u, initial, reference, relaxation, nonequilibrium, src,
-                             advect_deviation)
-    return _scalarfield(lattice, relaxation, T(reference), advect_deviation, backend, g, flags, u, nothing, spec, src, links)
+                             advect_deviation, cap)
+    return _scalarfield(lattice, relaxation, T(reference), advect_deviation, backend, g, flags, u, nothing, spec, src, links, cap)
 end
 
-function ScalarField(sim::Simulation{D,Q,T}; κ, Λ = nothing,
+function ScalarField(sim::Simulation{D,Q,T}; κ, capacity = nothing, conducting = nothing,
+                     Λ = _default_magic(capacity, conducting),
                      lattice::AbstractLattice = _default_scalar_lattice(Val(D)),
                      initial = 0, reference = 0, nonequilibrium::Bool = true,
                      wall_value = nothing, wall_flux = nothing, inflow = nothing, outflow = nothing,
                      source = nothing, advect_deviation::Bool = false, shape = nothing, grid = nothing) where {D,Q,T}
     spacedim(lattice) == D || throw(ArgumentError(
         "the dimension $(spacedim(lattice)) of lattice does not match the dimension $D of the Simulation"))
-    flags = Array(sim.flags)
-    relaxation = _host_diffusivity(T, lattice, κ, Λ, flags)
+    cap, flags = _host_capacity(T, capacity, conducting, Array(sim.flags), shape)
+    cap === nothing || _check_conducting_at_rest(Array(sim.u), flags, sim)
+    relaxation = _host_diffusivity(T, lattice, κ, Λ, flags, Tuple, cap)
     spec = _boundary_spec(lattice, flags, wall_value, wall_flux, inflow, outflow; always = shape !== nothing)
     grid = _scalar_shape_grid(shape, grid, size(flags))
     links = shape === nothing ? nothing : _crossing_links(_scalar_wall_links(sim, lattice, shape, grid, flags, spec)...)
     src = _host_source(T, source, flags)
     g = _scalar_distribution(T, lattice, flags, velocity(sim), initial, reference, relaxation, nonequilibrium, src,
-                             advect_deviation)
+                             advect_deviation, cap)
     uempty = Array{T}(undef, ntuple(_ -> 0, Val(D + 1)))
     return _scalarfield(lattice, relaxation, T(reference), advect_deviation, sim.backend, g, flags, uempty, sim.flags,
-                        spec, src, links)
+                        spec, src, links, cap)
 end
 
 # ---- building the boundary conditions on the host ----
@@ -660,6 +748,7 @@ function _boundary_spec(lattice::AbstractLattice{D,Q}, flags::Array{UInt8,D}, wa
     _warn_misplaced("wall_flux", wall_flux, flags, true, any(!isnan, spec.wall_flux))
     _warn_misplaced("inflow", inflow, flags, false, any(!isnan, spec.inflow))
     _warn_misplaced("outflow", outflow, flags, false, any(spec.outflow))
+    _warn_conducting_edges(flags, spec, velocities(lattice))
     return spec
 end
 
@@ -679,6 +768,9 @@ function _boundary_spec_nodes(lattice::AbstractLattice{D,Q}, flags::Array{UInt8,
             wall_flux === nothing || (wf[I] = _boundary_at("wall_flux", wall_flux, I, label))
             isnan(wv[I]) || isnan(wf[I]) || throw(ArgumentError(
                 "both wall_value and wall_flux are given for the solid node $(label(I))"))
+        elseif flags[I] == CONDUCTING
+            _refuse_wall_condition("wall_value", wall_value, I, label)
+            _refuse_wall_condition("wall_flux", wall_flux, I, label)
         else
             inflow === nothing || (fin[I] = _boundary_at("inflow", inflow, I, label))
             outflow === nothing || (fout[I] = _outflow_at(outflow, I, label))
@@ -688,6 +780,12 @@ function _boundary_spec_nodes(lattice::AbstractLattice{D,Q}, flags::Array{UInt8,
     end
     return ScalarBoundarySpec{D}(wv, wf, fin, fout, _open_normals(lattice, flags, fin, fout, owned, label))
 end
+
+# A conducting solid node is no thermal wall. A number stands for all the thermal walls, so it is not refused
+_refuse_wall_condition(name, x::Union{Nothing,Number}, I, label = Tuple) = nothing
+_refuse_wall_condition(name, x, I, label = Tuple) = isnan(_boundary_at(name, x, I, label)) || throw(ArgumentError(
+    "a wall condition ($name) is given for the node $(label(I)), a conducting solid node, where the scalar is solved; " *
+    "wall conditions belong to solid nodes that do not conduct (give nothing on the others)"))
 
 # Inward normals of the inflow and outflow nodes, with the same rules as the open boundaries of the flow
 # (`_set_normals!`, `_check_open_neighbors`): exactly one axial neighbour is a plain fluid node, and no plain
@@ -699,6 +797,7 @@ function _open_normals(lattice::AbstractLattice{D,Q}, flags::Array{UInt8,D}, fin
     sz = size(flags)
     isopen(I) = !isnan(fin[I]) || fout[I]
     plain(I) = flags[I] != SOLID && !isopen(I)
+    fluid(I) = plain(I) && flags[I] != CONDUCTING      # a conducting solid may touch the open face from the side
     normal = zeros(Int, sz)
     axial = findfirst(cq -> sum(abs, cq) == 1, c)
     for I in CartesianIndices(flags)
@@ -708,7 +807,7 @@ function _open_normals(lattice::AbstractLattice{D,Q}, flags::Array{UInt8,D}, fin
             continue
         end
         ## the neighbour I + c[q] is upstream(I, -c[q]); the edges wrap around
-        inward = [q for q in 2:Q if sum(abs, c[q]) == 1 && plain(upstream(I, -c[q], sz))]
+        inward = [q for q in 2:Q if sum(abs, c[q]) == 1 && fluid(upstream(I, -c[q], sz))]
         length(inward) == 1 || throw(ArgumentError(
             "cannot find the inward normal of the inflow/outflow node $(label(I)): it has " *
             "$(length(inward)) axial neighbours that are plain fluid nodes (exactly one is needed)"))
@@ -717,7 +816,8 @@ function _open_normals(lattice::AbstractLattice{D,Q}, flags::Array{UInt8,D}, fin
             sum(c[q] .* c[n]) > 0 || continue   # a link from outside
             outside = upstream(I, c[q], sz)
             plain(outside) && throw(ArgumentError(
-                "the node $(label(outside)) outside the inflow/outflow node $(label(I)) is a plain fluid node; " *
+                "the node $(label(outside)) outside the inflow/outflow node $(label(I)) is a plain fluid node" *
+                (flags[outside] == CONDUCTING ? " or conducting solid; " : "; ") *
                 "cut the domain on both ends (give inflow or outflow there too) or put a wall there"))
         end
         normal[I] = n
@@ -726,9 +826,10 @@ function _open_normals(lattice::AbstractLattice{D,Q}, flags::Array{UInt8,D}, fin
 end
 
 # The node arrays (kind, value) from the spec, in the precision `T`. Values are deviations from `φ₀` taken
-# in Float64 before rounding (fluxes are not).
+# in Float64 before rounding (fluxes are not). With a heat capacity per node the symmetric part of the equilibrium is
+# `w_q C₀ φ`, so fixed values are held times `C₀`; a flux is an amount of heat and stays as it is.
 function _boundary_nodes(::Type{T}, lattice::AbstractLattice{D}, flags::Array{UInt8,D},
-                         spec::ScalarBoundarySpec{D}, reference) where {T,D}
+                         spec::ScalarBoundarySpec{D}, reference, C₀::Float64 = 1.0) where {T,D}
     c = velocities(lattice)
     sz = size(flags)
     φ₀ = Float64(reference)
@@ -738,9 +839,9 @@ function _boundary_nodes(::Type{T}, lattice::AbstractLattice{D}, flags::Array{UI
         if flags[I] == SOLID
             kind[I] = isnan(spec.wall_value[I]) ? BC_WALL : BC_VALUE
             value[I] = isnan(spec.wall_value[I]) ? (isnan(spec.wall_flux[I]) ? zero(T) : T(spec.wall_flux[I])) :
-                       T(spec.wall_value[I] - φ₀)
+                       T(C₀ * (spec.wall_value[I] - φ₀))
         elseif !isnan(spec.inflow[I])
-            kind[I], value[I] = bc_open(BC_INFLOW, c[spec.normal[I]]), T(spec.inflow[I] - φ₀)
+            kind[I], value[I] = bc_open(BC_INFLOW, c[spec.normal[I]]), T(C₀ * (spec.inflow[I] - φ₀))
         elseif spec.outflow[I]
             kind[I] = bc_open(BC_OUTFLOW, c[spec.normal[I]])
         end
@@ -798,24 +899,11 @@ _host_source_at(s::NodeSource, I) = Float64(s.S[I])
 # the equilibrium carries `φ - φ₀` instead of `φ`.
 function _scalar_distribution(::Type{T}, lattice::AbstractLattice{D,Q}, flags::Array{UInt8,D},
                               u::Array{T}, initial, reference, relaxation, nonequilibrium::Bool,
-                              src = nothing, advect_deviation::Bool = false) where {T,D,Q}
-    reference isa Real && isfinite(T(reference)) ||
-        throw(ArgumentError("reference must be a number, finite in precision $T: $reference"))
-    initial isa AbstractArray && size(initial) != size(flags) &&
-        throw(ArgumentError("the size of initial $(size(initial)) does not match $(size(flags))"))
+                              src = nothing, advect_deviation::Bool = false, ::Nothing = nothing) where {T,D,Q}
+    φ, shift = _initial_deviation(T, flags, initial, reference, advect_deviation)
     sz = size(flags)
     c, w = velocities(lattice), weights(lattice, Float64)
-    ## Values on solid nodes are not used. Convert to floating point before subtracting (so that the
-    ## subtraction of unsigned integers cannot overflow). With `advect_deviation` the deviation is taken
-    ## from the reference as stored (rounded to `T`), as for the boundary values (`_boundary_nodes`), so
-    ## that an initial value equal to a boundary value has the same deviation in any precision
-    φref = advect_deviation ? Float64(T(reference)) : float(reference)
-    φ = [flags[I] == SOLID ? 0.0 : Float64(float(_at(initial, I)) - φref)
-         for I in CartesianIndices(flags)]
-    all(x -> isfinite(T(x)), φ) || throw(ArgumentError("the initial value is not finite in precision $T"))
     g = zeros(T, sz..., Q)
-    ## the value added to `φ - φ₀` in the advective part (`reference` itself by default, as it always was)
-    shift = advect_deviation ? 0 : reference
     for I in CartesianIndices(flags)
         flags[I] == SOLID && continue
         geq = scalar_equilibrium(T(φ[I]), T(φ[I] + shift), node_velocity(u, I, T), lattice)
@@ -835,23 +923,43 @@ function _scalar_distribution(::Type{T}, lattice::AbstractLattice{D,Q}, flags::A
     return g
 end
 
+# The initial `φ - φ₀` in double precision, and the value added to it in the advective part (`reference` itself by
+# default, as it always was)
+function _initial_deviation(::Type{T}, flags, initial, reference, advect_deviation::Bool) where {T}
+    reference isa Real && isfinite(T(reference)) ||
+        throw(ArgumentError("reference must be a number, finite in precision $T: $reference"))
+    initial isa AbstractArray && size(initial) != size(flags) &&
+        throw(ArgumentError("the size of initial $(size(initial)) does not match $(size(flags))"))
+    ## Values on solid nodes are not used. Convert to floating point before subtracting (so that the
+    ## subtraction of unsigned integers cannot overflow). With `advect_deviation` the deviation is taken
+    ## from the reference as stored (rounded to `T`), as for the boundary values (`_boundary_nodes`), so
+    ## that an initial value equal to a boundary value has the same deviation in any precision
+    φref = advect_deviation ? Float64(T(reference)) : float(reference)
+    φ = [flags[I] == SOLID ? 0.0 : Float64(float(_at(initial, I)) - φref)
+         for I in CartesianIndices(flags)]
+    all(x -> isfinite(T(x)), φ) || throw(ArgumentError("the initial value is not finite in precision $T"))
+    return φ, advect_deviation ? 0 : reference
+end
+
 # Function barrier: types are concrete from here on. With `shared_flags`, the solid flags are those of the
 # flow (the same array on the backend).
 function _scalarfield(lattice::L, relaxationh, reference::T, advect_deviation::Bool, backend::B, gh::Array{T},
                       flagsh::Array{UInt8,D}, uh::Array{T}, shared_flags,
                       spec::Union{Nothing,ScalarBoundarySpec{D}} = nothing,
-                      srch = nothing, linksh = nothing) where {D,Q,T,L<:AbstractLattice{D,Q},B}
+                      srch = nothing, linksh = nothing, caph = nothing) where {D,Q,T,L<:AbstractLattice{D,Q},B}
     g = _to_device(backend, gh)
     gtmp = _to_device(backend, gh)
-    flags = shared_flags === nothing ? _to_device(backend, flagsh) : shared_flags
+    ## With a heat capacity per node the field has flags of its own (they mark the conducting solids)
+    flags = shared_flags === nothing || caph !== nothing ? _to_device(backend, flagsh) : shared_flags
     φ = KA.allocate(backend, T, size(flagsh))
     fill!(φ, reference)
+    capacity = _capacity_to_device(φ, caph, shared_flags)
     u = KA.allocate(backend, T, size(uh))
     isempty(uh) || copyto!(u, uh)
     boundary = if spec === nothing
         nothing
     else
-        kind, value = _boundary_nodes(T, lattice, flagsh, spec, reference)
+        kind, value = _boundary_nodes(T, lattice, flagsh, spec, reference, _reference_capacity(caph))
         bc = ScalarBoundaries(_to_device(backend, kind), _to_device(backend, value))
         _write_wall_terms!(g, bc, lattice, backend)
         _write_wall_terms!(gtmp, bc, lattice, backend)
@@ -862,7 +970,7 @@ function _scalarfield(lattice::L, relaxationh, reference::T, advect_deviation::B
     links = _links_to_device(backend, linksh)
     return ScalarField{D,Q,T,L,B,typeof(g),typeof(flags),typeof(φ),typeof(boundary),typeof(source),typeof(relaxation),
                        typeof(links)}(
-        lattice, relaxation, reference, advect_deviation, backend, g, gtmp, flags, φ, u, boundary, spec, links, source,
+        lattice, relaxation, reference, advect_deviation, backend, g, gtmp, flags, φ, u, boundary, spec, links, capacity, source,
         last_source, false, 0)
 end
 
@@ -891,7 +999,8 @@ function Base.show(io::IO, field::ScalarField{D,Q,T}) where {D,Q,T}
           ", κ ", _diffusivity_label(field.relaxation, field), ", ", _is_bgk(field.relaxation) ? "BGK" : "TRT",
           field.advect_deviation ? " + deviation advected" : "",
           field.boundary === nothing ? "" : " + boundaries",
-          field.wall_links === nothing ? "" : " + interpolated walls", field.source === nothing ? "" : " + source",
+          field.wall_links === nothing ? "" : " + interpolated walls",
+          field.capacity === nothing ? "" : field.capacity.conducting ? " + conducting solids" : " + heat capacity per node", field.source === nothing ? "" : " + source",
           ", ", nameof(typeof(field.backend)), ", ", field.nsteps, " steps)")
 end
 
@@ -903,8 +1012,9 @@ _diffusivity_label(::NodeDiffusivity, field) = "per node"
 """
     diffusivity(field)
 
-The diffusivity in lattice units, `κ = c_s² (τ - 1/2)`: a number, or for a field built with a diffusivity
-per node an `Array` on the host (zero on solid nodes). In a [`ThermalFlow`](@ref) with a turbulent Prandtl
+The diffusivity in lattice units, `κ = c_s² (τ - 1/2)` (with a heat capacity per node the conductivity `κ = C₀ c_s² (τ - 1/2)`, see
+"Conduction in solids" in [`ScalarField`](@ref)): a number, or for a field built with a diffusivity
+per node or conducting solids an `Array` on the host (zero on solid nodes that do not conduct). In a [`ThermalFlow`](@ref) with a turbulent Prandtl
 number the array is the effective diffusivity `κ + ν_t / Pr_t` of the last step.
 """
 diffusivity(field::ScalarField) = _diffusivity(field.relaxation, field)
@@ -932,7 +1042,8 @@ _check_halfway_walls(field::ScalarField, what) = field.wall_links === nothing ||
 """
     issolid(field::ScalarField)
 
-The solid nodes as a `Bool` array on the host.
+The solid nodes as a `Bool` array on the host. Conducting solid nodes (`conducting`), where the scalar is solved, are not
+among them.
 """
 issolid(field::ScalarField) = Array(field.flags) .== SOLID
 
@@ -1197,9 +1308,14 @@ function step!(field::ScalarField, sim::Simulation, n::Integer = 1)
     size(field) == size(sim) || throw(ArgumentError(
         "the size $(size(field)) of the ScalarField does not match the size $(size(sim)) of the Simulation"))
     ## A field built from a Simulation (sharing its solid flags) goes only with that Simulation
-    isempty(field.u) && field.flags !== sim.flags && throw(ArgumentError(
+    isempty(field.u) && _flow_flags(field) !== sim.flags && throw(ArgumentError(
         "this ScalarField was built from another Simulation"))
     field.wall_links === nothing || _check_wall_flow(sim)
+    _check_conducting_at_rest(field, sim)
+    return _step_in_flow!(field, sim, n)
+end
+# Without the checks, for `step!` of a `ThermalFlow`, which makes them once before its loop
+function _step_in_flow!(field::ScalarField, sim::Simulation, n::Integer = 1)
     macroscopic!(sim)
     return step!(field, sim.u, n)
 end
@@ -1220,7 +1336,8 @@ function _update_wall_links!(field::ScalarField)
     return nothing
 end
 
-_scalar_step!(field::ScalarField, u, n::Int) = _scalar_step!(field, field.relaxation, u, n)
+_scalar_step!(field::ScalarField, u, n::Int) =
+    field.capacity === nothing ? _scalar_step!(field, field.relaxation, u, n) : _capacity_step!(field, field.capacity, u, n)
 
 function _scalar_step!(field::ScalarField, relaxation::NodeDiffusivity, u, n::Int)
     kernel! = scalar_stream_collide_node_kernel!(field.backend)
@@ -1273,7 +1390,9 @@ end
 Compute the scalar and write it to `field.φ`.
 """
 function macroscopic!(field::ScalarField{D,Q,T}) where {D,Q,T}
-    if field.source === nothing && field.boundary === nothing
+    if field.capacity !== nothing
+        _capacity_macroscopic!(field, field.capacity)
+    elseif field.source === nothing && field.boundary === nothing
         scalar_macroscopic_kernel!(field.backend)(field.φ, field.g, field.reference, field.lattice;
                                                   ndrange = size(field.flags))
     else
@@ -1289,7 +1408,8 @@ end
 """
     scalar(field)
 
-The current scalar `φ` as an `Array` on the host. Solid nodes hold the reference value `reference`.
+The current scalar `φ` as an `Array` on the host. Solid nodes hold the reference value `reference`, except conducting ones,
+where `φ` is solved.
 """
 scalar(field::ScalarField) = Array(macroscopic!(field).φ)
 
@@ -1307,6 +1427,9 @@ Replace the source term used from the next step on. Call it between steps.
   copied on the device without a transfer through the host and without checking its values (values on
   solid nodes are ignored). Any other array or a function is evaluated on the host, checked to be finite
   and copied to the backend.
+
+In a [`ThermalFlow`](@ref) the source of the field includes the `heat_source` of its `solids`, and a new source replaces
+both: give the heat of the solids again.
 
 The kind of source (none, uniform, per node) is fixed when the field is built. `scalar(field)` keeps
 returning the value of the current time after `set_source!`: the half-step shift uses the source of the
@@ -1377,7 +1500,8 @@ end
 """
     set_scalar!(field::ScalarField, φ)
 
-Set the scalar to `φ` on every non-solid node: `w_q (φ - φ_old)` is added to the distributions of each
+Set the scalar to `φ` on every node where it is solved (non-solid and conducting solid nodes): `w_q (φ - φ_old)` (with a heat
+capacity per node `w_q C₀ (φ - φ_old)`, and the rest of `C (φ - φ_old)` on the population at rest) is added to the distributions of each
 node, so the nonequilibrium part (the diffusive flux) is kept. `φ` is a number, an array of the shape of
 the lattice, or a function of the indices (called on non-solid nodes). An array of the field's own type
 (`similar(field.φ)`, also a plain `Array` of precision `T` on the CPU) is used as it is, on the device and
@@ -1445,6 +1569,7 @@ end
 
 function _commit_scalar!(field::ScalarField{D,Q,T}, target, φ₀::T) where {D,Q,T}
     src = field.source === nothing ? UniformSource{T}(zero(T)) : _macroscopic_source(field)
+    field.capacity === nothing || return _capacity_commit!(field, field.capacity, target, φ₀, src)
     scalar_set_kernel!(field.backend)(field.g, field.flags, target, φ₀, src, field.lattice;
                                       ndrange = size(field.flags))
     KA.synchronize(field.backend)
@@ -1478,7 +1603,7 @@ end
 # `_with_…` functions below return the changed conditions and the solid flags they had to copy to the host
 _set_boundary!(field::ScalarField, (spec, flags)) = _commit_boundary!(field, spec, _new_boundary(field, spec, flags)...)
 _new_boundary(field::ScalarField{D,Q,T}, spec::ScalarBoundarySpec{D}, flags::Array{UInt8,D}) where {D,Q,T} =
-    _boundary_nodes(T, field.lattice, flags, spec, field.reference)
+    _boundary_nodes(T, field.lattice, flags, spec, field.reference, _reference_capacity(field.capacity))
 function _commit_boundary!(field::ScalarField{D}, spec::ScalarBoundarySpec{D}, kind, value) where {D}
     copyto!(field.boundary.kind, kind)
     copyto!(field.boundary.value, value)
@@ -1516,6 +1641,7 @@ function _with_wall_value(field::ScalarField, wall_value, label = Tuple)
     _check_boundary_size("wall_value", wall_value, size(flags))
     wv, wf = copy(old.wall_value), copy(old.wall_flux)
     for I in CartesianIndices(flags)
+        flags[I] == CONDUCTING && _refuse_wall_condition("wall_value", wall_value, I, label)
         flags[I] == SOLID || continue
         v = _boundary_at("wall_value", wall_value, I, label)
         wv[I] = v
@@ -1541,6 +1667,7 @@ function _with_wall_flux(field::ScalarField, wall_flux, label = Tuple)
     _check_boundary_size("wall_flux", wall_flux, size(flags))
     wv, wf = copy(old.wall_value), copy(old.wall_flux)
     for I in CartesianIndices(flags)
+        flags[I] == CONDUCTING && _refuse_wall_condition("wall_flux", wall_flux, I, label)
         flags[I] == SOLID || continue
         v = _boundary_at("wall_flux", wall_flux, I, label)
         wf[I] = v
@@ -1584,7 +1711,8 @@ Fixed-value walls and inflow nodes give `2 w_q φ_b - 2 g*_q̄`, flux walls `2 w
 formulas, read from where the step finds them. Positive values flow into the fluid.
 
 Over the next step the sum of `φ` over the non-solid nodes changes by exactly `sum(boundary_flux(field))`
-plus the source, `(S_last + S_next) / 2` summed over the non-solid nodes (`S_last` the source of the last
+plus the source, `(S_last + S_next) / 2` summed over the non-solid nodes (with conducting solids or a `capacity`: the sum of
+`C φ` over all nodes where `φ` is solved; links between fluid and conducting solids are not boundaries) (`S_last` the source of the last
 step, `S_next` the one for the next step; they differ after [`set_source!`](@ref)). Sum over a part of the boundary (e.g. the nodes next to one wall) for the flux through
 it; a node touching two kinds of boundary (a corner) counts both.
 """

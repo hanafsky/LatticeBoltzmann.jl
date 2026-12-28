@@ -236,6 +236,26 @@ function kernel_call_cases(backend)
     push!(cases, ("ScalarField D2Q5 κ per node", ["scalar_stream_collide_node_kernel!"],
                   () -> run!(ScalarField(D2Q5(), (12, 8); κ = (i, j) -> 0.01 * i, Λ = 1 / 4, T, backend, source = 1.0f-4,
                                          solid = (i, j) -> j == 1, wall_value = (i, j) -> 1.0, initial = 0.5))))
+    ## Conducting solids
+    push!(cases, ("ScalarField D2Q5 conducting solids",
+                  ["capacity_stream_collide_kernel!", "capacity_macroscopic_kernel!", "capacity_set_kernel!"],
+                  () -> begin
+                      field = ScalarField(D2Q5(), (12, 8); κ = 0.05, T, backend, source = 1.0f-4, solid = (i, j) -> j <= 3,
+                                          conducting = (i, j) -> j in (2, 3), capacity = (i, j) -> j <= 3 ? 5.0 : 1.0,
+                                          wall_value = (i, j) -> j == 1 ? 1.0 : nothing, initial = 0.5)
+                      run!(field)
+                      set_scalar!(field, 0.4)
+                  end))
+    for Model in (Smagorinsky, WALE)
+        push!(cases, ("ThermalFlow Pr_t D2Q9 $Model conducting solids",
+                      ["capacity_stream_collide_kernel!", "solid_conductivity_kernel!", "capacity_buoyancy_kernel!"],
+                      () -> begin
+                          sim = Simulation(D2Q9(), (6, 8); T, backend, collision = Model(TRT(ν = 0.1)), force = zeros(T, 6, 8, 2),
+                                           solid = (i, j) -> j == 1 || j == 8, wall_velocity = (i, j) -> j == 8 ? (0.05, 0.0) : nothing)
+                          step!(ThermalFlow(sim; κ = 0.05, Pr_t = 0.85, gravity = (0, -1e-4), T_ref = 0.5,
+                                            solids = ((i, j) -> j == 1) => SolidMaterial(conductivity = 5, heat_capacity = 2)), 2)
+                      end))
+    end
     for lat in (D2Q9(), D3Q19()), streaming in (TwoGrid(), EsotericPull()), Model in (Smagorinsky, WALE)
         D = spacedim(lat)
         push!(cases, ("ThermalFlow Pr_t $(name(lat)) $Model $(name(streaming))",

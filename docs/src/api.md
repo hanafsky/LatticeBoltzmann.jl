@@ -32,7 +32,7 @@ See [API reference: Poisson equation and electrokinetics](@ref).
 ## Heat transfer
 
 [`ThermalFlow`](@ref), its boundary conditions ([`WallTemperature`](@ref), [`WallHeatFlux`](@ref),
-[`Insulated`](@ref), [`InletTemperature`](@ref), [`OutletZeroGradient`](@ref)) and outputs
+[`Insulated`](@ref), [`InletTemperature`](@ref), [`OutletZeroGradient`](@ref)), the [`SolidMaterial`](@ref) of conducting solids and outputs
 ([`temperature`](@ref), [`mean_temperature`](@ref), [`maximum_temperature`](@ref),
 [`minimum_temperature`](@ref), [`heat_flux`](@ref), [`nusselt`](@ref)) are
 documented on the manual page [Heat transfer](manual/heat_transfer.md), like the electrode reactions.

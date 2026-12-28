@@ -306,6 +306,7 @@ end
 
 function PoissonSolver(field::ScalarField{D,Q,T}; ε::Real = 1, wall_value = nothing, wall_flux = nothing) where {D,Q,T}
     _check_halfway_walls(field, "PoissonSolver(field)")
+    _check_no_capacity(field, "PoissonSolver(field)")
     return _poisson_solver(T, field.backend, ε, Array(field.flags), field.flags, wall_value, wall_flux, nothing)
 end
 

@@ -90,11 +90,15 @@ struct DistributedScalarField{D,F<:ScalarField{D},X,H<:HaloBuffers,B<:Union{Noth
     host_buffers::B
 end
 
-function ScalarField(dsim::DistributedSimulation{D}; κ, Λ = nothing,
+_refuse_conduction(name, given::Bool) = given && throw(ArgumentError(
+    "conduction in solids ($name) is not supported on a DistributedSimulation yet; use a single Simulation"))
+
+function ScalarField(dsim::DistributedSimulation{D}; κ, capacity = nothing, conducting = nothing, Λ = nothing,
                      lattice::AbstractLattice = _default_scalar_lattice(Val(D)), initial = 0, reference = 0,
                      nonequilibrium::Bool = true, wall_value = nothing, wall_flux = nothing, inflow = nothing,
                      outflow = nothing, source = nothing, advect_deviation::Bool = false, shape = nothing,
                      grid = nothing) where {D}
+    _refuse_conduction("capacity, conducting", capacity !== nothing || conducting !== nothing)
     sim, dec, comm = dsim.sim, dsim.decomposition, dsim.comm
     T, owned, label = eltype(sim), interior(dec), _global_label(dec)
     names = ("wall_value", "wall_flux", "inflow", "outflow")
@@ -288,9 +292,10 @@ end
 function ThermalFlow(dsim::DistributedSimulation{D}; κ, gravity = nothing, β::Real = 1,
                      T_ref::Union{Nothing,Real} = nothing, body_force = nothing, boundaries = (), geometry = nothing,
                      grid = nothing, initial = something(T_ref, 0), reference = _thermal_reference(T_ref, initial),
-                     Λ = nothing, lattice::AbstractLattice = _default_scalar_lattice(Val(D)),
+                     solids = (), Λ = nothing, lattice::AbstractLattice = _default_scalar_lattice(Val(D)),
                      nonequilibrium::Bool = true, source = nothing, wall_value = nothing, wall_flux = nothing,
                      inflow = nothing, outflow = nothing, Pr_t::Union{Nothing,Real} = nothing, shape = nothing) where {D}
+    _refuse_conduction("solids", !_no_solids(solids))
     sim, dec, comm = dsim.sim, dsim.decomposition, dsim.comm
     owned, label = interior(dec), _global_label(dec)
     pairs, eddy, bc, hits = collectively(comm) do

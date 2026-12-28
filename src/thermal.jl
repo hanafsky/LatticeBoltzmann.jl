@@ -115,6 +115,102 @@ Base.show(io::IO, c::Union{WallTemperature,WallHeatFlux,InletTemperature}) =
 _onwalls(::Union{WallTemperature,WallHeatFlux,Insulated}) = true
 _onwalls(::Union{InletTemperature,OutletZeroGradient}) = false
 
+# ---- solids that conduct heat ----
+
+"""
+    SolidMaterial(; conductivity, heat_capacity, heat_source = 0)
+    SolidMaterial(; conductivity, density, specific_heat, heat_source = 0)
+
+The material of a conducting solid, for `solids` of [`ThermalFlow`](@ref).
+
+- `conductivity`: the thermal conductivity. In `ThermalFlow(sim; …)` its ratio to that of the fluid, `k_s / k_f`; in
+  `ThermalFlow(sim, uc; …)` in W/(m K)
+- `heat_capacity`: the heat capacity per volume `ρ c_p`. As a ratio to that of the fluid, or in J/(m³ K). It can also be given as
+  `density` and `specific_heat` (two ratios, or kg/m³ and J/(kg K))
+- `heat_source`: heat generated per volume and time in the solid, zero by default. In lattice units over the heat capacity of the
+  fluid (temperature per time step, as `source` of [`ScalarField`](@ref)), or in W/m³
+
+The steady temperature does not depend on the heat capacity of a solid, which only sets how long the solid takes to get there. For
+a steady problem that of the fluid (ratio 1) in place of the real one of a metal in air saves steps. Values below that of the fluid
+raise the relaxation times everywhere and lower the speed the flow may have ("Conduction in solids" in [`ScalarField`](@ref)).
+
+With Unitful.jl loaded the values can be quantities, for `ThermalFlow(sim, uc; …)`.
+
+```julia
+SolidMaterial(conductivity = 390, heat_capacity = 0.58)                                   # aluminium in water, as ratios
+SolidMaterial(conductivity = 237.0, density = 2700.0, specific_heat = 900.0, heat_source = 1e6)   # in SI units
+```
+"""
+struct SolidMaterial
+    ## Plain numbers as given, quantities converted to SI units (`units`)
+    conductivity::Float64
+    heat_capacity::Float64
+    heat_source::Float64
+    units::Bool
+    function SolidMaterial(; conductivity, heat_capacity = nothing, density = nothing, specific_heat = nothing,
+                           heat_source = 0)
+        (heat_capacity === nothing) == (density !== nothing && specific_heat !== nothing) &&
+            (density === nothing) == (specific_heat === nothing) || throw(ArgumentError(
+            "give the heat capacity of a SolidMaterial either as heat_capacity (per volume) or as density and specific_heat"))
+        c = heat_capacity === nothing ? _material_value(density, :density) * _material_value(specific_heat, :specific_heat) :
+            _material_value(heat_capacity, :heat_capacity)
+        k = _material_value(conductivity, :thermal_conductivity)
+        q = _si(heat_source, :heat_source)
+        c > 0 && isfinite(c) || throw(ArgumentError("the heat capacity of a solid must be positive and finite: $c"))
+        isfinite(q) || throw(ArgumentError("the heat source of a solid must be finite: $heat_source"))
+        units = any(x -> x !== nothing && _has_units(x), (conductivity, heat_capacity, density, specific_heat, heat_source))
+        return new(k, c, q, units)
+    end
+end
+
+function _material_value(x, kind::Symbol)
+    v = _si(x, kind)
+    isfinite(v) && v > 0 || throw(ArgumentError("the $(replace(string(kind), '_' => ' ')) of a solid must be positive and finite: $x"))
+    return v
+end
+
+function Base.show(io::IO, m::SolidMaterial)
+    print(io, "SolidMaterial(conductivity = ", m.conductivity, ", heat_capacity = ", m.heat_capacity)
+    iszero(m.heat_source) || print(io, ", heat_source = ", m.heat_source)
+    print(io, m.units ? ", in SI units)" : ")")
+end
+
+_solid_pairs(p::Pair) = _solid_pairs((p,))
+function _solid_pairs(ps)
+    ps isa Union{Tuple,AbstractVector} && all(p -> p isa Pair && p.second isa SolidMaterial, ps) || throw(ArgumentError(
+        "solids must be pairs selector => SolidMaterial(…), e.g. (((i, j) -> i > 10) => SolidMaterial(conductivity = 10, " *
+        "heat_capacity = 1),)"))
+    any(p -> p.first isa AbstractString, ps) && throw(ArgumentError(
+        "the name of a CAD region selects only the solid nodes next to its surface, not the inside of the solid; select " *
+        "the nodes of solids with a function of the indices or a Bool array"))
+    return Tuple(ps)
+end
+_no_solids(ps) = ps isa Union{Tuple,AbstractVector} && isempty(ps)
+
+# The keywords of `ScalarField` for the conducting solids: which nodes conduct, the heat capacity and the conductivity
+# per node (over the heat capacity of the fluid) and the source with the heat generated in the solids. `κf` is the
+# diffusivity of the fluid, a number or an array
+function _solid_arrays(sim::Simulation, pairs, κ::Real, κf, source)
+    any(p -> p.second.units, pairs) && throw(ArgumentError(
+        "a SolidMaterial has values with units; ThermalFlow(sim; …) takes ratios to the fluid, use " *
+        "ThermalFlow(sim, uc; …) with a UnitConverter uc"))
+    sz = size(sim)
+    conducting, capacity, k, heat = fill(false, sz), ones(sz), κf .* ones(sz), zeros(sz)
+    for (sel, m) in pairs
+        nodes, _ = _thermal_selection(sim, sel, nothing, nothing, nothing)
+        any(nodes) || throw(ArgumentError(
+            "the selector $(repr(sel)) of solids selects no solid node (only solid nodes of the flow can be conducting solids)"))
+        conducting[nodes] .= true
+        capacity[nodes] .= m.heat_capacity
+        k[nodes] .= κ * m.conductivity
+        heat[nodes] .= m.heat_source
+    end
+    any(!iszero, heat) || return (; conducting, capacity, κ = k, source)
+    unsolved = map((s, c) -> s && !c ? SOLID : FLUID, issolid(sim), conducting)
+    base = _host_source(Float64, source, unsolved)
+    return (; conducting, capacity, κ = k, source = [_host_source_at(base, I) + heat[I] for I in CartesianIndices(sz)])
+end
+
 # ---- the coupled system ----
 
 # The parts of the diffusivity `κ + ν_t / Pr_t` of the temperature: the molecular `κ` and `Pr_t`
@@ -126,7 +222,7 @@ end
 """
     ThermalFlow(sim; κ, gravity = nothing, β = 1, T_ref = nothing, body_force = nothing,
                 boundaries = (), geometry = nothing, grid = nothing, initial, reference,
-                Λ = nothing, lattice, nonequilibrium = true, source = nothing, Pr_t = nothing,
+                solids = (), Λ = isempty(solids) ? nothing : 1/4, lattice, nonequilibrium = true, source = nothing, Pr_t = nothing,
                 shape = nothing, wall_value = nothing, wall_flux = nothing, inflow = nothing, outflow = nothing)
     ThermalFlow(sim, field; gravity = nothing, β = 1, T_ref = field.reference, body_force = nothing,
                 geometry = nothing, grid = nothing)
@@ -204,10 +300,11 @@ keywords of the first form in SI units and converts them:
 | `gravity`, `β` | m/s², 1/K (for an ideal gas `1/T` with `T` in kelvin) |
 | `body_force` | N/m³ |
 | `source` | W/m³ |
+| `SolidMaterial` in `solids`: conductivity, heat capacity, heat source | W/(m K), J/(m³ K), W/m³ |
 | `WallHeatFlux(q)` in `boundaries`, `wall_flux` | W/m² |
 | `T_ref`, `initial`, `reference`, `WallTemperature(T)`, `InletTemperature(T)`, `wall_value`, `inflow` | all in °C or all in K |
 
-Heat fluxes and sources need `ρ c_p`: build `uc` with the specific heat `c_p` (an `ArgumentError`
+Heat fluxes, sources and solids need `ρ c_p`: build `uc` with the specific heat `c_p` (an `ArgumentError`
 otherwise). There are no defaults that would be wrong in physical units: `gravity` needs `β` and `T_ref`;
 without `T_ref`, `initial` is required, and if it is not a number, `reference` too. The other keywords
 (`Λ`, `lattice`, `geometry`, `grid`, …) are unchanged; `warn = false` silences the warning of
@@ -271,6 +368,22 @@ By default the temperature sees every wall as a halfway staircase, also where th
 [`nusselt`](@ref) divides by the true area. Accuracy and limits: "Interpolated walls" in [`ScalarField`](@ref). The shape may be a CAD geometry, whose region names can then
 be used without giving `geometry` again. A field for the second form takes `shape` in `ScalarField(sim; shape, …)`.
 
+# Conduction in solids
+`solids` gives solid nodes of the flow a [`SolidMaterial`](@ref), and the temperature is solved there too (conjugate heat transfer):
+
+```julia
+chip(i, j) = 20 <= i <= 30 && 2 <= j <= 8
+tf = ThermalFlow(sim; κ, solids = chip => SolidMaterial(conductivity = 100, heat_capacity = 2, heat_source = 1e-5), …)
+```
+
+`solids` is a pair or several pairs `selector => SolidMaterial(…)`; a selector is a function of the indices or a `Bool` array (not the name
+of a CAD region, which stands for a surface), and a later pair overrides an earlier one. The materials are ratios to the
+fluid, or in SI units with a `UnitConverter`. The temperature and the heat flux are continuous at the surface, halfway between the nodes; no condition is
+given there, and `boundaries` on a conducting node is an `ArgumentError` (`Insulated()` has no effect). The remaining solid nodes stay
+thermal walls. The buoyancy acts in the fluid only, `source` acts in the solids too, and the solids must be at rest. The heat sources of the solids
+are part of the source of `tf.field`, so [`set_source!`](@ref) replaces them as well. `Λ` is 1/4 by default
+with solids. The scheme and its limits: "Conduction in solids" in [`ScalarField`](@ref). Not available together with `shape`.
+
 # Turbulent Prandtl number
 With a turbulence model in the flow ([`Smagorinsky`](@ref), [`WALE`](@ref)), `Pr_t` lets the unresolved
 eddies carry heat as well as momentum: the temperature then diffuses with
@@ -282,7 +395,7 @@ same step (without the extra viscosity of a sponge layer). By default (`nothing`
 turbulence model. There is no default value; about 0.85 is common for air in wall-bounded flows. `Pr_t` belongs to the
 first form, with `κ` the molecular diffusivity. `diffusivity(tf.field)` returns the effective diffusivity of
 the last step as an array. Each step costs one more pass over the distributions of the flow (`Smagorinsky`) or
-two over its velocity (`WALE`). A diffusivity per node given by the user is not available in `ThermalFlow`.
+two over its velocity (`WALE`). Conducting solids keep their own conductivity. A diffusivity per node given by the user is not available in `ThermalFlow`.
 
 # Outputs
 [`temperature`](@ref), [`mean_temperature`](@ref), [`maximum_temperature`](@ref) and
@@ -301,7 +414,8 @@ earlier and the temperature a velocity half a step later. Each is an error of or
 
 # Combinations
 `EsotericPull`, 16-bit storage of the flow, turbulence models, interpolated walls (`shape` of the flow, and of the
-temperature, see "Curved walls"), moving walls and GPU backends work, also with `Pr_t`. 16-bit storage
+temperature, see "Curved walls"), moving walls and GPU backends work, also with `Pr_t` and with conducting solids (which exclude `shape` of
+the temperature). 16-bit storage
 loses accuracy in slow flows driven by a weak body force, which natural convection is; check against
 `Float32` storage. On a [`DistributedSimulation`](@ref) (MPI) `ThermalFlow(dsim; …)` returns a
 [`DistributedThermalFlow`](@ref) with the same step and outputs. Not available for the adjoint.
@@ -337,6 +451,8 @@ mutable struct ThermalFlow{D,T<:AbstractFloat,S<:Simulation{D,<:Any,T},F<:Scalar
     const grid::R
     ## Molecular κ and Pr_t when the temperature diffuses with `κ + ν_t / Pr_t` (`nothing`: κ alone)
     const eddy::Union{Nothing,EddyDiffusivity{T}}
+    ## The molecular diffusivity of the fluid
+    const κ::T
     ## The region of each solid node (index into `geometry.regions`, 0 for none), built when first needed
     owner::Union{Nothing,Array{Int,D}}
     nsteps::Int
@@ -345,7 +461,8 @@ end
 function ThermalFlow(sim::Simulation{D,Q,T}; κ, gravity = nothing, β::Real = 1,
                      T_ref::Union{Nothing,Real} = nothing,
                      body_force = nothing, boundaries = (), geometry = nothing, grid = nothing,
-                     initial = something(T_ref, 0), reference = _thermal_reference(T_ref, initial), Λ = nothing,
+                     initial = something(T_ref, 0), reference = _thermal_reference(T_ref, initial), solids = (),
+                     Λ = _no_solids(solids) ? nothing : 1 / 4,
                      lattice::AbstractLattice = _default_scalar_lattice(Val(D)), nonequilibrium::Bool = true,
                      source = nothing, wall_value = nothing, wall_flux = nothing, inflow = nothing,
                      outflow = nothing, Pr_t::Union{Nothing,Real} = nothing, shape = nothing) where {D,Q,T}
@@ -361,8 +478,12 @@ function ThermalFlow(sim::Simulation{D,Q,T}; κ, gravity = nothing, β::Real = 1
                 _thermal_boundary_arrays(sim, pairs, geometry, grid, lattice)
     ## With Pr_t the field starts from the eddy viscosity of the current flow; `step!` updates it
     κfield = eddy === nothing ? κ : κ .+ eddy_viscosity(sim) ./ eddy.Pr_t
-    field = ScalarField(sim; κ = κfield, Λ, lattice, initial, reference, nonequilibrium, source, advect_deviation = true,
+    media = _no_solids(solids) ? (; κ = κfield, source) : _solid_arrays(sim, _solid_pairs(solids), κ, κfield, source)
+    field = ScalarField(sim; media..., Λ, lattice, initial, reference, nonequilibrium, advect_deviation = true,
                         shape, grid = shape === nothing ? nothing : grid, bc...)
+    if eddy !== nothing && field.capacity !== nothing
+        field.capacity.conductivity = copyto!(similar(field.φ), field.relaxation.κ)
+    end
     tf = _thermal_flow(sim, field, eddy; gravity, β, T_ref = something(T_ref, 0), body_force, geometry, grid)
     tf.owner = owner        # the regions of the solid nodes, if they were needed (reused by the outputs)
     return tf
@@ -395,7 +516,7 @@ function _check_ready_field(field::ScalarField, boundaries, Pr_t)
         "give the conditions of a ready-made field to ScalarField (wall_value, wall_flux, inflow, outflow)"))
     Pr_t === nothing || throw(ArgumentError(
         "Pr_t can only be given when ThermalFlow builds the field (ThermalFlow(sim; κ, Pr_t, …))"))
-    _uniform_diffusivity(field, "ThermalFlow")
+    _fluid_diffusivity(field)
     return nothing
 end
 
@@ -403,14 +524,27 @@ function _thermal_flow(sim::Simulation{D,Q,T}, field::ScalarField, eddy; gravity
                        grid) where {D,Q,T}
     field isa ScalarField{D,<:Any,T} || throw(ArgumentError(
         "the ScalarField differs from the Simulation in dimension or precision; build it with ScalarField(sim; …)"))
-    (isempty(field.u) && field.flags === sim.flags) || throw(ArgumentError(
+    (isempty(field.u) && _flow_flags(field) === sim.flags) || throw(ArgumentError(
         "the ScalarField was not built from this Simulation; build it with ScalarField(sim; …)"))
     a, b, buoyant = _thermal_coefficients(sim, gravity, β, body_force)
     Tr = T(_finite_value(T_ref, "T_ref"))
     isfinite(Tr) || throw(ArgumentError("T_ref is not finite in precision $T"))
     offset = T(Float64(field.reference) - Float64(T_ref))
+    κ = eddy === nothing ? _fluid_diffusivity(field) : eddy.κ
     return ThermalFlow{D,T,typeof(sim),typeof(field),typeof(geometry),typeof(grid)}(
-        sim, field, a, b, Tr, offset, buoyant, geometry, grid, eddy, nothing, 0)
+        sim, field, a, b, Tr, offset, buoyant, geometry, grid, eddy, κ, nothing, 0)
+end
+
+# The diffusivity of the fluid as a number. With conducting solids it is per node, but must be the same in all the fluid
+function _fluid_diffusivity(field::ScalarField)
+    field.capacity === nothing && return _uniform_diffusivity(field, "ThermalFlow")
+    fluid = Array(field.flags) .== FLUID
+    κ, C = Array(field.relaxation.κ)[fluid], Array(field.capacity.C)[fluid]
+    isempty(κ) && throw(ArgumentError("the ScalarField has no fluid node"))
+    all(==(first(κ)), κ) && all(isone, C) || throw(ArgumentError(
+        "ThermalFlow needs a ScalarField with a uniform diffusivity and the heat capacity 1 in the fluid; only the conducting " *
+        "solids may differ"))
+    return first(κ)
 end
 
 # The molecular diffusivity and Pr_t in the working precision, checked (`nothing` without Pr_t)
@@ -429,13 +563,13 @@ function _eddy_diffusivity(sim::Simulation{D,Q,T}, lattice, κ, Λ, Pr_t::Real) 
 end
 
 # The molecular diffusivity of the temperature
-_molecular_diffusivity(tf::ThermalFlow) = tf.eddy === nothing ? diffusivity(tf.field) : tf.eddy.κ
+_molecular_diffusivity(tf::ThermalFlow) = tf.κ
 
 # ---- inputs in physical units ----
 
 function ThermalFlow(sim::Union{Simulation{D},DistributedSimulation{D}}, uc::UnitConverter{DU}; κ,
                      gravity = nothing, β = nothing, T_ref = nothing, body_force = nothing, boundaries = (), initial = nothing, reference = nothing,
-                     lattice::AbstractLattice = _default_scalar_lattice(Val(D)), source = nothing,
+                     lattice::AbstractLattice = _default_scalar_lattice(Val(D)), source = nothing, solids = (),
                      wall_value = nothing, wall_flux = nothing, inflow = nothing, warn::Bool = true,
                      kwargs...) where {D,DU}
     D == DU || throw(ArgumentError("the UnitConverter is for $DU dimensions, the Simulation has $D"))
@@ -455,6 +589,7 @@ function ThermalFlow(sim::Union{Simulation{D},DistributedSimulation{D}}, uc::Uni
                       β = β === nothing ? 1 : _si(β, :thermal_expansion),
                       body_force = body_force === nothing ? nothing : to_lattice(uc, :force_density, body_force),
                       T_ref = _nodewise(temp, T_ref), boundaries = pairs,
+                      solids = _no_solids(solids) ? () : _lattice_solids(uc, _solid_pairs(solids), _si(κ, :diffusivity)),
                       source = source === nothing ? nothing : _nodewise(_HeatInput(uc, :heat_source), source),
                       wall_value = _nodewise(temp, wall_value),
                       wall_flux = wall_flux === nothing ? nothing : _nodewise(flux, wall_flux),
@@ -465,6 +600,17 @@ function ThermalFlow(sim::Union{Simulation{D},DistributedSimulation{D}}, uc::Uni
     tf = ThermalFlow(sim; lattice_kwargs..., start..., ref..., kwargs...)
     _check_temperature_units(sim, temp)
     return tf
+end
+
+# Materials in SI units as ratios to the fluid, whose heat capacity per volume is `ρ c_p` and whose conductivity `κ ρ c_p`
+function _lattice_solids(uc::UnitConverter, pairs, κ::Float64)
+    uc.c_p === nothing && throw(ArgumentError(
+        "conducting solids in physical units need the heat capacity ρ c_p of the fluid: give the specific heat c_p " *
+        "[J/(kg K)] to UnitConverter (c_p = …)"))
+    c = uc.ρ * uc.c_p
+    return map(p -> p.first => SolidMaterial(conductivity = p.second.conductivity / (κ * c),
+                                             heat_capacity = p.second.heat_capacity / c,
+                                             heat_source = to_lattice(uc, :heat_source, p.second.heat_source)), pairs)
 end
 
 # Converts temperatures: quantities to kelvin, plain numbers as they are. Refuses a mix of the two, since the
@@ -687,6 +833,7 @@ Base.eltype(::ThermalFlow{D,T}) where {D,T} = T
 function Base.show(io::IO, tf::ThermalFlow{D,T}) where {D,T}
     print(io, "ThermalFlow(", join(size(tf), "×"), ", ", T, ", κ = ", _molecular_diffusivity(tf),
           tf.eddy === nothing ? "" : ", Pr_t = $(tf.eddy.Pr_t)",
+          tf.field.capacity === nothing || !tf.field.capacity.conducting ? "" : ", conducting solids",
           tf.buoyancy ? ", buoyancy -βg = $(Tuple(tf.coefficient))" : ", no buoyancy",
           tf.field.boundary === nothing ? "" : ", thermal boundaries", ", ", tf.nsteps, " steps)")
 end
@@ -701,14 +848,32 @@ the flow and then the temperature (in the new velocity) are advanced; see [`Ther
 function step!(tf::ThermalFlow, n::Integer = 1)
     n >= 0 || throw(ArgumentError("the number of steps must be nonnegative: $n"))
     tf.field.wall_links === nothing || _check_wall_flow(tf.flow)      # before the flow moves on
+    _check_conducting_at_rest(tf.field, tf.flow)
     for _ in 1:n
         tf.buoyancy && _update_buoyancy!(tf)
-        tf.eddy === nothing || eddy_diffusivity!(tf.field.relaxation.κ, tf.flow, tf.eddy.κ, tf.eddy.Pr_t)
+        tf.eddy === nothing || _update_diffusivity!(tf, tf.eddy)
         step!(tf.flow)
-        step!(tf.field, tf.flow)
+        _step_in_flow!(tf.field, tf.flow)
         tf.nsteps += 1
     end
     return tf
+end
+
+function _update_diffusivity!(tf::ThermalFlow, eddy::EddyDiffusivity)
+    eddy_diffusivity!(tf.field.relaxation.κ, tf.flow, eddy.κ, eddy.Pr_t)
+    cap = tf.field.capacity
+    cap === nothing && return nothing
+    ## `eddy_diffusivity!` writes zero on all the solid nodes of the flow
+    solid_conductivity_kernel!(tf.flow.backend)(tf.field.relaxation.κ, tf.field.flags, cap.conductivity; ndrange = size(tf))
+    KA.synchronize(tf.flow.backend)
+    return nothing
+end
+
+@kernel inbounds = true function solid_conductivity_kernel!(κ, @Const(flags), @Const(solids))
+    I = @index(Global, Cartesian)
+    if flags[I] == CONDUCTING
+        κ[I] = solids[I]
+    end
 end
 
 # Write the buoyancy of the current temperature into the force buffer of the next step, as `set_force!`
@@ -720,8 +885,14 @@ function _update_buoyancy!(tf::ThermalFlow{D,T}) where {D,T}
     src = field.source === nothing ? UniformSource{T}(zero(T)) : _macroscopic_source(field)
     ## `T - T_ref = (T - T₀) + (T₀ - T_ref)`: the deviation from the reference `T₀` of the field plus a constant
     ## (zero by default), so that the force does not lose digits to the offset of the temperatures
-    buoyancy_kernel!(sim.backend)(target.F, field.φ, field.g, field.flags, field.reference, src, field.lattice,
-                                  tf.coefficient, tf.body_force, tf.offset; ndrange = size(field))
+    if field.capacity === nothing
+        buoyancy_kernel!(sim.backend)(target.F, field.φ, field.g, field.flags, field.reference, src, field.lattice,
+                                      tf.coefficient, tf.body_force, tf.offset; ndrange = size(field))
+    else
+        capacity_buoyancy_kernel!(sim.backend)(target.F, field.φ, field.g, field.flags, field.reference, field.capacity.C,
+                                               _low_array(field.capacity), src, field.lattice, tf.coefficient, tf.body_force, tf.offset;
+                                               ndrange = size(field))
+    end
     KA.synchronize(sim.backend)
     if !sim.force_pending
         sim.force, sim.last_force = sim.last_force, sim.force
@@ -757,21 +928,35 @@ end
     _buoyancy_node!(F, φ, g, flags, φ₀, src, lat, a, b, offset, I)
 end
 
+# With conducting solids: their temperature is written too, their force is that of any solid node (not used by the flow)
+@inline function _capacity_buoyancy_node!(F, φ, g, flags, φ₀::T, C, low, src, lat, a, b, offset::T, I) where {T}
+    δφ = _capacity_deviation(g, flags, C, low, src, lat, I)
+    @inbounds φ[I] = φ₀ + δφ
+    _store_buoyancy!(F, I, a, b, ifelse(@inbounds(flags[I]) == CONDUCTING, zero(T), δφ) + offset)
+    return nothing
+end
+
+@kernel inbounds = true function capacity_buoyancy_kernel!(F, φ, @Const(g), @Const(flags), φ₀, @Const(C), @Const(low), @Const(src), lat,
+                                                           a, b, offset)
+    I = @index(Global, Cartesian)
+    _capacity_buoyancy_node!(F, φ, g, flags, φ₀, C, low, src, lat, a, b, offset, I)
+end
+
 # ---- outputs ----
 
 """
     temperature(tf::ThermalFlow)
 
 The current temperature as an `Array` on the host (`scalar(tf.field)`). Solid nodes hold the reference
-value of the field.
+value of the field, except conducting solids, where the temperature is solved.
 """
 temperature(tf::ThermalFlow) = scalar(tf.field)
 
 """
     mean_temperature(tf::ThermalFlow[, selector])
 
-The mean temperature over the non-solid nodes (each node counts once), or over the non-solid nodes
-chosen by `selector`: a function of the indices or a `Bool` array, as in `boundaries` of
+The mean temperature over the nodes where it is solved, that is the fluid and the conducting solids (each node counts once,
+without regard to the heat capacity), or over those of them chosen by `selector`: a function of the indices or a `Bool` array, as in `boundaries` of
 [`ThermalFlow`](@ref), or the name of a planar inlet or outlet region of the CAD geometry, which selects
 its nodes of [`region_nodes`](@ref).
 """
@@ -794,7 +979,7 @@ The highest (lowest) temperature and where it is, as a named tuple `(; value, in
 - `position`: the coordinates of the node in the units of the CAD geometry (`position(tf.grid, index)`)
   when `tf` was built with `grid`, otherwise `nothing`
 
-Only nodes where the temperature is solved take part; solid nodes hold the reference value of the field,
+Only nodes where the temperature is solved take part (the fluid and the conducting solids); other solid nodes hold the reference value of the field,
 which may lie outside the range of the fluid. `selector` restricts the search as in
 [`mean_temperature`](@ref). A wall lies half a spacing away from the nodes next to it: next to a heated wall
 its surface is hotter than `value`, on a flat wall of flux `q` by about `q / (2κ)` in lattice units.
@@ -818,8 +1003,8 @@ function _extreme_temperature(find, tf::ThermalFlow, selector)
 end
 
 # The nodes where the temperature is solved (elsewhere `temperature` holds the reference value), all of them
-# or those chosen by `selector`. The only place that says which nodes these are: the non-solid ones.
-_solved_nodes(tf::ThermalFlow) = .!issolid(tf.flow)
+# or those chosen by `selector`. The only place that says which nodes these are: the fluid and the conducting solids.
+_solved_nodes(tf::ThermalFlow) = .!issolid(tf.field)
 _solved_nodes(tf::ThermalFlow, ::Nothing) = _solved_nodes(tf)
 function _solved_nodes(tf::ThermalFlow, selector)
     solid, open = _selection(tf, selector; walls = false)
@@ -854,6 +1039,11 @@ corner are kept apart (with a region name, the solid nodes are those of the regi
 "Thermal boundary conditions" in [`ThermalFlow`](@ref)). Selectors that overlap count the shared links
 in each.
 
+For a conducting solid (`solids`) it is the heat that crosses its surface into the fluid, per link the population that comes out
+minus the one that goes in. This is what the step moves, so the heat of the solid changes by its source plus what
+its walls give, minus this amount, to rounding. Heat passing from one conducting solid to another is not
+counted. With conducting solids `T_w - T₀` above is multiplied by the smallest heat capacity `C₀`. For a wall behind a conducting solid it is the heat from the wall into the solid, unless the selector takes both.
+
 Each link is computed in the precision of the field, as in the step, and summed in double precision on
 the host (the distributions and boundary arrays are copied to the host).
 """
@@ -870,6 +1060,7 @@ with `Q = heat_flux(tf, selector)`, the reference length `L` and temperature dif
 required, in lattice units), the area `A` of the boundary and the molecular thermal diffusivity `κ`
 (also with a turbulent Prandtl number `Pr_t`: `Q` then includes the heat carried by the eddy diffusivity,
 and the scale it is compared with stays molecular conduction).
+For a conducting solid `Q` crosses its surface into the fluid, and `A` counts its links to the fluid.
 With interpolated walls (`shape` of [`ThermalFlow`](@ref)) `A` is by default the true area of the wall, the sum of
 `(2 w_q / c_s²) |c_q·n|` over its links (within 0.6 % of `π D` for a circle of `D = 32`, 0.2 % at `D = 64`).
 With halfway walls `A` is by default the number of axial links (along a lattice axis) through the boundary, which is the area
@@ -902,12 +1093,19 @@ end
 
 # The heat through the links into the selected solid nodes and from outside of the selected open nodes, and the
 # area of the boundary they stand for: the number of axial links, or the true area on interpolated walls
-# (`_each_boundary_link` in scalar.jl, over the links entering the nodes `owned`)
+# (`_each_boundary_link` in scalar.jl, over the links entering the nodes `owned`). From selected conducting solids the
+# heat into the fluid counts. A link from a selected wall into a selected conducting solid is inside the selection
 function _heat_flux(tf::ThermalFlow, walls::AbstractArray{Bool}, open::AbstractArray{Bool},
                     owned = CartesianIndices(size(tf)))
     total, area = Ref(0.0), Ref(0.0)
     _each_boundary_link(tf.field, owned) do I, J, q, amount, a
-        (J === nothing ? open[I] : walls[J]) || return nothing
+        (J === nothing ? open[I] : walls[J] && !walls[I]) || return nothing
+        total[] += Float64(amount)
+        area[] += a
+        return nothing
+    end
+    _each_interface_link(tf.field) do I, J, q, amount, a
+        walls[J] || return nothing
         total[] += Float64(amount)
         area[] += a
         return nothing

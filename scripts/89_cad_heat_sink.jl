@@ -62,9 +62,9 @@ function run!(tf, uc; t = 10)
     n = round(Int, to_lattice(uc, :time, 0.05 / U))
     t0 = time()
     step!(tf, (t - 1) * n)
-    before = maximum_temperature(tf).value
+    before = maximum_temperature(tf, chip).value
     step!(tf, n)
-    return (; elapsed = time() - t0, drift = maximum_temperature(tf).value - before)
+    return (; elapsed = time() - t0, drift = maximum_temperature(tf, chip).value - before)
 end
 
 function conjugate(h; k_sink = 200.0, k_chip = 2.0, C = 1.0, buoyancy = false, t = 10, kw...)
@@ -81,7 +81,7 @@ function conjugate(h; k_sink = 200.0, k_chip = 2.0, C = 1.0, buoyancy = false, t
     return (; h, size = size(grid), uc.τ, τ_metal = 4κ_solid + 0.5, steps = tf.nsteps, r..., hot = hot.value, where = Tuple(hot.position),
             sink = mean_temperature(tf, sink), sink_min = minimum_temperature(tf, sink).value,
             sink_max = maximum_temperature(tf, sink).value, Q_chip = watts(chip), Q_sink = watts(sink), Q_out = -watts("outlet"),
-            Q_in = watts("inlet"), umax = maximum(velocity(sim)), tf, uc)
+            Q_in = watts("inlet"), umax = sqrt(maximum(sum(abs2, velocity(sim); dims = 4))), tf, uc)
 end
 
 function report(label, r)
@@ -113,11 +113,11 @@ function isothermal(h; ΔT = 20.0, t = 10)
     sim, uc, grid = flow(h)
     wall = WallTemperature(T_in + ΔT)
     tf = ThermalFlow(sim, uc; κ = κ_air, Λ = 1 / 4, initial = T_in, geometry = fluid, grid, boundaries = (sink => wall, chip => wall, OPEN...))
-    run!(tf, uc; t)
+    step!(tf, round(Int, t * to_lattice(uc, :time, 0.05 / U)))
     return ΔT / to_physical(uc, :heat_flow, heat_flux(tf, sink) + heat_flux(tf, chip))
 end
 R_wall = isothermal(1.0)
-good = report("h = 1, 100 times the conductivities", conjugate(1.0; k_sink = 2e4, k_chip = 2e4, t = 40))
+good = report("h = 1, both parts 20000 W/(m K)", conjugate(1.0; k_sink = 2e4, k_chip = 2e4, t = 40))
 @printf("thermal resistance: walls at one temperature %.3f K/W; very good conductors %.3f K/W (hottest), aluminium sink %.3f K/W (its mean)\n",
         R_wall, (good.hot - T_in) / P, (base.sink - T_in) / P)
 

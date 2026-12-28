@@ -198,7 +198,8 @@ function _solid_arrays(sim::Simulation, pairs, κ::Real, κf, source; geometry =
     sz = size(sim)
     conducting, capacity, k, heat = fill(false, sz), ones(sz), κf .* ones(sz), zeros(sz)
     cad = geometry === nothing ? _first_cad(pairs) : geometry      # sets the unit for the others
-    part = zeros(Int, sz)
+    bodies = [p.first isa SolidBody for p in pairs]
+    part = any(bodies) ? zeros(Int, sz) : nothing      # the pair of each node, for the checks of the bodies
     for (n, (sel, m)) in enumerate(pairs)
         nodes, open = _thermal_selection(sim, sel, cad, grid, nothing)
         sel isa SolidBody && _check_body(sel, nodes, open, grid)
@@ -208,10 +209,9 @@ function _solid_arrays(sim::Simulation, pairs, κ::Real, κf, source; geometry =
         capacity[nodes] .= m.heat_capacity
         k[nodes] .= κ * m.conductivity
         heat[nodes] .= m.heat_source
-        part[nodes] .= n
+        part === nothing || (part[nodes] .= n)
     end
-    bodies = [p.first isa SolidBody for p in pairs]
-    any(bodies) && _check_contacts(part, issolid(sim), bodies, [repr(p.first) for p in pairs])
+    part === nothing || _check_contacts(part, issolid(sim), bodies, pairs)
     any(!iszero, heat) || return (; conducting, capacity, κ = k, source)
     unsolved = map((s, c) -> s && !c ? SOLID : FLUID, issolid(sim), conducting)
     base = _host_source(Float64, source, unsolved)
@@ -405,7 +405,8 @@ maximum_temperature(tf, sink)
 A body takes the solid nodes of the flow inside it. The flow and the bodies must therefore fit together, which is checked: nodes of the
 body that are fluid in the flow give a warning if they form a layer one node thick and an `ArgumentError` otherwise; a warning tells of
 solid nodes of no body that separate a body from the fluid or from another solid by one node (they would insulate it), of a body
-that touches neither, and of a mesh or CAD body that extends beyond the lattice. CAD geometries must have the same unit. Functions and `Bool` arrays
+that touches the fluid neither itself nor through other solids, and of a mesh or CAD body that extends beyond the lattice. The CAD geometries of `solids` must have the unit
+of `geometry`, or without `geometry` one common unit. Functions and `Bool` arrays
 are taken as they are.
 
 The scheme and its limits: "Conduction in solids" in [`ScalarField`](@ref). Not available together with `shape`.

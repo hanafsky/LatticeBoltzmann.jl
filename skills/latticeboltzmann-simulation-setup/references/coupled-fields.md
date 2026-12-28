@@ -177,7 +177,7 @@ to_physical(uc, :heat_flow, heat_flux(tf, bottom))         # W per metre of dept
   Default `Λ = 1/4`; keep it. For a steady state set the heat capacity of the solid to about that of the fluid: the solution is the same and the run far shorter.
   `heat_flux(tf, solid)` is the heat into the fluid (at steady state = the heat generated). Surfaces are staircases. `ArgumentError` with `shape` of the temperature, MPI,
   a moving conducting solid.
-  CAD parts: export the fluid region and each part (`export_geometry(…, interior="solid")`) to their own directories, same coordinates and unit;
+  CAD parts: export the fluid region and each part (`interior="solid"` in `python/lbm_export.py`) to their own directories, same coordinates and unit;
   `solid = solid_mask(air, grid)` for the flow, `solids = (sink => m1, chip => m2)` with `grid`, then `maximum_temperature(tf, chip)`. Do not ignore the warnings:
   "separate a body from the fluid" means an insulating layer of solid nodes, "extends beyond the lattice" that heat is cut off (more `padding` in `Grid`).
   Power in W: `heat_source = P / (volume(chip.mesh) * chip.unit_to_m^3)`. Example: `docs/src/tutorials/heat_sink.md`.

@@ -299,7 +299,7 @@ Conduction in an annulus (radii `R` and `2R`, average over four positions on the
   a flat wall along the axes; with `shape` the true area; give `area` for others). For the cavity, `L = H` and
   `ΔT = T_hot - T_cold` give the Nusselt number of de Vahl Davis; it is negative on the cold wall.
 - [`mean_temperature`](@ref)`(tf[, selector])` and [`temperature`](@ref)`(tf)`.
-  Every selector of `boundaries` works here too, so `maximum_temperature(tf, chip)` with the CAD geometry of a chip is its hottest node.
+  The selector is a function, a `Bool` array, a closed body or the name of a planar inlet or outlet region, so `maximum_temperature(tf, chip)` with the CAD geometry of a chip is its hottest node.
 - [`maximum_temperature`](@ref)`(tf[, selector])` and [`minimum_temperature`](@ref): the extreme temperature,
   its node and, if `grid` was given, its coordinates, as `(; value, index, position)`. The nodes of conducting solids take part;
   other solid nodes, which hold the reference value, are left out. The value is that of a node; the surface of a heated wall is half a spacing
@@ -604,14 +604,15 @@ bodies are checked:
 
 | Finding | Response |
 |---|---|
-| Nodes inside the body are fluid in the flow, in a layer one node thick | warning with their number; they stay fluid |
-| The same, but thicker, or a whole feature such as a fin is missing in the flow | `ArgumentError` |
+| Nodes inside the body are fluid in the flow, each of them next to (also diagonally) a solid node of the body | warning with their number; they stay fluid |
+| The same, but some lie farther away: a thicker layer, or a fin more than one node tall that is missing in the flow | `ArgumentError` |
 | Solid nodes of no body between a body and the fluid, or between two of the solids, one node thick | warning with their number: they insulate |
-| The body touches neither the fluid nor another of the solids | warning |
+| The body touches the fluid neither itself nor through other solids | warning |
 | A mesh or CAD body extends beyond the lattice | warning: the part outside, and its heat, is cut off. `Grid(geometry; spacing, padding)` with more `padding` makes room |
-| No solid node inside the body; a CAD geometry whose inside is fluid; different units; no `grid` | `ArgumentError` |
+| No solid node inside the body; a CAD geometry whose inside is fluid; a unit that differs from that of `geometry` or of another body in `solids`; no `grid` | `ArgumentError` |
 
-A gap of two or more nodes between a body and the fluid is not looked for (it may be meant), unless the body touches nothing else. Nodes exactly on a face shared by two
+A gap of two or more nodes between a body and the fluid is not looked for (it may be meant), unless no other way leads from the body to the fluid. Give `geometry` as well: without it the unit of a CAD body
+in `heat_flux` or `maximum_temperature` cannot be compared with anything. Nodes exactly on a face shared by two
 signed-distance shapes belong to neither; shift the grid or use meshes. To skip the checks give `solid_mask(body, grid)`, a `Bool` array.
 The heat source is per volume: divide the power by the volume of the part ([`volume`](@ref) of its mesh times `unit_to_m^3`), and check the number of nodes
 against that volume, since the heat is generated in the nodes.

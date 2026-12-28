@@ -241,10 +241,10 @@ Apple M2 shared with other work, so the times are only a rough guide).
 | 1/2 | 102 × 66 × 42 | 4 / 8 / 4 | 0.545 | 20000 | 40.60 | 41.19 | 37.96 | 2.47 / 2.46 | 199 |
 | 1/3 | 152 × 98 × 62 | 6 / 12 / 6 | 0.568 | 30000 | 40.61 | 41.22 | 37.97 | 2.48 / 2.48 | 886 |
 
-On all grids the heat into the air equals the power to better than 0.001 %, and the hottest temperature no longer changes in the first four decimals.
+On all grids the heat into the air equals the power to better than 0.001 %, and the hottest temperature changes by less than 0.0001 K during the last passage. The differences quoted below are taken before rounding.
 
-- **The grid.** The hottest temperature changes by 0.22 K, 1 % of its rise above the inlet, from 1 mm to 1/2 mm and by 0.02 K from there to 1/3 mm. Most of the first change is not where one would look for it: 0.12 K come
-  from the hottest node moving towards the bottom of the chip.
+- **The grid.** The hottest temperature changes by 0.22 K, 1 % of its rise above the inlet, from 1 mm to 1/2 mm and by 0.02 K from there to 1/3 mm. About half of the first change, 0.12 K, comes
+  from the hottest node moving closer to the bottom of the chip.
 - **The lattice speed.** The refinement does not show the error of the weakly compressible flow, which depends on `u_lattice` and not on the spacing. On the 1 mm grid the hottest node is at 39.58, 40.38 and
   40.56 °C with `u_lattice` = 0.1, 0.05 and 0.025. The error falls with the square of the speed, so about 0.25 K are left at 0.05, more than between the two finer grids. Next to the heat sink the air is 2.4 times as fast as at the inlet.
 - **Conduction and convection separately.** With an extremely good conductor (20 000 W/(m K)) as both materials the parts are practically at one temperature. The hottest node then gives 35.557 K/W. A run without any conduction,

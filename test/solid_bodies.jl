@@ -114,8 +114,15 @@ end
         top, bottom = rect(4, 1.5, 7, 3), rect(4, 0, 7, 1)
         @test_logs (:warn, r"^6 solid nodes of the flow .* separate") tf2(s, (bottom => m, top => m))
         @test_logs (:warn, r"^6 solid nodes of the flow .* separate") tf2(s, (((i, j) -> 9 <= i <= 14 && 2 <= j <= 3) => m, top => m))
-        ## farther inside, where nothing touches it
-        @test_logs (:warn, r"touches neither the fluid nor another of the solids") tf2(channel2(rect(3, 0, 8, 4)), rect(5, 1, 6, 2) => m)
+        ## farther inside, where nothing touches it, and two that touch only each other
+        thick, inner, other = channel2(rect(2, 0, 9, 4)), rect(4, 1, 5, 2), rect(5, 1, 7, 2)
+        @test_logs (:warn, r"touches the fluid neither itself nor through other solids") tf2(thick, inner => m)
+        @test_logs (:warn, r"5.0, 2.0.*touches the fluid neither") (:warn, r"7.0, 2.0.*touches the fluid neither") tf2(thick, (inner => m, other => m))
+        ## reached through the other one
+        @test_logs min_level = Base.CoreLogging.Warn tf2(thick, (inner => m, rect(5, 1, 7, 4) => m))
+        ## across the periodic edge of the lattice: a body at the left end, the fluid at the right end
+        left = [j in (1, 18) || i <= 8 for i in 1:24, j in 1:18]
+        @test_logs min_level = Base.CoreLogging.Warn tf2(left, rect(0, 2, 1, 4) => m)
         ## nodes on a face shared by two shapes belong to neither of them (`sdf < 0`)
         g = Grid((24, 18); origin = (0.25, -0.25), spacing = 0.5)
         s1 = [j == 1 || j == 18 for i in 1:24, j in 1:18] .| solid_mask(rect(3.75, 0.25, 7.25, 3.25), g)

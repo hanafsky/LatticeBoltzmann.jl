@@ -74,26 +74,29 @@ end
 
 # All bodies: `part[I]` is the number of the pair of `solids` that node `I` belongs to (0 for none) and `bodies[k]` whether pair `k` is a
 # body. Looks for solid nodes of no pair that separate a body from the fluid or from another pair by a single node, and for
-# bodies that touch nothing (unless such a node is next to them already). The edges of the lattice are taken as closed here
-function _check_contacts(part::Array{Int,D}, solid::AbstractArray{Bool,D}, bodies, names) where {D}
+# bodies whose heat cannot get to the fluid, not even through other pairs (unless such a node is next to them already).
+# As for the temperature, the edges of the lattice are periodic. Only the separating nodes are not looked for across an edge, where they are
+# the outer walls of the domain
+function _check_contacts(part::Array{Int,D}, solid::AbstractArray{Bool,D}, bodies, pairs) where {D}
     nodes = CartesianIndices(part)
-    steps = ntuple(d -> CartesianIndex(ntuple(a -> Int(a == d), Val(D))), Val(D))
-    gap, example, touches = 0, nothing, fill(false, length(bodies))
+    steps = ntuple(d -> SVector{D,Int}(ntuple(a -> Int(a == d), Val(D))), Val(D))
+    n = length(bodies)
+    gap, example, reached, contact = 0, nothing, fill(false, n), fill(false, n, n)
     for I in nodes
         k = part[I]
-        k != 0 && !bodies[k] && continue
         k == 0 && !solid[I] && continue
         separates = false
         for e in steps, s in (e, -e)
-            B = I + s
-            B in nodes || continue
+            B = upstream(I, -s, size(part))
             if k != 0
-                touches[k] |= !solid[B] || part[B] ∉ (0, k)
+                solid[B] || (reached[k] = true)
+                part[B] ∉ (0, k) && (contact[k, part[B]] = contact[part[B], k] = true)
             else
-                A = I - s
-                (A in nodes && part[A] != 0 && bodies[part[A]]) || continue
-                (!solid[B] || part[B] ∉ (0, part[A])) || continue
-                separates = touches[part[A]] = true
+                A = upstream(I, s, size(part))
+                ## `A` and `B` on the two sides, not across an edge
+                Tuple(B) == Tuple(I) .+ Tuple(s) && Tuple(A) == Tuple(I) .- Tuple(s) || continue
+                part[A] != 0 && bodies[part[A]] && (!solid[B] || part[B] ∉ (0, part[A])) || continue
+                separates = reached[part[A]] = true
             end
         end
         separates || continue
@@ -103,9 +106,12 @@ function _check_contacts(part::Array{Int,D}, solid::AbstractArray{Bool,D}, bodie
     gap == 0 || @warn "$gap solid nodes of the flow (for example $(Tuple(example))) belong to none of the solids and separate a body from the " *
         "fluid or from another solid by one node. They insulate: no heat passes through them. If this layer is not meant, the bodies " *
         "do not fit the solid nodes of the flow; build both from the same CAD model, or give the layer a SolidMaterial of its own"
+    for _ in 1:n, k in 1:n
+        reached[k] |= any(l -> contact[k, l] && reached[l], 1:n)
+    end
     for k in findall(bodies)
-        touches[k] || !any(==(k), part) || @warn "$(names[k]), given in solids, touches neither the fluid nor another of the solids: its heat " *
-            "can leave only through thermal walls next to it. Check that it is where the flow has its solid nodes"
+        reached[k] || !any(==(k), part) || @warn "$(repr(pairs[k].first)), given in solids, touches the fluid neither itself nor through other " *
+            "solids: its heat can leave only through thermal walls next to it. Check that it is where the flow has its solid nodes"
     end
     return nothing
 end

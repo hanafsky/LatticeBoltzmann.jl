@@ -195,6 +195,48 @@ function device_selection()
     return ok
 end
 
+# Heat transfer (issue #191): the flow, the temperature and the extreme temperatures bit for bit, the sums over the
+# ranks to a tolerance, and every rank receives the same numbers
+const MAX_SUM_DIFF = Ref(0.0)
+function compare_thermal(case, procs; kw...)
+    tf = thermal_distributed(case; procs, kw...)
+    ref = rank == 0 ? thermal_single(case) : nothing
+    ok = true
+    for n in (0, 1, 4)
+        step!(tf, n)
+        out = thermal_outputs(tf, case.walls)
+        numbers = [collect(out.sums); [Float64(x.value) for x in out.extremes]; [x.index[d] for x in out.extremes for d in 1:2]]
+        ok &= isequal(MPI.Allreduce(numbers, max, comm), MPI.Allreduce(numbers, min, comm))
+        rank == 0 || continue
+        step!(ref, n)
+        outref = thermal_outputs(ref, case.walls)
+        bad = thermal_mismatches(out, outref)
+        isempty(bad) || println("mismatch: ", case.name, " procs = ", procs, " ", (; kw...), " step ", ref.nsteps, ": ", join(bad, ", "))
+        MAX_SUM_DIFF[] = max(MAX_SUM_DIFF[], maximum(abs, out.sums .- outref.sums))
+        ok &= isempty(bad)
+    end
+    return ok
+end
+
+# Equal temperatures on every rank: the first node of the global array is found, not that of the first rank. An initial
+# value, a selector or a boundary value that is wrong on the last rank only makes every rank throw, and nothing changes
+function thermal_failures(procs)
+    tf = thermal_distributed(thermal_cavity(a = 0.0); procs)
+    ok = maximum_temperature(tf).index == minimum_temperature(tf).index == CartesianIndex(2, 2)
+    corner = size(tf) .- 1
+    before = local_field(temperature, tf)
+    throws(f) = try
+        f(); false
+    catch e
+        e isa ArgumentError
+    end
+    ok &= throws(() -> thermal_distributed(thermal_cavity(bad = corner); procs))
+    ok &= throws(() -> heat_flux(tf, (I...) -> I == corner ? 1 : false))
+    ok &= throws(() -> set_wall_value!(tf.field, (I...) -> I == size(tf) ? NaN : 1.0))
+    ok &= local_field(temperature, tf) == before
+    return MPI.Allreduce(ok, &, comm)
+end
+
 let total = 0, failed = 0
     t0 = time()
     ok = collective_failures()
@@ -229,6 +271,31 @@ let total = 0, failed = 0
             failed += !ok
         end
     end
+    ## Heat transfer, after the flows, whose compiled code it shares. The first case with staged halos. Nearly all of the
+    ## time is compilation, which is slowest when 4 ranks share the few cores of a CI machine: there the CI set has
+    ## the first case only, and 2 ranks have all of them. More arrangements of the blocks cost almost nothing
+    tthermal = time()
+    for (k, case) in enumerate(thermal_cases())
+        D = length(case.dims)
+        FULL || k == 1 || nranks <= 2 || continue
+        choices = [Tuple(MPI.Dims_create(nranks, zeros(Int, D))); [ntuple(e -> e == d ? nranks : 1, D) for d in 1:D]]
+        choices = unique(filter(p -> all(p .<= case.dims), choices))
+        for procs in choices
+            ok = compare_thermal(case, procs; gpu_aware = k == 1 ? false : :auto)
+            total += 1
+            failed += !ok
+        end
+        FULL && !haskey(case.flow, :shape) || continue
+        ok = compare_thermal(case, first(choices); streaming = EsotericPull())
+        total += 1
+        failed += !ok
+    end
+    ok = thermal_failures(Tuple(MPI.Dims_create(nranks, zeros(Int, 2))))
+    total += 1
+    failed += !ok
+    rank == 0 && !ok && println("mismatch: extreme temperatures on a tie, or a wrong input on one rank only")
+    rank == 0 && println("ranks ", nranks, ": heat transfer ", round(time() - tthermal; digits = 1),
+                         " s, max difference of the sums ", MAX_SUM_DIFF[])
     ## step! allocations through MPI (measures the part from MPI.jl calls; not used for pass/fail)
     for streaming in (TwoGrid(), EsotericPull())
         dsim = DistributedSimulation(D3Q19(), (8, 6, 5); collision = TRT(ν = 0.05), streaming,

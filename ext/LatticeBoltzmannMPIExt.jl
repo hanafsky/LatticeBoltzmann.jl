@@ -16,9 +16,9 @@
 module LatticeBoltzmannMPIExt
 
 using LatticeBoltzmann
-using LatticeBoltzmann: DistributedSimulation, HaloBuffers, Decomposition, local_field
-import LatticeBoltzmann: distributed_comm, exchange!, global_any, global_sum, gather, host_staging,
-                         node_local_rank
+using LatticeBoltzmann: HaloBuffers, Decomposition
+import LatticeBoltzmann: distributed_comm, exchange!, global_any, global_sum, global_list, gather_blocks,
+                         host_staging, node_local_rank
 using LatticeBoltzmann: SVector
 using MPI
 
@@ -62,6 +62,8 @@ end
 global_any(x::MPIExchange, b::Bool) = MPI.Allreduce(b, |, x.comm)
 # Sum of the forces (`wall_force`). Every rank receives the same value
 global_sum(x::MPIExchange, v::SVector{D,T}) where {D,T} = SVector{D,T}(MPI.Allreduce(Vector(v), +, x.comm))
+# The value of every rank, the same vector on all ranks (`maximum_temperature`)
+global_list(x::MPIExchange, v::Union{AbstractFloat,Integer}) = MPI.Allgather(v, x.comm)
 
 # Whether the halo buffers go through host memory. `gpu_aware = :auto` passes device arrays to MPI only
 # when the MPI library reports support for that GPU vendor. The backend is recognized by the name of its
@@ -91,10 +93,8 @@ function node_local_rank(comm::MPI.Comm)
     return r
 end
 
-function gather(field, dsim::DistributedSimulation{D,S,<:MPIExchange}; root::Integer = 0) where {D,S}
-    comm = dsim.comm.comm
-    dec = dsim.decomposition
-    A = local_field(field, dsim)
+function gather_blocks(x::MPIExchange, A::AbstractArray, dec::Decomposition, root::Integer)
+    comm = x.comm
     ## The BitArray of `issolid` is sent as an array of bytes
     A isa AbstractArray{Bool} && return _tobool(_gather(Array{UInt8}(A), dec, comm, root))
     return _gather(A, dec, comm, root)

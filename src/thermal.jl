@@ -341,9 +341,6 @@ mutable struct ThermalFlow{D,T<:AbstractFloat,S<:Simulation{D,<:Any,T},F<:Scalar
     nsteps::Int
 end
 
-ThermalFlow(::DistributedSimulation, args...; kwargs...) = throw(ArgumentError(
-    "ThermalFlow is not available for DistributedSimulation (MPI)"))
-
 function ThermalFlow(sim::Simulation{D,Q,T}; κ, gravity = nothing, β::Real = 1,
                      T_ref::Union{Nothing,Real} = nothing,
                      body_force = nothing, boundaries = (), geometry = nothing, grid = nothing,
@@ -353,17 +350,9 @@ function ThermalFlow(sim::Simulation{D,Q,T}; κ, gravity = nothing, β::Real = 1
                      outflow = nothing, Pr_t::Union{Nothing,Real} = nothing, shape = nothing) where {D,Q,T}
     ## The regions of a CAD geometry given as the shape can be named without giving it twice
     geometry === nothing && shape isa CADGeometry && (geometry = shape)
-    pairs = _thermal_pairs(boundaries)
-    any(p -> hasproperty(p.second, :value) && _has_units(p.second.value), pairs) && throw(ArgumentError(
-        "a boundary condition has a value with units; ThermalFlow(sim; …) takes lattice units, use " *
-        "ThermalFlow(sim, uc; …) with a UnitConverter uc"))
-    given = [k for (k, v) in ((:wall_value, wall_value), (:wall_flux, wall_flux), (:inflow, inflow),
-                              (:outflow, outflow)) if v !== nothing]
-    isempty(pairs) || isempty(given) || throw(ArgumentError(
-        "give the thermal boundary conditions either with boundaries or with " * join(given, ", ") * ", not both"))
+    pairs = _checked_pairs(boundaries; wall_value, wall_flux, inflow, outflow)
     ## `grid` belongs to the geometry or the shape (checked again with the shape by ScalarField)
     geometry === nothing && shape !== nothing || _check_geometry(sim, geometry, grid)
-    κ isa Real || throw(ArgumentError("ThermalFlow needs a uniform molecular diffusivity κ (a number)"))
     eddy = _eddy_diffusivity(sim, lattice, κ, Λ, Pr_t)
     ## Check the buoyancy before building the field, so that a wrong call fails fast
     _thermal_coefficients(sim, gravity, β, body_force)
@@ -378,17 +367,35 @@ function ThermalFlow(sim::Simulation{D,Q,T}; κ, gravity = nothing, β::Real = 1
     return tf
 end
 
+# The pairs of `boundaries`, checked together with the conditions given node by node
+function _checked_pairs(boundaries; nodewise...)
+    pairs = _thermal_pairs(boundaries)
+    any(p -> hasproperty(p.second, :value) && _has_units(p.second.value), pairs) && throw(ArgumentError(
+        "a boundary condition has a value with units; ThermalFlow(sim; …) takes lattice units, use " *
+        "ThermalFlow(sim, uc; …) with a UnitConverter uc"))
+    given = [k for (k, v) in nodewise if v !== nothing]
+    isempty(pairs) || isempty(given) || throw(ArgumentError(
+        "give the thermal boundary conditions either with boundaries or with " * join(given, ", ") * ", not both"))
+    return pairs
+end
+
 function ThermalFlow(sim::Simulation{D,Q,T}, field::ScalarField; gravity = nothing, β::Real = 1,
                      T_ref::Real = field.reference, body_force = nothing, geometry = nothing,
                      grid = nothing, boundaries = nothing, Pr_t = nothing) where {D,Q,T}
+    _check_ready_field(field, boundaries, Pr_t)
+    _check_geometry(sim, geometry, grid)
+    return _thermal_flow(sim, field, nothing; gravity, β, T_ref, body_force, geometry, grid)
+end
+
+# What cannot be given together with a field that is built already
+function _check_ready_field(field::ScalarField, boundaries, Pr_t)
     boundaries === nothing || throw(ArgumentError(
         "boundaries can only be given when ThermalFlow builds the field (ThermalFlow(sim; κ, boundaries, …)); " *
         "give the conditions of a ready-made field to ScalarField (wall_value, wall_flux, inflow, outflow)"))
     Pr_t === nothing || throw(ArgumentError(
         "Pr_t can only be given when ThermalFlow builds the field (ThermalFlow(sim; κ, Pr_t, …))"))
     _uniform_diffusivity(field, "ThermalFlow")
-    _check_geometry(sim, geometry, grid)
-    return _thermal_flow(sim, field, nothing; gravity, β, T_ref, body_force, geometry, grid)
+    return nothing
 end
 
 function _thermal_flow(sim::Simulation{D,Q,T}, field::ScalarField, eddy; gravity, β, T_ref, body_force, geometry,
@@ -406,8 +413,11 @@ function _thermal_flow(sim::Simulation{D,Q,T}, field::ScalarField, eddy; gravity
 end
 
 # The molecular diffusivity and Pr_t in the working precision, checked (`nothing` without Pr_t)
-_eddy_diffusivity(sim::Simulation, lattice, κ, Λ, ::Nothing) = nothing
+_eddy_diffusivity(sim::Simulation, lattice, κ, Λ, ::Nothing) = _check_molecular(κ)
+_check_molecular(κ) = κ isa Real ? nothing :
+    throw(ArgumentError("ThermalFlow needs a uniform molecular diffusivity κ (a number)"))
 function _eddy_diffusivity(sim::Simulation{D,Q,T}, lattice, κ, Λ, Pr_t::Real) where {D,Q,T}
+    _check_molecular(κ)
     turbulence_model(sim.collision) === nothing && throw(ArgumentError(
         "the turbulent Prandtl number Pr_t needs a turbulence model in the Simulation, for example " *
         "collision = Smagorinsky(TRT(ν = …)) or WALE(TRT(ν = …))"))
@@ -422,7 +432,7 @@ _molecular_diffusivity(tf::ThermalFlow) = tf.eddy === nothing ? diffusivity(tf.f
 
 # ---- inputs in physical units ----
 
-function ThermalFlow(sim::Simulation{D}, uc::UnitConverter{DU}; κ, gravity = nothing, β = nothing, T_ref = nothing,
+function ThermalFlow(sim::Union{Simulation{D},DistributedSimulation{D}}, uc::UnitConverter{DU}; κ, gravity = nothing, β = nothing, T_ref = nothing,
                      body_force = nothing, boundaries = (), initial = nothing, reference = nothing,
                      lattice::AbstractLattice = _default_scalar_lattice(Val(D)), source = nothing,
                      wall_value = nothing, wall_flux = nothing, inflow = nothing, warn::Bool = true,
@@ -451,7 +461,9 @@ function ThermalFlow(sim::Simulation{D}, uc::UnitConverter{DU}; κ, gravity = no
     ## `initial` and `reference` have defaults that depend on the others, so they are passed only when given
     start = initial === nothing ? (;) : (; initial = _nodewise(temp, initial))
     ref = reference === nothing ? (;) : (; reference = _nodewise(temp, reference))
-    return ThermalFlow(sim; lattice_kwargs..., start..., ref..., kwargs...)
+    tf = ThermalFlow(sim; lattice_kwargs..., start..., ref..., kwargs...)
+    _check_temperature_units(sim, temp)
+    return tf
 end
 
 # Converts temperatures: quantities to kelvin, plain numbers as they are. Refuses a mix of the two, since the
@@ -469,6 +481,7 @@ function (t::_TemperatureInput)(x::Number)
         "kelvin), or all as plain numbers in one scale (°C or K)"))
     return units ? _si(x, :temperature) : x
 end
+_check_temperature_units(::Simulation, ::_TemperatureInput) = nothing      # all temperatures went through `temp`
 
 # Converts heat fluxes or sources; the scale is only looked up (and `c_p` required) when there is one
 struct _HeatInput{U<:UnitConverter}
@@ -540,8 +553,9 @@ end
 
 # ---- selecting nodes ----
 
-# (solid nodes, non-solid nodes) selected by `sel`, as Bool arrays on the host
-function _thermal_selection(sim::Simulation{D}, sel, geometry, grid, owner_of; walls::Bool = true) where {D}
+# (solid nodes, non-solid nodes) selected by `sel`, as Bool arrays on the host. `label(I)` is the index of node `I` for
+# the messages (the global one on the local window of a distributed run)
+function _thermal_selection(sim::Simulation{D}, sel, geometry, grid, owner_of; walls::Bool = true, label = Tuple) where {D}
     solid = issolid(sim)
     sz = size(solid)
     m = if sel isa AbstractString
@@ -557,7 +571,7 @@ function _thermal_selection(sim::Simulation{D}, sel, geometry, grid, owner_of; w
             v = sel(Tuple(I)...)
             v === nothing && return false
             v isa Bool || throw(ArgumentError(
-                "a selector function must return true, false or nothing: got $v at node $(Tuple(I))"))
+                "a selector function must return true, false or nothing: got $v at node $(label(I))"))
             v
         end
     else
@@ -616,19 +630,37 @@ function _owner!(tf::ThermalFlow)
 end
 
 # The keyword arrays of `ScalarField` (wall_value, wall_flux, inflow, outflow) from the pairs
-function _thermal_boundary_arrays(sim::Simulation{D}, pairs, geometry, grid, lattice) where {D}
-    sz = size(sim)
-    wv, wf, fin = fill(NaN, sz), fill(NaN, sz), fill(NaN, sz)
-    fout = fill(false, sz)
-    owner = nothing
-    owner_of() = (owner === nothing && (owner = _solid_owner(sim, geometry, grid, lattice)); owner)
-    for (sel, cond) in pairs
-        walls, open = _thermal_selection(sim, sel, geometry, grid, owner_of; walls = _onwalls(cond))
-        nodes = _onwalls(cond) ? walls : open
-        any(nodes) || throw(ArgumentError(
+function _thermal_boundary_arrays(sim::Simulation, pairs, geometry, grid, lattice)
+    bc, owner, hits = _thermal_boundary_nodes(sim, pairs, geometry, grid, lattice)
+    _check_selected(pairs, hits)
+    return bc, owner
+end
+
+# `hits[k]`: whether pair `k` selects any node of its kind
+function _check_selected(pairs, hits)
+    for ((sel, cond), hit) in zip(pairs, hits)
+        hit || throw(ArgumentError(
             "the boundary condition $(nameof(typeof(cond))) of $(repr(sel)) selects no " *
             (_onwalls(cond) ? "solid node (wall conditions apply to solid nodes)" :
              "non-solid node (inlet and outlet conditions apply to the open boundary nodes, which are not solid)")))
+    end
+    return nothing
+end
+
+# The arrays, the regions of the solid nodes (if they were needed) and the `hits`, counted on the nodes `owned` only
+# (the nodes of the rank in a distributed run)
+function _thermal_boundary_nodes(sim::Simulation{D}, pairs, geometry, grid, lattice,
+                                 owned::CartesianIndices{D} = CartesianIndices(size(sim)), label = Tuple) where {D}
+    sz = size(sim)
+    wv, wf, fin = fill(NaN, sz), fill(NaN, sz), fill(NaN, sz)
+    fout = fill(false, sz)
+    hits = Bool[]
+    owner = nothing
+    owner_of() = (owner === nothing && (owner = _solid_owner(sim, geometry, grid, lattice)); owner)
+    for (sel, cond) in pairs
+        walls, open = _thermal_selection(sim, sel, geometry, grid, owner_of; walls = _onwalls(cond), label)
+        nodes = _onwalls(cond) ? walls : open
+        push!(hits, any(view(nodes, owned)))
         for I in findall(nodes)
             if cond isa WallTemperature
                 wv[I], wf[I] = cond.value, NaN
@@ -643,7 +675,7 @@ function _thermal_boundary_arrays(sim::Simulation{D}, pairs, geometry, grid, lat
             end
         end
     end
-    return (; wall_value = wv, wall_flux = wf, inflow = fin, outflow = fout), owner
+    return (; wall_value = wv, wall_flux = wf, inflow = fin, outflow = fout), owner, hits
 end
 
 # ---- stepping ----
@@ -851,8 +883,10 @@ transfer manual.
 For the differentially heated cavity, `L = H` and `ΔT = T_hot - T_cold` give the Nusselt number of de
 Vahl Davis (1983); it is positive on the hot wall and negative on the cold one (heat leaves there).
 """
-function nusselt(tf::ThermalFlow, selector; L::Real, ΔT::Real, area = nothing)
-    Q, counted = _heat_flux(tf, _selection(tf, selector)...)
+nusselt(tf::ThermalFlow, selector; L::Real, ΔT::Real, area = nothing) =
+    _nusselt(_heat_flux(tf, _selection(tf, selector)...)..., _molecular_diffusivity(tf); L, ΔT, area)
+
+function _nusselt(Q, counted, κ; L, ΔT, area)
     if area === nothing
         counted > 0 || throw(ArgumentError("the boundary has no axial links; give its area"))
         A = counted
@@ -862,15 +896,16 @@ function nusselt(tf::ThermalFlow, selector; L::Real, ΔT::Real, area = nothing)
     end
     L > 0 && ΔT != 0 && isfinite(L) && isfinite(ΔT) || throw(ArgumentError(
         "L must be positive and ΔT nonzero and finite: L = $L, ΔT = $ΔT"))
-    return Q * L / (_molecular_diffusivity(tf) * ΔT * A)
+    return Q * L / (κ * ΔT * A)
 end
 
 # The heat through the links into the selected solid nodes and from outside of the selected open nodes, and the
 # area of the boundary they stand for: the number of axial links, or the true area on interpolated walls
-# (`_each_boundary_link` in scalar.jl)
-function _heat_flux(tf::ThermalFlow, walls::AbstractArray{Bool}, open::AbstractArray{Bool})
+# (`_each_boundary_link` in scalar.jl, over the links entering the nodes `owned`)
+function _heat_flux(tf::ThermalFlow, walls::AbstractArray{Bool}, open::AbstractArray{Bool},
+                    owned = CartesianIndices(size(tf)))
     total, area = Ref(0.0), Ref(0.0)
-    _each_boundary_link(tf.field) do I, J, q, amount, a
+    _each_boundary_link(tf.field, owned) do I, J, q, amount, a
         (J === nothing ? open[I] : walls[J]) || return nothing
         total[] += Float64(amount)
         area[] += a

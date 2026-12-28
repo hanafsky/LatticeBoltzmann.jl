@@ -488,10 +488,10 @@ end
 
 # The diffusivity on the host: uniform rates for a number, otherwise an array in the precision `T` with zeros
 # on solid nodes. Every value is checked as the number is.
-function _host_diffusivity(::Type{T}, lattice::AbstractLattice, κ::Number, Λ, flags::Array{UInt8}) where {T}
+function _host_diffusivity(::Type{T}, lattice::AbstractLattice, κ::Number, Λ, flags::Array{UInt8}, label = Tuple) where {T}
     return UniformDiffusivity{T}(_scalar_relaxation(T, lattice, κ, Λ)...)
 end
-function _host_diffusivity(::Type{T}, lattice::AbstractLattice, κ, Λ, flags::Array{UInt8}) where {T}
+function _host_diffusivity(::Type{T}, lattice::AbstractLattice, κ, Λ, flags::Array{UInt8}, label = Tuple) where {T}
     κ isa AbstractArray || applicable(κ, Tuple(first(CartesianIndices(flags)))...) || throw(ArgumentError(
         "the diffusivity κ must be a positive finite number, an array or a function of the indices: got $(repr(κ))"))
     κ isa AbstractArray && size(κ) != size(flags) && throw(ArgumentError(
@@ -502,7 +502,7 @@ function _host_diffusivity(::Type{T}, lattice::AbstractLattice, κ, Λ, flags::A
         flags[I] == SOLID && continue
         v = _at(κh, I)
         v isa Real && isfinite(v) && v > 0 || throw(ArgumentError(
-            "the diffusivity κ must be a positive finite number on every non-solid node: got $v at node $(Tuple(I))"))
+            "the diffusivity κ must be a positive finite number on every non-solid node: got $v at node $(label(I))"))
         a[I] = _node_diffusivity(T, lattice, v, Λ)
     end
     return NodeDiffusivity(a, Λ === nothing ? nothing : T(Λ))
@@ -557,8 +557,8 @@ function ScalarField(lattice::AbstractLattice{D,Q}, dims; κ, Λ = nothing,
     relaxation = _host_diffusivity(T, lattice, κ, Λ, flags)
     spec = _boundary_spec(lattice, flags, wall_value, wall_flux, inflow, outflow; always = shape !== nothing)
     links = shape === nothing ? nothing :
-            _scalar_wall_links(T, lattice, shape, grid, flags, spec,
-                               (I, J, q, d) -> solid !== nothing && Bool(_at(solid, J)) && _beyond_halfway(d))
+            _crossing_links(_scalar_wall_links(T, lattice, shape, grid, flags, spec,
+                                               (I, J, q, d) -> solid !== nothing && Bool(_at(solid, J)) && _beyond_halfway(d))...)
     src = _host_source(T, source, flags)
     g = _scalar_distribution(T, lattice, flags, u, initial, reference, relaxation, nonequilibrium, src,
                              advect_deviation)
@@ -576,7 +576,7 @@ function ScalarField(sim::Simulation{D,Q,T}; κ, Λ = nothing,
     relaxation = _host_diffusivity(T, lattice, κ, Λ, flags)
     spec = _boundary_spec(lattice, flags, wall_value, wall_flux, inflow, outflow; always = shape !== nothing)
     grid = _scalar_shape_grid(shape, grid, size(flags))
-    links = shape === nothing ? nothing : _scalar_wall_links(sim, lattice, shape, grid, flags, spec)
+    links = shape === nothing ? nothing : _crossing_links(_scalar_wall_links(sim, lattice, shape, grid, flags, spec)...)
     src = _host_source(T, source, flags)
     g = _scalar_distribution(T, lattice, flags, velocity(sim), initial, reference, relaxation, nonequilibrium, src,
                              advect_deviation)
@@ -586,28 +586,33 @@ function ScalarField(sim::Simulation{D,Q,T}; κ, Λ = nothing,
 end
 
 # ---- building the boundary conditions on the host ----
+#
+# A field of a distributed run (distributed_fields.jl) is built by the same functions on the local window of a rank, the
+# halo included. `label(I)` is then the global index of node `I`, for the messages (`Tuple` otherwise), and `owned` the
+# nodes of the rank: the layout is checked there only, because the neighbours of halo nodes wrap to the other side of
+# the window. What only the whole lattice can tell (does a condition apply anywhere?) is returned to the caller.
 
 # A value given for a node: `nothing` or a finite real number (NaN stands for none in the spec arrays)
-function _boundary_number(name, v, I)
+function _boundary_number(name, v, I, label = Tuple)
     v === nothing && return NaN
     v isa Real && isfinite(v) || throw(ArgumentError(
-        "$name must return a finite number or nothing: got $v at node $(Tuple(I))"))
+        "$name must return a finite number or nothing: got $v at node $(label(I))"))
     return Float64(v)
 end
 
 # The value of a boundary keyword at node `I`: a function of the indices, an array of the shape of the
 # lattice (where `nothing` and `NaN` stand for none) or a number (the same everywhere)
-_boundary_at(name, x::Number, I) = _boundary_number(name, x, I)
-function _boundary_at(name, x::AbstractArray, I)
+_boundary_at(name, x::Number, I, label = Tuple) = _boundary_number(name, x, I, label)
+function _boundary_at(name, x::AbstractArray, I, label = Tuple)
     v = x[I]
-    return v isa AbstractFloat && isnan(v) ? NaN : _boundary_number(name, v, I)
+    return v isa AbstractFloat && isnan(v) ? NaN : _boundary_number(name, v, I, label)
 end
-_boundary_at(name, x, I) = _boundary_number(name, x(Tuple(I)...), I)
+_boundary_at(name, x, I, label = Tuple) = _boundary_number(name, x(Tuple(I)...), I, label)
 
-function _outflow_at(x, I)
+function _outflow_at(x, I, label = Tuple)
     o = x isa AbstractArray ? x[I] : x(Tuple(I)...)
     o === nothing && return false
-    o isa Bool || throw(ArgumentError("outflow must give true, false or nothing: got $o at node $(Tuple(I))"))
+    o isa Bool || throw(ArgumentError("outflow must give true, false or nothing: got $o at node $(label(I))"))
     return o
 end
 
@@ -621,8 +626,14 @@ end
 # example `wall_value` with the solid nodes forgotten), is most likely a mistake
 function _warn_misplaced(name, x, flags, want_solid::Bool, used::Bool)
     (x === nothing || used) && return nothing
-    other = filter(I -> (flags[I] == SOLID) != want_solid, CartesianIndices(flags))
-    hit = any(other) do I
+    _misplaced(name, x, flags, want_solid) && _misplaced_warning(name, want_solid)
+    return nothing
+end
+
+# Whether the keyword would give a condition to a node (of `owned`) of the other kind
+function _misplaced(name, x, flags, want_solid::Bool, owned = CartesianIndices(flags))
+    other = filter(I -> (flags[I] == SOLID) != want_solid, owned)
+    return any(other) do I
         v = try
             name == "outflow" ? _outflow_at(x, I) : !isnan(_boundary_at(name, x, I))
         catch
@@ -630,15 +641,28 @@ function _warn_misplaced(name, x, flags, want_solid::Bool, used::Bool)
         end
         v === true
     end
-    hit && @warn "$name gives no $(want_solid ? "solid" : "non-solid") node a condition but would give some to " *
-                 "$(want_solid ? "fluid" : "solid") nodes, where it does not apply (are the solid nodes as intended?)"
-    return nothing
 end
+
+_misplaced_warning(name, want_solid::Bool) =
+    @warn "$name gives no $(want_solid ? "solid" : "non-solid") node a condition but would give some to " *
+          "$(want_solid ? "fluid" : "solid") nodes, where it does not apply (are the solid nodes as intended?)"
 
 # Evaluate the boundary keywords on the nodes they apply to and find the inward normals of the open nodes.
 # `nothing` when no keyword is given (the field then has no boundary conditions at all), unless `always`.
 function _boundary_spec(lattice::AbstractLattice{D,Q}, flags::Array{UInt8,D}, wall_value, wall_flux,
                         inflow, outflow; always::Bool = false) where {D,Q}
+    spec = _boundary_spec_nodes(lattice, flags, wall_value, wall_flux, inflow, outflow; always)
+    spec === nothing && return nothing
+    _warn_misplaced("wall_value", wall_value, flags, true, any(!isnan, spec.wall_value))
+    _warn_misplaced("wall_flux", wall_flux, flags, true, any(!isnan, spec.wall_flux))
+    _warn_misplaced("inflow", inflow, flags, false, any(!isnan, spec.inflow))
+    _warn_misplaced("outflow", outflow, flags, false, any(spec.outflow))
+    return spec
+end
+
+function _boundary_spec_nodes(lattice::AbstractLattice{D,Q}, flags::Array{UInt8,D}, wall_value, wall_flux,
+                              inflow, outflow; always::Bool = false, owned::CartesianIndices{D} = CartesianIndices(flags),
+                              label = Tuple) where {D,Q}
     !always && all(isnothing, (wall_value, wall_flux, inflow, outflow)) && return nothing
     sz = size(flags)
     for (name, x) in (("wall_value", wall_value), ("wall_flux", wall_flux), ("inflow", inflow), ("outflow", outflow))
@@ -648,47 +672,49 @@ function _boundary_spec(lattice::AbstractLattice{D,Q}, flags::Array{UInt8,D}, wa
     fout = fill(false, sz)
     for I in CartesianIndices(flags)
         if flags[I] == SOLID
-            wall_value === nothing || (wv[I] = _boundary_at("wall_value", wall_value, I))
-            wall_flux === nothing || (wf[I] = _boundary_at("wall_flux", wall_flux, I))
+            wall_value === nothing || (wv[I] = _boundary_at("wall_value", wall_value, I, label))
+            wall_flux === nothing || (wf[I] = _boundary_at("wall_flux", wall_flux, I, label))
             isnan(wv[I]) || isnan(wf[I]) || throw(ArgumentError(
-                "both wall_value and wall_flux are given for the solid node $(Tuple(I))"))
+                "both wall_value and wall_flux are given for the solid node $(label(I))"))
         else
-            inflow === nothing || (fin[I] = _boundary_at("inflow", inflow, I))
-            outflow === nothing || (fout[I] = _outflow_at(outflow, I))
+            inflow === nothing || (fin[I] = _boundary_at("inflow", inflow, I, label))
+            outflow === nothing || (fout[I] = _outflow_at(outflow, I, label))
             isnan(fin[I]) || !fout[I] || throw(ArgumentError(
-                "both inflow and outflow are given for the node $(Tuple(I))"))
+                "both inflow and outflow are given for the node $(label(I))"))
         end
     end
-    _warn_misplaced("wall_value", wall_value, flags, true, any(!isnan, wv))
-    _warn_misplaced("wall_flux", wall_flux, flags, true, any(!isnan, wf))
-    _warn_misplaced("inflow", inflow, flags, false, any(!isnan, fin))
-    _warn_misplaced("outflow", outflow, flags, false, any(fout))
-    return ScalarBoundarySpec{D}(wv, wf, fin, fout, _open_normals(lattice, flags, fin, fout))
+    return ScalarBoundarySpec{D}(wv, wf, fin, fout, _open_normals(lattice, flags, fin, fout, owned, label))
 end
 
 # Inward normals of the inflow and outflow nodes, with the same rules as the open boundaries of the flow
 # (`_set_normals!`, `_check_open_neighbors`): exactly one axial neighbour is a plain fluid node, and no plain
 # fluid node lies outside along any link from outside (it would read the boundary node across the periodic
-# edge).
-function _open_normals(lattice::AbstractLattice{D,Q}, flags::Array{UInt8,D}, fin, fout) where {D,Q}
+# edge). Open nodes outside `owned` are not checked and get some axial direction: a rank never uses the normals of its
+# halo, only that those nodes are open.
+function _open_normals(lattice::AbstractLattice{D,Q}, flags::Array{UInt8,D}, fin, fout, owned, label) where {D,Q}
     c = velocities(lattice)
     sz = size(flags)
     isopen(I) = !isnan(fin[I]) || fout[I]
     plain(I) = flags[I] != SOLID && !isopen(I)
     normal = zeros(Int, sz)
+    axial = findfirst(cq -> sum(abs, cq) == 1, c)
     for I in CartesianIndices(flags)
         isopen(I) || continue
+        if !(I in owned)
+            normal[I] = axial
+            continue
+        end
         ## the neighbour I + c[q] is upstream(I, -c[q]); the edges wrap around
         inward = [q for q in 2:Q if sum(abs, c[q]) == 1 && plain(upstream(I, -c[q], sz))]
         length(inward) == 1 || throw(ArgumentError(
-            "cannot find the inward normal of the inflow/outflow node $(Tuple(I)): it has " *
+            "cannot find the inward normal of the inflow/outflow node $(label(I)): it has " *
             "$(length(inward)) axial neighbours that are plain fluid nodes (exactly one is needed)"))
         n = inward[1]
         for q in 2:Q
             sum(c[q] .* c[n]) > 0 || continue   # a link from outside
             outside = upstream(I, c[q], sz)
             plain(outside) && throw(ArgumentError(
-                "the node $(Tuple(outside)) outside the inflow/outflow node $(Tuple(I)) is a plain fluid node; " *
+                "the node $(label(outside)) outside the inflow/outflow node $(label(I)) is a plain fluid node; " *
                 "cut the domain on both ends (give inflow or outflow there too) or put a wall there"))
         end
         normal[I] = n
@@ -723,8 +749,8 @@ end
 # ---- building the source on the host ----
 
 # `nothing`, a `UniformSource` or a `NodeSource` holding an `Array{T}` (values on solid nodes are zero)
-_host_source(::Type{T}, ::Nothing, flags::Array{UInt8,D}) where {T,D} = nothing
-function _host_source(::Type{T}, source, flags::Array{UInt8,D}) where {T,D}
+_host_source(::Type{T}, ::Nothing, flags::Array{UInt8,D}, label = Tuple) where {T,D} = nothing
+function _host_source(::Type{T}, source, flags::Array{UInt8,D}, label = Tuple) where {T,D}
     if source isa Number
         source isa Real && isfinite(T(source)) || throw(ArgumentError(
             "a uniform source must be a real number, finite in precision $T: got $source"))
@@ -743,7 +769,7 @@ function _host_source(::Type{T}, source, flags::Array{UInt8,D}) where {T,D}
             flags[I] == SOLID && continue
             v = source(Tuple(I)...)
             v isa Real || throw(ArgumentError(
-                "the source function must return a real number: got $v at node $(Tuple(I))"))
+                "the source function must return a real number: got $v at node $(label(I))"))
             S[I] = T(v)
         end
     end
@@ -1298,18 +1324,18 @@ function set_source!(field::ScalarField{D,Q,T}, source) where {D,Q,T}
     return field
 end
 
-_new_source(field::ScalarField, ::Nothing, source) = throw(ArgumentError(
+_new_source(field::ScalarField, ::Nothing, source, label = Tuple) = throw(ArgumentError(
     "this ScalarField was built without a source; pass `source` (a number, an array or a function) " *
     "when building it"))
 
-function _new_source(field::ScalarField{D,Q,T}, ::UniformSource, source) where {D,Q,T}
+function _new_source(field::ScalarField{D,Q,T}, ::UniformSource, source, label = Tuple) where {D,Q,T}
     source isa Number || throw(ArgumentError(
         "this ScalarField was built with a uniform source, so set_source! takes a number. " *
         "To use a source per node, pass `source` as an array or a function when building the ScalarField"))
     return _host_source(T, source, Array{UInt8,D}(undef, ntuple(_ -> 0, Val(D))))
 end
 
-function _new_source(field::ScalarField{D,Q,T}, ns::NodeSource, source) where {D,Q,T}
+function _new_source(field::ScalarField{D,Q,T}, ns::NodeSource, source, label = Tuple) where {D,Q,T}
     if source isa typeof(ns.S)
         size(source) == size(ns.S) || throw(ArgumentError(
             "the source array must have the size $(size(ns.S)) of the lattice, got $(size(source))"))
@@ -1321,7 +1347,7 @@ function _new_source(field::ScalarField{D,Q,T}, ns::NodeSource, source) where {D
             "the source must be a real number, finite in precision $T: got $source"))
         return fill(T(source), size(flags))
     end
-    return _host_source(T, source, flags).S
+    return _host_source(T, source, flags, label).S
 end
 
 function _commit_source!(field::ScalarField, new::UniformSource)
@@ -1369,7 +1395,13 @@ The increment enters the symmetric part only (no advective flux for the step it 
 order in the time step for the reaction; Strang splitting (half a reaction step before and after the
 transport) or a source with [`set_source!`](@ref) are more accurate.
 """
-function set_scalar!(field::ScalarField{D,Q,T}, φ) where {D,Q,T}
+function set_scalar!(field::ScalarField, φ)
+    _commit_scalar!(field, _scalar_target(field, φ)...)
+    return field
+end
+
+# The values to set, on the backend, and what the kernel subtracts from them. Writes nothing
+function _scalar_target(field::ScalarField{D,Q,T}, φ) where {D,Q,T}
     sz = size(field.flags)
     ## With `advect_deviation`, the deviation of an input on the host is taken in double precision from the
     ## reference as stored, as at construction (`_scalar_distribution`); the kernel then subtracts zero
@@ -1405,10 +1437,15 @@ function set_scalar!(field::ScalarField{D,Q,T}, φ) where {D,Q,T}
         all(isfinite, h) || throw(ArgumentError("φ must be finite in precision $T"))
         _to_device(field.backend, h)
     end
+    return target, φ₀
+end
+
+function _commit_scalar!(field::ScalarField{D,Q,T}, target, φ₀::T) where {D,Q,T}
     src = field.source === nothing ? UniformSource{T}(zero(T)) : _macroscopic_source(field)
-    scalar_set_kernel!(field.backend)(field.g, field.flags, target, φ₀, src, field.lattice; ndrange = sz)
+    scalar_set_kernel!(field.backend)(field.g, field.flags, target, φ₀, src, field.lattice;
+                                      ndrange = size(field.flags))
     KA.synchronize(field.backend)
-    return field
+    return nothing
 end
 
 @inline function scalar_set!(g, flags, φ, φ₀::T, src, lat::AbstractLattice{D,Q},
@@ -1435,9 +1472,10 @@ function _boundary_spec_of(field::ScalarField)
 end
 
 # Rebuild the boundary arrays from `spec` (checked first; a failure leaves the field unchanged) and copy them
-function _commit_boundary!(field::ScalarField{D,Q,T}, flags::Array{UInt8,D},
-                           spec::ScalarBoundarySpec{D}) where {D,Q,T}
-    kind, value = _boundary_nodes(T, field.lattice, flags, spec, field.reference)
+_set_boundary!(field::ScalarField, spec::ScalarBoundarySpec) = _commit_boundary!(field, spec, _new_boundary(field, spec)...)
+_new_boundary(field::ScalarField{D,Q,T}, spec::ScalarBoundarySpec{D}) where {D,Q,T} =
+    _boundary_nodes(T, field.lattice, Array(field.flags), spec, field.reference)
+function _commit_boundary!(field::ScalarField{D}, spec::ScalarBoundarySpec{D}, kind, value) where {D}
     copyto!(field.boundary.kind, kind)
     copyto!(field.boundary.value, value)
     ## The next step reads the wall terms from the solid nodes of `g`
@@ -1466,18 +1504,20 @@ end
 ```
 The boundary arrays are rebuilt on the host and copied, so on a GPU every call transfers them.
 """
-function set_wall_value!(field::ScalarField, wall_value)
+set_wall_value!(field::ScalarField, wall_value) = _set_boundary!(field, _with_wall_value(field, wall_value))
+
+function _with_wall_value(field::ScalarField, wall_value, label = Tuple)
     old = _boundary_spec_of(field)
     flags = Array(field.flags)
     _check_boundary_size("wall_value", wall_value, size(flags))
     wv, wf = copy(old.wall_value), copy(old.wall_flux)
     for I in CartesianIndices(flags)
         flags[I] == SOLID || continue
-        v = _boundary_at("wall_value", wall_value, I)
+        v = _boundary_at("wall_value", wall_value, I, label)
         wv[I] = v
         isnan(v) || (wf[I] = NaN)
     end
-    return _commit_boundary!(field, flags, ScalarBoundarySpec(wv, wf, old.inflow, old.outflow, old.normal))
+    return ScalarBoundarySpec(wv, wf, old.inflow, old.outflow, old.normal)
 end
 
 """
@@ -1489,18 +1529,20 @@ indices, an array or a number) and is evaluated on every solid node: a number ma
 one, otherwise it becomes a zero-flux wall). The field must have been built with boundary conditions.
 The boundary arrays are rebuilt on the host and copied, so on a GPU every call transfers them.
 """
-function set_wall_flux!(field::ScalarField, wall_flux)
+set_wall_flux!(field::ScalarField, wall_flux) = _set_boundary!(field, _with_wall_flux(field, wall_flux))
+
+function _with_wall_flux(field::ScalarField, wall_flux, label = Tuple)
     old = _boundary_spec_of(field)
     flags = Array(field.flags)
     _check_boundary_size("wall_flux", wall_flux, size(flags))
     wv, wf = copy(old.wall_value), copy(old.wall_flux)
     for I in CartesianIndices(flags)
         flags[I] == SOLID || continue
-        v = _boundary_at("wall_flux", wall_flux, I)
+        v = _boundary_at("wall_flux", wall_flux, I, label)
         wf[I] = v
         isnan(v) || (wv[I] = NaN)
     end
-    return _commit_boundary!(field, flags, ScalarBoundarySpec(wv, wf, old.inflow, old.outflow, old.normal))
+    return ScalarBoundarySpec(wv, wf, old.inflow, old.outflow, old.normal)
 end
 
 """
@@ -1510,20 +1552,21 @@ Replace the values carried in at the inflow nodes. `inflow` is a function of the
 number, evaluated on every inflow node of the field, and must give a number there. The set of inflow and outflow nodes is
 fixed when the field is built.
 """
-function set_inflow!(field::ScalarField, inflow)
+set_inflow!(field::ScalarField, inflow) = _set_boundary!(field, _with_inflow(field, inflow))
+
+function _with_inflow(field::ScalarField, inflow, label = Tuple)
     old = _boundary_spec_of(field)
     flags = Array(field.flags)
     _check_boundary_size("inflow", inflow, size(flags))
     fin = copy(old.inflow)
     for I in CartesianIndices(flags)
         isnan(old.inflow[I]) && continue
-        v = _boundary_at("inflow", inflow, I)
+        v = _boundary_at("inflow", inflow, I, label)
         isnan(v) && throw(ArgumentError(
-            "inflow must return a number on every inflow node: got nothing at node $(Tuple(I))"))
+            "inflow must return a number on every inflow node: got nothing at node $(label(I))"))
         fin[I] = v
     end
-    return _commit_boundary!(field, flags, ScalarBoundarySpec(old.wall_value, old.wall_flux, fin, old.outflow,
-                                                              old.normal))
+    return ScalarBoundarySpec(old.wall_value, old.wall_flux, fin, old.outflow, old.normal)
 end
 
 """
@@ -1552,9 +1595,10 @@ end
 # non-solid node `I` from the solid node `J`, or from outside of the open node `I` (then `J === nothing`). `amount` is what the next
 # step brings in through the link (what enters minus what leaves), `area` the part of the boundary it stands
 # for: `(2 w_q / c_s²) |c_q·n|` on interpolated walls, otherwise 1 on links along an axis and 0 on diagonal ones.
+# Only the nodes `I` in `owned` are visited (all of them by default; the nodes of the rank in a distributed run).
 # The only place with the formulas of the links outside of the step (`scalar_pull`, `bc_wall_terms`); the
 # amounts of interpolated walls are read from where the step finds them.
-function _each_boundary_link(f::F, field::ScalarField{D,Q,T}) where {F,D,Q,T}
+function _each_boundary_link(f::F, field::ScalarField{D,Q,T}, owned = CartesianIndices(field.flags)) where {F,D,Q,T}
     sz = size(field.flags)
     links = field.wall_links
     if links !== nothing
@@ -1566,16 +1610,16 @@ function _each_boundary_link(f::F, field::ScalarField{D,Q,T}) where {F,D,Q,T}
     g, flags = Array(field.g), Array(field.flags)
     kind = bc === nothing ? fill(BC_NONE, sz) : Array(bc.kind)
     value = bc === nothing ? zeros(T, sz) : Array(bc.value)
-    _each_boundary_link(f, g, flags, kind, value, area, field.lattice)
+    _each_boundary_link(f, g, flags, kind, value, area, field.lattice, owned)
     return nothing
 end
 
 function _each_boundary_link(f::F, g::Array{T}, flags::Array{UInt8,D}, kind, value, area,
-                             lat::AbstractLattice{D,Q}) where {F,T,D,Q}
+                             lat::AbstractLattice{D,Q}, owned) where {F,T,D,Q}
     sz = size(flags)
     c, w, k = velocities(lat), weights(lat, T), inv_cs2(lat, T)
     L = LinearIndices(sz)
-    for I in CartesianIndices(sz)
+    for I in owned
         flags[I] == SOLID && continue
         tI = kind[I]
         for q in 2:Q

@@ -1,0 +1,444 @@
+# `ScalarField` and `ThermalFlow` on a `DistributedSimulation` (issue #191).
+#
+# As a `DistributedSimulation` holds a `Simulation` of the local window (the block of the rank plus one halo layer,
+# distributed.jl), a `DistributedScalarField` holds a `ScalarField` and a `DistributedThermalFlow` a `ThermalFlow` of
+# that window. They are advanced by the unchanged kernels of the single process.
+#
+# What a node of the rank reads from the halo in a step of the scalar:
+# - the distributions `g` that cross a block face, 1 per face node for D2Q5 and D3Q7. They are exchanged before each
+#   step by the pack / unpack kernels of the flow (the scalar streams between two arrays, `TwoGrid`)
+# - the kind and value of the boundary condition of a solid node, and what that node adds to its links (`g[J, q]` of a
+#   solid node, `bc_wall_terms`). The conditions are given with global indices, so the halo has them too, and the
+#   exchange never overwrites a solid node
+# - on interpolated walls, the distribution `g_q̄(I + c_q)`, which moves towards `I`: one of those exchanged. The pass
+#   over the wall links runs after the exchange, inside the step
+#
+# Everything else is local to the node: the velocity, the source, the diffusivity per node, the open nodes, and the
+# buoyancy. The buoyancy is computed on the whole window, and on halo nodes from a meaningless temperature, but no node
+# reads the force of another one, so the temperature need not be exchanged for it (test/distributed_fields.jl puts NaN
+# there and gets the same result). The eddy viscosity of `Smagorinsky` gathers the distributions of the flow, so the
+# halos of the flow are exchanged before it is computed.
+#
+# Setup: a function is called with global indices; an array of the global size is cut to the window first (`_window`),
+# so that it takes the same path as on a single process (`NaN` for "no condition" is accepted in arrays only, for
+# example). Errors that one rank finds are thrown on every rank (`collectively`), and questions about the whole lattice
+# ("does this condition apply anywhere?") are answered by a reduction afterwards, never inside `collectively`.
+
+# ---- inputs with global indices ----
+
+# An array that covers the local window already
+struct OnWindow{A<:AbstractArray}
+    data::A
+end
+
+_window(A::AbstractArray, dec::Decomposition) =
+    [A[CartesianIndex(global_index(dec, Tuple(I)))] for I in CartesianIndices(window_size(dec))]
+
+# `x` for the functions that build a `ScalarField` on the window: numbers and `nothing` as they are, arrays cut to the
+# window, functions called with global indices
+_to_window(name, ::Nothing, dec::Decomposition) = nothing
+_to_window(name, x::Number, dec::Decomposition) = x
+_to_window(name, x::OnWindow, dec::Decomposition) = x.data
+function _to_window(name, x::AbstractArray, dec::Decomposition)
+    size(x) == dec.dims || throw(ArgumentError(
+        "the array $name must have the size $(dec.dims) of the global lattice, got $(size(x))"))
+    return _window(Array(x), dec)
+end
+function _to_window(name, f, dec::Decomposition)
+    applicable(f, dec.lo...) || throw(ArgumentError(
+        "$name must be a number, an array of the size of the global lattice or a function of the global indices: got $(repr(f))"))
+    return (I...) -> f(global_index(dec, I)...)
+end
+
+# The global index of a node of the window, for messages
+_global_label(dec::Decomposition) = I -> global_index(dec, Tuple(I))
+
+# ---- ScalarField ----
+
+"""
+    DistributedScalarField
+
+A [`ScalarField`](@ref) carried by the flow of a [`DistributedSimulation`](@ref), as `ScalarField(dsim; κ, …)` returns it.
+
+```julia
+dsim = DistributedSimulation(D2Q9(), (256, 128); collision = TRT(ν = 0.02), force = (1e-6, 0),
+                             solid = (i, j) -> j == 1 || j == 128)
+field = ScalarField(dsim; κ = 0.02, wall_value = (i, j) -> j == 1 ? 1.0 : 0.0)
+for _ in 1:1000
+    step!(dsim)
+    step!(field, dsim)
+end
+φ = gather(scalar, field)    # the global array on rank 0, nothing on the other ranks
+```
+
+The keywords are those of `ScalarField(sim; …)`. Functions are called with **global indices** and arrays have the size
+of the global lattice; both are given on every rank. `set_source!`, `set_scalar!`, `set_wall_value!`, `set_wall_flux!`
+and `set_inflow!` take the same inputs and are called on every rank. `gather(f, field)` and `local_field(f, field)` work
+with functions of a `ScalarField` that return an array, such as `scalar` or `boundary_flux`.
+
+The scalar matches the one of a single process bit for bit. Not supported (`ArgumentError`): `shape` as a triangle
+mesh or CAD geometry (a signed-distance shape is), and with an interpolated flow a `lattice` that has directions the
+lattice of the flow lacks. There is no form without a flow (`ScalarField(lattice, dims; …)`).
+"""
+struct DistributedScalarField{D,F<:ScalarField{D},X,H<:HaloBuffers,B<:Union{Nothing,HaloBuffers}}
+    ## The field on the local window: its indices are those of the window, not global ones
+    window::F
+    decomposition::Decomposition{D}
+    comm::X
+    buffers::H
+    ## Host mirrors of `buffers` when the exchange goes through host memory (as for the flow), otherwise `nothing`
+    host_buffers::B
+end
+
+function ScalarField(dsim::DistributedSimulation{D}; κ, Λ = nothing,
+                     lattice::AbstractLattice = _default_scalar_lattice(Val(D)), initial = 0, reference = 0,
+                     nonequilibrium::Bool = true, wall_value = nothing, wall_flux = nothing, inflow = nothing,
+                     outflow = nothing, source = nothing, advect_deviation::Bool = false, shape = nothing,
+                     grid = nothing) where {D}
+    sim, dec, comm = dsim.sim, dsim.decomposition, dsim.comm
+    T, owned, label = eltype(sim), interior(dec), _global_label(dec)
+    names = ("wall_value", "wall_flux", "inflow", "outflow")
+    on_solid = (true, true, false, false)
+    ## Everything that can fail on one rank only, without talking to the others
+    window, crossed, used, misplaced = collectively(comm) do
+        spacedim(lattice) == D || throw(ArgumentError(
+            "the dimension $(spacedim(lattice)) of lattice does not match the dimension $D of the DistributedSimulation"))
+        _check_distributed_shape(shape)
+        wgrid = shape === nothing ? _scalar_shape_grid(shape, grid, dec.dims) :
+                WindowGrid(_scalar_shape_grid(shape, grid, dec.dims), dec)
+        shape === nothing || isempty(sim.qw) || issubset(velocities(lattice), velocities(sim.lattice)) ||
+            throw(ArgumentError("interpolated walls of the scalar need a lattice whose directions the lattice of the flow " *
+                                "has too in a distributed run (D2Q5 or D3Q7, or the lattice of the flow)"))
+        flags = Array(sim.flags)
+        relaxation = _host_diffusivity(T, lattice, _to_window("κ", κ, dec), Λ, flags, label)
+        given = map((n, x) -> _to_window(n, x, dec), names, (wall_value, wall_flux, inflow, outflow))
+        spec = _boundary_spec_nodes(lattice, flags, given...; always = shape !== nothing, owned, label)
+        used = spec === nothing ? map(_ -> true, names) :
+               map(any, (.!isnan.(view(spec.wall_value, owned)), .!isnan.(view(spec.wall_flux, owned)),
+                         .!isnan.(view(spec.inflow, owned)), view(spec.outflow, owned)))
+        misplaced = map((n, x, s, u) -> x !== nothing && !u && _misplaced(n, x, flags, s, owned), names, given, on_solid, used)
+        links, crossed = shape === nothing ? (nothing, true) :
+                         _scalar_wall_links(sim, lattice, shape, wgrid, flags, spec, owned, label)
+        src = _host_source(T, _to_window("source", source, dec), flags, label)
+        g = _scalar_distribution(T, lattice, flags, velocity(sim), _to_window("initial", initial, dec), reference,
+                                 relaxation, nonequilibrium, src, advect_deviation)
+        uempty = Array{T}(undef, ntuple(_ -> 0, Val(D + 1)))
+        window = _scalarfield(lattice, relaxation, T(reference), advect_deviation, sim.backend, g, flags, uempty,
+                              sim.flags, spec, src, links)
+        window, crossed, used, misplaced
+    end
+    links = window.wall_links
+    links === nothing || _crossing_links(links, global_any(comm, crossed))
+    for k in eachindex(names)
+        u, m = global_any(comm, used[k]), global_any(comm, misplaced[k])
+        m && !u && all(iszero, dec.coords) && _misplaced_warning(names[k], on_solid[k])
+    end
+    return _distributed_scalar(window, dsim)
+end
+
+function _distributed_scalar(window::ScalarField{D,Q,T}, dsim::DistributedSimulation{D}) where {D,Q,T}
+    dec = dsim.decomposition
+    hb = HaloBuffers(window.backend, T, window.lattice, dec)
+    host = dsim.host_buffers === nothing ? nothing : HaloBuffers(CPU(), T, window.lattice, dec)
+    return DistributedScalarField(window, dec, dsim.comm, hb, host)
+end
+
+_check_distributed_shape(shape) = shape === nothing || shape isa AbstractShape || throw(ArgumentError(
+    "the shape of a scalar in a distributed run must be an SDF shape (Sphere, Box and their combinations); " *
+    "mesh and CAD shapes (TriangleMesh, read_geometry) are not supported"))
+
+_spacing(w::WindowGrid) = w.grid.spacing
+
+Base.size(field::DistributedScalarField) = field.decomposition.dims
+Base.eltype(field::DistributedScalarField) = eltype(field.window)
+
+function Base.show(io::IO, field::DistributedScalarField)
+    dec = field.decomposition
+    print(io, "DistributedScalarField(", join(dec.dims, "×"), " split into ", join(dec.procs, "×"),
+          ", this rank ", join(dec.n, "×"), " (position ", dec.coords, "), ",
+          field.host_buffers === nothing ? "" : "halos staged through the host, ", field.window, ")")
+end
+
+function exchange_halos!(field::DistributedScalarField)
+    w = field.window
+    ## The parity only matters for `EsotericPull`
+    _exchange_halos!(field.comm, field.buffers, field.host_buffers, w.g, w.flags, TwoGrid(), w.lattice, w.backend,
+                     field.decomposition, true)
+    return nothing
+end
+
+"""
+    step!(field::DistributedScalarField, dsim::DistributedSimulation, n = 1)
+
+`n` steps of the scalar in the current velocity of `dsim` (which is not advanced), exchanging the halos of the scalar
+before each. Call it on every rank.
+"""
+function step!(field::DistributedScalarField, dsim::DistributedSimulation, n::Integer = 1)
+    _check_scalar_steps(n)
+    for k in 1:n
+        exchange_halos!(field)
+        ## The first step brings the velocity up to date, which does not change after that
+        k == 1 ? step!(field.window, dsim.sim, 1) : step!(field.window, dsim.sim.u, 1)
+    end
+    return field
+end
+
+local_field(f, field::DistributedScalarField) = _owned_block(f(field.window), field.decomposition)
+# On interpolated walls the amounts of the next step need the halo of the current state (called on every rank)
+function local_field(f::typeof(boundary_flux), field::DistributedScalarField)
+    field.window.wall_links === nothing || exchange_halos!(field)
+    return _owned_block(f(field.window), field.decomposition)
+end
+
+gather(f, field::DistributedScalarField; root::Integer = 0) =
+    gather_blocks(field.comm, local_field(f, field), field.decomposition, root)
+
+diffusivity(field::DistributedScalarField) = _uniform_diffusivity(field.window, "diffusivity(field) of a distributed run")
+
+# The setters: every rank builds and checks the new values before any rank writes
+
+function set_source!(field::DistributedScalarField, source)
+    w, dec = field.window, field.decomposition
+    new = collectively(() -> _new_source(w, w.source, _to_window("source", source, dec), _global_label(dec)), field.comm)
+    _commit_source!(w, new)
+    return field
+end
+
+function set_scalar!(field::DistributedScalarField, φ)
+    target, φ₀ = collectively(() -> _scalar_target(field.window, _to_window("φ", φ, field.decomposition)), field.comm)
+    _commit_scalar!(field.window, target, φ₀)
+    return field
+end
+
+set_wall_value!(field::DistributedScalarField, wall_value) = _set_boundary!(_with_wall_value, field, "wall_value", wall_value)
+set_wall_flux!(field::DistributedScalarField, wall_flux) = _set_boundary!(_with_wall_flux, field, "wall_flux", wall_flux)
+set_inflow!(field::DistributedScalarField, inflow) = _set_boundary!(_with_inflow, field, "inflow", inflow)
+function _set_boundary!(newspec::F, field::DistributedScalarField, name, x) where {F}
+    w, dec = field.window, field.decomposition
+    spec, kind, value = collectively(field.comm) do
+        spec = newspec(w, _to_window(name, x, dec), _global_label(dec))
+        spec, _new_boundary(w, spec)...
+    end
+    _commit_boundary!(w, spec, kind, value)
+    return field
+end
+
+# ---- ThermalFlow ----
+
+"""
+    DistributedThermalFlow
+
+A [`ThermalFlow`](@ref) on a [`DistributedSimulation`](@ref), as `ThermalFlow(dsim; κ, …)`, `ThermalFlow(dsim, field; …)`
+and `ThermalFlow(dsim, uc; …)` return it.
+
+```julia
+using MPI, LatticeBoltzmann
+MPI.Init()
+H, Ra, Pr = 128, 1e6, 0.71
+N = H + 2
+ν = 0.1 * H * sqrt(Pr / Ra); κ = ν / Pr; gβ = Ra * ν * κ / H^3
+dsim = DistributedSimulation(D2Q9(), (N, N); T = Float64, collision = TRT(ν = ν), force = (i, j) -> nothing,
+                             solid = (i, j) -> i in (1, N) || j in (1, N))
+tf = ThermalFlow(dsim; κ, Λ = 3 / 16, gravity = (0, -gβ), T_ref = 0.5,
+                 boundaries = (((i, j) -> i == 1) => WallTemperature(1.0),
+                               ((i, j) -> i == N) => WallTemperature(0.0)))
+step!(tf, 10_000)
+Nu = nusselt(tf, (i, j) -> i == 1; L = H, ΔT = 1)     # the same number on every rank
+T = gather(temperature, tf)                           # the global array on rank 0, nothing on the other ranks
+u = gather(velocity, tf.flow)
+```
+
+The keywords, the buoyancy, the boundary conditions, `Pr_t` (with [`Smagorinsky`](@ref)) and the inputs in physical units
+are those of [`ThermalFlow`](@ref). Functions, selectors and arrays are given in **global indices** on every rank, and
+every function here is called on every rank.
+
+[`mean_temperature`](@ref), [`maximum_temperature`](@ref), [`minimum_temperature`](@ref), [`heat_flux`](@ref) and
+[`nusselt`](@ref) return the value for the whole lattice, the same on every rank (`index` is the global node).
+The flow, the temperature and the extreme temperatures match a single process bit for bit. The mean, the heat flux and
+the Nusselt number are sums that each rank takes over its nodes and that are then added up; the order of the additions
+differs, so they agree up to rounding errors of double precision.
+
+`tf.flow` is the `DistributedSimulation` and `tf.field` the [`DistributedScalarField`](@ref) (for [`set_wall_value!`](@ref)
+and the other setters).
+
+Not supported (`ArgumentError`): the names of CAD regions as selectors (`geometry`), `shape` as a mesh or CAD geometry
+(signed-distance shapes work), and what a `DistributedSimulation` does not support, such as `WALE`.
+"""
+struct DistributedThermalFlow{D,S<:DistributedSimulation{D},F<:DistributedScalarField{D},W<:ThermalFlow{D},R}
+    flow::S
+    field::F
+    ## The coupled system on the local window (`window.flow === flow.sim`, `window.field === field.window`)
+    window::W
+    ## The global grid when one was given, for the positions of the extreme temperatures
+    grid::R
+end
+
+function ThermalFlow(dsim::DistributedSimulation{D}; κ, gravity = nothing, β::Real = 1,
+                     T_ref::Union{Nothing,Real} = nothing, body_force = nothing, boundaries = (), geometry = nothing,
+                     grid = nothing, initial = something(T_ref, 0), reference = _thermal_reference(T_ref, initial),
+                     Λ = nothing, lattice::AbstractLattice = _default_scalar_lattice(Val(D)),
+                     nonequilibrium::Bool = true, source = nothing, wall_value = nothing, wall_flux = nothing,
+                     inflow = nothing, outflow = nothing, Pr_t::Union{Nothing,Real} = nothing, shape = nothing) where {D}
+    sim, dec, comm = dsim.sim, dsim.decomposition, dsim.comm
+    owned, label = interior(dec), _global_label(dec)
+    pairs, eddy, bc, hits = collectively(comm) do
+        _refuse_regions(geometry)
+        _check_distributed_shape(shape)
+        pairs = _checked_pairs(boundaries; wall_value, wall_flux, inflow, outflow)
+        _scalar_shape_grid(shape, grid, dec.dims)
+        eddy = _eddy_diffusivity(sim, lattice, κ, Λ, Pr_t)
+        _thermal_coefficients(sim, gravity, β, body_force)
+        isempty(pairs) && return pairs, eddy, (; wall_value, wall_flux, inflow, outflow), Bool[]
+        wpairs = map(p -> _window_selector(p.first, dec) => p.second, pairs)
+        nodes, _, hits = _thermal_boundary_nodes(sim, wpairs, nothing, nothing, lattice, owned, label)
+        pairs, eddy, map(OnWindow, nodes), hits
+    end
+    _check_selected(pairs, [global_any(comm, h) for h in hits])
+    κfield = κ
+    if eddy !== nothing
+        ## The eddy viscosity of the current flow gathers distributions from the halo. Halo nodes, where it means
+        ## nothing, get the molecular diffusivity
+        exchange_halos!(dsim)
+        κfield = collectively(comm) do
+            κe = κ .+ eddy_viscosity(sim) ./ eddy.Pr_t
+            OnWindow([I in owned ? κe[I] : oftype(κe[I], κ) for I in CartesianIndices(κe)])
+        end
+    end
+    field = ScalarField(dsim; κ = κfield, Λ, lattice, initial, reference, nonequilibrium, source,
+                        advect_deviation = true, shape, grid, bc...)
+    return _distributed_thermal(dsim, field, eddy, grid; gravity, β, T_ref = something(T_ref, 0), body_force)
+end
+
+function ThermalFlow(dsim::DistributedSimulation, field::DistributedScalarField; gravity = nothing, β::Real = 1,
+                     T_ref::Real = field.window.reference, body_force = nothing, geometry = nothing, boundaries = nothing,
+                     Pr_t = nothing)
+    collectively(dsim.comm) do
+        _refuse_regions(geometry)
+        _check_ready_field(field.window, boundaries, Pr_t)
+    end
+    return _distributed_thermal(dsim, field, nothing, nothing; gravity, β, T_ref, body_force)
+end
+
+function _distributed_thermal(dsim, field, eddy, grid; kwargs...)
+    window = collectively(dsim.comm) do
+        _thermal_flow(dsim.sim, field.window, eddy; kwargs..., geometry = nothing, grid = nothing)
+    end
+    return DistributedThermalFlow(dsim, field, window, grid)
+end
+
+_refuse_regions(geometry) = geometry === nothing || throw(ArgumentError(
+    "ThermalFlow on a DistributedSimulation does not support a CAD geometry (geometry); select the nodes with functions " *
+    "of the global indices or Bool arrays"))
+
+# A selector for the window. What is neither a string, an array nor a function is left to `_thermal_selection`
+_window_selector(sel, dec::Decomposition) = sel
+_window_selector(f::Function, dec::Decomposition) = (I...) -> f(global_index(dec, I)...)
+_window_selector(name::AbstractString, dec::Decomposition) = throw(ArgumentError(
+    "region names (\"$name\") are not available as selectors on a DistributedSimulation; select the nodes with a " *
+    "function of the global indices or a Bool array"))
+function _window_selector(A::AbstractArray, dec::Decomposition)
+    size(A) == dec.dims && eltype(A) <: Bool || throw(ArgumentError(
+        "a selector array must be a Bool array of the size $(dec.dims) of the global lattice"))
+    return _window(Array(A), dec)
+end
+
+# Temperatures with and without units on different ranks
+function _check_temperature_units(dsim::DistributedSimulation, t::_TemperatureInput)
+    with, without = global_any(dsim.comm, t.units === true), global_any(dsim.comm, t.units === false)
+    with && without && throw(ArgumentError(
+        "some temperatures have units and others are plain numbers; give all of them with units, or all as plain numbers"))
+    return nothing
+end
+
+Base.size(tf::DistributedThermalFlow) = size(tf.flow)
+Base.eltype(tf::DistributedThermalFlow) = eltype(tf.window)
+
+function Base.show(io::IO, tf::DistributedThermalFlow)
+    dec = tf.flow.decomposition
+    print(io, "DistributedThermalFlow(", join(dec.dims, "×"), " split into ", join(dec.procs, "×"),
+          ", this rank ", join(dec.n, "×"), " (position ", dec.coords, "), ", tf.window, ")")
+end
+
+"""
+    step!(tf::DistributedThermalFlow, n = 1)
+
+Advance the flow and the temperature by `n` steps. Before each, the halos of the flow and of the temperature are
+exchanged. Call it the same number of times on every rank.
+"""
+function step!(tf::DistributedThermalFlow, n::Integer = 1)
+    n >= 0 || throw(ArgumentError("the number of steps must be nonnegative: $n"))
+    for _ in 1:n
+        ## Both states are those of the current time, and the step of the window reads both halos: the eddy viscosity
+        ## (`Pr_t`) and the step of the flow that of the flow, the step of the temperature that of the temperature
+        exchange_halos!(tf.flow)
+        exchange_halos!(tf.field)
+        step!(tf.window, 1)
+    end
+    return tf
+end
+
+local_field(f, tf::DistributedThermalFlow) = _owned_block(f(tf.window), tf.flow.decomposition)
+gather(f, tf::DistributedThermalFlow; root::Integer = 0) =
+    gather_blocks(tf.flow.comm, local_field(f, tf), tf.flow.decomposition, root)
+
+temperature(::DistributedThermalFlow) = throw(ArgumentError(
+    "each rank holds only its part of the temperature: gather(temperature, tf) returns the global array on rank 0, " *
+    "local_field(temperature, tf) the part of this rank"))
+
+# The nodes of this rank where the temperature is solved, all or those chosen by `selector` (in global indices)
+function _owned_solved_nodes(tf::DistributedThermalFlow, selector)
+    dec = tf.flow.decomposition
+    selector === nothing && return _owned_block(_solved_nodes(tf.window), dec)
+    walls, open = _window_selection(tf, selector)
+    return _owned_block((walls .| open) .& _solved_nodes(tf.window), dec)
+end
+
+_window_selection(tf::DistributedThermalFlow, sel) =
+    _thermal_selection(tf.window.flow, _window_selector(sel, tf.flow.decomposition), nothing, nothing, nothing;
+                       label = _global_label(tf.flow.decomposition))
+
+function mean_temperature(tf::DistributedThermalFlow, selector = nothing)
+    part = collectively(tf.flow.comm) do
+        nodes = _owned_solved_nodes(tf, selector)
+        SVector(sum(Float64, local_field(temperature, tf)[nodes]; init = 0.0), Float64(count(nodes)))
+    end
+    total, n = global_sum(tf.flow.comm, part)
+    n > 0 || throw(ArgumentError("the selection contains no non-solid node"))
+    return total / n
+end
+
+maximum_temperature(tf::DistributedThermalFlow, selector = nothing) = _extreme_temperature(findmax, tf, selector)
+minimum_temperature(tf::DistributedThermalFlow, selector = nothing) = _extreme_temperature(findmin, tf, selector)
+
+function _extreme_temperature(find::F, tf::DistributedThermalFlow, selector) where {F}
+    dec, comm = tf.flow.decomposition, tf.flow.comm
+    ## The value of this rank and its place in the memory order of the global array (0: no node selected here). The nodes
+    ## of a block are in the same order in the block and in the global array, so the first one of each rank is found
+    value, place = collectively(comm) do
+        nodes = findall(_owned_solved_nodes(tf, selector))
+        isempty(nodes) && return zero(eltype(tf)), 0
+        v, n = find(local_field(temperature, tf)[nodes])
+        v, LinearIndices(dec.dims)[CartesianIndex(Tuple(nodes[n]) .+ dec.lo .- 1)]
+    end
+    values, places = global_list(comm, value), global_list(comm, place)
+    ranks = sort!(findall(>(0), places); by = r -> places[r])
+    isempty(ranks) && throw(ArgumentError("the selection contains no node where the temperature is solved"))
+    ## In the order of the global array, so that ties (and NaN) give the node a single process finds
+    v, k = find(values[ranks])
+    index = CartesianIndices(dec.dims)[places[ranks[k]]]
+    return (; value = v, index, position = tf.grid === nothing ? nothing : position(tf.grid, index))
+end
+
+heat_flux(tf::DistributedThermalFlow, selector) = _heat_flux(tf, selector)[1]
+
+nusselt(tf::DistributedThermalFlow, selector; L::Real, ΔT::Real, area = nothing) =
+    _nusselt(_heat_flux(tf, selector)..., _molecular_diffusivity(tf.window); L, ΔT, area)
+
+function _heat_flux(tf::DistributedThermalFlow, selector)
+    ## The amounts on interpolated walls are computed from the halo too, as in the next step
+    tf.field.window.wall_links === nothing || exchange_halos!(tf.field)
+    part = collectively(tf.flow.comm) do
+        SVector(_heat_flux(tf.window, _window_selection(tf, selector)..., interior(tf.flow.decomposition)))
+    end
+    return Tuple(global_sum(tf.flow.comm, part))
+end

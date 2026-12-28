@@ -308,32 +308,34 @@ end
 
 # Fill the send buffers of axis d. The positive side gets the directions with c_q[d] = +1 from the last
 # interior layer, the negative side the directions with -1 from the first interior layer.
-function pack_axis!(hb::HaloBuffers{D,M}, f, sim::Simulation, dec::Decomposition{D}, d::Int,
+# `f` holds the distributions of the flow or of a scalar (distributed_fields.jl) on `lattice`, `flags` the solid
+# flags they share.
+function pack_axis!(hb::HaloBuffers{D,M}, f, flags, streaming, lattice, backend, dec::Decomposition{D}, d::Int,
                     P::Bool) where {D,M}
-    kernel! = halo_pack_kernel!(sim.backend)
-    sz, h = size(sim.flags), dec.halo
+    kernel! = halo_pack_kernel!(backend)
+    sz, h = size(flags), dec.halo
     nd = (hb.face_size[d]..., M)
-    kernel!(hb.send_plus[d], f, sim.streaming, sim.lattice, P, hb.up[d], d, dec.n[d] + h[d],
+    kernel!(hb.send_plus[d], f, streaming, lattice, P, hb.up[d], d, dec.n[d] + h[d],
             hb.face_lo[d], hb.face_size[d], sz, h; ndrange = nd)
-    kernel!(hb.send_minus[d], f, sim.streaming, sim.lattice, P, hb.down[d], d, 1 + h[d],
+    kernel!(hb.send_minus[d], f, streaming, lattice, P, hb.down[d], d, 1 + h[d],
             hb.face_lo[d], hb.face_size[d], sz, h; ndrange = nd)
-    KA.synchronize(sim.backend)
+    KA.synchronize(backend)
     return nothing
 end
 
 # Write the received buffers into the halo. What arrives from the neighbour on the negative side is what
 # that neighbour sent to its positive side (the +1 directions); the emitting nodes are in the halo layer
 # on the negative side.
-function unpack_axis!(hb::HaloBuffers{D,M}, f, sim::Simulation, dec::Decomposition{D}, d::Int,
+function unpack_axis!(hb::HaloBuffers{D,M}, f, flags, streaming, lattice, backend, dec::Decomposition{D}, d::Int,
                       P::Bool) where {D,M}
-    kernel! = halo_unpack_kernel!(sim.backend)
-    sz, h = size(sim.flags), dec.halo
+    kernel! = halo_unpack_kernel!(backend)
+    sz, h = size(flags), dec.halo
     nd = (hb.face_size[d]..., M)
-    kernel!(f, hb.recv_minus[d], sim.flags, sim.streaming, sim.lattice, P, hb.up[d], d, 1,
+    kernel!(f, hb.recv_minus[d], flags, streaming, lattice, P, hb.up[d], d, 1,
             hb.face_lo[d], hb.face_size[d], sz, h; ndrange = nd)
-    kernel!(f, hb.recv_plus[d], sim.flags, sim.streaming, sim.lattice, P, hb.down[d], d, sz[d],
+    kernel!(f, hb.recv_plus[d], flags, streaming, lattice, P, hb.down[d], d, sz[d],
             hb.face_lo[d], hb.face_size[d], sz, h; ndrange = nd)
-    KA.synchronize(sim.backend)
+    KA.synchronize(backend)
     return nothing
 end
 
@@ -353,6 +355,8 @@ end
 global_any(::LocalExchange, x::Bool) = x
 # Sum over all ranks (`wall_force`). Every rank receives the same value
 global_sum(::LocalExchange, x::SVector) = x
+# The value `x` of every rank, the same vector on all ranks (`maximum_temperature`)
+global_list(::LocalExchange, x) = [x]
 
 # ---------------------------------------------------------------------------------------
 # Host staging (issue #45)
@@ -637,16 +641,23 @@ end
 Exchange the halos. `step!` calls it before each step. With `EsotericPull` the slots are chosen from the
 parity of the previous step.
 """
-function exchange_halos!(dsim::DistributedSimulation{D}) where {D}
-    sim, dec, hb = dsim.sim, dsim.decomposition, dsim.buffers
+function exchange_halos!(dsim::DistributedSimulation)
+    sim = dsim.sim
     ## Whether the previous step was odd (right after construction the layout is that after an odd
     ## step: esoteric.jl)
     P = iseven(sim.nsteps)
+    _exchange_halos!(dsim.comm, dsim.buffers, dsim.host_buffers, sim.f, sim.flags, sim.streaming, sim.lattice,
+                     sim.backend, dsim.decomposition, P)
+    return nothing
+end
+
+function _exchange_halos!(comm, hb::HaloBuffers, host, f, flags, streaming, lattice, backend, dec::Decomposition{D},
+                          P::Bool) where {D}
     for d in 1:D
         dec.halo[d] == 0 && continue
-        pack_axis!(hb, sim.f, sim, dec, d, P)
-        exchange_axis!(dsim.comm, hb, dsim.host_buffers, d)
-        unpack_axis!(hb, sim.f, sim, dec, d, P)
+        pack_axis!(hb, f, flags, streaming, lattice, backend, dec, d, P)
+        exchange_axis!(comm, hb, host, d)
+        unpack_axis!(hb, f, flags, streaming, lattice, backend, dec, d, P)
     end
     return nothing
 end
@@ -672,9 +683,11 @@ Return the field on the interior of this rank (halo excluded) as a host `Array`.
 that takes a `Simulation` and returns an array, such as `density`, `velocity` or `issolid`. The global
 index range is in `dsim.decomposition` (`lo` and `n`).
 """
-function local_field(field, dsim::DistributedSimulation{D}) where {D}
-    A = field(dsim.sim)
-    R = interior(dsim.decomposition)
+local_field(field, dsim::DistributedSimulation) = _owned_block(field(dsim.sim), dsim.decomposition)
+
+# The nodes of this rank from an array on the local window (nodes, or nodes and components)
+function _owned_block(A::AbstractArray, dec::Decomposition{D}) where {D}
+    R = interior(dec)
     return ndims(A) == D ? A[R] : A[R, ntuple(_ -> Colon(), ndims(A) - D)...]
 end
 
@@ -684,9 +697,11 @@ end
 Gather the global field on one rank (`root`). `field` is `density`, `velocity`, `issolid` and so on.
 Returns an `Array` of the global dims on `root` and `nothing` on the other ranks. Call it on every rank.
 """
-function gather(field, dsim::DistributedSimulation{D,S,LocalExchange}; root::Integer = 0) where {D,S}
-    return local_field(field, dsim)
-end
+gather(field, dsim::DistributedSimulation; root::Integer = 0) =
+    gather_blocks(dsim.comm, local_field(field, dsim), dsim.decomposition, root)
+
+# Put the blocks of all ranks together on `root`. The MPI method is in the extension
+gather_blocks(::LocalExchange, A, dec::Decomposition, root::Integer) = A
 
 """
     set_wall_velocity!(dsim::DistributedSimulation, wall_velocity)

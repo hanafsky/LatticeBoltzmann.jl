@@ -60,6 +60,7 @@ u = gather(velocity, tf.flow)
 
 - Buoyancy, forced and mixed convection, all thermal boundary conditions, sources, `Pr_t` with [`Smagorinsky`](@ref),
   interpolated walls of signed-distance shapes (`shape`), and inputs in physical units (`ThermalFlow(sim, uc; …)`) work.
+  Conducting solids (`solids`, `conducting`, `capacity`) do not yet (`ArgumentError`).
   Not supported: names of CAD regions and mesh or CAD shapes.
 - The flow, the temperature, and the value and node of [`maximum_temperature`](@ref) and [`minimum_temperature`](@ref)
   match a single process bit for bit. [`mean_temperature`](@ref), [`heat_flux`](@ref) and [`nusselt`](@ref) are sums over

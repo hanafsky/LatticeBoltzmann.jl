@@ -11,7 +11,8 @@ CurrentModule = LatticeBoltzmann
 - forced convection (`gravity = nothing`), where the flow carries the temperature one way, with
   inlets and outlets;
 - mixed convection: buoyancy plus a uniform driving force (`body_force`), or buoyancy in a flow driven
-  by moving walls.
+  by moving walls;
+- conjugate heat transfer: conduction inside solids, coupled with the fluid ([Conduction in solids](@ref)).
 
 In lattice units the coupled equations are
 
@@ -299,11 +300,11 @@ Conduction in an annulus (radii `R` and `2R`, average over four positions on the
   `ΔT = T_hot - T_cold` give the Nusselt number of de Vahl Davis; it is negative on the cold wall.
 - [`mean_temperature`](@ref)`(tf[, selector])` and [`temperature`](@ref)`(tf)`.
 - [`maximum_temperature`](@ref)`(tf[, selector])` and [`minimum_temperature`](@ref): the extreme temperature,
-  its node and, with a CAD `grid`, its coordinates, as `(; value, index, position)`. Solid nodes, which hold the
-  reference value, are left out. The value is that of a node; the surface of a heated wall is half a spacing
+  its node and, with a CAD `grid`, its coordinates, as `(; value, index, position)`. The nodes of conducting solids take part;
+  other solid nodes, which hold the reference value, are left out. The value is that of a node; the surface of a heated wall is half a spacing
   further and hotter.
 - [`write_vti`](@ref)`(path, tf)`: a ParaView file with the density, velocity, solid mask and
-  `temperature` (as is, also at solid nodes, where it holds the reference value of the field). More
+  `temperature` (as is; at solid nodes that do not conduct it holds the reference value of the field). More
   arrays can be added with `fields = ("name" => array, …)`; for a time series, collect the files with
   [`write_pvd`](@ref).
 
@@ -541,6 +542,97 @@ model is an `ArgumentError`.
 A [`ScalarField`](@ref) of its own also takes a diffusivity per node, `κ` as an array or a function of the
 indices, for example for layers of different materials in a fluid at rest.
 
+## Conduction in solids
+
+By default a solid is only a wall: it has a given temperature or lets a given heat flux through. With `solids`
+the temperature is solved inside selected solid nodes as well, and heat passes between solid and fluid without any condition at
+the surface (conjugate heat transfer). A heated block in a channel, in physical units:
+
+```julia
+uc = UnitConverter(D2Q9(); L = 0.01, U = 0.05, ν = 1.5e-5, ρ = 1.2, N = 20, τ = 0.65, c_p = 1005.0)   # air
+nx, ny = 120, 42
+wall(i, j) = j == 1 || j == ny
+chip(i, j) = 30 <= i <= 49 && 2 <= j <= 11                       # 10 mm × 5 mm
+inlet(i, j) = i == 1 && !wall(i, j)
+outlet(i, j) = i == nx && !wall(i, j)
+U = to_lattice(uc, :velocity, 0.05)
+sim = Simulation(D2Q9(), (nx, ny); collision = TRT(ν = viscosity(uc)), solid = (i, j) -> wall(i, j) || chip(i, j),
+                 velocity_bc = (i, j) -> inlet(i, j) ? (U, 0.0) : nothing,
+                 density_bc = (i, j) -> outlet(i, j) ? 1.0 : nothing, outflow = AveragedOutflow())
+silicon = SolidMaterial(conductivity = 150.0, heat_capacity = 1.2e3, heat_source = 1e5)     # W/(m K), J/(m³ K), W/m³
+tf = ThermalFlow(sim, uc; κ = 2.1e-5, initial = 20.0, solids = chip => silicon,
+                 boundaries = (inlet => InletTemperature(20.0), outlet => OutletZeroGradient()))
+step!(tf, 20_000)
+maximum_temperature(tf).value                                # °C, inside the chip
+to_physical(uc, :heat_flow, heat_flux(tf, chip))             # W per metre of depth: → 5 (what the chip generates)
+```
+
+- `solids` takes pairs `selector => SolidMaterial(…)`. A selector is a function of the indices or a `Bool` array and applies to the solid
+  nodes of the flow; a later pair overrides an earlier one. The name of a CAD region is refused, because a region is a surface.
+- [`SolidMaterial`](@ref) has a conductivity, a heat capacity per volume (or `density` and `specific_heat`) and, if wanted, a heat source. In
+  `ThermalFlow(sim; …)` these are the ratios `k_s / k_f` and `(ρ c_p)_s / (ρ c_p)_f`, and the heat source is in lattice units.
+- Solid nodes that are not selected stay thermal walls, also behind a conducting solid.
+- `heat_flux(tf, solid)` and `nusselt(tf, solid; L, ΔT)` of a conducting solid give the heat that crosses its surface into the fluid;
+  temperatures, their means and extremes include the solid.
+- **Steady problems.** The steady temperature does not depend on the heat capacity of a solid, only the time to reach it does. The example gives silicon the heat capacity
+  of air (about 1.2 kJ/(m³ K)) in place of 1.6 MJ/(m³ K), which would take over a thousand times as many steps. For a transient, give the real value.
+- The edges of the lattice are periodic for the solids too, also with an inlet and an outlet. Leave the end planes of a plate that spans the channel out of `solids`.
+- The heat sources of the solids belong to the source of `tf.field`: [`set_source!`](@ref) replaces them too.
+- `Λ = 1/4` (TRT) is the default as soon as `solids` is given. Around a cylinder of 1000 times the conductivity of the fluid BGK had 2.5 to 5 times the error,
+  with gradients inside the cylinder that are not there.
+
+### Scheme
+
+With the heat capacity ``C`` and the conductivity ``k`` of each node relative to the heat capacity of the fluid the field solves
+
+```math
+\partial_t (C T) + \nabla\cdot(C T \mathbf{u}) = \nabla\cdot(k \nabla T) + S
+```
+
+with ``C T = \sum_q g_q`` (plus ``S/2`` before the collision, minus ``S/2`` after it, with a source) and the equilibrium
+
+```math
+g_q^\mathrm{eq} = w_q \left(C_0 T + C T\, \frac{\mathbf{c}_q\cdot\mathbf{u}}{c_s^2}\right)\ (q \ne 0), \qquad
+g_0^\mathrm{eq} = C T - (1 - w_0)\, C_0 T, \qquad k = C_0 c_s^2 \left(\tau - \tfrac12\right).
+```
+
+The moving populations carry ``C_0 T`` with one constant ``C_0``, the smallest heat capacity of all nodes, so they mean the same on both sides
+of an interface and nothing has to be done there. The method is that of Korba & Li (2019) and arXiv:2410.23802 (see `docs/references.md`).
+
+- The surface of a solid lies halfway between the nodes, a staircase if it is curved. `shape` for the temperature cannot be combined with `solids`.
+- The relaxation time follows from the conductivity: a metal in air has ``\tau`` in the thousands. That is stable, and exact for a steady one-dimensional profile.
+- The diffusivity along the flow is ``k\,(1 - u^2/(C_0 c_s^2))`` in the fluid. Next to aluminium in water, ``C_0 = 0.58``, that is 5 % less at ``u = 0.1`` (D2Q5).
+  With a solid of very small heat capacity the flow must be slow enough, ``u^2 \ll C_0 c_s^2``, or the temperature is unstable; below ``C_0 = 0.1`` a warning is given.
+- In single precision the heat a step adds to a metal in air is below the last digit of what the node holds. An extra array keeps the part
+  that rounding would lose, so `Float32` works there too.
+
+### Accuracy
+
+Measured in `scripts/87_conjugate_heat.jl`:
+
+| Test | Result |
+|---|---|
+| Contact of two half-spaces, ratios of `k` and `C` both 4 | temperature of the interface 0.80000 (exact 0.8); largest error 1.0e-3, 2.6e-4, 6.4e-5 with 50, 100, 200 nodes per side |
+| Steady layers, ratio of `k` 10⁴ | largest error 1.1e-14 (`Float64`), 2.3e-6 (`Float32`) |
+| Fluid layer in motion on a solid layer, temperature of the walls `cos(κx + ωt)` | second order: orders 1.88 and 1.97 at 16, 32, 64 nodes |
+| Cylinder of radius `R` = 6, 12, 24 nodes in a uniform gradient (staircase surface) | orders 1.1 to 1.5; error of the temperature 0.40 %, 0.16 %, 0.21 % at `R` = 24 for ratios of `k` 0.1, 10, 1000 |
+| Annulus of two layers, radii 1 : 2 : 3, inner radius 6, 12, 24 nodes | error of the heat flow 0.57 %, 0.52 %, 0.27 % (ratio 4), 1.70 %, 0.51 %, 0.28 % (ratio 0.25) |
+| Cavity with a conducting square of half the width, `Pr` = 0.71 | see below |
+
+Mean Nusselt number of the cavity against Table 2 of House, Beckermann & Smith (1990), whose own value for the empty cavity lies about 1 % above the benchmark:
+
+| Ra | `k_s / k_f` | H = 64 | H = 128 | House et al. |
+|---|---|---|---|---|
+| 0 | 0.2, 1, 5 | 0.7067, 1.0000, 1.4134 | 0.7070, 1.0000, 1.4140 | 0.7069, 1.0000, 1.4138 |
+| 10⁵ | 0.2, 1, 5 | 4.6399, 4.5199, 4.3356 | 4.6261, 4.5062, 4.3218 | 4.6257, 4.5061, 4.3221 |
+
+At `Ra` = 10⁵ and `H` = 32 the flow itself is unstable in the long run (``\tau`` = 0.526), also in the cavity without a solid.
+
+Speed (`scripts/88_conjugate_heat_benchmark.jl`, Apple M2, `Float32`): a coupled step on the CPU ran at about 0.85 times the speed of the same case with the solid as a wall
+(D2Q9, 256²). The temperature alone ran at 0.55 (D2Q5) and 0.87 (D3Q7) times the speed of a diffusivity per node on the CPU, 0.80 and 0.86 on Metal. Without `solids` nothing changes.
+
+A [`ScalarField`](@ref) of its own takes `conducting` (which solid nodes), `capacity` and `κ` per node for the same equation.
+
 ## Combinations
 
 | Combination | Allowed |
@@ -548,10 +640,9 @@ indices, for example for layers of different materials in a fluid at rest.
 | `EsotericPull`, turbulence models (also with a turbulent Prandtl number `Pr_t`), moving walls (halfway walls of the temperature only), `shape` (also for the temperature, see "Curved walls"), GPU backends | Yes. On Metal the cavity matches the CPU `Float32` run bit for bit; a step launches four kernels, so small grids are limited by the launch time |
 | 16-bit storage of the flow | Yes, but natural convection is a slow flow driven by a weak body force: the steady Nusselt number moved by −0.03 % (`Float16`), −0.51 % (`FP16S`) and +0.14 % (`FP16C`) from `Float32` storage at `Ra = 10⁴`, `H = 64` in `scripts/65_thermal_flow_staggering.jl`; check against `Float32` storage |
 | Buoyancy (`gravity`) + open boundaries of the flow (`velocity_bc`, `density_bc`) | Yes. A constant outlet density contradicts a stratified outflow along gravity; choose `T_ref` near the outflow temperature ([Buoyancy with an inlet and an outlet](@ref)) |
-| `DistributedSimulation` (MPI) | Yes, see [Heat transfer and scalars](@ref). Not with names of CAD regions, mesh or CAD shapes, or `WALE` |
+| `DistributedSimulation` (MPI) | Yes, see [Heat transfer and scalars](@ref). Not with names of CAD regions, mesh or CAD shapes, `WALE`, or conducting solids |
+| Conducting solids (`solids`) | With everything above except `DistributedSimulation` and `shape` of the temperature (`ArgumentError`); the flow may have interpolated walls. The solids must be at rest |
 | The adjoint | No |
-
-Conjugate heat transfer (conduction inside solids) is not covered.
 
 ```@autodocs
 Modules = [LatticeBoltzmann]

@@ -705,6 +705,59 @@ end
         @test maximum(scalar(fields[2])) > 0.5
     end
 
+    @testset "ScalarField with conducting solids $(nameof(typeof(lat)))" for lat in (D2Q5(), D2Q9(), D3Q7())
+        ## A heated metal block (3000 times the heat capacity of the fluid) and every kind of boundary condition
+        D, n = spacedim(lat), 16
+        block(I...) = all(i -> 6 <= i <= 10, I)
+        fields = map((CPU(), GPU)) do backend
+            field = ScalarField(lat, ntuple(_ -> n, D); κ = (I...) -> block(I...) ? 500.0 : 0.05, T = Float32, backend, reference = 0.5,
+                                solid = (I...) -> I[D] in (1, n) || block(I...), conducting = block,
+                                capacity = (I...) -> block(I...) ? 3000.0 : 1.0, source = (I...) -> block(I...) ? 1e-2 : 0.0,
+                                velocity = (I...) -> ntuple(d -> d == 1 ? 0.03 : 0.0, D), initial = (I...) -> block(I...) ? 1.0 : 0.5,
+                                wall_value = (I...) -> I[D] == 1 ? 1.0 : nothing, wall_flux = (I...) -> I[D] == n ? 1e-3 : nothing,
+                                inflow = (I...) -> I[1] == 1 ? 0.5 : nothing, outflow = (I...) -> I[1] == n)
+            step!(field, 200)
+            set_scalar!(field, scalar(field) .+ 0.01f0)
+            set_source!(field, (I...) -> block(I...) ? 2e-2 : 0.0)
+            step!(field, 200)
+        end
+        @test !(fields[2].capacity.C isa Array) && !(fields[2].capacity.low isa Array)
+        @test maximum(abs, scalar(fields[1]) .- scalar(fields[2])) < RTOL
+        @test maximum(abs, boundary_flux(fields[1]) .- boundary_flux(fields[2])) < RTOL
+        ## The part of the rest population below its last digit survives the compiler of the GPU: the heat a step brings in
+        ## (1e-5) is less than half the last digit of the heat content of the block (3000). Half of the nodes have capacity 1
+        runs = map(((CPU(), Float64), (GPU, Float32))) do (backend, T)
+            scalar(step!(ScalarField(lat, ntuple(_ -> 4, D); κ = 0.1, T, backend, solid = trues(ntuple(_ -> 4, D)),
+                                     conducting = trues(ntuple(_ -> 4, D)), capacity = (I...) -> I[1] <= 2 ? 3000.0 : 1.0, source = 1e-5,
+                                     initial = 1.0), 30_000))
+        end
+        @test runs[1][1] ≈ 1 + 0.6 / 3001 rtol = 1e-6
+        @test maximum(abs, runs[2] .- runs[1]) < 2e-6
+    end
+
+    @testset "ThermalFlow with conducting solids $(nameof(typeof(lat))) Pr_t = $Pr_t" for lat in (D2Q9(), D3Q19()), Pr_t in (nothing, 0.85)
+        ## a box heated from one side wall with a conducting, heated block in it and a moving lid
+        D, n = spacedim(lat), 12
+        dims = ntuple(_ -> n, D)
+        block(I...) = all(i -> 5 <= i <= 8, I)
+        wall(I...) = any(i -> i in (1, n), I)
+        runs = map((CPU(), GPU)) do backend
+            sim = Simulation(lat, dims; T = Float32, backend, collision = Pr_t === nothing ? TRT(ν = 0.05) : Smagorinsky(TRT(ν = 0.01); C = 0.3),
+                             solid = (I...) -> wall(I...) || block(I...), force = zeros(Float32, dims..., D),
+                             wall_velocity = (I...) -> I[D] == n ? ntuple(d -> d == 1 ? 0.03 : 0.0, D) : nothing)
+            tf = ThermalFlow(sim; κ = 0.03, Pr_t, gravity = ntuple(d -> d == D ? -1.0f-4 : 0.0f0, D), T_ref = 0.5,
+                             boundaries = (((I...) -> I[1] == 1) => WallTemperature(1.0), ((I...) -> I[1] == n) => WallTemperature(0.0)),
+                             solids = block => SolidMaterial(conductivity = 20, heat_capacity = 10, heat_source = 1e-3))
+            step!(tf, 200)
+        end
+        @test maximum(abs, temperature(runs[1]) .- temperature(runs[2])) < RTOL
+        @test maximum(abs, velocity(runs[1].flow) .- velocity(runs[2].flow)) < RTOL
+        @test all(≈(0.6f0), diffusivity(runs[2].field)[ntuple(_ -> 5:8, D)...])
+        @test heat_flux(runs[1], block) ≈ heat_flux(runs[2], block) rtol = 1e-3
+        set_wall_velocity!(runs[2].flow, (I...) -> block(I...) ? ntuple(_ -> 0.01, D) : nothing)
+        @test_throws "conducting solids must be at rest" step!(runs[2])
+    end
+
     @testset "ScalarField boundary conditions coupled with the flow $(nameof(typeof(lat)))" for lat in (D2Q9(), D3Q19())
         ## Inflow and outflow at the open boundaries of the flow, a fixed-value wall and a uniform source
         D, nx, n = spacedim(lat), 32, 10

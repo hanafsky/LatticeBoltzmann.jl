@@ -145,4 +145,4 @@ grid needs about 2.6 GB for the distributions alone. `streaming = EsotericPull()
 memory used by the distributions; it cannot be combined with interpolated bounce-back,
 and `wall_force` does not work with it. For
 problems that do not fit in the memory of one machine, the domain can be split across MPI
-ranks; this runs on CPUs only and does not take mesh or CAD shapes yet. See [MPI](@ref).
+ranks, on CPUs or with one GPU per rank; mesh and CAD shapes are not supported there yet. See [MPI](@ref).

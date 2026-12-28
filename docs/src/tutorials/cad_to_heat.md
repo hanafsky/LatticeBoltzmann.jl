@@ -391,5 +391,5 @@ What this does and does not show:
 - **Buoyancy.** Build the `Simulation` with a per-node force and give `gravity`, `β` and `T_ref` to
   `ThermalFlow`. It works in a closed box and with an inlet and an outlet; read
   [Buoyancy with an inlet and an outlet](@ref) before choosing `T_ref` and the outlet.
-- **Conduction inside the part** (conjugate heat transfer) is not covered. The block is
-  either at a fixed temperature or lets a fixed heat flux into the air.
+- **Conduction inside the part** (conjugate heat transfer) is left out here: the block is
+  either at a fixed temperature or lets a fixed heat flux into the air. See [Conduction in solids](@ref) for `solids`.

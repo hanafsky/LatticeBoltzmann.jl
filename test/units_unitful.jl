@@ -189,6 +189,23 @@ using LatticeBoltzmann: QUANTITY_KINDS
                     (; boundaries = bottom => WallTemperature(20.0)))
             @test_throws "some temperatures have units" ThermalFlow(newsim(), ua; kw..., bad...)
         end
+        ## materials of conducting solids
+        aluminium = SolidMaterial(conductivity = 2.37u"W/(cm*K)", density = 2.7u"g/cm^3", specific_heat = 0.9u"J/(g*K)",
+                                  heat_source = 1u"kW/m^3")
+        @test aluminium.units && aluminium.conductivity ≈ 237 && aluminium.heat_capacity ≈ 2.43e6 && aluminium.heat_source ≈ 1000
+        @test SolidMaterial(conductivity = 1, heat_capacity = 2.43u"J/(cm^3*K)").heat_capacity ≈ 2.43e6
+        plate(i, j) = bottom(i, j) || j == 2
+        platesim() = Simulation(D2Q9(), (2, N + 2); T = Float64, collision = TRT(ν = viscosity(ua)),
+                                solid = (i, j) -> plate(i, j) || top(i, j))
+        solids(m) = ((i, j) -> j == 2) => m
+        c, d = map((aluminium, SolidMaterial(conductivity = 237, heat_capacity = 2.43e6, heat_source = 1000))) do m
+            step!(ThermalFlow(platesim(), ua; kw..., solids = solids(m), boundaries = top => WallTemperature(30u"°C")), 50)
+        end
+        @test temperature(c) ≈ temperature(d) rtol = 1e-14
+        @test temperature(c)[1, 2] > 303.15
+        @test_throws "takes ratios to the fluid" ThermalFlow(platesim(); κ = 0.1, solids = solids(aluminium))
+        @test_throws "expected a thermal_conductivity" SolidMaterial(conductivity = 1u"m^2/s", heat_capacity = 1)
+        @test_throws "give it as specific_heat, together with density" SolidMaterial(conductivity = 1, heat_capacity = 900u"J/(kg*K)")
         @test_throws "expected a temperature" WallTemperature(1u"W")
         @test_throws "expected a heat_flux_density" WallHeatFlux(1u"W")
         @test_throws "must be finite" WallTemperature(Inf * u"K")

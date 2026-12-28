@@ -34,7 +34,7 @@ export DistributedSimulation, LocalExchange, gather, local_field, select_device!
 export ScalarField, scalar, diffusivity, set_source!, set_scalar!, boundary_flux
 export set_wall_value!, set_wall_flux!, set_inflow!
 export ThermalFlow, AbstractThermalCondition, WallTemperature, WallHeatFlux, Insulated, InletTemperature
-export OutletZeroGradient, temperature, mean_temperature, maximum_temperature
+export SolidMaterial, OutletZeroGradient, temperature, mean_temperature, maximum_temperature
 export minimum_temperature, heat_flux, nusselt
 export DistributedScalarField, DistributedThermalFlow
 export PhaseField, mobility, interface_width, interface_profile
@@ -77,6 +77,7 @@ include("geometry/grid.jl")
 include("simulation.jl")
 include("turbulence.jl")
 include("scalar.jl")
+include("scalar_capacity.jl")   # ScalarField with conducting solids (a heat capacity per node)
 include("phasefield.jl")
 include("twophase.jl")
 include("porosity.jl")

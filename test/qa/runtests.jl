@@ -191,6 +191,21 @@ const NODE_UPDATE_CASES = [
             @test_call LatticeBoltzmann.relaxation_at(κ, lat, I)
             @test min_allocated(LatticeBoltzmann.relaxation_at, κ, lat, I) == 0
         end
+        ## Conducting solids: a heat capacity per node
+        flags[ntuple(_ -> 2, D)...] = LatticeBoltzmann.CONDUCTING
+        C, low = ones(T, dims), T === Float64 ? nothing : zeros(T, dims)
+        for (Λ, src, b) in ((nothing, nothing, nothing), (T(1 / 4), UniformSource(T(1e-3)), nothing), (T(1 / 4), NodeSource(rand(T, dims)), bc))
+            lat isa Union{D2Q5,D3Q7} || continue
+            κ = LatticeBoltzmann.NodeDiffusivity(rand(T, dims), Λ)
+            args = (gnew, g, flags, u, lat, κ, C, low, one(T), φ₀, b, src, I)
+            @test_opt LatticeBoltzmann.capacity_stream_collide!(args...)
+            @test_call LatticeBoltzmann.capacity_stream_collide!(args...)
+            @test min_allocated(LatticeBoltzmann.capacity_stream_collide!, args...) == 0
+            args = (g, flags, φ, φ₀, C, low, one(T), src, lat, I)
+            @test_opt LatticeBoltzmann.capacity_set!(args...)
+            @test_call LatticeBoltzmann.capacity_set!(args...)
+            @test min_allocated(LatticeBoltzmann.capacity_set!, args...) == 0
+        end
         ## The links of interpolated walls
         ball = ScalarField(lat, ntuple(_ -> 8, D); κ = 0.1, T, shape = Sphere(ntuple(_ -> 4.1, D), 2.2), wall_value = 1.0)
         b, links = ball.boundary, ball.wall_links
@@ -401,6 +416,9 @@ const NODE_UPDATE_CASES = [
             ## With interpolated walls
             curved = ScalarField(lat, dims; κ = 0.1, Λ, T, shape = Sphere(ntuple(_ -> 4.1, D), 2.2), wall_value = 1.0)
             @test min_allocated(step!, curved, 9) == 0
+            ## With conducting solids
+            conjugate = ScalarField(lat, dims; κ = 0.1, Λ, T, solid, conducting = solid, capacity = (I...) -> 1.0 + I[end])
+            @test min_allocated(step!, conjugate, 9) == 0
         end
     end
 

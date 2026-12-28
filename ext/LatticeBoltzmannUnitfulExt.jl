@@ -49,6 +49,8 @@ function _si_unit(kind::Symbol, D::Int)
     end
     ## inputs only (not kinds of `to_lattice`)
     kind === :specific_heat && return u"J/(kg*K)"
+    kind === :thermal_conductivity && return u"W/(m*K)"
+    kind === :heat_capacity && return u"J/(m^3*K)"
     kind === :thermal_expansion && return u"K^-1"
     kind === :temperature && return u"K"
     throw(ArgumentError(_unknown_kind(kind)))
@@ -75,6 +77,8 @@ function _dimension_message(u, kind, si)
                "heat flow per metre of depth"
     elseif kind === :diffusivity && dimension(u) == dimension(u"W/(m*K)")
         msg *= ". This is a thermal conductivity: divide it by ρ c_p to get the thermal diffusivity"
+    elseif kind === :heat_capacity && dimension(u) == dimension(u"J/(kg*K)")
+        msg *= ". This is a specific heat: give it as specific_heat, together with density"
     elseif dimension(u) == NoDims
         msg *= ". A plain number in an array of quantities is promoted to a dimensionless " *
                "quantity: give every element with units, or use a tuple"

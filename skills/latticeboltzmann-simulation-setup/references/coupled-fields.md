@@ -45,6 +45,8 @@ How the boundaries of the fluid are treated on the scalar side (the same for bot
   A number, or per node as an array or a function of the indices: then `∇·(κ ∇φ)` (flux form) is solved, second order, and an
   interface halfway between nodes is exact in steady 1D conduction. Fixed after construction; `diffusivity(field)` returns the array. Not
   accepted by `ThermalFlow`, `NernstPlanckPoisson`, `ButlerVolmerElectrode` (`ArgumentError`).
+- Conduction in solids: `conducting` (Bool array or function, solid nodes where `φ` is solved too) and `capacity` (heat capacity per node over that of the
+  fluid, 1 in the fluid) with `κ` per node as the conductivity over the fluid's heat capacity. For heat use `ThermalFlow(…; solids)` below.
 - Lattice: when coupled with the fluid, the default is `D2Q5()` in 2D and `D3Q7()` in 3D. `D2Q9()` and others also work.
 - `Λ = nothing` (BGK) or a number (the magic parameter of TRT). For pure diffusion and flows with walls (Taylor dispersion)
   TRT (`Λ = 1/6` to `1/4`) had smaller errors; for advection–diffusion in a uniform flow without walls BGK had smaller errors (notebooks/12).
@@ -169,15 +171,28 @@ to_physical(uc, :heat_flow, heat_flux(tf, bottom))         # W per metre of dept
 - Turbulence: with `Smagorinsky` or `WALE` in the flow, the temperature diffuses with the molecular `κ` alone unless
   `Pr_t = …` is given (`ThermalFlow(sim; κ, Pr_t = 0.85, …)`, first form only; no default value): then `κ + ν_t / Pr_t` per node, updated on the
   device at every step (about 0.5–0.75 times the speed on the CPU). `diffusivity(tf.field)` is the effective diffusivity; `nusselt` divides by the molecular `κ`.
+- Conjugate heat transfer: `solids = selector => SolidMaterial(conductivity, heat_capacity, heat_source = 0)` (or a tuple of pairs; selector: function or `Bool` array, no
+  region names) solves the temperature in those solid nodes too. Ratios to the fluid (`k_s/k_f`, `(ρc_p)_s/(ρc_p)_f`) in `ThermalFlow(sim; …)`, W/(m K), J/(m³ K), W/m³ in
+  `ThermalFlow(sim, uc; …)` (or `density` and `specific_heat`). No condition at the interface; `boundaries` on conducting nodes throws; other solid nodes stay walls.
+  Default `Λ = 1/4`; keep it. For a steady state set the heat capacity of the solid to about that of the fluid: the solution is the same and the run far shorter.
+  `heat_flux(tf, solid)` is the heat into the fluid (at steady state = the heat generated). Surfaces are staircases. `ArgumentError` with `shape` of the temperature, MPI,
+  a moving conducting solid.
+
+```julia
+chip(i, j) = 20 <= i <= 30 && 2 <= j <= 8           # solid nodes of `sim`
+tf = ThermalFlow(sim; κ, solids = chip => SolidMaterial(conductivity = 100, heat_capacity = 1, heat_source = 1e-5),
+                 boundaries = (inlet => InletTemperature(0.0), outlet => OutletZeroGradient()))
+```
+
 - Outputs: `heat_flux(tf, selector)` (link by link, positive into the fluid), `nusselt(tf, selector; L, ΔT)`
   (`Nu = (Q/A) L / (κ ΔT)`, the area A is the number of axial links by default), `mean_temperature(tf)`, `temperature(tf)`,
-  `maximum_temperature(tf[, selector])` and `minimum_temperature` (`(; value, index, position)`, solid nodes left out;
+  `maximum_temperature(tf[, selector])` and `minimum_temperature` (`(; value, index, position)`, solid nodes left out unless they conduct;
   `position` is `nothing` without a CAD `grid`).
   On a curved wall give `ThermalFlow` the `shape`: A is then the true area. Without it the default A is the area of the halfway staircase, and refining does not fix it: about `4D`
   instead of `π D` for a circle of diameter D (Nu about 21 % too low, a factor `π/4`), about `1.5 π D²` instead of
   `π D²` for a sphere. Pass the true area, for a circle (2D) `nusselt(tf, body; L = D, ΔT, area = π * D)`.
   `write_vti("out.vti", tf)` writes density, velocity, solid and `temperature` (the temperature as is, also at
-  solid nodes, where it holds the reference value).
+  solid nodes, where it holds the reference value unless they conduct).
 - Staggering: the force uses `T^n`, the temperature `u^{n+1}`; a coupling error of order Δt that is
   second order in the diffusive scaling and vanishes in steady states (`scripts/65_thermal_flow_staggering.jl`).
 - Validation: de Vahl Davis cavity (`scripts/64_thermal_flow_cavity.jl`), Rayleigh–Bénard onset near

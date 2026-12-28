@@ -219,6 +219,7 @@ function NernstPlanckPoisson(sim::Union{Nothing,Simulation}, ions, poisson::Abst
             "the size $(size(f)) of ion $k does not match the size $sz of the Poisson solver"))
         _poisson_backend_matches(poisson, f) || throw(ArgumentError(
             "ion $k and the Poisson solver are on different backends"))
+        _check_no_capacity(f, "NernstPlanckPoisson")
         issolid(f) == solid || throw(ArgumentError(
             "the solid nodes of ion $k differ from those of the Poisson solver; build both from the same " *
             "Simulation (ScalarField(sim; …), PoissonSolver(sim; …))"))

@@ -94,7 +94,8 @@ when a layer is put behind the inflow.
 
 `Smagorinsky(op; C = 0.1)` and `WALE(op; C = 0.325)` add an eddy viscosity to any of the six
 operators. `viscosity(sim.collision)` is the molecular viscosity; the eddy viscosity of each node
-is [`eddy_viscosity`](@ref)`(sim)`.
+is [`eddy_viscosity`](@ref)`(sim)`. In a [`ThermalFlow`](@ref) the eddies carry heat only if a turbulent
+Prandtl number `Pr_t` is given (see "Turbulent Prandtl number" on the heat transfer page).
 
 | | `Smagorinsky` | `WALE` |
 |---|---|---|

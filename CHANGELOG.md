@@ -10,6 +10,13 @@ Numbers in parentheses are GitHub issues and pull requests.
 
 ## [Unreleased]
 
+### Added
+
+- Turbulent Prandtl number: `ThermalFlow(sim; κ, Pr_t, …)` with `Smagorinsky` or `WALE` in the flow diffuses the temperature with `κ + ν_t / Pr_t`.
+  Without `Pr_t` nothing changes. (#191)
+- `ScalarField` takes a diffusivity per node: `κ` as an array or a function of the indices. It solves the flux form `∇·(κ ∇φ)`, exact across a
+  jump of `κ` halfway between nodes in steady 1D conduction. Not accepted by `NernstPlanckPoisson` and `ButlerVolmerElectrode`. (#191)
+
 ### Changed
 
 - Tutorial "Permeability of a porous medium": two segmented images of real rocks compared with published values, and new advice for CT images. With one node per voxel

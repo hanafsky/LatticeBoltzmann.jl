@@ -4,7 +4,7 @@
 #
 #     ∂φ/∂t + ∇·(φ u) = κ ∇²φ + S
 #
-# in a given velocity field `u`. The equilibrium is linear in the velocity:
+# in a given velocity field `u` (`∇·(κ ∇φ)` in place of `κ ∇²φ` when `κ` is given per node). The equilibrium is linear in the velocity:
 #
 #     g_q^eq = w_q φ (1 + c_q·u / c_s²)
 #
@@ -133,6 +133,49 @@ Adapt.adapt_structure(to, s::NodeSource) = NodeSource(Adapt.adapt(to, s.S))
 @inline source_at(s::UniformSource, I) = s.S
 @inline source_at(s::NodeSource, I) = @inbounds s.S[I]
 
+# ---- diffusivity (issue #191) ----
+
+"""
+    UniformDiffusivity(ωs, ωa)
+
+A diffusivity that is the same on every node, held as the relaxation rates of the symmetric and the
+antisymmetric part of the distributions. `ωa` sets the diffusivity; BGK has `ωs == ωa`.
+"""
+struct UniformDiffusivity{T<:AbstractFloat}
+    ωs::T
+    ωa::T
+end
+
+"""
+    NodeDiffusivity(κ, Λ)
+
+A diffusivity per node: `κ` is an array of the shape of the lattice (zero on solid nodes). `Λ` is the magic
+parameter of TRT, which every node keeps, or `nothing` for BGK.
+"""
+struct NodeDiffusivity{T<:AbstractFloat,A<:AbstractArray{T},M<:Union{Nothing,T}}
+    κ::A
+    Λ::M
+end
+
+Adapt.adapt_structure(to, d::NodeDiffusivity) = NodeDiffusivity(Adapt.adapt(to, d.κ), d.Λ)
+
+# The relaxation rates (ωs, ωa) of node `I`. Per node they come from `x = κ_I / c_s² = 1/ωa - 1/2`, the
+# distance of the relaxation time from 1/2: `ωa = 2 / (1 + 2x)`, and with TRT `1/ωs - 1/2 = Λ / x`.
+#
+# The equation solved is the flux form, `∂φ/∂t + ∇·(φ u) = ∇·(κ ∇φ) + S`. At first order of the Chapman-Enskog
+# expansion the nonequilibrium first moment is `Σ c_q g¹_q = -τ c_s² ∇φ` with the `τ = 1/ωa` of the node, and
+# at second order the zeroth moment gets the divergence of `(1 - ωa/2) Σ c_q g¹_q = -c_s² (τ - 1/2) ∇φ`: the
+# rate of the node stays inside the divergence. In a steady 1D profile without a source the flux between two
+# nodes is `(φ_i - φ_{i+1}) / (1/(2κ_i) + 1/(2κ_{i+1}))` to rounding, for BGK and TRT (test/scalar_diffusivity.jl).
+@inline relaxation_at(d::UniformDiffusivity, lat, I) = (d.ωs, d.ωa)
+@inline function relaxation_at(d::NodeDiffusivity{T}, lat, I) where {T}
+    x = @inbounds(d.κ[I]) * inv_cs2(lat, T)
+    ωa = 2 / (1 + 2 * x)
+    return _symmetric_rate(d.Λ, x, ωa), ωa
+end
+@inline _symmetric_rate(::Nothing, x, ωa) = ωa
+@inline _symmetric_rate(Λ::T, x::T, ωa::T) where {T} = 2 * x / (2 * Λ + x)
+
 """
     ScalarField(lattice, dims; κ, kwargs...)
     ScalarField(sim::Simulation; κ, kwargs...)
@@ -146,7 +189,9 @@ The first form owns a domain of size `dims` and its velocity field. The second f
 velocity is taken from `sim` at every step (`step!(field, sim)`).
 
 # Keyword arguments
-- `κ`: diffusivity in lattice units (required)
+- `κ`: diffusivity in lattice units (required). A number, or a diffusivity per node: an array of the shape
+  of the lattice or a function of the indices returning a number (evaluated on non-solid nodes, positive).
+  See "Diffusivity per node" below
 - `Λ = nothing`: collision. `nothing` is a single relaxation time (BGK). A number selects two relaxation
   times (TRT) with that magic parameter. The diffusivity is set by the relaxation time of the
   antisymmetric part, `τ = κ / c_s² + 1/2`; with TRT the symmetric one follows from
@@ -219,6 +264,16 @@ stay periodic, as in earlier versions. Interpolated walls of the flow (`shape`) 
 scalar (the wall position may differ by up to half a spacing). Moving walls are treated as walls at rest;
 a wall moving along itself keeps the zero flux exact.
 
+# Diffusivity per node
+With `κ` given as an array or a function the field solves the flux form `∂φ/∂t + ∇·(φ u) = ∇·(κ ∇φ) + S`.
+Each node relaxes with the rate of its own `κ`, and with TRT the symmetric rate follows it at the fixed `Λ`.
+Between two neighbouring nodes a steady one-dimensional flux meets the resistance
+`1/(2κ_i) + 1/(2κ_{i+1})` (the harmonic mean), so two layers whose interface lies halfway between nodes are
+exact to rounding, and a smooth `κ` converges at second order. [`diffusivity`](@ref) returns the array. The
+values are fixed when the field is built, except in a [`ThermalFlow`](@ref) with a turbulent Prandtl number
+(`Pr_t`), which updates them at every step. Such a field takes boundary conditions and sources as usual; it is up to about
+20 % slower than one with a number on the CPU, and [`NernstPlanckPoisson`](@ref) and [`ButlerVolmerElectrode`](@ref) do not accept it.
+
 # Source term
 With `source = S` the collision adds `w_q S [(1 - ω_s/2) + (1 - ω_a/2) c_q·u / c_s²]` and uses
 `φ = Σ g + S/2` in the equilibrium, the analogue of Guo's forcing for the flow; second order (see
@@ -253,12 +308,12 @@ field = ScalarField(D2Q5(), (64, 34); κ = 0.1, T = Float64, solid = (i, j) -> j
 mutable struct ScalarField{D,Q,T<:AbstractFloat,L<:AbstractLattice{D,Q},B,
                            AF<:AbstractArray{T},AG<:AbstractArray{UInt8,D},AR<:AbstractArray{T,D},
                            BC<:Union{Nothing,ScalarBoundaries},
-                           SR<:Union{Nothing,UniformSource{T},NodeSource{T}}}
+                           SR<:Union{Nothing,UniformSource{T},NodeSource{T}},
+                           DF<:Union{UniformDiffusivity{T},NodeDiffusivity{T}}}
     const lattice::L
-    ## Relaxation rates of the parts symmetric and antisymmetric under reversal of the direction.
-    ## `ωa` sets the diffusivity. BGK has `ωs == ωa`
-    const ωs::T
-    const ωa::T
+    ## Relaxation rates of the parts symmetric and antisymmetric under reversal of the direction, uniform
+    ## or from a diffusivity per node
+    const relaxation::DF
     const reference::T
     ## Whether `φ - φ₀` is carried by the velocity instead of `φ` (`advect_deviation`)
     const advect_deviation::Bool
@@ -299,6 +354,28 @@ function _scalar_relaxation(::Type{T}, lattice::AbstractLattice, κ, Λ) where {
     return ωs, ωa
 end
 
+# The diffusivity on the host: uniform rates for a number, otherwise an array in the precision `T` with zeros
+# on solid nodes. Every value is checked as the number is.
+function _host_diffusivity(::Type{T}, lattice::AbstractLattice, κ::Number, Λ, flags::Array{UInt8}) where {T}
+    return UniformDiffusivity{T}(_scalar_relaxation(T, lattice, κ, Λ)...)
+end
+function _host_diffusivity(::Type{T}, lattice::AbstractLattice, κ, Λ, flags::Array{UInt8}) where {T}
+    κ === nothing && throw(ArgumentError("the diffusivity κ must be a number, an array or a function: got nothing"))
+    κ isa AbstractArray && size(κ) != size(flags) && throw(ArgumentError(
+        "the diffusivity array κ must have the size $(size(flags)) of the lattice, got $(size(κ))"))
+    κh = κ isa AbstractArray ? Array(κ) : κ
+    a = zeros(T, size(flags))
+    for I in CartesianIndices(flags)
+        flags[I] == SOLID && continue
+        v = _at(κh, I)
+        v isa Real && isfinite(v) && v > 0 || throw(ArgumentError(
+            "the diffusivity κ must be a positive finite number on every non-solid node: got $v at node $(Tuple(I))"))
+        _scalar_relaxation(T, lattice, v, Λ)
+        a[I] = T(v)
+    end
+    return NodeDiffusivity(a, Λ === nothing ? nothing : T(Λ))
+end
+
 _default_scalar_lattice(::Val{2}) = D2Q5()
 _default_scalar_lattice(::Val{3}) = D3Q7()
 
@@ -322,7 +399,6 @@ function ScalarField(lattice::AbstractLattice{D,Q}, dims; κ, Λ = nothing,
     velocity isa Union{Tuple,SVector} && length(velocity) != D &&
         throw(ArgumentError("velocity must have length $D (the lattice dimension)"))
     all(>(0), sz) || throw(ArgumentError("dims must be positive integers: $sz"))
-    ωs, ωa = _scalar_relaxation(T, lattice, κ, Λ)
 
     flags = fill(FLUID, sz)
     u = zeros(T, sz..., D)
@@ -335,10 +411,12 @@ function ScalarField(lattice::AbstractLattice{D,Q}, dims; κ, Λ = nothing,
             u[I, :] .= v
         end
     end
+    relaxation = _host_diffusivity(T, lattice, κ, Λ, flags)
     spec = _boundary_spec(lattice, flags, wall_value, wall_flux, inflow, outflow)
     src = _host_source(T, source, flags)
-    g = _scalar_distribution(T, lattice, flags, u, initial, reference, ωa, nonequilibrium, src, advect_deviation)
-    return _scalarfield(lattice, ωs, ωa, T(reference), advect_deviation, backend, g, flags, u, nothing, spec, src)
+    g = _scalar_distribution(T, lattice, flags, u, initial, reference, relaxation, nonequilibrium, src,
+                             advect_deviation)
+    return _scalarfield(lattice, relaxation, T(reference), advect_deviation, backend, g, flags, u, nothing, spec, src)
 end
 
 function ScalarField(sim::Simulation{D,Q,T}; κ, Λ = nothing,
@@ -348,14 +426,14 @@ function ScalarField(sim::Simulation{D,Q,T}; κ, Λ = nothing,
                      source = nothing, advect_deviation::Bool = false) where {D,Q,T}
     spacedim(lattice) == D || throw(ArgumentError(
         "the dimension $(spacedim(lattice)) of lattice does not match the dimension $D of the Simulation"))
-    ωs, ωa = _scalar_relaxation(T, lattice, κ, Λ)
     flags = Array(sim.flags)
+    relaxation = _host_diffusivity(T, lattice, κ, Λ, flags)
     spec = _boundary_spec(lattice, flags, wall_value, wall_flux, inflow, outflow)
     src = _host_source(T, source, flags)
-    g = _scalar_distribution(T, lattice, flags, velocity(sim), initial, reference, ωa, nonequilibrium, src,
+    g = _scalar_distribution(T, lattice, flags, velocity(sim), initial, reference, relaxation, nonequilibrium, src,
                              advect_deviation)
     uempty = Array{T}(undef, ntuple(_ -> 0, Val(D + 1)))
-    return _scalarfield(lattice, ωs, ωa, T(reference), advect_deviation, sim.backend, g, flags, uempty, sim.flags,
+    return _scalarfield(lattice, relaxation, T(reference), advect_deviation, sim.backend, g, flags, uempty, sim.flags,
                         spec, src)
 end
 
@@ -542,7 +620,7 @@ _host_source_at(s::NodeSource, I) = Float64(s.S[I])
 # `scalar(field)` returns `initial` right after construction. With `advect_deviation` the advective part of
 # the equilibrium carries `φ - φ₀` instead of `φ`.
 function _scalar_distribution(::Type{T}, lattice::AbstractLattice{D,Q}, flags::Array{UInt8,D},
-                              u::Array{T}, initial, reference, ωa, nonequilibrium::Bool,
+                              u::Array{T}, initial, reference, relaxation, nonequilibrium::Bool,
                               src = nothing, advect_deviation::Bool = false) where {T,D,Q}
     reference isa Real && isfinite(T(reference)) ||
         throw(ArgumentError("reference must be a number, finite in precision $T: $reference"))
@@ -571,6 +649,7 @@ function _scalar_distribution(::Type{T}, lattice::AbstractLattice{D,Q}, flags::A
             nonequilibrium && flags[Ip] != SOLID && flags[Im] != SOLID ? (φ[Ip] - φ[Im]) / 2 : 0.0
         end)
         S = _host_source_at(src, I)
+        ωa = relaxation_at(relaxation, lattice, I)[2]
         for q in 1:Q
             g[I, q] = geq[q] - T((1 / ωa - 1) * w[q] * sdot(c[q], ∇φ))
             src === nothing || (g[I, q] += T(w[q] * S / 2))
@@ -581,7 +660,7 @@ end
 
 # Function barrier: types are concrete from here on. With `shared_flags`, the solid flags are those of the
 # flow (the same array on the backend).
-function _scalarfield(lattice::L, ωs::T, ωa::T, reference::T, advect_deviation::Bool, backend::B, gh::Array{T},
+function _scalarfield(lattice::L, relaxationh, reference::T, advect_deviation::Bool, backend::B, gh::Array{T},
                       flagsh::Array{UInt8,D}, uh::Array{T}, shared_flags,
                       spec::Union{Nothing,ScalarBoundarySpec{D}} = nothing,
                       srch = nothing) where {D,Q,T,L<:AbstractLattice{D,Q},B}
@@ -602,8 +681,9 @@ function _scalarfield(lattice::L, ωs::T, ωa::T, reference::T, advect_deviation
         bc
     end
     source, last_source = _source_to_device(backend, srch), _source_to_device(backend, srch)
-    return ScalarField{D,Q,T,L,B,typeof(g),typeof(flags),typeof(φ),typeof(boundary),typeof(source)}(
-        lattice, ωs, ωa, reference, advect_deviation, backend, g, gtmp, flags, φ, u, boundary, spec, source,
+    relaxation = _diffusivity_to_device(backend, relaxationh)
+    return ScalarField{D,Q,T,L,B,typeof(g),typeof(flags),typeof(φ),typeof(boundary),typeof(source),typeof(relaxation)}(
+        lattice, relaxation, reference, advect_deviation, backend, g, gtmp, flags, φ, u, boundary, spec, source,
         last_source, false, 0)
 end
 
@@ -612,6 +692,9 @@ function _to_device(backend, A::Array)
     copyto!(B, A)
     return B
 end
+
+_diffusivity_to_device(backend, d::UniformDiffusivity) = d
+_diffusivity_to_device(backend, d::NodeDiffusivity) = NodeDiffusivity(_to_device(backend, d.κ), d.Λ)
 
 _source_to_device(backend, ::Nothing) = nothing
 _source_to_device(backend, s::UniformSource) = s
@@ -622,19 +705,31 @@ Base.eltype(::ScalarField{D,Q,T}) where {D,Q,T} = T
 
 function Base.show(io::IO, field::ScalarField{D,Q,T}) where {D,Q,T}
     print(io, "ScalarField(", nameof(typeof(field.lattice)), ", ", join(size(field), "×"), ", ", T,
-          ", κ = ", diffusivity(field), ", ", field.ωs == field.ωa ? "BGK" : "TRT",
+          ", κ ", _diffusivity_label(field.relaxation, field), ", ", _is_bgk(field.relaxation) ? "BGK" : "TRT",
           field.advect_deviation ? " + deviation advected" : "",
           field.boundary === nothing ? "" : " + boundaries", field.source === nothing ? "" : " + source",
           ", ", nameof(typeof(field.backend)), ", ", field.nsteps, " steps)")
 end
 
+_is_bgk(d::UniformDiffusivity) = d.ωs == d.ωa
+_is_bgk(d::NodeDiffusivity) = d.Λ === nothing
+_diffusivity_label(::UniformDiffusivity, field) = string("= ", diffusivity(field))
+_diffusivity_label(::NodeDiffusivity, field) = "per node"
+
 """
     diffusivity(field)
 
-The diffusivity in lattice units, `κ = c_s² (τ - 1/2)`.
+The diffusivity in lattice units, `κ = c_s² (τ - 1/2)`: a number, or for a field built with a diffusivity
+per node an `Array` on the host (zero on solid nodes). In a [`ThermalFlow`](@ref) with a turbulent Prandtl
+number the array is the effective diffusivity `κ + ν_t / Pr_t` of the last step.
 """
-diffusivity(field::ScalarField{D,Q,T}) where {D,Q,T} =
-    (1 / field.ωa - T(1) / 2) / inv_cs2(field.lattice, T)
+diffusivity(field::ScalarField) = _diffusivity(field.relaxation, field)
+_diffusivity(d::UniformDiffusivity{T}, field) where {T} = (1 / d.ωa - T(1) / 2) / inv_cs2(field.lattice, T)
+_diffusivity(d::NodeDiffusivity, field) = Array(d.κ)
+
+# For code that needs a single number
+_uniform_diffusivity(field::ScalarField, what) = field.relaxation isa UniformDiffusivity ? diffusivity(field) :
+    throw(ArgumentError("$what needs a ScalarField with a uniform diffusivity (κ given as a number), not one per node"))
 
 """
     issolid(field::ScalarField)
@@ -834,6 +929,15 @@ end
     scalar_stream_collide!(gnew, g, flags, u, lat, ωs, ωa, φ₀, bc, src, I)
 end
 
+# With a diffusivity per node: one more read (of the node itself) and the rates computed from it. The general
+# form for all cases, also without boundary conditions and source (`nothing`).
+@kernel inbounds = true function scalar_stream_collide_node_kernel!(gnew, @Const(g), @Const(flags), @Const(u), lat,
+                                                                    @Const(relaxation), φ₀, @Const(bc), @Const(src))
+    I = @index(Global, Cartesian)
+    ωs, ωa = relaxation_at(relaxation, lat, I)
+    scalar_stream_collide!(gnew, g, flags, u, lat, ωs, ωa, φ₀, bc, src, I)
+end
+
 @kernel inbounds = true function scalar_macroscopic_kernel!(φ, @Const(g), φ₀, lat)
     I = @index(Global, Cartesian)
     scalar_macroscopic!(φ, g, φ₀, lat, I)
@@ -906,21 +1010,37 @@ end
 @inline _advection_shift(field::ScalarField{D,Q,T}) where {D,Q,T} =
     field.advect_deviation ? zero(T) : field.reference
 
-function _scalar_step!(field::ScalarField, u, n::Int)
+_scalar_step!(field::ScalarField, u, n::Int) = _scalar_step!(field, field.relaxation, u, n)
+
+function _scalar_step!(field::ScalarField, relaxation::NodeDiffusivity, u, n::Int)
+    kernel! = scalar_stream_collide_node_kernel!(field.backend)
+    for _ in 1:n
+        kernel!(field.gtmp, field.g, field.flags, u, field.lattice, relaxation, _advection_shift(field), field.boundary,
+                field.source; ndrange = size(field.flags))
+        field.g, field.gtmp = field.gtmp, field.g
+        field.source_pending = false
+    end
+    KA.synchronize(field.backend)
+    field.nsteps += n
+    return nothing
+end
+
+function _scalar_step!(field::ScalarField, relaxation::UniformDiffusivity, u, n::Int)
+    (; ωs, ωa) = relaxation
     nd = size(field.flags)
     shift = _advection_shift(field)
     if field.boundary === nothing && field.source === nothing
         ## Without boundary conditions and source: the kernel as it was before they existed
         kernel! = scalar_stream_collide_kernel!(field.backend)
         for _ in 1:n
-            kernel!(field.gtmp, field.g, field.flags, u, field.lattice, field.ωs, field.ωa, shift;
+            kernel!(field.gtmp, field.g, field.flags, u, field.lattice, ωs, ωa, shift;
                     ndrange = nd)
             field.g, field.gtmp = field.gtmp, field.g
         end
     else
         kernel_bc! = scalar_stream_collide_bc_kernel!(field.backend)
         for _ in 1:n
-            kernel_bc!(field.gtmp, field.g, field.flags, u, field.lattice, field.ωs, field.ωa,
+            kernel_bc!(field.gtmp, field.g, field.flags, u, field.lattice, ωs, ωa,
                        shift, field.boundary, field.source;
                        ndrange = nd)
             field.g, field.gtmp = field.gtmp, field.g

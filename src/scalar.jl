@@ -179,17 +179,13 @@ end
 
 # ---- interpolated walls (issue #191) ----
 
-"""
-    ScalarWallLinks
-
-The links of a [`ScalarField`](@ref) through the walls of a `shape`, on the device, one entry per link: the
-fluid node `I` (`node`), the solid node `J` it comes from (`solid`) and the next node `I + c_q` away from the
-wall (`far`), all as linear indices, the direction `q` that enters `I` (`direction`), the distance `d` from `I`
-to the wall as a fraction of the link (`distance`), `|c_q·n|` with `n` the unit normal of the wall there
-(`projection`), and `2 w_q` (`weight`). Where the node `far` is solid as well (a gap one node wide),
-`far_distance` and `far_projection` are those of the link to it. `far == node` marks a link whose opposite
-direction enters an open node from outside.
-"""
+# The links of a `ScalarField` through the walls of a `shape`, on the device, one entry per link: the
+# fluid node `I` (`node`), the solid node `J` it comes from (`solid`) and the next node `I + c_q` away from the
+# wall (`far`), all as linear indices, the direction `q` that enters `I` (`direction`), the distance `d` from `I`
+# to the wall as a fraction of the link (`distance`), `|c_q·n|` with `n` the unit normal of the wall there
+# (`projection`), and `2 w_q` (`weight`). Where the node `far` is solid as well (a gap one node wide),
+# `far_distance` and `far_projection` are those of the link to it. `far == node` marks a link whose opposite
+# direction enters an open node from outside.
 struct ScalarWallLinks{AI<:AbstractVector{Int32},AT<:AbstractVector}
     node::AI
     solid::AI
@@ -385,19 +381,15 @@ With `shape` the links from the fluid into the solid nodes of the shape use the 
 and the normal `n` of the wall they cross, found on the lattice of the scalar. Give the `shape` and `grid` the
 `Simulation` was built with; the flow itself may have interpolated or halfway walls.
 
-- `wall_value`: interpolated anti-bounce-back (Bouzidi's linear interpolation with the sign changed; formulas and
-  derivation at `ScalarWallLinks` in `src/scalar.jl`). Second order for `φ` and for the heat through a curved wall, exact for a
-  linear profile at any distance, any relaxation time and with a diffusivity per node. In an annulus of inner
-  radius 24 the errors were more than 20 times smaller than with halfway walls (`scripts/80_thermal_curved_walls.jl`). The remaining
-  error depends on `κ` and grows with it: use TRT (`Λ = 1/4`), above all for `κ` near 1, where BGK was no better than halfway walls.
-- `wall_flux`: each link lets `2 w_q j |c_q·n| / c_s²` in, which adds up to `j` per *true* area of the wall on any lattice
-  (`π D j` for a circle, where halfway walls let in about `4D j`). The total is right (within 0.6 % at `D = 32` on `D2Q5`, the rounding of the
-  area to links); the wall temperature is first-order accurate, because the wall stays halfway along the link and a flux along the
-  wall is not corrected. The same holds for walls without a condition (zero flux), which are the plain bounce-back.
-- The values are given per solid node, as for halfway walls. Links that cross no surface (walls of `solid`, links of
-  an SDF shape across a periodic edge) stay halfway walls.
-- Each step has one more pass over the list of these links. Not available with a `Simulation` that has moving walls or
-  `openings`, nor for [`NernstPlanckPoisson`](@ref), [`ButlerVolmerElectrode`](@ref) and `PoissonSolver(field)` (`ArgumentError`).
+- `wall_value`: interpolated anti-bounce-back (formulas and derivation at `ScalarWallLinks` in `src/scalar.jl`). Second order,
+  and exact for a linear profile at any distance, also with a diffusivity per node. Use TRT (`Λ = 1/4`): the error grows with
+  `κ`, and BGK with `κ` near 1 was no better than halfway walls.
+- `wall_flux`: each link lets `2 w_q j |c_q·n| / c_s²` in, which adds up to `j` per *true* area of the wall (`π D j` for a
+  circle, about `4D j` with halfway walls). The value next to the wall is first-order accurate, also at walls without a condition.
+- The values are given per solid node. Links that cross no surface (walls of `solid`, links of an SDF shape across a
+  periodic edge) stay halfway walls.
+- Not available with a `Simulation` that has moving walls or `openings`, nor for [`NernstPlanckPoisson`](@ref),
+  [`ButlerVolmerElectrode`](@ref) and `PoissonSolver(field)` (`ArgumentError`).
 
 # Diffusivity per node
 With `κ` given as an array or a function the field solves the flux form `∂φ/∂t + ∇·(φ u) = ∇·(κ ∇φ) + S`.

@@ -221,7 +221,7 @@ The tutorial [From build123d to heat transfer: cooling a heated block](@ref) goe
 complete case, from the CAD model to the heat flow in watts, the Nusselt number and the heat
 balance.
 
-## Curved walls
+## [Curved walls](@id heat_curved_walls)
 
 By default the temperature sees every wall as a staircase halfway between the nodes, also where the flow has
 interpolated walls. Give `shape` (and `grid`), the ones the `Simulation` was built with, to put the walls of the

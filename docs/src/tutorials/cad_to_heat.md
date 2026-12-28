@@ -161,7 +161,7 @@ and fluid nodes. Interpolated walls place the walls at the true surface instead:
 both from the solid nodes (`solid = solid`), so that both see the same walls. Here this
 costs nothing: every face of the block and of the duct lies on a cell face, and the fluid
 volume of the grid equals the CAD volume. For a curved or inclined heated surface, give `shape = geom`
-to both (see [Curved walls](@ref)) and refine the grid until the result stops changing (section 7
+to both (see [Curved walls](@ref heat_curved_walls)) and refine the grid until the result stops changing (section 7
 shows how).
 
 The open boundaries of the flow are those of the flow tutorial: a uniform velocity on the

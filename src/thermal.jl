@@ -260,8 +260,7 @@ conditions are those of the `ScalarField`, so [`set_wall_value!`](@ref), [`set_w
 By default the temperature sees every wall as a halfway staircase, also where the flow has interpolated walls. With
 `shape` (and `grid`, the ones `sim` was built with) the walls of the temperature are put at their true position:
 [`WallTemperature`](@ref) is second-order accurate on curved walls, [`WallHeatFlux`](@ref) delivers `q` per true area, and
-[`nusselt`](@ref) divides by the true area. See "Interpolated walls" in [`ScalarField`](@ref) for the accuracy (first order
-at the wall for given fluxes and insulated walls) and the limits. The shape may be a CAD geometry, whose region names can then
+[`nusselt`](@ref) divides by the true area. Accuracy and limits: "Interpolated walls" in [`ScalarField`](@ref). The shape may be a CAD geometry, whose region names can then
 be used without giving `geometry` again. A field for the second form takes `shape` in `ScalarField(sim; shape, …)`.
 
 # Turbulent Prandtl number

@@ -162,16 +162,16 @@ using LatticeBoltzmann, Test
         @test all(d -> d ≈ 0.5, f.wall_links.distance[1:10]) && sum(boundary_flux(f)) ≈ 10 / sqrt(2)
     end
 
-    @testset "halfway walls of solid before the surface" begin
+    @testset "halfway walls of solid before the surface, d = $d" for d in (0.75, 0.5005)
         ## All links stop at `solid`: accepted, and the same as without the shape
-        dims, slab = (10, 10), HalfSpace((0.75, 0.0), (1.0, 0.0))
+        dims, slab = (10, 10), HalfSpace((1.5 - d, 0.0), (1.0, 0.0))
         first_layer(I...) = I[1] == 1
         kw = (; κ = 0.1, solid = first_layer, wall_value = 1.0, initial = 0.0)
         f, g = ScalarField(D2Q5(), dims; shape = slab, kw...), ScalarField(D2Q5(), dims; kw...)
         @test length(f.wall_links) == 0
         @test scalar(step!(f, 20)) == scalar(step!(g, 20))
         ## Diagonal links that the flow lattice does not have follow the same rule
-        dims, slab = (8, 6, 6), HalfSpace((0.75, 0.0, 0.0), (1.0, 0.0, 0.0))
+        dims, slab = (8, 6, 6), HalfSpace((1.5 - d, 0.0, 0.0), (1.0, 0.0, 0.0))
         sim = Simulation(D3Q19(), dims; T = Float64, collision = TRT(ν = 0.1), shape = slab, solid = first_layer)
         f = ScalarField(sim; lattice = D3Q27(), κ = 0.1, shape = slab, wall_flux = 1.0)
         g = ScalarField(D3Q27(), dims; T = Float64, κ = 0.1, shape = slab, solid = first_layer, wall_flux = 1.0)

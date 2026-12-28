@@ -29,7 +29,7 @@ const WALL_DISTANCE_TOLERANCE = 1e-3
 _beyond_halfway(d) = d > 0.5 + 1e-6
 
 # For a field of the flow `sim`: the shape must fit its solid nodes, and its wall distances if it has any
-function _scalar_wall_links(sim::Simulation{D,<:Any,T}, lattice::AbstractLattice{D}, shape, grid,
+function _scalar_wall_links(sim::Simulation{D,<:Any,T}, lattice::AbstractLattice{D}, shape, grid::Grid{D},
                             flags::Array{UInt8,D}, spec) where {D,T}
     _check_wall_flow(sim)
     I = findfirst(_shape_mask(shape, grid) .& (flags .!= SOLID))

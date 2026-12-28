@@ -260,8 +260,9 @@ Conduction in an annulus (radii `R` and `2R`, average over four positions on the
 - The extra pass over the wall links cost 2 to 9 % of the speed of a `ScalarField` on the CPU
   (`scripts/81_thermal_curved_walls_benchmark.jl`; a circle in 512² and a sphere in 96³ nodes).
 - `ArgumentError`: a `Simulation` with moving walls or `openings`, a shape that does not fit the solid nodes or the
-  wall distances of the `Simulation`. One mismatch is not noticed: if you leave out a part of the shape whose wall crosses
-  every link exactly at the middle, that part is taken for a wall of `solid` and stays halfway.
+  wall distances of the `Simulation`. Not every mismatch is noticed, because solid nodes outside of `shape` are taken for walls of
+  `solid`, which stay halfway: a shape that is too small when the `Simulation` was built from `solid` alone, and a part left out of the
+  shape whose wall crosses every link exactly at the middle.
 
 ## Outputs: heat flux and Nusselt number
 
@@ -430,8 +431,8 @@ convergence. For `D ≥ 18` the values lie within ±0.6 % of 2.499 and for `D �
 | Nu, `shape` | 2.4885 | 2.4901 | 2.4851 | 2.4862 | 2.4871 | 2.4856 | 2.4855 |
 | Nu, `shape`, default area | 2.4647 | 2.4719 | 2.4732 | 2.4777 | 2.4806 | 2.4814 | 2.4825 |
 
-The irregular scatter is gone: all values lie within ±0.1 % of 2.488, already at `D = 10`, where the staircase was 2.5 %
-too high; the staircase reaches this value only at about `D = 80` (2.4889). At `Re` = 10 and 40 the new values are 1.8869 and 3.3070 at `D = 10`,
+The irregular scatter is gone: all values lie between 2.4851 and 2.4901, already at `D = 10`, while those of the staircase
+scatter between 2.4848 and 2.5503 over the same resolutions (2.4889 at `D = 80`). At `Re` = 10 and 40 the new values are 1.8869 and 3.3070 at `D = 10`,
 1.8862 and 3.3030 at `D = 20`. They are 1.3 %, 0.9 % and 0.6 % above Bharti et al. at `Re` = 10, 20 and 40 (`D = 20`). That remaining
 difference does not shrink with the resolution; the domain size (above) is larger than it. The default area is the sum over the links, 1 % larger than
 `π D` at `D = 10` and 0.2 % at `D = 32`.
@@ -453,7 +454,7 @@ difference does not shrink with the resolution; the domain size (above) is large
 - Give `ThermalFlow` the `shape` and `grid` of the flow. Without them the walls of the temperature are a staircase.
 - Pass the true area to [`nusselt`](@ref) (`area = π * D` for a cylinder). Without `shape` the default link count is
   the staircase area; with it the default is the true area to 1 % at `D = 10`.
-- Use TRT for the temperature (`Λ = 3/16`).
+- Use TRT for the temperature. The runs here used `Λ = 3/16`; `1/4`, used in the annulus above, serves as well.
 - With staircase walls, resolve the body with about 20 nodes or more; in this benchmark (`Re = 20`) the staircase gave a
   scatter of about ±0.6 % between resolutions (at 10–16 nodes, up to 2.5 % above the fine-lattice values); compare a
   few resolutions instead of extrapolating from two.

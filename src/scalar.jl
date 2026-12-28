@@ -199,7 +199,9 @@ struct ScalarWallLinks{AI<:AbstractVector{Int32},AT<:AbstractVector}
 end
 
 Adapt.adapt_structure(to, l::ScalarWallLinks) =
-    ScalarWallLinks(ntuple(k -> Adapt.adapt(to, getfield(l, k)), Val(fieldcount(ScalarWallLinks)))...)
+    ScalarWallLinks(Adapt.adapt(to, l.node), Adapt.adapt(to, l.solid), Adapt.adapt(to, l.far),
+                    Adapt.adapt(to, l.direction), Adapt.adapt(to, l.weight), Adapt.adapt(to, l.distance),
+                    Adapt.adapt(to, l.projection), Adapt.adapt(to, l.far_distance), Adapt.adapt(to, l.far_projection))
 Base.length(l::ScalarWallLinks) = length(l.node)
 
 # The step kernels read one number per link from the solid node `J` upstream, `g[J, q]`, and use `g[J, q] - g*_q̄(I)`

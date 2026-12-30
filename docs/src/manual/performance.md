@@ -409,8 +409,8 @@ nothing about large 3D runs or moving bodies. The full tables and conditions are
   bytes per update will. 16-bit storage already does this (1.6–2.2× on the RTX 4090).
 - **`Float64` on consumer GPUs** is held back by their low double-precision rate (see above), not by
   memory traffic.
-- **CPU kernels** use 18–37 % of the copy bandwidth. The known fixes gave too little (see above);
-  issue #119 stays open.
+- **CPU kernels** use 18–37 % of the copy bandwidth. The known fixes gave too little (see above),
+  so no CPU-only kernel is planned.
 - **Overlapping the halo exchange with the interior update** on several GPUs, which costs D3Q19
   about a third of a step today
   ([issue #196](https://github.com/hanafsky/LatticeBoltzmann.jl/issues/196)).

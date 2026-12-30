@@ -111,7 +111,7 @@ trajectories × three start times, rolled out in single precision (mean and rang
   the tried range and the validation loss was still decreasing at the last update; the test set
   was first looked at with the learning rate `1e-3`, before the learning rates were selected on
   validation. The behaviour with wider bounds (stability included) and on other flows is left
-  for the validation of issue #56.
+  for the validation of issue #37.
 
 On a GPU (Metal, single precision), the learned operator agrees with the CPU to a relative
 velocity difference of 5e-7 after 160 steps, and costs about 2.5× the `Cumulant` step at 64²

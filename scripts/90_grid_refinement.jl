@@ -386,14 +386,14 @@ end
 # 削った場合も計算し、0 個と 1 個の平均を、粗い格子と同じ位置に流入がある場合の基準値とする。
 # 定常の判定: 1/4 通過時間ごとの相対変化が 2 回続けて、C_D は `tol`、C_L は `100tol` 未満。
 
-function cylinder(Dc; method, scale = 1, umax = 0.06, span = ((1.0, 4.5), (1.0, 3.1)), tol = 1e-5, maxflow = 12, Re = 20, cut = 0, op = OPS.trt)
+function cylinder_setup(Dc; method, scale = 1, umax = 0.06, span = ((1.0, 4.5), (1.0, 3.1)), Re = 20, cut = 0, op = OPS.trt, outflow = RegularizedOutflow())
     H = 41Dc ÷ 10; nx, ny = 22Dc, H + 2; ū = 2umax / 3; ν = ū * Dc / Re
     shape = Sphere((2.0Dc, 2.0Dc), Dc / 2); prof(y) = 4umax * y * (H - y) / H^2
     function channel(s)
         n = (s * nx - cut, s * H + 2); g = Grid(n; origin = (cut / s, -1 / s), spacing = 1 / s)
         y(j) = (j - 1.5) / s; wall(i, j) = j == 1 || j == n[2]
         body = s == scale && method === :uniform ? (; shape, grid = g) : (;)
-        return Simulation(D2Q9(), n; collision = op(s * ν), T = Float64, solid = wall, body...,
+        return Simulation(D2Q9(), n; collision = op(s * ν), T = Float64, solid = wall, outflow, body...,
             velocity = (i, j) -> wall(i, j) ? (0.0, 0.0) : (prof(y(j)), 0.0),
             velocity_bc = (i, j) -> i == 1 && !wall(i, j) ? (prof(y(j)), 0.0) : nothing,
             density_bc = (i, j) -> i == n[1] && !wall(i, j) ? 1.0 : nothing)
@@ -413,6 +413,11 @@ function cylinder(Dc; method, scale = 1, umax = 0.06, span = ((1.0, 4.5), (1.0, 
         advance! = n -> (for _ in 1:n; coarse_step!(R); end)
         isbody = issolid(F); updates = length(C.flags) + 2 * length(F.flags)
     end
+    return (; F, isbody, advance!, updates, ū, nx, s)
+end
+
+function cylinder(Dc; tol = 1e-5, maxflow = 12, kwargs...)
+    (; F, isbody, advance!, updates, ū, nx, s) = cylinder_setup(Dc; kwargs...)
     coef() = 2 .* wall_force(F, isbody) ./ (ū^2 * s * Dc)
     block = round(Int, nx / ū / 4); cd = Inf; cl = Inf; hits = 0; n = 0; t = 0.0
     advance!(2)
@@ -430,6 +435,51 @@ function cylinder_case(Dc, method, scale; cut = 0, wide = false, umax = 0.06, op
             op, umax, ADVECT[], cut, wide ? "広い" : "狭い", Dc, method, method === :uniform ? scale * Dc : 2Dc, r.cd, r.cl, r.flow, r.converged, r.updates, 1e3 * r.t_per_step)
 end
 
+# ### 渦の出る流れ(2D-2、Re = 100)
+#
+# 合格の幅(測る前に決めた): 同じ細かさ・同じ流入位置の一様格子との差が C_D の最大 0.5 %、C_L の最大 2 %、St 0.5 % 以内で、
+# かつ一様な粗い格子の差の 1/3 以下。最後の 10 周期と、その前の 10 周期を比べて、周期的になったかも見る。
+
+function shedding(Dc; periods = 45, kwargs...)
+    (; F, isbody, advance!, updates, ū, s) = cylinder_setup(Dc; Re = 100, kwargs...)
+    every = max(1, round(Int, Dc / (0.3ū) / 200)); n = round(Int, periods * Dc / (0.3ū) / every)
+    cd = zeros(n); cl = zeros(n); t = 0.0
+    for i in 1:n
+        t += @elapsed advance!(every)
+        cd[i], cl[i] = 2 .* wall_force(F, isbody) ./ (ū^2 * s * Dc)
+    end
+    function stats(r)
+        m = sum(cl[r]) / length(r); up = [i + (m - cl[i]) / (cl[i+1] - cl[i]) for i in r[1:end-1] if cl[i] < m <= cl[i+1]]
+        St = length(up) > 1 ? (length(up) - 1) / ((up[end] - up[1]) * every) * Dc / ū : NaN
+        return (maximum(cd[r]), maximum(cl[r]), minimum(cl[r]), St)
+    end
+    w = 2000
+    return (; last = stats(n-w+1:n), before = stats(n-2w+1:n-w), updates, ms = 1e3t / (n * every))
+end
+
+const SPANS = (; narrow = ((1.0, 4.5), (1.0, 3.1)), wide = ((0.6, 12.0), (0.6, 3.5)))
+
+function shedding_case(Dc, method, scale, cut, span; op = :rr, outflow = RegularizedOutflow())
+    r = shedding(Dc; method, outflow, scale, cut, span = SPANS[span], op = OPS[op])
+    f(x) = @sprintf("%.4f %.4f %.4f %.4f", x...)
+    println("2D-2 $op Dc = $Dc $method 細かさ $(method === :uniform ? scale * Dc : 2Dc) cut = $cut $span | C_D最大 C_L最大 C_L最小 St: ", f(r.last), " | その前の 10 周期 ", f(r.before),
+            @sprintf(" | 更新数/粗ステップ %d  %.3f ms", r.updates, r.ms))
+end
+
+# 速さ(粗い 1 ステップ = 細かい 2 ステップあたり)。ほかの計算を止めて測る。交互に 5 回測った中央値
+function timing(; rounds = 5)
+    for Dc in (10, 20)
+        runs = [(name, cylinder_setup(Dc; Re = 100, op = OPS.rr, kw...)) for (name, kw) in
+                (("一様・細", (; method = :uniform, scale = 2)), ("細分化・狭い", (; method = :rebuilt, span = SPANS.narrow)),
+                 ("細分化・広い", (; method = :rebuilt, span = SPANS.wide)), ("一様・粗", (; method = :uniform, scale = 1)))]
+        foreach(r -> r[2].advance!(3), runs); n = 2000 ÷ Dc; t = zeros(rounds, length(runs))
+        for i in 1:rounds, j in eachindex(runs); t[i, j] = 1e3 * (@elapsed runs[j][2].advance!(n)) / n; end
+        for j in eachindex(runs)
+            x = sort(t[:, j]); @printf("Dc = %d スレッド %d %-8s 更新数 %7d  %.3f ms(%.3f〜%.3f)\n", Dc, Threads.nthreads(), runs[j][1], runs[j][2].updates, x[(end+1)÷2], x[1], x[end])
+        end
+    end
+end
+
 # ## 4. 界面を横切る渦、音波、質量のずれ
 #
 # Taylor–Green 渦を一様流に乗せ、角のある矩形を通す。流速と Re を固定(`ν ∝ N`)し、一様な細かい格子との差を見る。
@@ -437,30 +487,40 @@ end
 childmean(u, X) = sum(u[2X[1]-1+a, 2X[2]-1+b, :] for a in 0:1, b in 0:1) ./ 4
 
 
+# 速度と圧力 `p = (ρ - 1)/3`
+fields(sim) = cat(velocity(sim), (density(sim) .- 1) ./ 3; dims = 3)
+parts(d) = [d[1]^2 + d[2]^2, d[3]^2, d[3], 0.0]
+
+# 速度の誤差、圧力の誤差、平均のずれを除いた圧力の誤差
+rms(e, n, a) = (sqrt(e[1] / n) / a, sqrt(e[2] / n) / a^2, sqrt(max(e[2] / n - (e[3] / n)^2, 0)) / a^2)
+
 function vortex(N; method, op = OPS.trt, U = 0.05, a = 0.03, Re = 100, passes = 1)
     k = 2π / N; ν = a * N / Re; n = round(Int, passes * N / U)
     vel(x, y) = (U + a * sin(k * x) * cos(k * y), 0.3U - a * cos(k * x) * sin(k * y))
     rho(x, y) = 1 + 0.75a^2 * (cos(2k * x) + cos(2k * y))
     uni(s) = (sim = Simulation(D2Q9(), (s * N, s * N); collision = op(s * ν), T = Float64, velocity = (I...) -> vel(((I .- 0.5) ./ s)...),
-                               density = (I...) -> rho(((I .- 0.5) ./ s)...)); step!(sim, s * n); velocity(sim))
+                               density = (I...) -> rho(((I .- 0.5) ./ s)...)); step!(sim, s * n); fields(sim))
     uf = uni(2); box = BOXES.patch(N)
     if method === :uniform
-        uc = uni(1); e = [sum(abs2, uc[X, :] .- childmean(uf, X)) for X in CartesianIndices((N, N))]
-        return sqrt(sum(e) / N^2) / a
+        uc = uni(1); e = sum(parts(uc[X, :] .- childmean(uf, X)) for X in CartesianIndices((N, N)))
+        return rms(e, N^2, a)
     end
     R = refined(D2Q9(), (N, N), box; ν, vel, rho, op, rebuilt = method === :rebuilt)
     for _ in 1:n; coarse_step!(R); end
-    uc, ur = velocity(R.C), velocity(R.F); e = 0.0
-    for X in coarse_nodes(R); e += 4sum(abs2, uc[X, :] .- childmean(uf, X)); end
-    for I in fine_nodes(R); J = CartesianIndex(Tuple(I) .- R.h .+ 2 .* (first.(box) .- 1)); e += sum(abs2, ur[I, :] .- uf[J, :]); end
-    return sqrt(e / 4N^2) / a
+    uc, ur = fields(R.C), fields(R.F); e = zeros(4)
+    for X in coarse_nodes(R); e += 4parts(uc[X, :] .- childmean(uf, X)); end
+    for I in fine_nodes(R); J = CartesianIndex(Tuple(I) .- R.h .+ 2 .* (first.(box) .- 1)); e += parts(ur[I, :] .- uf[J, :]); end
+    return rms(e, 4N^2, a)
 end
 
 function vortex_table(name; Ns = (16, 32, 64), Res = (100, 1000, 10000))
     for Re in Res, m in (:uniform, :volume, :rebuilt)
         e = [vortex(N; method = m, Re, op = OPS[name]) for N in Ns]
-        println("渦 $name Re = ", rpad(Re, 6), rpad(m, 8), " | ", join((@sprintf("%.2e", x) for x in e), " "), " | 次数 ",
-                join((@sprintf("%.2f", log2(e[i] / e[i+1])) for i in 1:length(e)-1), " "))
+        print("渦 $name Re = ", rpad(Re, 6), rpad(m, 8))
+        for (k, what) in ((1, "速度"), (2, "圧力"), (3, "圧力(平均のずれを除く)"))
+            print(" | $what ", join((@sprintf("%.2e", x[k]) for x in e), " "), "  次数 ", join((@sprintf("%.2f", log2(e[i][k] / e[i+1][k])) for i in 1:length(e)-1), " "))
+        end
+        println()
     end
 end
 
@@ -496,6 +556,9 @@ if abspath(PROGRAM_FILE) == @__FILE__
                                          cut = length(ARGS) > 4 ? parse(Int, ARGS[5]) : 0, wide = "wide" in ARGS,
                                          umax = "slow" in ARGS ? 0.03 : 0.06,
                                          op = "bgk" in ARGS ? :bgk : "rr" in ARGS ? :rr : :trt)
+    what == "shedding" && shedding_case(parse(Int, ARGS[2]), Symbol(ARGS[3]), parse(Int, ARGS[4]), parse(Int, ARGS[5]), Symbol(ARGS[6]);
+                                         outflow = "extrapolated" in ARGS ? ExtrapolatedOutflow() : RegularizedOutflow())
+    what == "timing" && timing()
     what in ("all", "vortex") && vortex_table(Symbol(ARGS[2]))
     what in ("all", "drift") && drift()
     what in ("all", "pulse") && for m in (:volume, :rebuilt), σ in (4.0, 8.0)

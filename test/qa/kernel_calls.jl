@@ -195,6 +195,15 @@ function kernel_call_cases(backend)
                       () -> run!(open_channel(D2Q9(), Model(op; C = 0.3); sponge = sponge_layer(24, 6, 5)))))
     end
 
+    ## Local grid refinement: the exchange between the levels
+    for lat in (D2Q9(), D3Q19(), D3Q27())
+        D = spacedim(lat)
+        push!(cases, ("RefinedSimulation $(name(lat))",
+                      ["macroscopic_nodes_kernel!", "ghost_values_kernel!", "ghost_fill_kernel!", "ghost_fill_mean_kernel!", "inner_fill_kernel!"],
+                      () -> step!(RefinedSimulation(lat, ntuple(_ -> 12, D); T, backend, collision = RecursiveRegularized(ν = 0.05),
+                                                    refine = (ntuple(_ -> 4:9, D),)), 2)))
+    end
+
     ## Porous medium (Brinkman), on the kernel path of the porous and topology-optimization flows
     for lat in (D2Q9(), D3Q19()), streaming in (TwoGrid(), EsotericPull())
         D = spacedim(lat)

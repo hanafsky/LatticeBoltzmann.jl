@@ -316,6 +316,25 @@ end
         @test dρ < RTOL
     end
 
+    @testset "grid refinement $(nameof(typeof(lat)))" for lat in (D2Q9(), D3Q19())
+        D = spacedim(lat); dims = (48, 32, 32)[1:D]; U = 0.05
+        function run(backend)
+            sim = RefinedSimulation(lat, dims; T = Float32, backend, collision = RecursiveRegularized(ν = 0.02), grid = Grid(dims),
+                                    refine = (ntuple(_ -> 8:25, D), ntuple(_ -> 11:22, D)), shape = Sphere(ntuple(_ -> 16.2, D), 3.0),
+                                    velocity = (I...) -> ntuple(d -> d == 1 ? U : 0.0, D),
+                                    velocity_bc = (I...) -> I[1] == 1 ? ntuple(d -> d == 1 ? U : 0.0, D) : nothing,
+                                    density_bc = (I...) -> I[1] == dims[1] ? 1.0 : nothing)
+            return step!(sim, 100)
+        end
+        cpu, gpu = run(CPU()), run(GPU)
+        for l in 0:2
+            use = active_nodes(cpu, l)
+            d = abs.(velocity(cpu, l) .- velocity(gpu, l))
+            @test maximum(maximum(selectdim(d, D + 1, a)[use]) for a in 1:D) < RTOL
+        end
+        @test isapprox(wall_force(cpu, (I...) -> true)[1], wall_force(gpu, (I...) -> true)[1]; rtol = 1e-3)
+    end
+
     @testset "3D flow around an obstacle" begin
         ## a wall not aligned with the lattice (a sphere) combined with periodic boundaries
         dims = (32, 24, 24)

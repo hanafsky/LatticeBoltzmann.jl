@@ -217,7 +217,7 @@ initial_higher(::AbstractCollision, lat::AbstractLattice{D,Q}, ρ::T, Π::NTuple
 function initial_higher(::RecursiveRegularized, lat::AbstractLattice{D,Q}, ρ::T,
                         Π::NTuple{D,SVector{D,T}}, u::SVector{D,T}) where {D,Q,T}
     x = higher_coefficients(lat, ρ, Π, u)
-    return ntuple(q -> higher_part(lat, x, q), Val(Q))
+    return ntuple(@inline(q -> higher_part(lat, x, q)), Val(Q))
 end
 
 # ---------------------------------------------------------------------------------------

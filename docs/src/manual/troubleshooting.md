@@ -36,6 +36,7 @@ In shear flows `BGK` and `TRT` diverged at ``\tau`` ≈ 0.5003–0.5026, while
 
 - Refine the grid at the same Reynolds number: ``\nu`` grows with the number of nodes across
   ``L``, so ``\tau`` moves away from 1/2.
+  If only a small region needs it, see [Local grid refinement](@ref).
 - Switch to `RecursiveRegularized` (any lattice) or `Cumulant` (D2Q9, D3Q27).
 - If the grid cannot resolve the flow, add an eddy-viscosity model, `Smagorinsky(op)` or
   `WALE(op)`, to one of those operators.

@@ -65,6 +65,8 @@ Julia で書いた格子ボルツマン法(LBM)の流体ソルバーです。
   スポンジ層(`sponge`、`sponge_layer`)は、緩和時間が 1/2 に近い計算の流出を安定にする。
   緩和時間が小さいときに流出口のモードが育つのは、`outflow = AveragedOutflow()` か
   `ExtrapolatedOutflow()` で抑えられる。`AbsorbingOutflow()` は圧力波を反射せずに逃がす。
+- 物体のまわりだけ格子を細かくする局所細分化(`RefinedSimulation`): 入れ子の箱ごとに、格子間隔と時間刻みを半分にする。
+  CPU と GPU で動き、衝突則は `RecursiveRegularized` に限る。
 - リンクの集合としての速度の開口(`openings`、`VelocityOpening`)。斜めの流入口や、面の一部だけの開口。
 - 多孔質: 節点ごとの逆透過率による Brinkman の抵抗 `-α ρ u`(`brinkman`)。
 - 形状: 符号付き距離関数(`Sphere`、`Box`、`HalfSpace`、`Cylinder` と、`∪`、`∩`、`\`、`!` による合成)、
@@ -328,6 +330,8 @@ LatticeBoltzmann.install_skills(joinpath(pwd(), ".agents", "skills"))  # Codex a
   `CentralMoment` と `Cumulant`、`EsotericPull()` か動く壁での `wall_force`、
   `CentralInterpolation()` と `openings`・随伴・`DistributedSimulation`。逆透過率 `brinkman` は
   `0 ≤ α < 2` で、開境界の節点では 0 にする。
+- **局所細分化**(`RefinedSimulation`): `RecursiveRegularized` だけで使える。箱は壁・物体・開境界から 3 節点以上離す。
+  熱、スカラー場、二相流、MPI、随伴とは併用できない。質量は厳密には保存しない。
 - **開境界**(`velocity_bc`、`density_bc`)は平らな面に置きます。開境界の節点には、軸方向の隣にただの流体節点がちょうど1つ(その向きが
   内向きの法線)必要で、外側にただの流体節点があってはいけません。1つの節点に `velocity_bc` と
   `density_bc` の両方は指定できません。

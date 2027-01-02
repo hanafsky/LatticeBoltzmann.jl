@@ -464,6 +464,7 @@ if ingroup("physics")
     include("reference.jl")
     include("kolmogorov.jl")
     include("openings.jl")
+    include("refinement.jl")
     include("visualization.jl")
 end
 if ingroup("adjoint_mpi")

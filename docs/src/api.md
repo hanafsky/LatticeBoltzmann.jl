@@ -25,6 +25,14 @@ Pages = ["simulation.jl", "outflow.jl", "node_force.jl", "kernels.jl", "esoteric
 Private = false
 ```
 
+## Functions for local grid refinement
+
+```@autodocs
+Modules = [LatticeBoltzmann]
+Pages = ["refinement.jl"]
+Private = false
+```
+
 ## Poisson equation and electrokinetics
 
 See [API reference: Poisson equation and electrokinetics](@ref).

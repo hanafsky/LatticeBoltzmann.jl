@@ -228,8 +228,8 @@ end
 _level_grid(g::Grid{D}, sz, o, h) where {D} =
     Grid(sz; origin = Tuple(g.origin) .+ (o .+ (h - 1) / 2) .* g.spacing, spacing = g.spacing * h)
 
-function _interface(C::Simulation{D}, F::Simulation{D}, box, l) where {D}
-    sz, fz = size(C.flags), size(F.flags)
+function _interface(C::Simulation{D}, F::Simulation{D}, box::NTuple{D,UnitRange{Int}}, l::Int) where {D}
+    sz::NTuple{D,Int}, fz::NTuple{D,Int} = size(C.flags), size(F.flags)
     full = ntuple(d -> box[d] == 1:sz[d], Val(D))
     shift = ntuple(d -> 2 * (first(box[d]) - 1) - !full[d], Val(D))
     near = CartesianIndex{D}[]; inner = CartesianIndex{D}[]
@@ -238,12 +238,12 @@ function _interface(C::Simulation{D}, F::Simulation{D}, box, l) where {D}
         k == 2 && push!(inner, I)
         -1 <= k <= 1 && push!(near, I)
     end
-    ghosts = [I for I in CartesianIndices(fz) if any(d -> !full[d] && (I[d] == 1 || I[d] == fz[d]), 1:D)]
+    ghosts = CartesianIndex{D}[I for I in CartesianIndices(fz) if any(d -> !full[d] && (I[d] == 1 || I[d] == fz[d]), 1:D)]
     marked = falses(fz)
     for I in inner, b in CartesianIndices(ntuple(_ -> 4, Val(D)))
         marked[_fine_neighbor(I, b, shift, full, fz)] = true
     end
-    fine = findall(marked)
+    fine = CartesianIndex{D}[I for I in CartesianIndices(fz) if marked[I]]
     cf, ff = Array(C.flags), Array(F.flags)
     ## The ghosts and the three outer layers (six on the fine level) inside the box. Solid nodes there would act as walls in the interface
     rim(I) = any(d -> !full[d] && (I[d] <= 7 || I[d] > fz[d] - 7), 1:D)
@@ -251,7 +251,8 @@ function _interface(C::Simulation{D}, F::Simulation{D}, box, l) where {D}
         all(I -> ff[I] == FLUID || !rim(I), CartesianIndices(ff)) ||
         throw(ArgumentError("box $l of refine is too close to a wall, a body or an open boundary: the nodes within 2 nodes of " *
                             "its outer side and 3 nodes of its inner side must be fluid"))
-    dev(x) = _to_device(C.backend, x)
+    ## The annotation is for inference where `D` is not known (JET): the allocation alone is inferred as possibly `Vector{Any}`
+    dev(x) = _to_device(C.backend, x)::AbstractVector{CartesianIndex{D}}
     m = KA.allocate(C.backend, eltype(C), length(ghosts), 1 + D + D^2)
     return Interface(shift, sz, full, dev(ghosts), dev(near), dev(inner), dev(fine), m, similar(m))
 end

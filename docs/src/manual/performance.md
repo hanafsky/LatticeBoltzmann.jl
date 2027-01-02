@@ -333,6 +333,18 @@ the CPU in the first two rows, equal in the third and slower in the last; that c
 The flow also takes about twice as long to become periodic here (8–10 s against about 4 s of physical time), which these times leave out.
 In the runs above the inflow speed falls with the grid spacing; at a fixed speed (`umax = 0.06`) the error stops at 2.2 % because of the Mach number.
 
+With [Local grid refinement](@ref), the same comparison (CPU; the operator is `RecursiveRegularized`, and OpenFOAM was timed again in the same session):
+
+| LatticeBoltzmann.jl, nodes across the cylinder | Error | Time | OpenFOAM | Error | Time |
+|---|---|---:|---|---|---:|
+| 10, box with 20 | 5.5 % | 0.19 s | 4 080 cells | 1.9 % | 0.30 s |
+| 10, boxes with 20 and 40 | 2.7 % | 0.80 s | 4 080 cells | 1.9 % | 0.30 s |
+| 30, box with 60 | 0.70 % | 9.07 s | 9 180 cells | 0.55 % | 1.03 s |
+| 20, boxes with 40 and 80 | 0.32 % | 8.86 s | 16 320 cells | 0.21 % | 1.93 s |
+
+At about 0.3 % the refinement makes this package about 4 times faster than its uniform grid, and at 1.5 to 3 % it gains nothing over `TRT` on a uniform grid. OpenFOAM remains faster below
+about 3 %. All eight runs, including one that looks better through errors that cancel, are in `benchmark/README.md`.
+
 The CPU times of this package in both tables are those of 0.6.1, in which a step with open boundaries or interpolated walls is
 faster on the CPU with the same results (see [CPU kernels and threads](@ref)). 0.6.0 took 3.06, 32.7 and 561 s in the
 steady case and 0.63, 2.96, 14.1 and 88 s here.

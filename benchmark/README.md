@@ -497,6 +497,32 @@ With 1 process against 1 thread the ratio is 1.8× for series A, N = 20 and 7.9�
 drag peak of the sudden start decays more slowly; pressure waves between the open boundaries are the likely reason, not checked here. The
 times above give both codes the same 15 s. If each code ran only until its flow is periodic, the ratios would be about 2 times larger.
 
+**With local grid refinement** (`RefinedSimulation`, #122; measured 2027-01-02, `OF_PARTS=refined`, rules in PROTOCOL.md). `RecursiveRegularized` and
+`AbsorbingOutflow`, `Float64`, 4 threads; N counts the nodes across the cylinder. OpenFOAM was run again in the same session and gave 0.223, 0.304, 1.03
+and 1.93 s for n = 16, 20, 30 and 40. Files: `results/cylinder2d2-refined-lbm-20270102-152807.json`,
+`results/cylinder2d2-refined-openfoam-20270102-152806.json`.
+
+| Grid | `umax` | C_Dmax | C_Lmax | C_Lmin | St | Error | Per period | OpenFOAM at least as accurate | Ratio |
+|---|---|---|---|---|---|---|---|---|---|
+| N = 10, box 20 | 0.06 | +0.75 % | −5.55 % | +5.23 % | +0.03 % | 5.55 % | 0.190 s | n = 20: 1.91 %, 0.304 s | 0.62× |
+| N = 10, boxes 20 and 40 | 0.03 | −0.85 % | −2.72 % | +2.44 % | +0.54 % | 2.72 % | 0.802 s | n = 20: 1.91 %, 0.304 s | 2.6× |
+| N = 20, box 40 | 0.03 | −0.20 % | −2.46 % | +2.45 % | +0.06 % | 2.46 % | 1.91 s | n = 20: 1.91 %, 0.304 s | 6.3× |
+| N = 20, box 40 | 0.06 | +0.70 % | −0.08 % | +0.10 % | +0.12 % | 0.70 % | 0.954 s | n = 30: 0.55 %, 1.03 s | 0.93× (luck, see below) |
+| N = 30, box 60 | 0.02 | −0.04 % | −0.69 % | +0.70 % | +0.02 % | 0.70 % | 9.07 s | n = 30: 0.55 %, 1.03 s | 8.8× |
+| N = 20, boxes 40 and 80 | 0.015 | −0.24 % | −0.29 % | +0.32 % | +0.06 % | 0.32 % | 8.86 s | n = 40: 0.21 %, 1.93 s | 4.6× |
+| uniform N = 20, same operator and outflow | 0.06 | +1.06 % | −6.56 % | +6.45 % | −0.06 % | 6.56 % | 0.560 s | n = 20: 1.91 %, 0.304 s | 1.8× |
+| uniform N = 40, same operator and outflow | 0.03 | +0.09 % | −1.41 % | +1.41 % | +0.06 % | 1.41 % | 8.41 s | n = 30: 0.55 %, 1.03 s | 8.2× |
+
+- **OpenFOAM stays faster on the CPU at errors below about 3 %.** The refined LBM is faster at 5.5 % (1.6 times). Its run at 0.70 % and equal time is not
+  evidence of equal speed: half the inflow speed on the same grid raises the error to 2.46 %, so the errors of the grid and of the Mach number
+  cancel there, as in the tuned row above.
+- **The refinement pays at high accuracy.** Two boxes at N = 20 reach 0.32 % in 8.86 s; the uniform grid with `TRT` took 34.4 s for 0.27 %
+  (N = 60). At 1.5 to 3 % there is no gain over `TRT` on a uniform grid (N = 30: 1.59 % in 2.12 s).
+- **Part of the gain is lost to the operator.** On the same uniform grid (N = 40, `umax = 0.03`) the error is 1.41 % with `RecursiveRegularized` and 0.73 %
+  with `TRT`, which `RefinedSimulation` does not accept.
+- **The coarse part of the grid costs some accuracy.** N = 20 with a box of 40 is 4.4 times faster than the uniform N = 40, but its lift is 1.1 points further from the
+  reference (2.46 against 1.41 %).
+
 **What was tried for OpenFOAM** (runs to t = 7 s with 4 processes, one each; errors and times slightly different from the 15 s runs).
 
 - *One loop per step (PISO, `nOuterCorrectors 1`)*: the error is 26 % at n = 40 with the time step used, and falls only in proportion to the time

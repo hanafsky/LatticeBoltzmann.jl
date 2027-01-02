@@ -361,6 +361,12 @@ measurement. The script is `benchmark/openfoam/run_cylinder2d2.jl`; the case is 
   the reference at one N, is a separate row labelled "tuned".
 - **Same accuracy.** As for 2D-1: a code reaches an error if its error is at most that at one resolution and at every
   finer one.
+- **Local grid refinement** (part `refined`; written on 2027-01-02, before its measurement, when `RefinedSimulation` had been added). Problem, quantities,
+  reference, error and timing as above. `RecursiveRegularized`, the only operator available there, and `AbsorbingOutflow`, in `Float64` on 4 threads. Cases: one box with
+  N = 10, 20 and 30 on the coarse level, and two boxes with N = 10 and 20, each with `umax = 1.2 / N` for the N of the finest level; and one
+  box with N = 20 at `umax = 0.06`. The size of the boxes was chosen on development runs, in which a box that covers the wake did
+  not change the forces. All cases are reported, also those that diverge. Two runs on uniform grids with the same operator and outflow
+  (N = 20 and 40) separate their effect from that of the refinement. OpenFOAM with `n` = 16, 20, 30 and 40 is run again in the same session, alternating with the LBM.
 
 ### OpenFOAM, sphere pack
 

@@ -13,6 +13,8 @@
 # - `compare`: every case once from the start to t = 15 s for the accuracy and the total time, OpenFOAM
 #   and the LBM alternating, then `OF_ROUNDS` (3) rounds that time a few shedding periods of each
 # - `levels`: OpenFOAM on two meshes between those of `compare`, evaluated and timed in the same way
+# - `refined`: the LBM with local grid refinement (`RefinedSimulation`), evaluated and timed like `compare`, alternating with OpenFOAM
+#   on the meshes of similar accuracy
 # - `lbm1`: the smaller LBM cases on one thread, in a new Julia process
 # - `lbm-retime`: the CPU times of the LBM cases of `compare` again, for a version of the package that computes the
 #   same values faster; the errors are taken from the result file of `compare`
@@ -196,11 +198,11 @@ function lbm_units(c)
 end
 
 "One run from the inflow profile to `t_end`. The simulation is kept for the timed runs."
-function lbm_run(series, N; umax, T = Float64, backend = CPU(), t_end = T_END, operator = "TRT", kwargs...)
-    w = cylinder_2d1(20; umax = 0.06, Re = 100, T, backend, kwargs...)      # compilation
+function lbm_run(series, N; umax, T = Float64, backend = CPU(), t_end = T_END, operator = "TRT", build = cylinder_2d1, kwargs...)
+    w = build(20; umax = 0.06, Re = 100, T, backend, kwargs...)      # compilation
     step!(w.sim, 2)
     wall_force(w.sim, w.body)
-    c = cylinder_2d1(N; umax, Re = 100, T, backend, kwargs...)
+    c = build(N; umax, Re = 100, T, backend, kwargs...)
     load = Sys.loadavg()[1]
     unit, every = lbm_units(c)
     t, cd, cl, step_s, force_s = Float64[], Float64[], Float64[], 0.0, 0.0
@@ -223,7 +225,7 @@ function lbm_run(series, N; umax, T = Float64, backend = CPU(), t_end = T_END, o
                 Dict{String,Any}("series" => series, "N" => N, "umax" => umax, "T" => string(T), "operator" => operator,
                                  "backend" => backend_name(backend), "threads" => Threads.nthreads(:default),
                                  "nodes" => c.nx * c.ny, "tau" => 3c.ν + 0.5, "steps_per_period" => PERIOD / unit,
-                                 "steps" => c.sim.nsteps, "t_end" => t[end], "total_s" => step_s, "diagnostics_s" => force_s,
+                                 "steps" => length(t) * every, "t_end" => t[end], "total_s" => step_s, "diagnostics_s" => force_s,
                                  "diverged" => e === nothing, "loadavg_1min" => load))
     return (; c, row)
 end
@@ -399,6 +401,71 @@ function lbm_retime(; rounds = 3, accuracy = "cylinder2d2-lbm-20261222-031243.js
     write_results(default_result_path("cylinder2d2"; tag = "lbm-retime"), "cylinder2d2", env, [[r.row for r in runs]; whole.row]; settings = SETTINGS)
 end
 
+# ## Local grid refinement
+
+"""
+The case of `cylinder_2d1` with the grid refined around the cylinder: `N` nodes across it on the coarsest level, `2N` in the
+outer box, and `4N` in the inner box if `levels` is 2. The boxes are 3.5 D × 2.1 D and 2 D × 1.6 D. The inflow nodes lie at x = 0, as there.
+"""
+function cylinder_refined(N; levels = 1, umax, Re = 100, T = Float64, backend = CPU())
+    H = 41 * (N ÷ 10)
+    nx, ny = 22N + 1, H + 2
+    ū = 2umax / 3
+    ν = ū * N / Re
+    wall(i, j) = j < 1.5 || j > ny - 0.5
+    profile(j) = 4umax * (j - 1.5) * (H - (j - 1.5)) / H^2
+    ## Coarse node (i, j) covers x from i - 1.5 to i - 0.5 and y from j - 2 to j - 1
+    box((xa, xb), (ya, yb)) = (round(Int, xa * N) + 2:round(Int, xb * N) + 1, round(Int, ya * N) + 2:round(Int, yb * N) + 1)
+    sim = RefinedSimulation(D2Q9(), (nx, ny); collision = RecursiveRegularized(; ν), T, backend,
+                            refine = (box((1.0, 4.5), (1.0, 3.1)), box((1.2, 3.2), (1.2, 2.8)))[1:levels],
+                            grid = Grid((nx, ny); origin = (-0.5, -1.0)), shape = Sphere((2.0N, 2.0N), N / 2), solid = wall,
+                            velocity = (i, j) -> wall(i, j) ? (0.0, 0.0) : (profile(j), 0.0),
+                            velocity_bc = (i, j) -> i == 1 && !wall(i, j) ? (profile(j), 0.0) : nothing,
+                            density_bc = (i, j) -> i == nx && !wall(i, j) ? 1.0 : nothing, outflow = AbsorbingOutflow())
+    return (; sim, body = (i, j) -> !wall(i, j), ū, D = N, ν, nx, ny)
+end
+
+node_updates(sim) = sum(2^(l - 1) * length(s.flags) for (l, s) in enumerate(sim.levels))
+
+# (series, N on the coarsest level, levels, umax). RB: `umax = 1.2 / N` with the N of the finest level, as in series B. RA: 0.06
+const REFINED = (("RB1", 10, 1, 0.06), ("RB1", 20, 1, 0.03), ("RB1", 30, 1, 0.02), ("RA1", 20, 1, 0.06),
+                 ("RB2", 10, 2, 0.03), ("RB2", 20, 2, 0.015))
+
+function refined_2d2(; rounds = 3)
+    env = openfoam_environment()
+    print_environment(stdout, env)
+    println("\n### whole runs to t = $T_END s\n", COLUMNS)
+    lbm = Any[]
+    for (series, N, levels, umax) in REFINED
+        r = lbm_run(series, N; umax, operator = "RecursiveRegularized", build = cylinder_refined, levels)
+        merge!(r.row, Dict("levels" => levels, "N_finest" => 2^levels * N, "node_updates_per_step" => node_updates(r.c.sim), "outflow" => "AbsorbingOutflow"))
+        push!(lbm, r)
+    end
+    ## Controls on the uniform grid: what the operator and the outflow change by themselves
+    for (N, umax) in ((20, 0.06), (40, 0.03))
+        push!(lbm, lbm_run("uniform", N; umax, operator = "RecursiveRegularized", collision = ν -> RecursiveRegularized(; ν), outflow = AbsorbingOutflow()))
+    end
+    of = [openfoam_run("n$n"; n, deltaT) for (n, deltaT) in ((16, 4e-3), (20, 4e-3), (30, 0.008 / 3), (40, 2e-3))]
+    for round in 1:rounds
+        println("### round $round of $rounds")
+        jobs = Any[]
+        for i in 1:max(length(of), length(lbm))
+            i <= length(of) && push!(jobs, () -> time_openfoam!(of[i], round; ranks = 4))
+            i <= length(lbm) && push!(jobs, () -> lbm[i].row["diverged"] || time_lbm!(lbm[i], round; periods = sample_periods(lbm[i].row)))
+        end
+        foreach(job -> job(), isodd(round) ? jobs : reverse(jobs))
+    end
+    for (; row) in of
+        @printf("OpenFOAM n = %2d: %s\n", row["n"], join((@sprintf("%.3f", x) for x in row["period_s_4p"]), " "))
+    end
+    for (; row) in lbm
+        row["diverged"] || @printf("LBM %s N = %d: %s\n", row["series"], row["N"], join((@sprintf("%.3f", x) for x in row["period_s"]), " "))
+    end
+    write_results(default_result_path("cylinder2d2"; tag = "refined-openfoam"), "openfoam-cylinder2d2", env, [r.row for r in of];
+                  settings = merge(SETTINGS, Dict{String,Any}("case_files" => case_text())))
+    write_results(default_result_path("cylinder2d2"; tag = "refined-lbm"), "cylinder2d2", env, [r.row for r in lbm]; settings = SETTINGS)
+end
+
 # ## Settings tried
 
 "One change at a time, evaluated over the last cycles of a run to t = 7 s with 4 processes."
@@ -505,7 +572,7 @@ end
 
 if abspath(PROGRAM_FILE) == @__FILE__
     parts = split(get(ENV, "OF_PARTS", "compare"), ',')
-    runners = Dict("compare" => compare_2d2, "levels" => intermediate_levels, "lbm1" => one_thread_2d2, "lbm-retime" => lbm_retime, "checks" => time_step_checks,
+    runners = Dict("compare" => compare_2d2, "levels" => intermediate_levels, "refined" => refined_2d2, "lbm1" => one_thread_2d2, "lbm-retime" => lbm_retime, "checks" => time_step_checks,
                    "tuning" => tuning_2d2, "lbm-tuning" => lbm_tuning_2d2, "lbm-rates" => lbm_rates)
     all(in(keys(runners)), parts) || throw(ArgumentError("OF_PARTS must be a subset of $(join(sort(collect(keys(runners))), ", "))"))
     foreach(p -> runners[p](), parts)

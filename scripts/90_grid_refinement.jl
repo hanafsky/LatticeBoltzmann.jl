@@ -24,11 +24,13 @@
 # `E` はすべて、3 で `C.f` に書く前に求める。矩形は、軸ごとに周期的な全幅か、領域の端と壁から離れた範囲に限る。
 
 using LatticeBoltzmann
-using LatticeBoltzmann: velocities, weights, equilibrium, node_force, shear_relaxation, macroscopic!, SOLID
+using LatticeBoltzmann: velocities, weights, equilibrium, node_force, shear_relaxation, macroscopic!, initial_higher, SOLID
 using LinearAlgebra, StaticArrays
 using Printf
 
 # `E(y, q)`: 親の粗い節点 `X` の値と、界面に沿う方向の中心差分
+const OPS = (; trt = ν -> TRT(; ν), bgk = ν -> BGK(; ν), rr = ν -> RecursiveRegularized(; ν))
+
 struct Explosion{D}
     X::CartesianIndex{D}
     q::Int
@@ -207,6 +209,7 @@ end
 
 odd_time(op::TRT) = 1 / op.ωm
 odd_time(op::BGK) = 1 / op.ω
+odd_time(op::RecursiveRegularized) = one(shear_relaxation(op))      # 3 次以上は平衡値に置き換わる
 
 @inline add_second(H, u::SVector{D,T}, d2) where {D,T} =
     ntuple(i -> ntuple(a -> H[i][a] + u[i] * SVector{D,T}(d2[a]), Val(D)), Val(D))
@@ -229,15 +232,22 @@ function put!(sim, I::CartesianIndex{D}, (r, v, G, H)) where {D}
     ## 奇数次の非平衡部のうち、速度の 2 階微分に比例する項。TRT の展開で衝突後は (τ⁻ - 1)(τ⁺ - 1/2)(c·∇)² e⁻ から運動量の成分を除いたもの。
     ## これを落とすと、渡す分布に h² の誤差が残り、界面の法線方向に速度が変わる流れが 1 次になる
     a = SECOND[] ? (odd_time(sim.collision) - 1) * (1 / ω - T(0.5)) : zero(T)
+    ## 同じく、速度の 2 乗の勾配に比例する項 -(τ⁻ - 1) w (9 (c·u)(c·Gc) - 3 c·(Gu + Gᵀu + u ∇·u))。質量と運動量の和は 0
+    b = ADVECT[] ? odd_time(sim.collision) - 1 : zero(T)
+    B = G * v + G' * v + v * divu
     M = SVector{D,T}(ntuple(i -> (sum(k -> H[i][k][k], 1:D) + 2 * sum(j -> H[j][i][j], 1:D)) / 3, Val(D)))
+    Πo = ntuple(i -> SVector{D,T}(ntuple(j -> -(1 - ω) / ω * (1 + r) / 3 * (G[i, j] + G[j, i]), Val(D))), Val(D))
+    high = initial_higher(sim.collision, sim.lattice, 1 + r, Πo, v)
     for q in eachindex(c)
         cq = SVector{D,T}(c[q]...)
-        sim.f[I, q] = fe[q] + w[q] * (3 * dot(cq, FI) / 2 - (1 - ω) / ω * 3 * (1 + r) * (dot(cq, G * cq) - divu / 3) +
-            3a * (sum(i -> cq[i] * sum(k -> cq[k] * dot(cq, H[i][k]), 1:D), 1:D) - dot(cq, M)))
+        sim.f[I, q] = fe[q] + high[q] + w[q] * (3 * dot(cq, FI) / 2 - (1 - ω) / ω * 3 * (1 + r) * (dot(cq, G * cq) - divu / 3) +
+            3a * (sum(i -> cq[i] * sum(k -> cq[k] * dot(cq, H[i][k]), 1:D), 1:D) - dot(cq, M)) -
+            b * (9 * dot(cq, v) * dot(cq, G * cq) - 3 * dot(cq, B)))
     end
 end
 
 const SECOND = Ref(true)          # 2 階微分の項を入れるか(効果を見るため)
+const ADVECT = Ref(true)          # 速度の 2 乗の勾配の項を入れるか(同)
 
 restrict!(R::Rebuilt) = (macroscopic!(R.F); for g in R.covered; put!(R.C, g.I, gather(g, R.F.ρ, R.F.u)); end)
 
@@ -277,14 +287,15 @@ function totals(R::Pair2{D}) where {D}
 end
 
 # `vel(x, y)` は粗い格子の間隔を 1 とする座標の関数。`force` は粗い格子の加速度
-function refined(lat, dims, box; ν, vel, force = nothing, linear = true, corner = true, rebuilt = false,
+function refined(lat, dims, box; ν, vel, rho = nothing, force = nothing, linear = true, corner = true, rebuilt = false,
                  op = ν -> TRT(; ν), T = Float64, extra_c = (;), extra_f = (;))
     at(x) = (I...) -> vel((I .- 0.5)...)
     fd = fine_dims(dims, box); pos(I) = fine_position(dims, box, I)
     fc = force === nothing ? (;) : (; force = (I...) -> force((I .- 0.5)...))
     ff = force === nothing ? (;) : (; force = (I...) -> force(pos(I)...) ./ 2)
-    C = Simulation(lat, dims; collision = op(ν), T, velocity = at(0), fc..., extra_c...)
-    F = Simulation(lat, fd; collision = op(2ν), T, velocity = (I...) -> vel(pos(I)...), ff..., extra_f...)
+    rc = rho === nothing ? (;) : (; density = (I...) -> rho((I .- 0.5)...)); rf = rho === nothing ? (;) : (; density = (I...) -> rho(pos(I)...))
+    C = Simulation(lat, dims; collision = op(ν), T, velocity = at(0), fc..., rc..., extra_c...)
+    F = Simulation(lat, fd; collision = op(2ν), T, velocity = (I...) -> vel(pos(I)...), ff..., rf..., extra_f...)
     rebuilt || return couple(C, F, box; linear, corner)
     R = couple_rebuilt(C, F, box); restrict!(R)
     return R
@@ -373,16 +384,16 @@ end
 # 合格の幅(測る前に決めた): 同じ細かさの一様格子との差が C_D で 0.5 %、C_L で 3 % 以内。
 # 流入の節点は左端から半マスの所にあり、格子ごとに位置が違う。C_D は流入までの距離に敏感なので、一様な細かい格子は左端の節点を `cut` 個
 # 削った場合も計算し、0 個と 1 個の平均を、粗い格子と同じ位置に流入がある場合の基準値とする。
-# 定常の判定: 1/4 通過時間ごとの C_D の相対変化が 2 回続けて `tol` 未満。
+# 定常の判定: 1/4 通過時間ごとの相対変化が 2 回続けて、C_D は `tol`、C_L は `100tol` 未満。
 
-function cylinder(Dc; method, scale = 1, umax = 0.06, span = ((1.0, 4.5), (1.0, 3.1)), tol = 1e-5, maxflow = 12, Re = 20, cut = 0)
+function cylinder(Dc; method, scale = 1, umax = 0.06, span = ((1.0, 4.5), (1.0, 3.1)), tol = 1e-5, maxflow = 12, Re = 20, cut = 0, op = OPS.trt)
     H = 41Dc ÷ 10; nx, ny = 22Dc, H + 2; ū = 2umax / 3; ν = ū * Dc / Re
     shape = Sphere((2.0Dc, 2.0Dc), Dc / 2); prof(y) = 4umax * y * (H - y) / H^2
     function channel(s)
         n = (s * nx - cut, s * H + 2); g = Grid(n; origin = (cut / s, -1 / s), spacing = 1 / s)
         y(j) = (j - 1.5) / s; wall(i, j) = j == 1 || j == n[2]
         body = s == scale && method === :uniform ? (; shape, grid = g) : (;)
-        return Simulation(D2Q9(), n; collision = TRT(; ν = s * ν), T = Float64, solid = wall, body...,
+        return Simulation(D2Q9(), n; collision = op(s * ν), T = Float64, solid = wall, body...,
             velocity = (i, j) -> wall(i, j) ? (0.0, 0.0) : (prof(y(j)), 0.0),
             velocity_bc = (i, j) -> i == 1 && !wall(i, j) ? (prof(y(j)), 0.0) : nothing,
             density_bc = (i, j) -> i == n[1] && !wall(i, j) ? 1.0 : nothing)
@@ -395,7 +406,7 @@ function cylinder(Dc; method, scale = 1, umax = 0.06, span = ((1.0, 4.5), (1.0, 
         s = 2; C = channel(1)
         box = (round(Int, span[1][1] * Dc)+1:round(Int, span[1][2] * Dc), round(Int, span[2][1] * Dc)+2:round(Int, span[2][2] * Dc)+1)
         fd = fine_dims((nx, ny), box); o = (first(box[1]) - 1 - 0.5, first(box[2]) - 2 - 0.5)
-        F = Simulation(D2Q9(), fd; collision = TRT(; ν = 2ν), T = Float64, shape, grid = Grid(fd; origin = o, spacing = 0.5),
+        F = Simulation(D2Q9(), fd; collision = op(2ν), T = Float64, shape, grid = Grid(fd; origin = o, spacing = 0.5),
                        velocity = (i, j) -> (prof(o[2] + (j - 0.5) / 2), 0.0))
         R = method === :rebuilt ? couple_rebuilt(C, F, box) : couple(C, F, box; linear = true)
         method === :rebuilt && restrict!(R)
@@ -403,20 +414,76 @@ function cylinder(Dc; method, scale = 1, umax = 0.06, span = ((1.0, 4.5), (1.0, 
         isbody = issolid(F); updates = length(C.flags) + 2 * length(F.flags)
     end
     coef() = 2 .* wall_force(F, isbody) ./ (ū^2 * s * Dc)
-    block = round(Int, nx / ū / 4); cd = Inf; hits = 0; n = 0; t = 0.0
+    block = round(Int, nx / ū / 4); cd = Inf; cl = Inf; hits = 0; n = 0; t = 0.0
     advance!(2)
     while n < 4maxflow && hits < 2
         t += @elapsed advance!(block); n += 1
-        new = coef()[1]; hits = abs(new / cd - 1) < tol ? hits + 1 : 0; cd = new
+        new = coef(); hits = abs(new[1] / cd - 1) < tol && abs(new[2] / cl - 1) < 100tol ? hits + 1 : 0; cd, cl = new
     end
-    return (; cd, cl = coef()[2], flow = n / 4, converged = hits == 2, updates, t_per_step = t / (n * block))
+    return (; cd, cl, flow = n / 4, converged = hits == 2, updates, t_per_step = t / (n * block))
 end
 
-function cylinder_case(Dc, method, scale; cut = 0, wide = false)
+function cylinder_case(Dc, method, scale; cut = 0, wide = false, umax = 0.06, op = :trt)
     span = wide ? ((0.6, 8.0), (0.6, 3.5)) : ((1.0, 4.5), (1.0, 3.1))
-    r = cylinder(Dc; method, scale, cut, span)
-    @printf("円柱 cut = %d 矩形 %s Dc = %d %-8s 細かさ %d  C_D = %.4f  C_L = %.5f  通過 %.2f 回 収束 %s  更新数/粗ステップ %d  %.3f ms/粗ステップ\n",
-            cut, wide ? "広い" : "狭い", Dc, method, method === :uniform ? scale * Dc : 2Dc, r.cd, r.cl, r.flow, r.converged, r.updates, 1e3 * r.t_per_step)
+    r = cylinder(Dc; method, scale, cut, span, umax, op = OPS[op])
+    @printf("円柱 %s umax = %.3f 項 %s cut = %d 矩形 %s Dc = %d %-8s 細かさ %d  C_D = %.4f  C_L = %.5f  通過 %.2f 回 収束 %s  更新数/粗ステップ %d  %.3f ms/粗ステップ\n",
+            op, umax, ADVECT[], cut, wide ? "広い" : "狭い", Dc, method, method === :uniform ? scale * Dc : 2Dc, r.cd, r.cl, r.flow, r.converged, r.updates, 1e3 * r.t_per_step)
+end
+
+# ## 4. 界面を横切る渦、音波、質量のずれ
+#
+# Taylor–Green 渦を一様流に乗せ、角のある矩形を通す。流速と Re を固定(`ν ∝ N`)し、一様な細かい格子との差を見る。
+
+childmean(u, X) = sum(u[2X[1]-1+a, 2X[2]-1+b, :] for a in 0:1, b in 0:1) ./ 4
+
+
+function vortex(N; method, op = OPS.trt, U = 0.05, a = 0.03, Re = 100, passes = 1)
+    k = 2π / N; ν = a * N / Re; n = round(Int, passes * N / U)
+    vel(x, y) = (U + a * sin(k * x) * cos(k * y), 0.3U - a * cos(k * x) * sin(k * y))
+    rho(x, y) = 1 + 0.75a^2 * (cos(2k * x) + cos(2k * y))
+    uni(s) = (sim = Simulation(D2Q9(), (s * N, s * N); collision = op(s * ν), T = Float64, velocity = (I...) -> vel(((I .- 0.5) ./ s)...),
+                               density = (I...) -> rho(((I .- 0.5) ./ s)...)); step!(sim, s * n); velocity(sim))
+    uf = uni(2); box = BOXES.patch(N)
+    if method === :uniform
+        uc = uni(1); e = [sum(abs2, uc[X, :] .- childmean(uf, X)) for X in CartesianIndices((N, N))]
+        return sqrt(sum(e) / N^2) / a
+    end
+    R = refined(D2Q9(), (N, N), box; ν, vel, rho, op, rebuilt = method === :rebuilt)
+    for _ in 1:n; coarse_step!(R); end
+    uc, ur = velocity(R.C), velocity(R.F); e = 0.0
+    for X in coarse_nodes(R); e += 4sum(abs2, uc[X, :] .- childmean(uf, X)); end
+    for I in fine_nodes(R); J = CartesianIndex(Tuple(I) .- R.h .+ 2 .* (first.(box) .- 1)); e += sum(abs2, ur[I, :] .- uf[J, :]); end
+    return sqrt(e / 4N^2) / a
+end
+
+function vortex_table(name; Ns = (16, 32, 64), Res = (100, 1000, 10000))
+    for Re in Res, m in (:uniform, :volume, :rebuilt)
+        e = [vortex(N; method = m, Re, op = OPS[name]) for N in Ns]
+        println("渦 $name Re = ", rpad(Re, 6), rpad(m, 8), " | ", join((@sprintf("%.2e", x) for x in e), " "), " | 次数 ",
+                join((@sprintf("%.2f", log2(e[i] / e[i+1])) for i in 1:length(e)-1), " "))
+    end
+end
+
+# 平面の音波のパルスが界面(`x` 一定)に入るときの反射。粗い側に残る密度のずれを、パルスの高さで割る。
+function pulse(; method, σ = 6.0, amp = 1e-4, ν = 0.001)
+    nx = 240; x0 = 60.0; cs = 1 / sqrt(3); box = (121:180, 1:4); n = round(Int, 110 / cs)   # パルスの中心は x = 170
+    g(x, y) = amp * exp(-(x - x0)^2 / 2σ^2)
+    uni = Simulation(D2Q9(), (nx, 4); collision = TRT(; ν), T = Float64, velocity = (i, j) -> (cs * g(i - 0.5, 0), 0.0), density = (i, j) -> 1 + g(i - 0.5, 0))
+    R = refined(D2Q9(), (nx, 4), box; ν, vel = (x, y) -> (cs * g(x, y), 0.0), rho = (x, y) -> 1 + g(x, y), rebuilt = method === :rebuilt)
+    step!(uni, n); for _ in 1:n; coarse_step!(R); end
+    ρu, ρc, ρf = density(uni), density(R.C), density(R.F)
+    fine = [(ρf[1+2i, 1] + ρf[2i, 1]) / 2 for i in 1:60]
+    return maximum(abs(ρc[i, 1] - ρu[i, 1]) for i in 5:118) / amp, maximum(abs(fine[i] - ρu[120+i, 1]) for i in 3:58) / amp
+end
+
+function drift()
+    N = 32; k = 2π / N; vel(x, y) = (0.03 + 0.04sin(k * y + 1) * cos(k * x), 0.03 + 0.04sin(k * x + 2) * cos(k * y))
+    for ν in (0.02, 0.002)
+        R = refined(D2Q9(), (N, N), (10:19, 10:18); ν, vel, rebuilt = true); m = totals(R)[1]; n = 0
+        print("質量のずれ(全質量 4096) ν = $ν:")
+        for t in (300, 1200, 4800, 19200); while n < t; coarse_step!(R); n += 1; end; @printf("  %d: %.2e", t, totals(R)[1] - m); end
+        println()
+    end
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__
@@ -426,5 +493,12 @@ if abspath(PROGRAM_FILE) == @__FILE__
     what in ("all", "shear") && shear_table()
     what in ("all", "shear_rebuilt") && shear_table(; rebuilt = true)
     what == "cylinder" && cylinder_case(parse(Int, ARGS[2]), Symbol(ARGS[3]), parse(Int, ARGS[4]);
-                                         cut = length(ARGS) > 4 ? parse(Int, ARGS[5]) : 0, wide = "wide" in ARGS)
+                                         cut = length(ARGS) > 4 ? parse(Int, ARGS[5]) : 0, wide = "wide" in ARGS,
+                                         umax = "slow" in ARGS ? 0.03 : 0.06,
+                                         op = "bgk" in ARGS ? :bgk : "rr" in ARGS ? :rr : :trt)
+    what in ("all", "vortex") && vortex_table(Symbol(ARGS[2]))
+    what in ("all", "drift") && drift()
+    what in ("all", "pulse") && for m in (:volume, :rebuilt), σ in (4.0, 8.0)
+        a, b = pulse(; method = m, σ); @printf("音波 %-8s σ = %.0f  粗い側に残るずれ %.1e  細かい側の一様な粗い格子との差 %.1e\n", m, σ, a, b)
+    end
 end

@@ -78,6 +78,14 @@
         @test occursin("2 levels", sprint(show, sim))
     end
 
+    @testset "splitting a run does not change it" begin
+        ## The values at the interfaces are reused from step to step; `step!` computes them again when it starts
+        build() = RefinedSimulation(D2Q9(), (24, 24); collision = rr(0.02), T = Float64, refine = ((1:24, 5:20), (1:24, 8:17)),
+                                    velocity = (i, j) -> (0.01sin(2π * j / 24), 0.01cos(2π * i / 24)))
+        a, b = step!(build(), 5), step!(step!(build(), 2), 3)
+        @test all(velocity(a, l) == velocity(b, l) for l in 0:2)
+    end
+
     @testset "invalid arguments" begin
         make(; dims = (24, 24), refine = ((8:16, 8:16),), collision = rr(0.02), kw...) =
             RefinedSimulation(D2Q9(), dims; refine, collision, kw...)
@@ -94,6 +102,11 @@
         @test_throws "at least 3 nodes away" make(refine = ((8:16, 8:16), (8:12, 9:14)))
         @test_throws "at least 6 nodes wide" make(refine = ((8:12, 8:16),))
         @test_throws "too close to a wall" make(solid = (i, j) -> i == 6)
+        @test_throws "too close to a wall" make(solid = (i, j) -> i == 7.25)            # a ghost node of the fine level
+        @test_throws "too close to a wall" make(solid = (i, j) -> i == 7.75)            # its outermost layer
+        @test_throws "too close to a wall" make(shape = Sphere((6.75, 11.75), 0.2))
+        @test_throws "of size (24, 24)" make(shape = Sphere((11.5, 11.5), 1.0), grid = Grid((1, 1)))
+        @test_throws "covers the whole domain" make(refine = ((1:24, 1:24),))
         @test_throws "must lie inside box 1" make(shape = Sphere((9.0, 12.0), 3.0))
         @test_throws "must be a function" make(velocity = zeros(24, 24, 2))
         sim = make()

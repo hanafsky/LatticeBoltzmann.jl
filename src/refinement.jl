@@ -73,10 +73,13 @@ The other keywords are those of [`Simulation`](@ref): `T`, `backend`, `velocity`
 `density_bc`, `shape`, `grid`, `interpolated`, `wall_interpolation`, `outflow` and `force`.
 
 Constraints (an `ArgumentError` otherwise):
-- `collision` must be `RecursiveRegularized`. `streaming` must be `TwoGrid()`, and 16-bit storage is not available.
+- `collision` must be `RecursiveRegularized`. The streaming is always `TwoGrid()`, and 16-bit storage (`storage`) is not available.
 - Along each axis, a box covers either the full length or a range at least 3 nodes away from the ends of the
   level around it. Nodes within 2 nodes of the outer side of a box, and within 3 of the inner side, must be fluid (no walls,
-  bodies or open boundaries). Boxes are at least 6 nodes wide.
+  bodies or open boundaries). Boxes are at least 6 nodes wide
+  along axes they do not cover fully. A box cannot cover the whole domain.
+- The part of `shape` outside the innermost box is looked for at the nodes of the coarser levels: a body that lies between
+  these nodes is not noticed, and ignored.
 - `force` must be uniform. `sponge`, `brinkman`, `wall_velocity` and `openings` are not available.
 - It cannot be used with `ThermalFlow`, `ScalarField`, the adjoint or `DistributedSimulation`.
 
@@ -113,6 +116,11 @@ function RefinedSimulation(lattice::AbstractLattice{D}, dims; refine, collision:
 
     nl = length(boxes0) + 1
     sz = ntuple(d -> Int(dims[d]), Val(D))
+    grid = get(kwargs, :grid, nothing)
+    grid === nothing || (_isgrid(grid, Val(D)) && size(grid) == sz) ||
+        throw(ArgumentError("grid must be a Grid of the coarsest level, of size $sz"))
+    any(b -> all(d -> b[d] == 1:sz[d], 1:D), boxes0) && throw(ArgumentError(
+        "a box of refine covers the whole domain: use a finer uniform Simulation"))
     origin = [ntuple(_ -> 0.0, D)]; sizes = [sz]; boxes = NTuple{D,UnitRange{Int}}[]
     for l in 1:nl-1
         h = 2.0^-(l - 1)
@@ -217,7 +225,10 @@ function _interface(C::Simulation{D}, F::Simulation{D}, box, l) where {D}
     end
     fine = findall(marked)
     cf, ff = Array(C.flags), Array(F.flags)
-    all(I -> cf[I] == FLUID, near) && all(I -> cf[I] == FLUID, inner) && all(I -> ff[I] == FLUID, fine) ||
+    ## The ghosts and the three outer layers (six on the fine level) inside the box. Solid nodes there would act as walls in the interface
+    rim(I) = any(d -> !full[d] && (I[d] <= 7 || I[d] > fz[d] - 7), 1:D)
+    all(I -> cf[I] == FLUID, near) && all(I -> cf[I] == FLUID, inner) &&
+        all(I -> ff[I] == FLUID || !rim(I), CartesianIndices(ff)) ||
         throw(ArgumentError("box $l of refine is too close to a wall, a body or an open boundary: the nodes within 2 nodes of " *
                             "its outer side and 3 nodes of its inner side must be fluid"))
     dev(x) = _to_device(C.backend, x)

@@ -62,7 +62,8 @@ the physical ones are the same.
 
 Functions of the node (`velocity`, `density`, `solid`, `velocity_bc`, `density_bc`) are called with the
 coordinates of level 0. On the finer levels these are fractional: the two fine nodes inside coarse node
-`i` are at `i - 1/4` and `i + 1/4`. `grid` is the `Grid` of level 0. `shape` must lie inside the innermost box and
+`i` are at `i - 1/4` and `i + 1/4`. Inside a box, give ranges that end at the sides of the cells: `9.5 < i < 12.5` for the
+nodes 10 to 12, not `i in 10:12`. `grid` is the `Grid` of level 0. `shape` must lie inside the innermost box and
 is only seen by the finest level.
 
 Results are read per level: `velocity(sim, l)`, `density(sim, l)`, `issolid(sim, l)`, with the coordinates
@@ -140,6 +141,7 @@ function RefinedSimulation(lattice::AbstractLattice{D}, dims; refine, collision:
     end
 
     levels = ntuple(l -> _build_level(lattice, l, nl, sizes, origin, boxes, collision, force; kwargs...), nl)
+    _check_covered(levels, boxes, origin, kwargs)
     interfaces = ntuple(l -> _interface(levels[l], levels[l+1], boxes[l], l), nl - 1)
     sim = RefinedSimulation{D,typeof(levels),typeof(interfaces)}(levels, interfaces, boxes, origin)
     for l in nl-1:-1:1
@@ -148,11 +150,12 @@ function RefinedSimulation(lattice::AbstractLattice{D}, dims; refine, collision:
     return sim
 end
 
+_refine_boxes(::Tuple{}, ::Val{D}) where {D} = NTuple{D,UnitRange{Int}}[]
 _refine_boxes(refine, ::Val{D}) where {D} = throw(ArgumentError(
     "refine must be a tuple of boxes, each a tuple of $D ranges of nodes, such as " *
     (D == 2 ? "((11:40, 11:30),)" : "((11:40, 11:30, 11:30),)")))
 _refine_boxes(box::NTuple{D,AbstractUnitRange{<:Integer}}, v::Val{D}) where {D} = _refine_boxes((box,), v)
-_refine_boxes(boxes::Union{Tuple{},Tuple{Vararg{NTuple{D,AbstractUnitRange{<:Integer}}}},
+_refine_boxes(boxes::Union{Tuple{NTuple{D,AbstractUnitRange{<:Integer}},Vararg{NTuple{D,AbstractUnitRange{<:Integer}}}},
                            AbstractVector{<:NTuple{D,AbstractUnitRange{<:Integer}}}}, ::Val{D}) where {D} =
     [ntuple(d -> Int(first(b[d])):Int(last(b[d])), Val(D)) for b in boxes]
 
@@ -165,6 +168,23 @@ function _check_box(box::NTuple{D}, sz, box0, l) where {D}
             "box $l of refine, $(box0[d]) along axis $d, must cover the full length or stay at least 3 nodes away from the ends " *
             "of the level around it"))
         length(box[d]) >= 6 || throw(ArgumentError("box $l of refine, $(box0[d]) along axis $d, must be at least 6 nodes wide"))
+    end
+end
+
+# A condition such as `i == 10` holds at a node of level `l` but at none of the finer nodes inside it, which lie at
+# `i ± 1/4`. Inside a box it would be lost without a message
+function _check_covered(levels, boxes::Vector{NTuple{D,UnitRange{Int}}}, origin, kwargs) where {D}
+    for (key, set) in ((:solid, ==(true)), (:velocity_bc, !isnothing), (:density_bc, !isnothing))
+        f = get(kwargs, key, nothing)
+        f === nothing && continue
+        for l in eachindex(boxes)
+            holds(l, I) = set(f((l == 1 ? I : ntuple(d -> origin[l][d] + 2.0^-(l - 1) * I[d], Val(D)))...))
+            hit = Iterators.filter(I -> holds(l, Tuple(I)), CartesianIndices(boxes[l]))
+            isempty(hit) && continue
+            any(I -> holds(l + 1, Tuple(I)), CartesianIndices(levels[l+1].flags)) || throw(ArgumentError(
+                "$key holds at node $(Tuple(first(hit))) of level $(l - 1), inside box $l of refine, but at no node of the finer level, " *
+                "whose coordinates are fractional. Give ranges that end at the sides of the cells, such as 9.5 < i < 12.5 for the nodes 10 to 12"))
+        end
     end
 end
 

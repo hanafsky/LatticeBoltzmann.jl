@@ -12,9 +12,10 @@ const DC, U, RE = 8, 0.06, 100
 const DIMS = (10DC, 5DC, 5DC)
 const BOXES = ((13:44, 11:30, 11:30), (17:34, 14:27, 14:27))
 
-function setup(s, boxes; T, backend)
-    dims = s .* DIMS; ν = s * U * DC / RE
-    kw = (; T, backend, shape = Sphere(s .* (3.0DC, 2.5DC, 2.5DC), s * DC / 2), grid = Grid(dims), outflow = AbsorbingOutflow(),
+# `cut` は一様格子の左端を削る列数。粗い格子の流入節点は左端から半格子(細かい格子では `s/2`)にあるので、`cut = s/2 - 1` と `s/2` で挟む
+function setup(s, boxes; T, backend, cut = 0)
+    dims = s .* DIMS .- (cut, 0, 0); ν = s * U * DC / RE
+    kw = (; T, backend, shape = Sphere(s .* (3.0DC, 2.5DC, 2.5DC), s * DC / 2), grid = Grid(dims; origin = (Float64(cut), 0.0, 0.0)), outflow = AbsorbingOutflow(),
           velocity = (I...) -> (U, 0.0, 0.0), velocity_bc = (i, j, k) -> i == 1 ? (U, 0.0, 0.0) : nothing,
           density_bc = (i, j, k) -> i == dims[1] ? 1.0 : nothing, collision = RecursiveRegularized(; ν))
     return isempty(boxes) ? Simulation(D3Q19(), dims; kw...) : RefinedSimulation(D3Q19(), dims; refine = boxes, kw...)
@@ -25,15 +26,16 @@ drag(sim::RefinedSimulation, s) = 2 * wall_force(sim, (x...) -> true)[1] / (U^2 
 updates(sim::Simulation, s) = s * length(sim.flags)
 updates(sim::RefinedSimulation, s) = sum(2^(l - 1) * length(x.flags) for (l, x) in enumerate(sim.levels))
 
-function measure(name; T, backend, turns = 30)
+function measure(name; T, backend, turns = 30, cut = 0)
     s, boxes = name == "refined1" ? (1, BOXES[1:1]) : name == "refined2" ? (1, BOXES) : (parse(Int, name[8:end]) ÷ DC, ())
-    sim = setup(s, boxes; T, backend)
+    sim = setup(s, boxes; T, backend, cut)
     step!(sim, 2); drag(sim, s)
     n = round(Int, turns * DC / U) ÷ 10; t = 0.0; cd = Float64[]
     for _ in 1:10
         t += @elapsed (step!(sim, s * n); drag(sim, s))
         push!(cd, drag(sim, s))
     end
+    println(name, " cut = ", cut, " の推移: ", join((@sprintf("%.4f", x) for x in cd), " "))
     @printf("%s %s %-9s C_D = %.4f(その前 %.4f)  更新数/粗ステップ %9d  %.2f ms/粗ステップ  合計 %.1f 秒\n",
             nameof(typeof(backend)), T, name, cd[end], cd[end-1], updates(sim, s), 1e3t / 10n, t)
 end
@@ -55,6 +57,10 @@ if abspath(PROGRAM_FILE) == @__FILE__
     Base.invokelatest() do
         T, backend = ARGS[1] == "metal" ? (Float32, MetalBackend()) : (Float64, CPU())
         ARGS[2] == "speed" && return foreach(name -> speed(name; T, backend), ARGS[3:end])
-        for name in ARGS[2:end]; measure(name; T, backend, turns = ARGS[1] == "metal" ? 30 : 3); end
+        ## `uniform16:1` は左端を 1 列削る
+        for a in ARGS[2:end]
+            name, cut = occursin(':', a) ? split(a, ':') : (a, "0")
+            measure(String(name); T, backend, turns = ARGS[1] == "metal" ? 120 : 3, cut = parse(Int, cut))
+        end
     end
 end

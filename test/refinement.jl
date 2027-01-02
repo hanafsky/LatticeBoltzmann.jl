@@ -106,6 +106,10 @@
         @test_throws "too close to a wall" make(solid = (i, j) -> i == 7.75)            # its outermost layer
         @test_throws "too close to a wall" make(shape = Sphere((6.75, 11.75), 0.2))
         @test_throws "of size (24, 24)" make(shape = Sphere((11.5, 11.5), 1.0), grid = Grid((1, 1)))
+        ## Conditions that hold at no fractional coordinate inside the box
+        @test_throws "but at no node of the finer level" make(refine = ((6:19, 6:19),), solid = (i, j) -> i in 11:13 && j in 11:13)
+        block = make(refine = ((6:19, 6:19),), solid = (i, j) -> 10.5 < i < 13.5 && 10.5 < j < 13.5)
+        @test count(issolid(block, 1)) == 36
         @test_throws "covers the whole domain" make(refine = ((1:24, 1:24),))
         @test_throws "must lie inside box 1" make(shape = Sphere((9.0, 12.0), 3.0))
         @test_throws "must be a function" make(velocity = zeros(24, 24, 2))

@@ -28,7 +28,8 @@ Cd = 2F[1] / (U^2 * D)
 Everything is given in the units of the coarsest grid: the viscosity, the force, the shape and the coordinates
 that the functions receive. Inside a box the coordinates are fractional: the two fine nodes inside coarse node
 `i` are at `i - 1/4` and `i + 1/4`. Conditions such as `i == 1` therefore only hold on the coarse grid, which is where the
-open boundaries are.
+open boundaries are. For solid nodes inside a box, give ranges that end at the sides of the cells: `9.5 < i < 12.5` for the
+nodes 10 to 12. (`10 <= i <= 12` would be a body of 2 cells instead of 3, and `i in 10:12` holds at no fine node, which is an error.)
 
 More levels are more boxes, each inside the previous one and also given in nodes of the coarsest grid:
 `refine = ((41:80, 36:65), (44:60, 42:59))`.
@@ -92,8 +93,8 @@ The velocity and the pressure converge to second order with flow across the side
 Each level is an ordinary [`Simulation`](@ref), and the finer one has one layer of ghost nodes around its box. The levels exchange
 the density, the velocity and the velocity gradient, interpolated between the nodes, and rebuild the distributions from them for
 the relaxation time of the receiving level. This drops what the distributions contain beyond the stress. `RecursiveRegularized` drops the same
-in every collision, so nothing is lost. For other operators it is not correct, and `TRT` became unstable at
-``Re`` ≥ 1000 in the tests. This is why only `RecursiveRegularized` is accepted.
+in every collision, so nothing is lost. With `BGK` and `TRT` terms are missing, and `TRT` became unstable at
+``Re`` ≥ 1000 in the tests. Other operators have not been tried. This is why only `RecursiveRegularized` is accepted.
 
 ## Limitations
 

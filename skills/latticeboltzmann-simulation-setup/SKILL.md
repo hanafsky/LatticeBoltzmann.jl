@@ -21,6 +21,8 @@ hanafsky/LatticeBoltzmann.jl on GitHub).
    [references/collision.md](references/collision.md) before choosing.
 3. Choose the **boundaries**. Walls, moving walls, curved walls, CAD geometry, open boundaries, sponge
    layers and force evaluation: [references/boundaries.md](references/boundaries.md).
+   Fine grid only around a body: `RefinedSimulation(lattice, dims; refine = ((41:80, 36:65),), collision = RecursiveRegularized(ν = …))`
+   with `shape`, `grid` and the boundary keywords of `Simulation`, all in units and nodes of the coarse grid; results per level (`velocity(sim, l)` with `active_nodes(sim, l)`, `node_coordinates(sim, l)`).
 4. To transport temperature, concentration or an interface, see [references/coupled-fields.md](references/coupled-fields.md);
    heat transfer with buoyancy (`ThermalFlow`) is in the same file.
    The electric potential (Poisson equation, `PoissonSolver`) and the electric body force, and the coupling
@@ -87,6 +89,7 @@ bounce-back" is the default when `shape` is given (`interpolated = true`). With 
 
 | Combination | Allowed |
 |---|---|
+| `RefinedSimulation` + an operator other than `RecursiveRegularized`, a box within 3 nodes of walls, bodies or open boundaries, per-node `force`, `sponge`, `brinkman`, moving walls, `openings`, `EsotericPull`, 16-bit `storage` | No |
 | Open boundaries (`velocity_bc` / `density_bc`) + uniform (tuple) nonzero `force` | No. Give the same force per node: `force = (i, j) -> (g, 0.0)` |
 | per-node `force` (array or function) + open boundaries (`velocity_bc` / `density_bc`), every `outflow`, `EsotericPull`, `DistributedSimulation` | Yes. The density given on an outlet must follow the hydrostatic profile of a force along its face (references/boundaries.md) |
 | `set_force!` with an array or function on a `Simulation` built with a uniform (tuple) `force` | No |

@@ -64,6 +64,8 @@ package and rendered with the scripts in [`demo/`](demo/).
   Sponge layers (`sponge`, `sponge_layer`) stabilize outflows when the relaxation time is close to 1/2,
   and `outflow = AveragedOutflow()` or `ExtrapolatedOutflow()` removes the growth of the outflow mode
   at low relaxation times. `outflow = AbsorbingOutflow()` lets pressure waves leave.
+- Local grid refinement around a body (`RefinedSimulation`): nested boxes, each with half the spacing and time step, on the
+  CPU and the GPU, with `RecursiveRegularized`.
 - Velocity openings as sets of links (`openings`, `VelocityOpening`) for inclined inlets and openings
   that cover only part of a face.
 - Porous media by a Brinkman drag `-α ρ u` with a per-node inverse permeability (`brinkman`).
@@ -349,6 +351,8 @@ The skill texts are in English.
   `wall_force` with `EsotericPull()` or moving walls; `CentralInterpolation()` with `openings`, the adjoint or
   `DistributedSimulation`. The inverse permeability `brinkman` must lie in
   `0 ≤ α < 2` and be zero on open-boundary nodes.
+- **Local grid refinement** (`RefinedSimulation`): only with `RecursiveRegularized`, with the boxes at least 3 nodes away from
+  walls, bodies and open boundaries. Not available with heat transfer, scalar fields, two-phase flow, MPI and the adjoint. Mass is not conserved exactly.
 - **Open boundaries** (`velocity_bc`, `density_bc`) must lie on flat faces: each open-boundary node needs exactly one ordinary fluid
   neighbour along an axis (the inward normal) and no ordinary fluid node on its outer side, and a node
   cannot have both `velocity_bc` and `density_bc`.

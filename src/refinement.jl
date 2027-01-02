@@ -69,6 +69,9 @@ Results are read per level: `velocity(sim, l)`, `density(sim, l)`, `issolid(sim,
 `node_coordinates(sim, l)` and the nodes to use `active_nodes(sim, l)`. `sim.levels[l + 1]` is the `Simulation` of level
 `l`. `wall_force(sim, body)` returns the force in the lattice units of level 0.
 
+The other keywords are those of [`Simulation`](@ref): `T`, `backend`, `velocity`, `density`, `nonequilibrium`, `solid`, `velocity_bc`,
+`density_bc`, `shape`, `grid`, `interpolated`, `wall_interpolation`, `outflow` and `force`.
+
 Constraints (an `ArgumentError` otherwise):
 - `collision` must be `RecursiveRegularized`. `streaming` must be `TwoGrid()`, and 16-bit storage is not available.
 - Along each axis, a box covers either the full length or a range at least 3 nodes away from the ends of the
@@ -223,6 +226,7 @@ function _interface(C::Simulation{D}, F::Simulation{D}, box, l) where {D}
 end
 
 @inline _fine_neighbor(I::CartesianIndex{D}, b, shift, full, fz) where {D} = CartesianIndex(ntuple(Val(D)) do d
+    @inline
     j = 2I[d] - 3 + b[d] - shift[d]
     full[d] ? mod1(j, fz[d]) : j
 end)
@@ -259,22 +263,22 @@ end
         v += w * uJ
         g = _add_gradient(g, uJ, W, b)
     end
-    return r, v, map(x -> scale * x, g)
+    return r, v, map(@inline(x -> scale * x), g)
 end
 
 # Ghost node `I` of the fine level from the coarse level
 @inline function _gather_ghost(ρ::AbstractArray{T}, u, I::CartesianIndex{D}, shift, full, sizes) where {T,D}
-    y = ntuple(d -> I[d] + shift[d], Val(D))
-    X = ntuple(d -> fld(y[d] + 1, 2), Val(D))
-    W = ntuple(d -> _weights3(isodd(y[d]) ? T(-0.25) : T(0.25)), Val(D))
-    node = @inline b -> CartesianIndex(ntuple(d -> full[d] ? mod1(X[d] + b[d] - 2, sizes[d]) : X[d] + b[d] - 2, Val(D)))
+    y = ntuple(@inline(d -> I[d] + shift[d]), Val(D))
+    X = ntuple(@inline(d -> fld(y[d] + 1, 2)), Val(D))
+    W = ntuple(@inline(d -> _weights3(isodd(y[d]) ? T(-0.25) : T(0.25))), Val(D))
+    node = @inline b -> CartesianIndex(ntuple(@inline(d -> full[d] ? mod1(X[d] + b[d] - 2, sizes[d]) : X[d] + b[d] - 2), Val(D)))
     return _gather(ρ, u, node, W, T(0.5), Val(3))
 end
 
 # Coarse node `I` from the fine level
 @inline function _gather_inner(ρ::AbstractArray{T}, u, I::CartesianIndex{D}, shift, full) where {T,D}
     fz = size(ρ)
-    W = ntuple(_ -> _weights4(T), Val(D))
+    W = ntuple(@inline(_ -> _weights4(T)), Val(D))
     return _gather(ρ, u, @inline(b -> _fine_neighbor(I, b, shift, full, fz)), W, T(2), Val(4))
 end
 
@@ -283,13 +287,13 @@ end
 @inline function _rebuild!(f, I, lat::AbstractLattice{D,Q}, op, F::SVector{D,T}, r::T, v::SVector{D,T}, g) where {D,Q,T}
     c, w = velocities(lat), weights(lat, T)
     ω = shear_relaxation(op)
-    divu = sum(ntuple(a -> g[a][a], Val(D)))
+    divu = sum(ntuple(@inline(a -> g[a][a]), Val(D)))
     k = (1 - ω) / ω * (1 + r)
-    Π = ntuple(a -> SVector{D,T}(ntuple(b -> -k / 3 * (g[a][b] + g[b][a]), Val(D))), Val(D))
-    high = initial_higher(op, lat, 1 + r, Π, v)
+    Π = ntuple(@inline(a -> SVector{D,T}(ntuple(@inline(b -> -k / 3 * (g[a][b] + g[b][a])), Val(D)))), Val(D))
+    high = @inline initial_higher(op, lat, 1 + r, Π, v)
     fl = ntuple(Val(Q)) do q
         @inline
-        cgc = sum(ntuple(a -> c[q][a] * sdot(c[q], g[a]), Val(D)))
+        cgc = sum(ntuple(@inline(a -> c[q][a] * sdot(c[q], g[a])), Val(D)))
         equilibrium(r, v, lat, q) + w[q] * (3 * sdot(c[q], F) / 2 - 3k * (cgc - divu / 3)) + high[q]
     end
     store!(f, I, fl)

@@ -283,6 +283,18 @@ skill_docs(name) = [joinpath(SKILLS_DIR, name, "SKILL.md");
         ## key and fails, so add a check here too. The messages are matched as well, so that a different
         ## ArgumentError from a mistake in the setup does not pass
         prohibited = Pair{String,Function}[
+            "`RefinedSimulation` +" => function ()
+                refined(; collision = RecursiveRegularized(ν = 0.1), refine = ((8:16, 8:16),), kw...) =
+                    RefinedSimulation(D2Q9(), (24, 24); collision, refine, kw...)
+                @test refined() isa RefinedSimulation
+                @test_throws r"requires collision = RecursiveRegularized" refined(collision = TRT(ν = 0.1))
+                @test_throws r"too close to a wall" refined(solid = (i, j) -> i == 6)
+                @test_throws r"uniform force" refined(force = (i, j) -> (0.0, 0.0))
+                for kw in ((; sponge = sponge_layer(24, 4, 3)), (; brinkman = (i, j) -> 0.0), (; wall_velocity = moving_wall), (; openings = ()),
+                           (; streaming = EsotericPull()), (; storage = FP16C))
+                    @test_throws r"does not support the keyword" refined(; kw...)
+                end
+            end,
             "+ uniform (tuple) nonzero `force`" => function ()
                 @test_throws r"cannot be combined with a body force" flow(; open..., force = (1e-5, 0))
                 ## a per-node force works, with every outflow treatment (a "Yes" row)

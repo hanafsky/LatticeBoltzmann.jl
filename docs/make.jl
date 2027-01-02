@@ -33,6 +33,7 @@ makedocs(;
             "Lattices and collision operators" => "manual/lattices_collision.md",
             "Choosing a collision operator" => "manual/choosing_collision.md",
             "Boundaries and geometry" => "manual/boundaries_geometry.md",
+            "Local grid refinement" => "manual/refinement.md",
             "Visualization with Makie" => "manual/visualization.md",
             "Visualization with Plots.jl" => "manual/visualization_plots.md",
             "GPU backends" => "manual/gpu.md",

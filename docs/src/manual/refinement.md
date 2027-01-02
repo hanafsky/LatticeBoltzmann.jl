@@ -61,17 +61,25 @@ nodes and in the coordinates of its own array.
 ## What it gains
 
 Time per step of the coarse grid, against a uniform grid as fine as the finest level. Apple M2, nothing else running, median of 3 to 5
-runs. The differences are relative to the uniform fine grid (`scripts/90_grid_refinement.jl` and `scripts/92_refined_sphere.jl`):
+runs (`scripts/90_grid_refinement.jl` and `scripts/92_refined_sphere.jl`):
 
-| Case | Grid | Difference | Uniform fine | Refined | Faster |
-|---|---|---|---|---|---|
-| Cylinder in a channel, ``Re = 100`` (2D-2) | D = 20, 1 box to 40 | drag −0.1 %, lift 0.0 % | 2.48 ms | 0.58 ms | 4.3 times |
-| Sphere, ``Re = 100`` | D = 8, 1 box to 16 | drag +0.7 % | 47.8 ms | 10.5 ms | 4.6 times |
-| same, on Metal | | | 12.2 ms | 5.2 ms | 2.4 times |
-| same, on Metal | D = 8, 2 boxes to 32 | drag +0.5 % | 160 ms | 14.3 ms | 11 times |
+| Case | Grid | Uniform fine | Refined | Faster |
+|---|---|---|---|---|
+| Cylinder in a channel, ``Re = 100`` (2D-2), CPU | D = 20, 1 box to 40 | 2.48 ms | 0.58 ms | 4.3 times |
+| Sphere, ``Re = 100``, CPU | D = 8, 1 box to 16 | 47.8 ms | 10.5 ms | 4.6 times |
+| same, Metal | D = 8, 1 box to 16 | 12.2 ms | 5.2 ms | 2.4 times |
+| same, Metal | D = 8, 2 boxes to 32 | 160 ms | 14.3 ms | 11 times |
 
-The first two rows are `Float64` on 4 CPU threads, the Metal rows `Float32`. Without refinement the coarse grids are off by
-−5 % in the lift of the cylinder, and by +12 % (against D = 16) and +14 % (against D = 32) in the drag of the sphere.
+The CPU rows are `Float64` on 4 threads, the Metal rows `Float32`. The forces, with one box:
+
+| | Uniform fine | Refined | Uniform coarse |
+|---|---|---|---|
+| Cylinder, largest lift coefficient | 0.995 to 1.012 | 1.003 | 0.951 |
+| Cylinder, largest drag coefficient | 3.260 to 3.276 | 3.265 | 3.278 |
+| Sphere, drag coefficient | 1.180 to 1.181 | 1.180 | 1.311 |
+
+The range of the uniform fine grid comes from the position of the inflow: its nodes lie half a spacing to either side of those of the
+coarse grid. The refined result is inside the range or within 0.1 % of it. For the drag of the cylinder the coarse grid alone is already close.
 
 - The gain is the ratio of the number of node updates, minus the cost of the exchange. On a GPU small levels run
   less efficiently, so the gain is smaller there until the grids are large.

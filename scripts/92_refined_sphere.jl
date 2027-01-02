@@ -52,6 +52,22 @@ end
 macro_sync(sim::Simulation) = LatticeBoltzmann.KA.synchronize(sim.backend)
 macro_sync(sim::RefinedSimulation) = macro_sync(sim.levels[1])
 
+# ## 結果(2027-01-02、Apple M2)
+#
+# C_D(Metal、単精度、120 D/U まで。最後の 12 D/U での変化は 0.05 % 以下)
+#
+# | 格子 | C_D | 更新数/粗ステップ |
+# |---|---|---|
+# | 一様 D = 8 | 1.3108 | 128000 |
+# | 一様 D = 16、左端を削らない / 1 列削る | 1.1799 / 1.1812 | 2048000 |
+# | 1 段(D = 8 → 16) | 1.1803 | 360848 |
+# | 2 段(D = 8 → 32) | 1.1549 | 1356592 |
+#
+# 30 D/U で止めると、どの格子も途中の値になり、差を大きく見積もる(1 段で +0.7 %)。
+#
+# 時間(ms/粗ステップ、単独で計測): CPU 4 スレッド・倍精度は一様 D = 16 が 47.8、1 段が 10.5、2 段が 40.4。
+# Metal・単精度は一様 D = 16 が 12.2、D = 32 が 159.8、1 段が 5.2、2 段が 14.3。
+
 if abspath(PROGRAM_FILE) == @__FILE__
     ARGS[1] == "metal" && @eval using Metal
     Base.invokelatest() do

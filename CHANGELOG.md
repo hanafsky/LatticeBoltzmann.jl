@@ -13,8 +13,8 @@ Numbers in parentheses are GitHub issues and pull requests.
 ### Added
 
 - Local grid refinement: `RefinedSimulation(lattice, dims; refine = (box, …), …)` halves the spacing and the time step inside nested boxes around a body. Second order across
-  the interfaces in 2D and 3D; CPU and GPU. For the cylinder 2D-2 it gave the forces of the uniform fine grid within 0.1 % in 1/4.3 of the time (4 CPU threads), for a sphere with two
-  levels the drag within 0.5 % in 1/11 of the time (Metal). Only with `RecursiveRegularized`, away from walls and open boundaries, and not with MPI, the adjoint or `ThermalFlow`.
+  the interfaces in 2D and 3D; CPU and GPU. With one box the forces on a cylinder (2D-2) and a sphere agreed with the uniform fine grid within the
+  uncertainty of the comparison (lift ±0.9 %, drag of the sphere ±0.1 %), in 1/4.3 and 1/4.6 of the time (4 CPU threads); the coarse grid alone was off by 5 % and 11 %. Only with `RecursiveRegularized`, away from walls and open boundaries, and not with MPI, the adjoint or `ThermalFlow`.
   `node_coordinates` and `active_nodes` combine the results of the levels. New manual page. (#122)
 
 ## [0.6.3] - 2026-12-29

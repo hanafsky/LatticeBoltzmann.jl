@@ -451,7 +451,10 @@ function shedding(Dc; periods = 45, kwargs...)
     function stats(r)
         m = sum(cl[r]) / length(r); up = [i + (m - cl[i]) / (cl[i+1] - cl[i]) for i in r[1:end-1] if cl[i] < m <= cl[i+1]]
         St = length(up) > 1 ? (length(up) - 1) / ((up[end] - up[1]) * every) * Dc / ū : NaN
-        return (maximum(cd[r]), maximum(cl[r]), minimum(cl[r]), St)
+        ## 揚力の周期ごとに最大・最小を取って平均する(往復する圧力波の影響を小さくする)
+        cyc = [r[1]-1+ceil(Int, a - r[1] + 1):r[1]-1+floor(Int, b - r[1] + 1) for (a, b) in zip(up, up[2:end])]
+        avg(g, x) = isempty(cyc) ? NaN : sum(c -> g(x[c]), cyc) / length(cyc)
+        return (avg(maximum, cd), avg(maximum, cl), avg(minimum, cl), St)
     end
     w = 2000
     return (; last = stats(n-w+1:n), before = stats(n-2w+1:n-w), updates, ms = 1e3t / (n * every))
@@ -536,12 +539,12 @@ function pulse(; method, σ = 6.0, amp = 1e-4, ν = 0.001)
     return maximum(abs(ρc[i, 1] - ρu[i, 1]) for i in 5:118) / amp, maximum(abs(fine[i] - ρu[120+i, 1]) for i in 3:58) / amp
 end
 
-function drift()
+function drift(; op = OPS.rr)
     N = 32; k = 2π / N; vel(x, y) = (0.03 + 0.04sin(k * y + 1) * cos(k * x), 0.03 + 0.04sin(k * x + 2) * cos(k * y))
     for ν in (0.02, 0.002)
-        R = refined(D2Q9(), (N, N), (10:19, 10:18); ν, vel, rebuilt = true); m = totals(R)[1]; n = 0
+        R = refined(D2Q9(), (N, N), (10:19, 10:18); ν, vel, op, rebuilt = true); m = totals(R)[1]; n = 0
         print("質量のずれ(全質量 4096) ν = $ν:")
-        for t in (300, 1200, 4800, 19200); while n < t; coarse_step!(R); n += 1; end; @printf("  %d: %.2e", t, totals(R)[1] - m); end
+        for t in (300, 1200, 4800, 19200, 76800); while n < t; coarse_step!(R); n += 1; end; @printf("  %d: %.2e", t, totals(R)[1] - m); end
         println()
     end
 end
@@ -557,7 +560,7 @@ if abspath(PROGRAM_FILE) == @__FILE__
                                          umax = "slow" in ARGS ? 0.03 : 0.06,
                                          op = "bgk" in ARGS ? :bgk : "rr" in ARGS ? :rr : :trt)
     what == "shedding" && shedding_case(parse(Int, ARGS[2]), Symbol(ARGS[3]), parse(Int, ARGS[4]), parse(Int, ARGS[5]), Symbol(ARGS[6]);
-                                         outflow = "extrapolated" in ARGS ? ExtrapolatedOutflow() : RegularizedOutflow())
+                                         outflow = "extrapolated" in ARGS ? ExtrapolatedOutflow() : "absorbing" in ARGS ? AbsorbingOutflow() : RegularizedOutflow())
     what == "timing" && timing()
     what in ("all", "vortex") && vortex_table(Symbol(ARGS[2]))
     what in ("all", "drift") && drift()

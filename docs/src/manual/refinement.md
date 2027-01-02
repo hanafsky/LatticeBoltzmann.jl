@@ -70,16 +70,20 @@ runs (`scripts/90_grid_refinement.jl` and `scripts/92_refined_sphere.jl`):
 | same, Metal | D = 8, 1 box to 16 | 12.2 ms | 5.2 ms | 2.4 times |
 | same, Metal | D = 8, 2 boxes to 32 | 160 ms | 14.3 ms | 11 times |
 
-The CPU rows are `Float64` on 4 threads, the Metal rows `Float32`. The forces, with one box:
+The CPU rows are `Float64` on 4 threads, the Metal rows `Float32`. The forces, for the cylinder with one box:
 
 | | Uniform fine | Refined | Uniform coarse |
 |---|---|---|---|
 | Cylinder, largest lift coefficient | 0.995 to 1.012 | 1.003 | 0.951 |
 | Cylinder, largest drag coefficient | 3.260 to 3.276 | 3.265 | 3.278 |
-| Sphere, drag coefficient | 1.180 to 1.181 | 1.180 | 1.311 |
+| Sphere, drag coefficient, 1 box | 1.180 to 1.181 | 1.180 | 1.311 |
+| Sphere, drag coefficient, 2 boxes | 1.154 to 1.155 | 1.155 | 1.311 |
 
 The range of the uniform fine grid comes from the position of the inflow: its nodes lie half a spacing to either side of those of the
 coarse grid. The refined result is inside the range or within 0.1 % of it. For the drag of the cylinder the coarse grid alone is already close.
+
+The agreement is not always this good, since the grid outside the boxes stays coarse. With the inflow nodes at the same place and half the inflow speed, the lift of the same
+cylinder was 1.1 % lower than on the uniform fine grid. [Compared with OpenFOAM](@ref) shows the time to a given error.
 
 - The gain is the ratio of the number of node updates, minus the cost of the exchange. On a GPU small levels run
   less efficiently, so the gain is smaller there until the grids are large.
